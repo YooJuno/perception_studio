@@ -98,7 +98,7 @@ def occupancy_scene(frame, array, model):
         occupancy={"origin": [-40, -40, -1], "voxel_size": [.4, .4, .4], "shape": list(OCC_SHAPE),
             "cells": [{"index": [int(v) for v in index], "class_id": int(cells[tuple(index)]),
                        "state": "occupied", "probability": 1.0} for index in occupied[::stride]]})
-    scene["provenance"]["notes"] = "Sparse display of hard classes; 1.0 encodes the assigned class, not calibrated confidence."
+    scene["provenance"]["notes"] = "Sparse display of hard classes. 1.0 encodes a discrete class assignment."
     return validate_scene(scene)
 
 
@@ -195,6 +195,49 @@ def trajectory_metrics(targets, rows, model):
             "fde_m": float(distances[:, -1].mean())}
 
 
+def vla_trajectory(target, coordinates, step_ns, trajectory_set, sample):
+    if target["frame_id"] != "ego_flu" or target["units"] != "meters":
+        raise ValueError("Alpamayo evaluation requires ego FLU targets in meters")
+    if coordinates.ndim != 5 or coordinates.shape[0] != 1 or coordinates.shape[-1] != 3:
+        raise ValueError("Expected Alpamayo pred_xyz with shape [1, sets, samples, steps, 3]")
+    if not 0 <= trajectory_set < coordinates.shape[1] or not 0 <= sample < coordinates.shape[2]:
+        raise ValueError("Requested trajectory set or sample is absent")
+    native = coordinates[0, trajectory_set, sample, :, :2]
+    offsets = np.asarray(target["future_offset_ns"], dtype=np.int64)
+    if len(native) == 0 or not np.isfinite(native).all() or offsets[-1] > len(native) * step_ns:
+        raise ValueError("VLA trajectories must cover the evaluation horizon with finite positions")
+    # Alpamayo reports positions in the t0 ego frame, with XYZ in meters.
+    times = np.arange(len(native) + 1, dtype=np.int64) * step_ns
+    xy = np.column_stack([np.interp(offsets, times, np.r_[0., axis]) for axis in native.T])
+    row = {field: target[field] for field in
+           ("scene", "frame", "timestamp_ns", "timestamp_domain", "frame_id", "units", "future_offset_ns")}
+    row["predicted_xy"] = xy.tolist()
+    return row
+
+
+def import_alpamayo(targets, manifest, step_ns, trajectory_set, sample):
+    try:
+        from safetensors.numpy import load_file
+    except ImportError as error:
+        raise ValueError("Install safetensors to import Alpamayo output") from error
+    captures = {}
+    for row in records(manifest):
+        key = (row["scene"], row["frame"])
+        if key in captures:
+            raise ValueError(f"Repeated VLA output for {key}")
+        captures[key] = row
+    for target in targets:
+        key = (target["scene"], target["frame"])
+        row = captures.pop(key)
+        if row["timestamp_ns"] != target["timestamp_ns"] or row["timestamp_domain"] != target["timestamp_domain"]:
+            raise ValueError(f"VLA t0 differs from the trajectory target for {key}")
+        path = manifest.parent / row["output"]
+        coordinates = load_file(path)["pred_xyz"]
+        yield vla_trajectory(target, coordinates, step_ns, trajectory_set, sample)
+    if captures:
+        raise ValueError("VLA manifest includes frames outside the evaluation set")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
@@ -217,6 +260,13 @@ def main():
     metrics.add_argument("targets", type=Path)
     metrics.add_argument("--predictions", type=Path)
     metrics.add_argument("--model", default="constant_velocity")
+    vla = commands.add_parser("alpamayo", help="Import Alpamayo 2 Edge output.safetensors")
+    vla.add_argument("targets", type=Path)
+    vla.add_argument("manifest", type=Path)
+    vla.add_argument("--step-ms", type=int, required=True)
+    vla.add_argument("--trajectory-set", type=int, default=0)
+    vla.add_argument("--sample", type=int, default=0)
+    vla.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.command in imports:
@@ -244,6 +294,17 @@ def main():
                 for row in rows:
                     output.write(json.dumps(row, allow_nan=False) + "\n")
             print(json.dumps({"frames": len(rows), "horizon_ms": args.steps * args.interval_ms}))
+        elif args.command == "alpamayo":
+            if not 1 <= args.step_ms <= 5000:
+                raise ValueError("VLA timestep must be between 1 and 5000 ms")
+            rows = list(import_alpamayo(records(args.targets), args.manifest, args.step_ms * 10**6,
+                                        args.trajectory_set, args.sample))
+            if not rows:
+                raise ValueError("No VLA trajectories for the selected targets")
+            with args.output.open("x") as output:
+                for row in rows:
+                    output.write(json.dumps(row, allow_nan=False) + "\n")
+            print(json.dumps({"frames": len(rows)}))
         else:
             rows = list(records(args.predictions)) if args.predictions else []
             if args.predictions and not rows:

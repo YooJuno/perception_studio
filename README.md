@@ -81,7 +81,7 @@ Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게
 | 멀티뷰 3D 검출 | BEVFormer 계열의 nuScenes 검출 결과 JSON. 월드 좌표 박스를 LiDAR 좌표로 변환해 확인. [공식 결과 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md#results-format) |
 | BEV 벡터 지도 | MapTRv2의 `nuscmap_results.json`. 차선 구분선·경계·횡단보도 폴리라인을 표시. [MapTRv2](https://github.com/hustvl/MapTR/tree/maptrv2) · [CVPR 2026 공간 검색 기반 확장](https://github.com/SpatialRetrievalAD/Online-Mapping) |
 | 3D occupancy | Occ3D-nuScenes XYZ 정수 voxel `.npy`. 카메라 관측 영역에 한해 per-class IoU와 mIoU를 계산. 화면 표시용 데이터만 성기게 추림. [Occ3D 사양](https://github.com/Tsinghua-MARS-Lab/Occ3D) |
-| E2E Planning | KITTI OXTS 또는 nuScenes ego pose에서 기록된 미래 경로를 추출. 등속 기준선과 외부 E2E·VLA 궤적의 ADE/FDE 비교. [UniDriveVLA](https://github.com/xiaomi-research/UniDriveVLA) · [NVIDIA Alpamayo 학습 레시피](https://github.com/NVlabs/alpamayo-recipes) |
+| E2E Planning | KITTI OXTS 또는 nuScenes ego pose에서 기록된 미래 경로를 추출. 등속·모방학습 기준선과 외부 E2E·VLA 궤적의 ADE/FDE 비교. Alpamayo 2 Edge의 `output.safetensors` 가져오기. [UniDriveVLA](https://github.com/xiaomi-research/UniDriveVLA) · [Alpamayo 2 Edge](https://github.com/NVlabs/alpamayo2-edge) |
 
 ```sh
 research=tools/research_results.py
@@ -111,6 +111,34 @@ CPU로 실행할 수 있는 [멀티카메라 모방학습 기준선](tools/imita
   --checkpoint camera-ridge.npz --output outputs.jsonl
 ```
 
+`fit`에 `--joint-epochs 200`을 추가하면 카메라마다 공유하는 작은 인코더와 궤적 예측 헤드를 함께 학습한다. 같은 입력과 씬 분할에서 등속, 선형 모방학습, 공동 학습을 비교할 수 있다.
+
+Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져온다. 매칭 파일 JSONL에 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `output`을 한 줄씩 기록한다. `output`은 해당 t0의 공식 `output.safetensors` 경로다. `--step-ms`에는 사용한 모델의 예측 간격을 지정한다. 다중 후보의 `--trajectory-set`과 `--sample`은 평가 전에 정한다.
+
+```sh
+"$python" -m pip install safetensors
+"$python" "$research" alpamayo targets.jsonl vla-manifest.jsonl \
+  --step-ms 100 --output vla-predictions.jsonl
+"$python" "$research" trajectory-metrics targets.jsonl \
+  --predictions vla-predictions.jsonl --model Alpamayo2-Edge
+```
+
 외부 연구 모델의 추론·학습은 각 공식 환경에서 실행하고 결과를 가져온다. 이 앱에서 직접 실행하는 학습 모델은 기존 Vision·LiDAR 모듈이 제공하는 모델이며, CenterPoint를 이용한 카메라 라벨 후보 생성을 실제 KITTI에서 확인했다. ADE/FDE는 기록 기반 오프라인 궤적 오차다. 시뮬레이터의 주행 성능과 실차 검증은 별도 실험 대상이다.
+
+## 주행 세션 품질과 재처리
+
+준비된 기록의 센서 파일, 타임스탬프, 보정, ego pose를 세션별 SHA-256으로 기록한다. `--versions`에는 `mapping_profile`, `detector_model`, `tracking_profile`, `label_profile` 버전을, `--artifact SCENE/KIND=PATH`에는 검출 결과·검토된 라벨·기준 지도의 경로를 추가할 수 있다. 인벤토리에는 프레임 수, 기간, 카메라별 시각 차이 P95와 허용치 초과 수, 최대 LiDAR 프레임 공백이 포함된다.
+
+```sh
+sessions=tools/session_runs.py
+"$python" "$sessions" snapshot "$prepared" --output before.json
+# 보정, pose 또는 모델 버전을 바꾼 뒤 새 인벤토리를 남긴다.
+"$python" "$sessions" snapshot "$prepared" --output after.json
+"$python" "$sessions" changed before.json after.json \
+  --recording "$prepared" --stage camera_labels --subset affected
+"$python" "$sessions" tracks "$prepared" "$run/tracks.tsv" --output tracklets.jsonl
+```
+
+`changed`는 필요한 단계와 해당 씬만 돌려준다. 카메라 내부 보정만 바꾸면 카메라 라벨과 학습 export가 재처리 대상이 된다. 모델을 바꾸면 검출·추적과 downstream 라벨이 포함된다. `tracks`는 정합된 LiDAR pose가 있는 기록에서 확인된 궤적을 월드 좌표로 변환하고, 관측 위치와 관측 누락을 채운 예측 위치를 구분한다.
 
 MIT 라이선스. 원본 [Vision Studio](https://github.com/YooJuno/vision_studio)와 [LiDAR Studio](https://github.com/YooJuno/lidar_studio)는 커밋을 고정한 서브모듈로 가져온다. 모델과 데이터는 각 제공자의 조건을 따른다.

@@ -3,9 +3,10 @@ import unittest
 import numpy as np
 
 from tools.perception_data import transform
+from tools.imitate import train_joint
 from tools.research_results import (
     OCC_SHAPE, detection_scene, future_trajectory_targets, map_scene, occupancy_metrics,
-    occupancy_scene, trajectory_metrics,
+    occupancy_scene, trajectory_metrics, vla_trajectory,
 )
 
 
@@ -57,3 +58,23 @@ class ResearchResultsTests(unittest.TestCase):
         prediction[0]["timestamp_ns"] += 1
         with self.assertRaisesRegex(ValueError, "Timestamp"):
             trajectory_metrics(targets, prediction, "fixture")
+
+    def test_alpamayo_selects_explicit_candidate_and_interpolates_timed_points(self):
+        frame = dict(self.frame, frame_id="ego_flu", units="meters",
+                     future_offset_ns=[50_000_000, 150_000_000])
+        value = np.zeros((1, 2, 1, 2, 3))
+        value[0, 1, 0, :, :2] = [[1, 2], [2, 4]]
+        result = vla_trajectory(frame, value, 100_000_000, 1, 0)
+        self.assertEqual(result["predicted_xy"], [[.5, 1], [1.5, 3]])
+        with self.assertRaisesRegex(ValueError, "cover"):
+            vla_trajectory(frame, value, 20_000_000, 1, 0)
+
+    def test_joint_encoder_and_planner_reduce_the_supervised_loss(self):
+        rng = np.random.default_rng(5)
+        features = rng.normal(0, 1, (64, 12))
+        targets = features[:, :4] - features[:, -4:]
+        initial, _ = train_joint(features, targets, 2, 0, .01)
+        fitted, losses = train_joint(features, targets, 2, 200, .01)
+        self.assertLess(losses["normalized_loss_end"], losses["normalized_loss_start"] * .3)
+        for name in ("encoder", "planner"):
+            self.assertFalse(np.allclose(initial[name], fitted[name]))

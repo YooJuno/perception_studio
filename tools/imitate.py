@@ -48,7 +48,50 @@ def examples(recording, targets):
     return np.stack(features), rig, offsets
 
 
-def fit(recording, targets, output, regularization):
+def joint_encode(x, encoder, bias, channels):
+    cameras = x.reshape(len(x), channels, -1)
+    return np.tanh(cameras @ encoder + bias), cameras
+
+
+def train_joint(x, y, channels, epochs, regularization):
+    rng = np.random.default_rng(42)
+    width = 24
+    scale = np.maximum(x.std(0), .08)
+    x = x / scale
+    y_scale = np.maximum(y.std(0), .1)
+    y = y / y_scale
+    features = x.shape[1] // channels
+    encoder = rng.normal(0, features**-.5, (features, width))
+    bias = np.zeros(width)
+    planner = rng.normal(0, (channels * width)**-.5, (channels * width, y.shape[1]))
+    offset = np.zeros(y.shape[1])
+    coefficient = regularization / (features * width)
+    initial_loss = final_loss = None
+    for epoch in range(epochs + 1):
+        encoded, cameras = joint_encode(x, encoder, bias, channels)
+        shared = encoded.reshape(len(x), -1)
+        error = shared @ planner + offset - y
+        loss = float(np.mean(error**2))
+        if epoch == 0:
+            initial_loss = loss
+        if epoch == epochs:
+            final_loss = loss
+            break
+        gradient = (2.0 / error.size) * error
+        back = (gradient @ planner.T).reshape(encoded.shape) * (1 - encoded**2)
+        # Differentiate the supervised waypoint loss through both components.
+        encoder -= .035 * (np.einsum("ncf,nch->fh", cameras, back) + coefficient * encoder)
+        bias -= .035 * back.sum((0, 1))
+        planner -= .035 * (shared.T @ gradient + coefficient * planner)
+        offset -= .035 * gradient.sum(0)
+    if not np.isfinite(final_loss):
+        raise ValueError("Joint training did not converge to finite parameters")
+    return {"encoder": encoder, "encoder_bias": bias, "planner": planner,
+            "planner_bias": offset, "feature_scale": scale, "waypoint_scale": y_scale}, {
+                "normalized_loss_start": initial_loss, "normalized_loss_end": final_loss}
+
+
+def fit(recording, targets, output, regularization, epochs=0):
     x, rig, offsets = examples(recording, targets)
     reference = np.asarray([row["recorded_xy"] for row in targets], dtype=float)
     if reference.shape != (len(x), len(offsets), 2) or not np.isfinite(reference).all():
@@ -56,12 +99,16 @@ def fit(recording, targets, output, regularization):
     y = reference.reshape(len(x), -1)
     center, intercept = x.mean(0), y.mean(0)
     x = x - center
-    weights = np.linalg.solve(x.T @ x + regularization * np.eye(x.shape[1]), x.T @ (y - intercept))
+    if epochs:
+        params, report = train_joint(x, y - intercept, len(rig), epochs, regularization)
+    else:
+        params = {"weights": np.linalg.solve(x.T @ x + regularization * np.eye(x.shape[1]), x.T @ (y - intercept))}
+        report = {}
     scenes = sorted({(row["dataset"], row["scene"]) for row in targets})
     with output.open("xb") as checkpoint:
-        np.savez_compressed(checkpoint, center=center, intercept=intercept, weights=weights,
-                            rig=np.asarray(rig), offsets=np.asarray(offsets), scenes=np.asarray(scenes))
-    return {"training_frames": len(targets), "training_scenes": len(scenes)}
+        np.savez_compressed(checkpoint, center=center, intercept=intercept,
+                            rig=np.asarray(rig), offsets=np.asarray(offsets), scenes=np.asarray(scenes), **params)
+    return {"training_frames": len(targets), "training_scenes": len(scenes), **report}
 
 
 def predict(recording, targets, checkpoint, output):
@@ -72,7 +119,13 @@ def predict(recording, targets, checkpoint, output):
         x, rig, offsets = examples(recording, targets)
         if list(rig) != model["rig"].tolist() or offsets != model["offsets"].tolist():
             raise ValueError("The training and evaluation camera rigs or horizons differ")
-        prediction = ((x - model["center"]) @ model["weights"] + model["intercept"]).reshape(len(x), -1, 2)
+        x = x - model["center"]
+        if "encoder" in model:
+            shared, _ = joint_encode(x / model["feature_scale"], model["encoder"], model["encoder_bias"], len(rig))
+            residual = (shared.reshape(len(x), -1) @ model["planner"] + model["planner_bias"]) * model["waypoint_scale"]
+        else:
+            residual = x @ model["weights"]
+        prediction = (residual + model["intercept"]).reshape(len(x), -1, 2)
     with output.open("x") as results:
         for row, xy in zip(targets, prediction):
             data = {field: row[field] for field in ("scene", "frame", "timestamp_ns", "timestamp_domain",
@@ -87,6 +140,7 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     train = commands.add_parser("fit")
     train.add_argument("--ridge", type=float, default=.1)
+    train.add_argument("--joint-epochs", type=int, default=0, help="Joint camera encoder and waypoint-head training")
     evaluate = commands.add_parser("predict")
     evaluate.add_argument("--checkpoint", required=True, type=Path)
     for command in (train, evaluate):
@@ -99,7 +153,9 @@ def main():
         if args.command == "fit":
             if not np.isfinite(args.ridge) or args.ridge <= 0:
                 raise ValueError("Regularization must be positive and finite")
-            report = fit(args.recording, targets, args.output, args.ridge)
+            if not 0 <= args.joint_epochs <= 2000:
+                raise ValueError("Joint epochs must be between 0 and 2000")
+            report = fit(args.recording, targets, args.output, args.ridge, args.joint_epochs)
         else:
             report = predict(args.recording, targets, args.checkpoint, args.output)
         print(json.dumps(report))

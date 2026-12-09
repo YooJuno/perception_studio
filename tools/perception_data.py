@@ -51,11 +51,11 @@ def fetch_kitti(drive, root, start, count, budget):
     day, sequence = drive[:10], drive + "_sync"
     base = "https://s3.eu-central-1.amazonaws.com/avg-kitti/raw_data"
     drive_path = root / day / sequence
-    if not all((root / day / filename).is_file() for filename in
-               ("calib_cam_to_cam.txt", "calib_velo_to_cam.txt")):
+    calibration_files = ("calib_cam_to_cam.txt", "calib_velo_to_cam.txt", "calib_imu_to_velo.txt")
+    if not all((root / day / filename).is_file() for filename in calibration_files):
         remote = HTTPRange(f"{base}/{day}_calib.zip", budget)
         with zipfile.ZipFile(remote) as archive:
-            for name in ("calib_cam_to_cam.txt", "calib_velo_to_cam.txt"):
+            for name in calibration_files:
                 member = f"{day}/{name}"
                 kitti_member(remote, archive, member, root, member)
     remote = HTTPRange(f"{base}/{drive}/{sequence}.zip", budget)
@@ -118,6 +118,11 @@ def kitti_frames(drive, output, cap, lidar_height):
     oxts_dir = drive / "oxts"
     oxts_times = (oxts_dir / "timestamps.txt").read_text().splitlines() if (oxts_dir / "timestamps.txt").is_file() else []
     first_pose = next(iter(sorted((oxts_dir / "data").glob("*.txt"))), None)
+    imu_calibration = day / "calib_imu_to_velo.txt"
+    imu_from_lidar = None
+    if imu_calibration.is_file():
+        imu = parse_calibration(imu_calibration)
+        imu_from_lidar = np.linalg.inv(rigid_transform(transform(imu["R"], imu["T"])))
     if oxts_times and first_pose:
         latitude = float(first_pose.read_text().split()[0])
         origin = oxts_pose(first_pose, latitude)[:3, 3]
@@ -153,6 +158,8 @@ def kitti_frames(drive, output, cap, lidar_height):
             pose = oxts_pose(oxts, latitude)
             pose[:3, 3] -= origin
             record.update(world_from_ego=pose.tolist(), ego_timestamp_ns=kitti_timestamp_ns(oxts_times[index]))
+            if imu_from_lidar is not None:
+                record["world_from_lidar"] = (pose @ imu_from_lidar).tolist()
         yield record
 
 

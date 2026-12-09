@@ -57,9 +57,10 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
   if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("Finish the active operation before switching workspaces.");
   if (!busy && ImGui::IsItemHovered())
-    ImGui::SetTooltip("Switch workspace (Ctrl+Tab)");
+    ImGui::SetTooltip("Switch workspace (Ctrl+Shift+K)");
 
-  bool confirm = !busy && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_Tab, ImGuiInputFlags_RouteGlobal);
+  const auto& io = ImGui::GetIO();
+  bool confirm = !busy && !io.WantTextInput && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_K, false);
   if (ImGui::BeginPopup("##PerceptionWorkspaceMenu")) {
     ImGui::MenuItem(vision ? "Vision" : "LiDAR", nullptr, true, false);
     confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
@@ -74,6 +75,7 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
       SwitchTo(next);
       ImGui::CloseCurrentPopup();
     }
+    ImGui::SetItemDefaultFocus();
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
