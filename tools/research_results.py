@@ -1,0 +1,257 @@
+"""Import research outputs into Studio and compare offline driving trajectories."""
+
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from .perception_data import _rotation_quaternion, nusc, rigid_transform, save_scene, validate_scene
+else:
+    from perception_data import _rotation_quaternion, nusc, rigid_transform, save_scene, validate_scene
+
+OCC_SHAPE = (200, 200, 16)
+OCC_CLASSES = ("others", "barrier", "bicycle", "bus", "car", "construction_vehicle",
+               "motorcycle", "pedestrian", "traffic_cone", "trailer", "truck", "driveable_surface",
+               "other_flat", "sidewalk", "terrain", "manmade", "vegetation", "free")
+
+
+def records(path):
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            if line.strip():
+                yield json.loads(line)
+
+
+def frame_by_sample(recording, token):
+    for frame in records(recording / "frames.jsonl"):
+        if frame.get("sample_token") == token:
+            return frame
+    raise ValueError(f"Sample {token} does not belong to the prepared nuScenes recording")
+
+
+def scene_payload(frame, model, coordinates):
+    return {
+        "schema_version": 1, "type": "SceneSnapshot", "scene_id": frame["frame"],
+        "timestamp_ns": frame["timestamp_ns"], "timestamp_domain": frame["timestamp_domain"],
+        "frame_id": coordinates, "units": "meters", "source": "prediction",
+        "provenance": {"producer": "perception_studio.research_import", "model_id": model,
+                       "dataset_id": frame["dataset"]},
+    }
+
+
+def detection_scene(frame, submission, model):
+    scene = scene_payload(frame, model, "lidar_flu")
+    world_from_lidar = rigid_transform(frame["world_from_lidar"])
+    lidar_from_world = np.linalg.inv(world_from_lidar)
+    sample = frame["sample_token"]
+    boxes = []
+    for index, box in enumerate(submission["results"][sample]):
+        if box["sample_token"] != sample:
+            raise ValueError("Detection box token differs from its sample group")
+        center = lidar_from_world[:3, :3] @ box["translation"] + lidar_from_world[:3, 3]
+        rotation = np.asarray(nusc._rotation_matrix(nusc._quaternion(box["rotation"], "detection rotation"))).reshape(3, 3)
+        width, length, height = box["size"]
+        boxes.append({"id": f"box-{index}", "class_name": box["detection_name"],
+            "center": center.tolist(), "size": [length, width, height],
+            "orientation_xyzw": _rotation_quaternion(lidar_from_world[:3, :3] @ rotation),
+            "confidence": box["detection_score"]})
+    scene.update(boxes=boxes, T_world_frame=world_from_lidar.tolist())
+    return validate_scene(scene)
+
+
+def map_scene(frame, submission, model):
+    scene = scene_payload(frame, model, "lidar_flu")
+    entry = next((row for row in submission["results"] if row["sample_token"] == frame["sample_token"]), None)
+    if entry is None:
+        raise ValueError("MapTR results are missing the selected sample")
+    polylines = []
+    for index, vector in enumerate(entry["vectors"]):
+        original = vector["pts"]
+        if vector["pts_num"] != len(original) or any(len(point) != 2 for point in original):
+            raise ValueError("Expected MapTR XY polylines with matching point counts")
+        polylines.append({"id": f"map-{index}", "class_name": vector["cls_name"],
+                          "points": [[*point, 0] for point in original],
+                          "confidence": vector["confidence_level"]})
+    scene.update(vector_map=polylines, T_world_frame=frame["world_from_lidar"])
+    return validate_scene(scene)
+
+
+def occupancy_labels(array):
+    if array.shape != OCC_SHAPE or array.dtype.kind not in "iu" or np.any((array < 0) | (array > 17)):
+        raise ValueError("Expected Occ3D-nuScenes integer XYZ labels, [200, 200, 16], classes 0–17")
+    return array
+
+
+def occupancy_scene(frame, array, model):
+    scene = scene_payload(frame, model, "ego_flu")
+    cells = occupancy_labels(array)
+    occupied = np.argwhere(cells != 17)
+    # The sparse SceneSnapshot is for display. Metrics below use the full grid.
+    stride = max(1, (len(occupied) + 39999) // 40000)
+    legend = [{"id": i, "name": name, "color_rgb": [(71 * i + 55) % 200 + 45,
+               (31 * i + 15) % 180 + 55, (101 * i + 82) % 180 + 65]}
+              for i, name in enumerate(OCC_CLASSES)]
+    scene.update(classes=legend, T_world_frame=frame["world_from_ego"],
+        occupancy={"origin": [-40, -40, -1], "voxel_size": [.4, .4, .4], "shape": list(OCC_SHAPE),
+            "cells": [{"index": [int(v) for v in index], "class_id": int(cells[tuple(index)]),
+                       "state": "occupied", "probability": 1.0} for index in occupied[::stride]]})
+    scene["provenance"]["notes"] = "Sparse display of hard classes; 1.0 encodes the assigned class, not calibrated confidence."
+    return validate_scene(scene)
+
+
+def occupancy_metrics(prediction, ground_truth, mask):
+    prediction = occupancy_labels(prediction)
+    if (ground_truth.shape != OCC_SHAPE or ground_truth.dtype.kind not in "iu" or
+            mask.shape != OCC_SHAPE or np.any((mask != 0) & (mask != 1))):
+        raise ValueError("Incompatible Occ3D ground-truth grid or camera mask")
+    visible = mask.astype(bool)
+    labels = ground_truth[visible]
+    if not len(labels) or np.any((labels < 0) | (labels > 17)):
+        raise ValueError("Camera-visible ground-truth classes must be in 0–17")
+    pairs = labels.astype(np.int32) * 18 + prediction[visible]
+    counts = np.bincount(pairs, minlength=18 * 18).reshape(18, 18)
+    intersection = counts.diagonal()
+    union = counts.sum(0) + counts.sum(1) - intersection
+    per_class = {name: float(intersection[i] / union[i]) for i, name in enumerate(OCC_CLASSES[:-1]) if union[i]}
+    return {"visible_voxels": int(len(labels)), "semantic_iou": per_class,
+            "miou": float(np.mean(list(per_class.values()))) if per_class else None}
+
+
+def future_trajectory_targets(frames, steps, interval_ns, max_gap_ns=750_000_000):
+    groups = defaultdict(list)
+    for frame in frames:
+        if "world_from_ego" not in frame:
+            continue
+        if abs(frame["ego_timestamp_ns"] - frame["timestamp_ns"]) <= 50_000_000:
+            groups[(frame["dataset"], frame["scene"], frame["timestamp_domain"])].append(frame)
+    offsets = np.arange(1, steps + 1, dtype=np.int64) * interval_ns
+    for (dataset, scene, domain), group in groups.items():
+        group.sort(key=lambda frame: frame["ego_timestamp_ns"])
+        times = np.array([frame["ego_timestamp_ns"] for frame in group], dtype=np.int64)
+        if np.any(np.diff(times) <= 0):
+            raise ValueError("Repeated or invalid ego-pose timestamps")
+        poses = np.stack([rigid_transform(frame["world_from_ego"]) for frame in group])
+        positions = poses[:, :3, 3]
+        for i, frame in enumerate(group):
+            query = times[i] + offsets
+            right = np.searchsorted(times, query)
+            if right[-1] >= len(group):
+                break
+            left = right - 1
+            gaps = times[right] - times[left]
+            if np.any(gaps > max_gap_ns):
+                continue
+            fraction = ((query - times[left]) / gaps)[:, None]
+            future = positions[left] + fraction * (positions[right] - positions[left])
+            rotation = poses[i, :3, :3]
+            target = ((future - positions[i]) @ rotation)[:, :2]
+            velocity = np.zeros(2)
+            if i and times[i] - times[i - 1] <= max_gap_ns:
+                velocity = ((positions[i] - positions[i - 1]) @ rotation)[:2] / ((times[i] - times[i-1]) / 1e9)
+            yield {
+                "dataset": dataset, "scene": scene, "frame": frame["frame"], "timestamp_domain": domain,
+                "timestamp_ns": int(times[i]), "frame_id": "ego_flu", "units": "meters",
+                "future_offset_ns": offsets.tolist(), "recorded_xy": target.tolist(),
+                "constant_velocity_xy": (offsets[:, None] * 1e-9 * velocity).tolist(),
+            }
+
+
+def trajectory_metrics(targets, rows, model):
+    predictions = {}
+    for row in rows:
+        key = (row["scene"], row["frame"])
+        if key in predictions:
+            raise ValueError(f"Repeated prediction for {key}")
+        predictions[key] = row
+    comparing_model = bool(predictions)
+    errors = []
+    count = 0
+    for target in targets:
+        key = (target["scene"], target["frame"])
+        if comparing_model:
+            row = predictions.pop(key, None)
+            if row is None:
+                raise ValueError(f"Missing prediction for {key}")
+            if any(row[field] != target[field] for field in
+                   ("timestamp_ns", "timestamp_domain", "frame_id", "units", "future_offset_ns")):
+                raise ValueError(f"Timestamp, frame or horizon mismatch for {key}")
+            xy = np.asarray(row["predicted_xy"], dtype=float)
+        else:
+            xy = np.asarray(target["constant_velocity_xy"])
+        recorded = np.asarray(target["recorded_xy"])
+        if xy.shape != recorded.shape or not np.isfinite(xy).all():
+            raise ValueError(f"Invalid predicted trajectory for {key}")
+        errors.append(np.linalg.norm(xy - recorded, axis=1))
+        count += 1
+    if predictions:
+        raise ValueError("Prediction file includes frames outside the evaluation set")
+    if not count:
+        raise ValueError("No full-horizon trajectory targets")
+    distances = np.stack(errors)
+    return {"model": model, "frames": count, "ade_m": float(distances.mean()),
+            "fde_m": float(distances[:, -1].mean())}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    commands = parser.add_subparsers(dest="command", required=True)
+    imports = {}
+    for name in ("detection", "map", "occupancy"):
+        command = commands.add_parser(name)
+        command.add_argument("recording", type=Path)
+        command.add_argument("result", type=Path)
+        command.add_argument("--sample", required=True)
+        command.add_argument("--model", required=True)
+        command.add_argument("--output", required=True, type=Path)
+        imports[name] = command
+    imports["occupancy"].add_argument("--ground-truth", type=Path)
+    targets = commands.add_parser("trajectories")
+    targets.add_argument("recording", type=Path)
+    targets.add_argument("--steps", type=int, default=6)
+    targets.add_argument("--interval-ms", type=int, default=500)
+    targets.add_argument("--output", required=True, type=Path)
+    metrics = commands.add_parser("trajectory-metrics")
+    metrics.add_argument("targets", type=Path)
+    metrics.add_argument("--predictions", type=Path)
+    metrics.add_argument("--model", default="constant_velocity")
+    args = parser.parse_args()
+    try:
+        if args.command in imports:
+            frame = frame_by_sample(args.recording, args.sample)
+            metrics_report = None
+            if args.command == "occupancy":
+                labels = np.load(args.result, allow_pickle=False)
+                scene = occupancy_scene(frame, labels, args.model)
+                if args.ground_truth:
+                    with np.load(args.ground_truth, allow_pickle=False) as gt:
+                        metrics_report = occupancy_metrics(labels, gt["semantics"], gt["mask_camera"])
+            else:
+                converter = detection_scene if args.command == "detection" else map_scene
+                scene = converter(frame, json.loads(args.result.read_text()), args.model)
+            save_scene(args.output, scene)
+            print(json.dumps(metrics_report or {"scene": str(args.output)}))
+        elif args.command == "trajectories":
+            if not 1 <= args.steps <= 100 or not 1 <= args.interval_ms <= 5000:
+                raise ValueError("Invalid trajectory horizon or interval")
+            rows = list(future_trajectory_targets(records(args.recording / "frames.jsonl"),
+                                                  args.steps, args.interval_ms * 10**6))
+            if not rows:
+                raise ValueError("No complete measured ego trajectories for this horizon")
+            with args.output.open("x") as output:
+                for row in rows:
+                    output.write(json.dumps(row, allow_nan=False) + "\n")
+            print(json.dumps({"frames": len(rows), "horizon_ms": args.steps * args.interval_ms}))
+        else:
+            rows = list(records(args.predictions)) if args.predictions else []
+            if args.predictions and not rows:
+                raise ValueError("Prediction file is empty")
+            print(json.dumps(trajectory_metrics(records(args.targets), rows, args.model), allow_nan=False))
+    except (OSError, ValueError, IndexError, KeyError, RuntimeError) as error:
+        parser.exit(1, f"Perception Studio: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,116 @@
+# Perception Studio
+
+카메라와 LiDAR의 데이터 준비, 인식, 매핑을 한 앱에서 수행하는 자율주행 인식 연구 도구.
+
+- **Vision**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
+- **LiDAR**의 점군 재생, 지면 분리, 객체 검출·추적, ROI, LiDAR/IMU 매핑
+- **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
+
+두 작업 공간은 하나의 실행 파일에서 상단 메뉴로 전환한다. 작업 공간을 바꾸면 이전 화면의 세션이 끝난다. 지도와 실험 결과를 이어 쓰려면 전환 전에 내보낸다. 기존 설치 앱의 사용자 설정 경로를 공유한다. Vision 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+
+## 빌드
+
+```sh
+git clone --recurse-submodules https://github.com/YooJuno/perception_studio.git
+cd perception_studio
+python3 -m venv .venv
+.venv/bin/python -m pip install -r modules/vision/requirements.txt ijson
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
+  -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
+cmake --build build --target perception_studio --parallel
+ctest --test-dir build -R '^(perception_|vision_runtime|lidar_runtime)' --output-on-failure
+```
+
+macOS에서 GLFW, GLEW, nlohmann-json, PCL, Boost, Eigen, Ceres, TBB, libarchive, SQLite와 OpenSSL을 설치한다. CMake가 keg-only 패키지를 찾지 못하면 아래 경로를 configure에 추가한다.
+
+```sh
+-DCMAKE_PREFIX_PATH="$(brew --prefix libarchive);$(brew --prefix hdf5);$(brew --prefix)" \
+-DOPENSSL_ROOT_DIR="$(brew --prefix openssl@3)"
+```
+
+macOS에서는 `open "build/Perception Studio.app"`으로 실행한다. Ubuntu·Windows는 각 모듈의 [LiDAR 빌드 안내](https://github.com/YooJuno/lidar_studio/blob/dev/docs/guide.md)와 [Vision 빌드 안내](https://github.com/YooJuno/vision_studio/blob/main/docs/building.md)의 시스템 의존성을 참고한다. 이 통합 리비전은 macOS arm64에서 빌드했다.
+
+## 녹화와 teacher 라벨 후보
+
+| 데이터셋 | 연결 범위 |
+| --- | --- |
+| [KITTI Raw](https://www.cvlibs.net/datasets/kitti/raw_data.php) | 공식 **synced + rectified** 드라이브. 최대 4개 카메라와 Velodyne을 연속 프레임으로 가져온다. 여러 주행 폴더를 한 번에 선택하거나 원하는 구간만 내려받을 수 있다. |
+| [nuScenes](https://www.nuscenes.org/data-format) | mini, trainval, test에서 여러 씬을 선택. LiDAR와 6개 카메라 키프레임, 센서별 보정과 ego pose를 사용한다. 1000개 씬은 약 20초씩이며 씬 경계를 보존한다. 공식 배포를 내려받아 로컬 경로를 지정한다. |
+
+macOS에서는 아래처럼 앱의 실행 파일을 지정한다. 그 외 플랫폼에서는 빌드 디렉터리의 `perception_studio` 또는 `perception_studio.exe`를 사용한다.
+
+```sh
+app="$PWD/build/Perception Studio.app/Contents/MacOS/Perception Studio"
+python=.venv/bin/python
+data=tools/perception_data.py
+
+"$python" "$data" fetch-kitti 2011_09_26_drive_0005 --frames 16 \
+  --output "$HOME/Datasets/kitti"
+"$python" "$data" kitti "$HOME/Datasets/kitti/2011_09_26/2011_09_26_drive_0005_sync" \
+  --lidar-height 1.73 --output "$HOME/Datasets/kitti-prepared"
+
+# nuScenes는 압축을 푼 공식 데이터 루트와 씬을 지정한다.
+"$python" "$data" nuscenes "$HOME/Datasets/nuScenes" --version v1.0-mini \
+  --scene scene-0103 --scene scene-0916 --output "$HOME/Datasets/nuscenes-prepared"
+```
+
+KITTI 다운로드는 `--start`, `--frames`, `--max-mb`로 조절한다. 추가 구간은 같은 데이터 경로를 사용한다. 준비와 추론에는 새 출력 경로를 사용한다. LiDAR 작업 공간에서 teacher 모델을 설치한 뒤 아래 순서로 실행한다. 투영 이미지의 JPG를 Vision에서 열고, `scene.json`으로 해당 프레임의 3D 박스를 확인할 수 있다.
+
+도심 주행은 `2011_09_26_drive_0005`, 주거 도로의 연속 주행은 `2011_09_30_drive_0027`을 사용할 수 있다. 예를 들어 0027의 처음 620프레임을 받으려면 `--frames 620 --max-mb 4000`을 지정한다. KITTI의 [전체 주행 목록](https://www.cvlibs.net/datasets/kitti/raw_data.php)에서도 다른 환경을 선택할 수 있다.
+
+```sh
+prepared="$HOME/Datasets/kitti-prepared"
+run="$HOME/Datasets/kitti-centerpoint"
+labels="$HOME/Datasets/kitti-label-review"
+
+"$app" lidar --benchmark-backend --manifest "$prepared/scans.tsv" --output "$run" --detector tiny
+"$python" "$data" project "$prepared" "$run" --model tiny --output "$labels" --previews
+
+# 한 프레임 폴더를 골라 Vision에서 투영 이미지와 3D 장면을 연다.
+"$app" vision --input /path/to/frame-folder --scene /path/to/frame-folder/scene.json
+```
+
+출력에는 센서 원점 기준 3D 박스와 카메라별 2D 후보, 모델 ID, 원본 시각, 시각 차이와 보정이 포함된다. 설정한 시각 범위 밖의 카메라는 건너뛴다. 후보는 **unreviewed** 상태로 저장한다. 박스 투영은 이미지 밖으로 나가는 부분을 잘라내며, 가려진 물체 판정은 별도로 필요하다.
+
+## 외부 연구 모델과 비교
+
+Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게, 준비된 nuScenes의 **sample token**으로 모델 결과와 원본 프레임을 매칭한다.
+
+| 작업 | 입력과 적용 방식 |
+| --- | --- |
+| 멀티뷰 3D 검출 | BEVFormer 계열의 nuScenes 검출 결과 JSON. 월드 좌표 박스를 LiDAR 좌표로 변환해 확인. [공식 결과 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md#results-format) |
+| BEV 벡터 지도 | MapTRv2의 `nuscmap_results.json`. 차선 구분선·경계·횡단보도 폴리라인을 표시. [MapTRv2](https://github.com/hustvl/MapTR/tree/maptrv2) · [CVPR 2026 공간 검색 기반 확장](https://github.com/SpatialRetrievalAD/Online-Mapping) |
+| 3D occupancy | Occ3D-nuScenes XYZ 정수 voxel `.npy`. 카메라 관측 영역에 한해 per-class IoU와 mIoU를 계산. 화면 표시용 데이터만 성기게 추림. [Occ3D 사양](https://github.com/Tsinghua-MARS-Lab/Occ3D) |
+| E2E Planning | KITTI OXTS 또는 nuScenes ego pose에서 기록된 미래 경로를 추출. 등속 기준선과 외부 E2E·VLA 궤적의 ADE/FDE 비교. [UniDriveVLA](https://github.com/xiaomi-research/UniDriveVLA) · [NVIDIA Alpamayo 학습 레시피](https://github.com/NVlabs/alpamayo-recipes) |
+
+```sh
+research=tools/research_results.py
+recording="$HOME/Datasets/nuscenes-prepared"
+
+"$python" "$research" detection "$recording" results_nusc.json \
+  --sample SAMPLE_TOKEN --model BEVFormer --output detector-scene.json
+"$python" "$research" map "$recording" nuscmap_results.json \
+  --sample SAMPLE_TOKEN --model MapTRv2 --output map-scene.json
+"$python" "$research" occupancy "$recording" prediction.npy --ground-truth labels.npz \
+  --sample SAMPLE_TOKEN --model occupancy-model --output occupancy-scene.json
+"$app" vision --scene /path/to/detector-scene.json
+
+"$python" "$research" trajectories "$recording" --steps 6 --interval-ms 500 --output targets.jsonl
+"$python" "$research" trajectory-metrics targets.jsonl
+"$python" "$research" trajectory-metrics targets.jsonl --predictions outputs.jsonl --model UniDriveVLA
+```
+
+예측 궤적 JSONL에는 각 target의 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `frame_id`, `units`, `future_offset_ns`와 모델의 `predicted_xy`를 넣는다. 좌표 단위는 미터이며 해당 프레임의 차량 전방·왼쪽이 각각 X·Y 양의 방향이다. 입력 씬 경계와 긴 샘플 공백을 넘는 궤적은 제외한다. 등속 기준선은 직전 위치가 없는 첫 시점에서 정지 궤적을 사용한다.
+
+CPU로 실행할 수 있는 [멀티카메라 모방학습 기준선](tools/imitate.py)도 있다. 각 카메라의 저해상도 밝기 특징에서 전체 미래 경로를 회귀한다. 주행 씬을 통째로 나눠 학습·평가하며, 학습과 평가에 같은 씬을 넣으면 실행을 중단한다.
+
+```sh
+"$python" tools/imitate.py fit /path/to/train-recording /path/to/train-targets.jsonl \
+  --output camera-ridge.npz
+"$python" tools/imitate.py predict /path/to/test-recording /path/to/test-targets.jsonl \
+  --checkpoint camera-ridge.npz --output outputs.jsonl
+```
+
+외부 연구 모델의 추론·학습은 각 공식 환경에서 실행하고 결과를 가져온다. 이 앱에서 직접 실행하는 학습 모델은 기존 Vision·LiDAR 모듈이 제공하는 모델이며, CenterPoint를 이용한 카메라 라벨 후보 생성을 실제 KITTI에서 확인했다. ADE/FDE는 기록 기반 오프라인 궤적 오차다. 시뮬레이터의 주행 성능과 실차 검증은 별도 실험 대상이다.
+
+MIT 라이선스. 원본 [Vision Studio](https://github.com/YooJuno/vision_studio)와 [LiDAR Studio](https://github.com/YooJuno/lidar_studio)는 커밋을 고정한 서브모듈로 가져온다. 모델과 데이터는 각 제공자의 조건을 따른다.

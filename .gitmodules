@@ -1,0 +1,8 @@
+[submodule "modules/vision"]
+	path = modules/vision
+	url = https://github.com/YooJuno/vision_studio.git
+	branch = main
+[submodule "modules/lidar"]
+	path = modules/lidar
+	url = https://github.com/YooJuno/lidar_studio.git
+	branch = dev
