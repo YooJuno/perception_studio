@@ -1,0 +1,276 @@
+"""Validate and score rear-axle trajectories with the pinned NAVSIM devkit."""
+
+import argparse
+import csv
+import json
+import os
+from pathlib import Path
+import pickle
+import subprocess
+import sys
+
+import numpy as np
+import yaml
+
+NAVSIM_ROOT = Path(__file__).resolve().parents[1] / "modules/navsim"
+SCRIPT_DIR = NAVSIM_ROOT / "navsim/planning/script"
+SPLITS = ("warmup_two_stage", "navhard_two_stage")
+SAMPLE_NS = 500_000_000
+HORIZON_NS = 4_000_000_000
+OFFSETS_NS = np.arange(SAMPLE_NS, HORIZON_NS + 1, SAMPLE_NS, dtype=np.int64)
+SUMMARY = ("extended_pdm_score_stage_one", "extended_pdm_score_stage_two", "extended_pdm_score_combined")
+
+
+def split_tokens(split):
+    config = SCRIPT_DIR / "config/common/train_test_split" / f"{split}.yaml"
+    if not config.is_file():
+        raise ValueError("Initialize the NAVSIM submodule with git submodule update --init")
+    mapping = yaml.safe_load(config.read_text())["reactive_all_mapping"]
+    first = {token for current, earlier, _ in mapping for token in (current, earlier)}
+    second = {token for _, _, pairs in mapping for pair in pairs for token in pair}
+    if not first or not second or first & second:
+        raise ValueError(f"Invalid token mapping for {split}")
+    return first, second
+
+
+def check_tokens(expected, actual, label):
+    missing = expected - actual
+    unexpected = actual - expected
+    if missing or unexpected:
+        missing_examples = ", ".join(sorted(missing)[:3]) or "none"
+        unexpected_examples = ", ".join(sorted(unexpected)[:3]) or "none"
+        raise ValueError(f"{label}: {len(missing)} missing ({missing_examples}), "
+                         f"{len(unexpected)} unexpected ({unexpected_examples})")
+
+
+def resample_trajectory(row):
+    if row["frame_id"] != "navsim_rear_axle" or row["units"] != "meters_radians":
+        raise ValueError("Expected NAVSIM local rear-axle coordinates in meters and radians")
+    offsets = row["future_offset_ns"]
+    if (not isinstance(offsets, list) or not offsets or
+            any(type(t) is not int or not 0 < t < 2**63 for t in offsets)):
+        raise ValueError("Time offsets must be positive integer nanoseconds")
+    times = np.array([0, *offsets], dtype=np.int64)
+    deltas = np.diff(times)
+    if times[-1] < HORIZON_NS or np.any(deltas <= 0) or np.any(deltas > SAMPLE_NS):
+        raise ValueError("Expected ordered poses through 4 seconds with at most 500 ms between samples")
+    xyh = np.asarray(row["predicted_xyh"], dtype=float)
+    if (xyh.shape != (len(offsets), 3) or not np.isfinite(xyh).all() or
+            np.any(np.abs(xyh[:, :2]) > np.finfo(np.float32).max)):
+        raise ValueError("Expected finite (x, y, heading) coordinates for each future time")
+    positions = np.vstack((np.zeros(3), xyh))
+    positions[:, 2] = np.unwrap((positions[:, 2] + np.pi) % (2 * np.pi) - np.pi)
+    result = np.column_stack([np.interp(OFFSETS_NS, times, series) for series in positions.T])
+    result[:, 2] = (result[:, 2] + np.pi) % (2 * np.pi) - np.pi
+    return result.astype(np.float32)
+
+
+def load_predictions(path, expected, stage):
+    predictions = {}
+    with path.open(encoding="utf-8") as source:
+        for line_number, line in enumerate(source, 1):
+            if not line.strip():
+                continue
+            try:
+                row = json.loads(line)
+                token = row["token"]
+                if not isinstance(token, str) or not token:
+                    raise ValueError("Expected a native NAVSIM token")
+                if token in predictions:
+                    raise ValueError(f"Repeated token {token}")
+                predictions[token] = resample_trajectory(row)
+            except (KeyError, ValueError, TypeError, OverflowError) as error:
+                raise ValueError(f"{path}:{line_number}: {error}") from error
+    check_tokens(expected, predictions.keys(), stage)
+    return predictions
+
+
+def constant_velocity_predictions(dataset, split, destination, stages):
+    maps = Path(os.environ.get("NUPLAN_MAPS_ROOT", dataset / "maps")).resolve()
+    if not (maps / "nuplan-maps-v1.0.json").is_file():
+        raise ValueError("Set NUPLAN_MAPS_ROOT to the extracted nuPlan maps directory")
+    os.environ["NUPLAN_MAPS_ROOT"] = str(maps)
+    sys.path.insert(0, str(NAVSIM_ROOT))
+    from hydra.utils import instantiate
+    from navsim.agents.constant_velocity_agent import ConstantVelocityAgent
+    from navsim.common.dataloader import SceneLoader
+    from omegaconf import OmegaConf
+
+    split_config = SCRIPT_DIR / "config/common/train_test_split"
+    scene_filter = instantiate(OmegaConf.load(split_config / "scene_filter" / f"{split}.yaml"))
+    dataset_split = yaml.safe_load((split_config / f"{split}.yaml").read_text())["data_split"]
+    synthetic = dataset / split
+    agent = ConstantVelocityAgent()
+    loader = SceneLoader(data_path=dataset / "navsim_logs" / dataset_split,
+                         original_sensor_path=dataset / "sensor_blobs" / dataset_split,
+                         synthetic_scenes_path=synthetic / "synthetic_scene_pickles",
+                         synthetic_sensor_path=synthetic / "sensor_blobs", scene_filter=scene_filter,
+                         sensor_config=agent.get_sensor_config())
+    agent.initialize()
+    available = (set(loader.tokens_stage_one), set(loader.reactive_tokens_stage_two))
+    for name, expected, actual in zip(("First stage", "Second stage"), stages, available):
+        check_tokens(expected, actual, name)
+
+    rows = {}
+    for name, tokens in zip(("first", "second"), stages):
+        rows[name] = []
+        for token in sorted(tokens):
+            trajectory = agent.compute_trajectory(loader.get_agent_input_from_token(token))
+            row = {"token": token, "frame_id": "navsim_rear_axle", "units": "meters_radians",
+                   "future_offset_ns": OFFSETS_NS.tolist(), "predicted_xyh": trajectory.poses.tolist()}
+            rows[name].append(json.dumps(row, allow_nan=False))
+    destination.mkdir(parents=True)
+    for name, stage in rows.items():
+        (destination / f"{name}.jsonl").write_text("\n".join(stage) + "\n", encoding="utf-8")
+
+
+def pack_submission(destination, stages):
+    sys.path.insert(0, str(NAVSIM_ROOT))
+    from navsim.common.dataclasses import Trajectory
+
+    root = Path(sys.modules[Trajectory.__module__].__file__).resolve()
+    if NAVSIM_ROOT.resolve() not in root.parents:
+        raise ValueError("The active NAVSIM package differs from the pinned submodule")
+    result = {f"{name}_stage_predictions": [{token: Trajectory(poses) for token, poses in stage.items()}]
+              for name, stage in zip(("first", "second"), stages)}
+    with destination.open("xb") as output:
+        pickle.dump(result, output, protocol=4)
+
+
+def check_metric_cache(cache, required):
+    metadata_files = sorted((cache / "metadata").glob("*.csv"))
+    if len(metadata_files) != 1:
+        raise ValueError("Expected a NAVSIM metric cache with exactly one metadata CSV")
+    # NAVSIM reads the first column as plain paths, with the token in its parent directory.
+    entries = metadata_files[0].read_text().splitlines()[1:]
+    paths = {}
+    for entry in entries:
+        file = Path(entry)
+        if not file.is_absolute() or not file.parent.name:
+            raise ValueError("NAVSIM metric-cache metadata must contain one absolute file path per row")
+        if file.parent.name in paths:
+            raise ValueError(f"Repeated metric-cache token {file.parent.name}")
+        paths[file.parent.name] = file
+    cached = {token for token in required & paths.keys() if paths[token].is_file()}
+    if required - cached:
+        check_tokens(required, cached & required, "Metric cache (check the original absolute paths)")
+
+
+def summarize_scores(path, expected):
+    with path.open(newline="") as source:
+        rows = {}
+        for row in csv.DictReader(source):
+            token = row["token"]
+            if token in rows:
+                raise ValueError(f"Repeated NAVSIM result token {token}")
+            rows[token] = row
+    check_tokens(expected | set(SUMMARY), rows.keys(), "Score output")
+    failures = [token for token, row in rows.items() if row["valid"].casefold() != "true"]
+    if failures:
+        raise ValueError(f"NAVSIM marked {len(failures)} score rows invalid: {', '.join(failures[:5])}")
+
+    def score(token):
+        value = float(rows[token]["score"])
+        if not np.isfinite(value):
+            raise ValueError(f"Non-finite score for {token}")
+        return value
+
+    worst = sorted(((score(token), token) for token in expected))[:10]
+    return {"epdms": score(SUMMARY[2]), "stage_one": score(SUMMARY[0]), "stage_two": score(SUMMARY[1]),
+            "tokens": len(expected), "lowest_scores": [{"token": token, "score": score} for score, token in worst]}
+
+
+def score_submission(destination, submission, cache, split):
+    script = SCRIPT_DIR / "run_pdm_score_from_submission.py"
+    command = [sys.executable, str(script), f"train_test_split={split}", "experiment_name=perception_studio",
+               f"submission_file_path={json.dumps(str(submission.resolve()))}",
+               f"metric_cache_path={json.dumps(str(cache.resolve()))}",
+               f"output_dir={json.dumps(str(destination.resolve()))}"]
+    env = dict(os.environ, PYTHONPATH=str(NAVSIM_ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    subprocess.run(command, cwd=NAVSIM_ROOT, env=env, check=True)
+    reports = list(destination.glob("*.csv"))
+    if len(reports) != 1:
+        raise ValueError("NAVSIM did not return one score CSV")
+    return reports[0]
+
+
+def smoke_tracking():
+    sys.path.insert(0, str(NAVSIM_ROOT))
+    from nuplan.common.actor_state.ego_state import EgoState
+    from nuplan.common.actor_state.state_representation import StateSE2, StateVector2D, TimePoint
+    from nuplan.common.actor_state.vehicle_parameters import get_pacifica_parameters
+    from nuplan.planning.simulation.trajectory.trajectory_sampling import TrajectorySampling
+    from navsim.planning.simulation.planner.pdm_planner.simulation.pdm_simulator import PDMSimulator
+    from navsim.planning.simulation.planner.pdm_planner.utils.pdm_enums import StateIndex
+
+    simulator = PDMSimulator(TrajectorySampling(num_poses=40, interval_length=.1))
+    speed = 5.
+    seconds = np.arange(41) * .1
+    arc = seconds * speed / 40
+    plans = np.zeros((2, len(seconds), StateIndex.size()))
+    plans[0, :, StateIndex.X] = speed * seconds
+    plans[1, :, StateIndex.STATE_SE2] = np.column_stack((40 * np.sin(arc), 40 * (1 - np.cos(arc)), arc))
+    start = EgoState.build_from_rear_axle(StateSE2(0, .5, 0), StateVector2D(speed, 0),
+                                         StateVector2D(0, 0), 0, TimePoint(0), get_pacifica_parameters())
+    simulated = simulator.simulate_proposals(plans, start)
+    errors = np.linalg.norm(simulated[:, :, StateIndex.POINT] - plans[:, :, StateIndex.POINT], axis=-1)
+    if not np.isfinite(simulated).all() or np.any(errors[:, -1] >= errors[:, 0]):
+        raise ValueError("NAVSIM tracking did not recover from the synthetic start offset")
+    return {"mode": "synthetic_navsim_controller_tracking", "steps": len(seconds) - 1,
+            "start_offset_m": float(errors[0, 0]), "straight_final_error_m": float(errors[0, -1]),
+            "curve_final_error_m": float(errors[1, -1])}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--split", choices=SPLITS, default=SPLITS[0])
+    commands = parser.add_subparsers(dest="command", required=True)
+    commands.add_parser("tokens", help="List the official scenario tokens for both stages")
+    commands.add_parser("smoke-tracking", help="Exercise NAVSIM's feedback controller on synthetic paths")
+    baseline = commands.add_parser("constant-velocity", help="Run the official constant-velocity reference agent")
+    baseline.add_argument("dataset", type=Path, help="NAVSIM dataset root containing navsim_logs and the split folder")
+    baseline.add_argument("--output", type=Path, required=True)
+    validate = commands.add_parser("validate", help="Check token coverage, coordinates and future times")
+    pack = commands.add_parser("pack", help="Build a local NAVSIM pickle with the pinned Trajectory class")
+    run = commands.add_parser("score", help="Score both stages with the official NAVSIM script")
+    for command in (validate, pack, run):
+        command.add_argument("first", type=Path)
+        command.add_argument("second", type=Path)
+    pack.add_argument("--output", type=Path, required=True)
+    run.add_argument("--metric-cache", type=Path, required=True)
+    run.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if args.command == "smoke-tracking":
+            print(json.dumps(smoke_tracking()))
+            return
+        first, second = split_tokens(args.split)
+        if args.command == "tokens":
+            report = {"split": args.split, "first": sorted(first), "second": sorted(second)}
+        elif args.command == "constant-velocity":
+            constant_velocity_predictions(args.dataset, args.split, args.output, (first, second))
+            report = {"split": args.split, "first_stage": len(first), "second_stage": len(second),
+                      "predictions": str(args.output)}
+        else:
+            stages = (load_predictions(args.first, first, "First stage"),
+                      load_predictions(args.second, second, "Second stage"))
+            report = {"split": args.split, "first_stage": len(first), "second_stage": len(second)}
+            if args.command == "pack":
+                pack_submission(args.output, stages)
+                report["submission"] = str(args.output)
+            elif args.command == "score":
+                check_metric_cache(args.metric_cache, first | second)
+                args.output.mkdir(parents=True)
+                submission = args.output / "submission.pkl"
+                pack_submission(submission, stages)
+                results = score_submission(args.output, submission, args.metric_cache, args.split)
+                report.update(summarize_scores(results, first | second))
+                with (args.output / "summary.json").open("x") as output:
+                    json.dump(report, output, indent=2, allow_nan=False)
+        print(json.dumps(report))
+    except (OSError, ImportError, KeyError, ValueError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"NAVSIM: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -2,6 +2,8 @@
 
 카메라와 LiDAR의 데이터 준비, 인식, 매핑을 한 앱에서 수행하는 자율주행 인식 연구 도구.
 
+[개발 로드맵과 현재 상태](docs/ROADMAP.md)
+
 - **Vision**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
 - **LiDAR**의 점군 재생, 지면 분리, 객체 검출·추적, ROI, LiDAR/IMU 매핑
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
@@ -14,7 +16,7 @@
 git clone --recurse-submodules https://github.com/YooJuno/perception_studio.git
 cd perception_studio
 python3 -m venv .venv
-.venv/bin/python -m pip install -r modules/vision/requirements.txt ijson
+.venv/bin/python -m pip install -r modules/vision/requirements.txt ijson PyYAML
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 cmake --build build --target perception_studio --parallel
@@ -111,7 +113,13 @@ CPU로 실행할 수 있는 [멀티카메라 모방학습 기준선](tools/imita
   --checkpoint camera-ridge.npz --output outputs.jsonl
 ```
 
-`fit`에 `--joint-epochs 200`을 추가하면 카메라마다 공유하는 작은 인코더와 궤적 예측 헤드를 함께 학습한다. 같은 입력과 씬 분할에서 등속, 선형 모방학습, 공동 학습을 비교할 수 있다.
+`fit`에 `--joint-epochs 200`을 추가하면 카메라마다 공유하는 작은 인코더와 궤적 예측 헤드를 함께 학습한다. `--velocity-residual`을 추가하면 이전 두 위치로 계산한 등속 궤적을 기준으로 보정값을 학습한다. 평가 도구는 같은 프레임의 모델별 오차와 등속 대비 회귀가 큰 프레임을 씬과 속도 구간별로 기록한다.
+
+```sh
+"$python" tools/planner_diagnostics.py /path/to/test-targets.jsonl \
+  --predictions direct=outputs.jsonl --predictions residual=outputs-residual.jsonl \
+  --output planner-comparison.json
+```
 
 Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져온다. 매칭 파일 JSONL에 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `output`을 한 줄씩 기록한다. `output`은 해당 t0의 공식 `output.safetensors` 경로다. `--step-ms`에는 사용한 모델의 예측 간격을 지정한다. 다중 후보의 `--trajectory-set`과 `--sample`은 평가 전에 정한다.
 
@@ -123,7 +131,34 @@ Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져�
   --predictions vla-predictions.jsonl --model Alpamayo2-Edge
 ```
 
-외부 연구 모델의 추론·학습은 각 공식 환경에서 실행하고 결과를 가져온다. 이 앱에서 직접 실행하는 학습 모델은 기존 Vision·LiDAR 모듈이 제공하는 모델이며, CenterPoint를 이용한 카메라 라벨 후보 생성을 실제 KITTI에서 확인했다. ADE/FDE는 기록 기반 오프라인 궤적 오차다. 시뮬레이터의 주행 성능과 실차 검증은 별도 실험 대상이다.
+외부 연구 모델의 추론·학습은 각 공식 환경에서 실행하고 결과를 가져온다. 이 앱에서 직접 실행하는 학습 모델은 기존 Vision·LiDAR 모듈이 제공하는 모델이며, CenterPoint를 이용한 카메라 라벨 후보 생성을 실제 KITTI에서 확인했다. ADE/FDE는 기록 기반 오프라인 궤적 오차다.
+
+## NAVSIM v2 평가
+
+NAVSIM v2의 두 단계 평가에 모델 예측을 연결한다. 앱과 분리된 Python 3.9 환경에서 고정된 서브모듈의 의존성을 설치하고, 같은 환경에서 metric cache를 생성한다. `warmup_two_stage`로 시작하고 같은 형식을 `navhard_two_stage`에 사용할 수 있다. [공식 설치와 데이터](https://github.com/autonomousvision/navsim/blob/main/docs/install.md) · [평가용 캐시 준비](https://github.com/autonomousvision/navsim/blob/main/docs/submission.md#run-warmup-score-locally)
+
+```sh
+git submodule update --init modules/navsim
+python tools/navsim_evaluation.py --split warmup_two_stage tokens
+
+export OPENSCENE_DATA_ROOT=/path/to/dataset
+export NUPLAN_MAPS_ROOT="$OPENSCENE_DATA_ROOT/maps"
+cache=/path/to/metric_cache
+python modules/navsim/navsim/planning/script/run_metric_caching.py \
+  train_test_split=warmup_two_stage worker=sequential metric_cache_path="$cache" \
+  synthetic_scenes_path="$OPENSCENE_DATA_ROOT/warmup_two_stage/synthetic_scene_pickles"
+python tools/navsim_evaluation.py constant-velocity "$OPENSCENE_DATA_ROOT" --output warmup-cv
+python tools/navsim_evaluation.py validate warmup-cv/first.jsonl warmup-cv/second.jsonl
+python tools/navsim_evaluation.py score warmup-cv/first.jsonl warmup-cv/second.jsonl \
+  --metric-cache "$cache" --output warmup-scores
+python tools/navsim_evaluation.py smoke-tracking
+```
+
+공식 등속 기준선과 캐시에는 `navsim_logs/test`의 OpenScene 메타데이터, `warmup_two_stage/synthetic_scene_pickles`, nuPlan 지도가 필요하다. 모델을 비교할 때는 같은 단계의 모델 예측 JSONL 두 개를 `score`에 넘긴다.
+
+각 JSONL에는 해당 단계의 모든 토큰을 한 번씩 넣는다. 필드는 `token`, `frame_id` (`navsim_rear_axle`), `units` (`meters_radians`), `future_offset_ns`, `predicted_xyh`다. `predicted_xyh`는 현재 rear axle 기준 전방 X·왼쪽 Y·heading이며, 궤적은 4초 이상에 걸쳐 최대 0.5초 간격으로 입력한다. 현재 위치는 어댑터가 원점으로 넣고, 미래 위치는 공식 형식에 맞춰 0.5초 간격으로 변환한다.
+
+`score`는 공식 metric cache의 원래 절대 경로에서 원본 평가기를 실행한다. 출력은 공식 CSV와 EPDMS·단계별 점수·하위 토큰을 담은 `summary.json`이다. `smoke-tracking`은 합성 경로로 원본 추종 제어기를 확인하는 명령이다. [NAVSIM v2 지표](https://github.com/autonomousvision/navsim/blob/main/docs/metrics.md)
 
 ## 주행 세션 품질과 재처리
 

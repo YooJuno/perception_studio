@@ -6,3 +6,6 @@
 	path = modules/lidar
 	url = https://github.com/YooJuno/lidar_studio.git
 	branch = dev
+[submodule "modules/navsim"]
+	path = modules/navsim
+	url = https://github.com/autonomousvision/navsim.git

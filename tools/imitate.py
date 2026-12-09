@@ -91,12 +91,20 @@ def train_joint(x, y, channels, epochs, regularization):
                 "normalized_loss_start": initial_loss, "normalized_loss_end": final_loss}
 
 
-def fit(recording, targets, output, regularization, epochs=0):
+def velocity_prior(targets, steps):
+    prior = np.asarray([row["constant_velocity_xy"] for row in targets], dtype=float)
+    if prior.shape != (len(targets), steps, 2) or not np.isfinite(prior).all():
+        raise ValueError("The constant-velocity prior must match every prediction horizon")
+    return prior
+
+
+def fit(recording, targets, output, regularization, epochs=0, residual=False):
     x, rig, offsets = examples(recording, targets)
     reference = np.asarray([row["recorded_xy"] for row in targets], dtype=float)
     if reference.shape != (len(x), len(offsets), 2) or not np.isfinite(reference).all():
         raise ValueError("Targets must have finite X/Y positions for every future time")
-    y = reference.reshape(len(x), -1)
+    correction = reference - velocity_prior(targets, len(offsets)) if residual else reference
+    y = correction.reshape(len(x), -1)
     center, intercept = x.mean(0), y.mean(0)
     x = x - center
     if epochs:
@@ -107,8 +115,10 @@ def fit(recording, targets, output, regularization, epochs=0):
     scenes = sorted({(row["dataset"], row["scene"]) for row in targets})
     with output.open("xb") as checkpoint:
         np.savez_compressed(checkpoint, center=center, intercept=intercept,
-                            rig=np.asarray(rig), offsets=np.asarray(offsets), scenes=np.asarray(scenes), **params)
-    return {"training_frames": len(targets), "training_scenes": len(scenes), **report}
+                            rig=np.asarray(rig), offsets=np.asarray(offsets), scenes=np.asarray(scenes),
+                            velocity_residual=np.asarray(residual), **params)
+    return {"training_frames": len(targets), "training_scenes": len(scenes),
+            "velocity_residual": residual, **report}
 
 
 def predict(recording, targets, checkpoint, output):
@@ -126,6 +136,8 @@ def predict(recording, targets, checkpoint, output):
         else:
             residual = x @ model["weights"]
         prediction = (residual + model["intercept"]).reshape(len(x), -1, 2)
+        if "velocity_residual" in model and model["velocity_residual"].item():
+            prediction += velocity_prior(targets, len(offsets))
     with output.open("x") as results:
         for row, xy in zip(targets, prediction):
             data = {field: row[field] for field in ("scene", "frame", "timestamp_ns", "timestamp_domain",
@@ -141,6 +153,7 @@ def main():
     train = commands.add_parser("fit")
     train.add_argument("--ridge", type=float, default=.1)
     train.add_argument("--joint-epochs", type=int, default=0, help="Joint camera encoder and waypoint-head training")
+    train.add_argument("--velocity-residual", action="store_true", help="Learn the correction to the past-motion prior")
     evaluate = commands.add_parser("predict")
     evaluate.add_argument("--checkpoint", required=True, type=Path)
     for command in (train, evaluate):
@@ -155,7 +168,7 @@ def main():
                 raise ValueError("Regularization must be positive and finite")
             if not 0 <= args.joint_epochs <= 2000:
                 raise ValueError("Joint epochs must be between 0 and 2000")
-            report = fit(args.recording, targets, args.output, args.ridge, args.joint_epochs)
+            report = fit(args.recording, targets, args.output, args.ridge, args.joint_epochs, args.velocity_residual)
         else:
             report = predict(args.recording, targets, args.checkpoint, args.output)
         print(json.dumps(report))

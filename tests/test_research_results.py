@@ -4,6 +4,7 @@ import numpy as np
 
 from tools.perception_data import transform
 from tools.imitate import train_joint
+from tools.planner_diagnostics import compare
 from tools.research_results import (
     OCC_SHAPE, detection_scene, future_trajectory_targets, map_scene, occupancy_metrics,
     occupancy_scene, trajectory_metrics, vla_trajectory,
@@ -68,6 +69,18 @@ class ResearchResultsTests(unittest.TestCase):
         self.assertEqual(result["predicted_xy"], [[.5, 1], [1.5, 3]])
         with self.assertRaisesRegex(ValueError, "cover"):
             vla_trajectory(frame, value, 20_000_000, 1, 0)
+
+    def test_planner_diagnostics_use_the_same_frames_and_horizon(self):
+        times = [500_000_000, 1_000_000_000]
+        target = dict(self.frame, frame_id="ego_flu", units="meters", future_offset_ns=times,
+                      recorded_xy=[[5, 0], [10, 0]], constant_velocity_xy=[[5, 0], [10, 0]])
+        prediction = dict(target, predicted_xy=[[2, 0], [5, 0]])
+        report = compare([target], {"camera": [prediction]})["models"]["camera"]
+        self.assertEqual(report["final_forward_bias_m"], -5)
+        self.assertEqual(report["by_start_speed"]["8_mps_and_up"]["frames"], 1)
+        self.assertEqual(report["worst_vs_constant_velocity"][0]["ade_delta_vs_velocity_m"], 4)
+        with self.assertRaisesRegex(ValueError, "horizon mismatch"):
+            compare([target], {"camera": [dict(prediction, future_offset_ns=[1, 2])]})
 
     def test_joint_encoder_and_planner_reduce_the_supervised_loss(self):
         rng = np.random.default_rng(5)

@@ -159,7 +159,7 @@ def future_trajectory_targets(frames, steps, interval_ns, max_gap_ns=750_000_000
             }
 
 
-def trajectory_metrics(targets, rows, model):
+def aligned_trajectories(targets, rows):
     predictions = {}
     for row in rows:
         key = (row["scene"], row["frame"])
@@ -167,8 +167,6 @@ def trajectory_metrics(targets, rows, model):
             raise ValueError(f"Repeated prediction for {key}")
         predictions[key] = row
     comparing_model = bool(predictions)
-    errors = []
-    count = 0
     for target in targets:
         key = (target["scene"], target["frame"])
         if comparing_model:
@@ -181,17 +179,21 @@ def trajectory_metrics(targets, rows, model):
             xy = np.asarray(row["predicted_xy"], dtype=float)
         else:
             xy = np.asarray(target["constant_velocity_xy"])
-        recorded = np.asarray(target["recorded_xy"])
-        if xy.shape != recorded.shape or not np.isfinite(xy).all():
+        recorded = np.asarray(target["recorded_xy"], dtype=float)
+        if (recorded.shape != (len(target["future_offset_ns"]), 2) or not len(recorded) or
+                not np.isfinite(recorded).all() or xy.shape != recorded.shape or not np.isfinite(xy).all()):
             raise ValueError(f"Invalid predicted trajectory for {key}")
-        errors.append(np.linalg.norm(xy - recorded, axis=1))
-        count += 1
+        yield target, recorded, xy
     if predictions:
         raise ValueError("Prediction file includes frames outside the evaluation set")
-    if not count:
+
+
+def trajectory_metrics(targets, rows, model):
+    errors = [np.linalg.norm(xy - recorded, axis=1) for _, recorded, xy in aligned_trajectories(targets, rows)]
+    if not errors:
         raise ValueError("No full-horizon trajectory targets")
     distances = np.stack(errors)
-    return {"model": model, "frames": count, "ade_m": float(distances.mean()),
+    return {"model": model, "frames": len(errors), "ade_m": float(distances.mean()),
             "fde_m": float(distances[:, -1].mean())}
 
 
