@@ -85,7 +85,24 @@ def load_predictions(path, expected, stage):
     return predictions
 
 
-def constant_velocity_predictions(dataset, split, destination, stages):
+def constant_turn_rate_poses(ego_statuses):
+    if len(ego_statuses) < 2:
+        raise ValueError("A constant-turn-rate trajectory needs at least two past poses")
+    headings = np.array([status.ego_pose[2] for status in ego_statuses], dtype=float)
+    velocity = np.asarray(ego_statuses[-1].ego_velocity, dtype=float)
+    if velocity.shape != (2,) or not np.isfinite(headings).all() or not np.isfinite(velocity).all():
+        raise ValueError("A constant-turn-rate trajectory needs finite pose history and current velocity")
+    interval = SAMPLE_NS / 1e9
+    history_time = (np.arange(len(headings)) - (len(headings) - 1) / 2) * interval
+    yaw_rate = (history_time @ np.unwrap(headings)) / (history_time @ history_time)
+    seconds = OFFSETS_NS / 1e9
+    half_turn = 0.5 * yaw_rate * seconds
+    chord = np.linalg.norm(velocity) * seconds * np.sinc(half_turn / np.pi)
+    heading = (2 * half_turn + np.pi) % (2 * np.pi) - np.pi
+    return np.column_stack((chord * np.cos(half_turn), chord * np.sin(half_turn), heading))
+
+
+def reference_predictions(dataset, split, destination, stages, method):
     maps = Path(os.environ.get("NUPLAN_MAPS_ROOT", dataset / "maps")).resolve()
     if not (maps / "nuplan-maps-v1.0.json").is_file():
         raise ValueError("Set NUPLAN_MAPS_ROOT to the extracted nuPlan maps directory")
@@ -115,9 +132,13 @@ def constant_velocity_predictions(dataset, split, destination, stages):
     for name, tokens in zip(("first", "second"), stages):
         rows[name] = []
         for token in sorted(tokens):
-            trajectory = agent.compute_trajectory(loader.get_agent_input_from_token(token))
+            agent_input = loader.get_agent_input_from_token(token)
+            if method == "constant-turn-rate":
+                poses = constant_turn_rate_poses(agent_input.ego_statuses)
+            else:
+                poses = agent.compute_trajectory(agent_input).poses
             row = {"token": token, "frame_id": "navsim_rear_axle", "units": "meters_radians",
-                   "future_offset_ns": OFFSETS_NS.tolist(), "predicted_xyh": trajectory.poses.tolist()}
+                   "future_offset_ns": OFFSETS_NS.tolist(), "predicted_xyh": poses.tolist()}
             rows[name].append(json.dumps(row, allow_nan=False))
     destination.mkdir(parents=True)
     for name, stage in rows.items():
@@ -156,28 +177,55 @@ def check_metric_cache(cache, required):
         check_tokens(required, cached & required, "Metric cache (check the original absolute paths)")
 
 
-def summarize_scores(path, expected):
+def read_scores(path, expected):
     with path.open(newline="") as source:
+        reader = csv.DictReader(source)
+        if not {"token", "valid", "score"}.issubset(reader.fieldnames or ()):
+            raise ValueError(f"Expected a NAVSIM score CSV: {path}")
         rows = {}
-        for row in csv.DictReader(source):
+        for row in reader:
             token = row["token"]
+            if not token:
+                raise ValueError(f"Missing NAVSIM result token in {path}")
             if token in rows:
                 raise ValueError(f"Repeated NAVSIM result token {token}")
             rows[token] = row
     check_tokens(expected | set(SUMMARY), rows.keys(), "Score output")
-    failures = [token for token, row in rows.items() if row["valid"].casefold() != "true"]
+    failures = [token for token, row in rows.items() if (row["valid"] or "").casefold() != "true"]
     if failures:
         raise ValueError(f"NAVSIM marked {len(failures)} score rows invalid: {', '.join(failures[:5])}")
 
-    def score(token):
-        value = float(rows[token]["score"])
+    scores = {token: float(row["score"] or "nan") for token, row in rows.items()}
+    for token, value in scores.items():
         if not np.isfinite(value):
             raise ValueError(f"Non-finite score for {token}")
-        return value
+    return scores
 
-    worst = sorted(((score(token), token) for token in expected))[:10]
-    return {"epdms": score(SUMMARY[2]), "stage_one": score(SUMMARY[0]), "stage_two": score(SUMMARY[1]),
-            "tokens": len(expected), "lowest_scores": [{"token": token, "score": score} for score, token in worst]}
+
+def summarize_scores(path, expected):
+    scores = read_scores(path, expected)
+    worst = sorted((scores[token], token) for token in expected)[:10]
+    return {"epdms": scores[SUMMARY[2]], "stage_one": scores[SUMMARY[0]], "stage_two": scores[SUMMARY[1]],
+            "tokens": len(expected), "lowest_scores": [{"token": token, "score": value} for value, token in worst]}
+
+
+def compare_scores(reference, candidate, stages):
+    first, second = stages
+    old = read_scores(reference, first | second)
+    new = read_scores(candidate, first | second)
+
+    def paired(token):
+        return {"reference": old[token], "candidate": new[token], "delta": new[token] - old[token]}
+
+    report = {"epdms": paired(SUMMARY[2])}
+    for name, tokens, aggregate in zip(("stage_one", "stage_two"), stages, SUMMARY[:2]):
+        pairs = [{"token": token, **paired(token)} for token in sorted(tokens)]
+        improvements = sorted((row for row in pairs if row["delta"] > 1e-9), key=lambda row: -row["delta"])
+        regressions = sorted((row for row in pairs if row["delta"] < -1e-9), key=lambda row: row["delta"])
+        report[name] = {**paired(aggregate), "tokens": len(pairs), "improved": len(improvements),
+                        "regressed": len(regressions), "unchanged": len(pairs) - len(improvements) - len(regressions),
+                        "largest_improvements": improvements[:5], "largest_regressions": regressions[:5]}
+    return report
 
 
 def score_submission(destination, submission, cache, split):
@@ -227,9 +275,11 @@ def main():
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tokens", help="List the official scenario tokens for both stages")
     commands.add_parser("smoke-tracking", help="Exercise NAVSIM's feedback controller on synthetic paths")
-    baseline = commands.add_parser("constant-velocity", help="Run the official constant-velocity reference agent")
-    baseline.add_argument("dataset", type=Path, help="NAVSIM dataset root containing navsim_logs and the split folder")
-    baseline.add_argument("--output", type=Path, required=True)
+    constant_velocity = commands.add_parser("constant-velocity", help="Run the official constant-velocity reference agent")
+    constant_turn = commands.add_parser("constant-turn-rate", help="Extrapolate speed and yaw rate from past ego poses")
+    for baseline in (constant_velocity, constant_turn):
+        baseline.add_argument("dataset", type=Path, help="NAVSIM dataset root containing navsim_logs and the split folder")
+        baseline.add_argument("--output", type=Path, required=True)
     validate = commands.add_parser("validate", help="Check token coverage, coordinates and future times")
     pack = commands.add_parser("pack", help="Build a local NAVSIM pickle with the pinned Trajectory class")
     run = commands.add_parser("score", help="Score both stages with the official NAVSIM script")
@@ -239,6 +289,10 @@ def main():
     pack.add_argument("--output", type=Path, required=True)
     run.add_argument("--metric-cache", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
+    compare = commands.add_parser("compare", help="Compare two official score CSVs on the same scenarios")
+    compare.add_argument("reference", type=Path)
+    compare.add_argument("candidate", type=Path)
+    compare.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
         if args.command == "smoke-tracking":
@@ -247,10 +301,14 @@ def main():
         first, second = split_tokens(args.split)
         if args.command == "tokens":
             report = {"split": args.split, "first": sorted(first), "second": sorted(second)}
-        elif args.command == "constant-velocity":
-            constant_velocity_predictions(args.dataset, args.split, args.output, (first, second))
+        elif args.command == "compare":
+            report = {"split": args.split, **compare_scores(args.reference, args.candidate, (first, second))}
+            with args.output.open("x", encoding="utf-8") as output:
+                json.dump(report, output, indent=2, allow_nan=False)
+        elif args.command in ("constant-velocity", "constant-turn-rate"):
+            reference_predictions(args.dataset, args.split, args.output, (first, second), args.command)
             report = {"split": args.split, "first_stage": len(first), "second_stage": len(second),
-                      "predictions": str(args.output)}
+                      "method": args.command, "predictions": str(args.output)}
         else:
             stages = (load_predictions(args.first, first, "First stage"),
                       load_predictions(args.second, second, "Second stage"))

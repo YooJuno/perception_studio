@@ -156,6 +156,10 @@ python tools/navsim_evaluation.py smoke-tracking
 
 공식 등속 기준선과 캐시에는 `navsim_logs/test`의 OpenScene 메타데이터, `warmup_two_stage/synthetic_scene_pickles`, nuPlan 지도가 필요하다. 모델을 비교할 때는 같은 단계의 모델 예측 JSONL 두 개를 `score`에 넘긴다.
 
+`constant-turn-rate`는 현재 속도와 과거 ego pose의 회전율로 원호 궤적을 만드는 비교 기준선이다. 위의 `constant-velocity` 명령을 `constant-turn-rate`로 바꾸어 새 출력 경로에 예측을 저장한 뒤 같은 캐시로 평가한다.
+
+`python tools/navsim_evaluation.py compare reference.csv candidate.csv --output comparison.json`은 두 평가 CSV의 시나리오 집합을 대조하고, 단계별로 개선·악화된 토큰과 가장 큰 점수 차이를 저장한다.
+
 각 JSONL에는 해당 단계의 모든 토큰을 한 번씩 넣는다. 필드는 `token`, `frame_id` (`navsim_rear_axle`), `units` (`meters_radians`), `future_offset_ns`, `predicted_xyh`다. `predicted_xyh`는 현재 rear axle 기준 전방 X·왼쪽 Y·heading이며, 궤적은 4초 이상에 걸쳐 최대 0.5초 간격으로 입력한다. 현재 위치는 어댑터가 원점으로 넣고, 미래 위치는 공식 형식에 맞춰 0.5초 간격으로 변환한다.
 
 `score`는 공식 metric cache의 원래 절대 경로에서 원본 평가기를 실행한다. 출력은 공식 CSV와 EPDMS·단계별 점수·하위 토큰을 담은 `summary.json`이다. `smoke-tracking`은 합성 경로로 원본 추종 제어기를 확인하는 명령이다. [NAVSIM v2 지표](https://github.com/autonomousvision/navsim/blob/main/docs/metrics.md)
