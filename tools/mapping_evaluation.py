@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter
 import csv
+from io import BytesIO
 import json
 from pathlib import Path
 import re
@@ -21,6 +22,7 @@ else:
 
 ACCEPTED = {"Origin", "Registered", "LIO pose"}
 COLUMNS = ("x_m", "y_m", "z_m", "qx", "qy", "qz", "qw")
+DIAGNOSTICS = ("overlap", "inlier_rmse_m", "registration_ms")
 
 
 def reference_poses(frames):
@@ -44,7 +46,7 @@ def reference_poses(frames):
 
 def read_estimate(path, stamps, by_frame):
     allowed = set(stamps)
-    loaded, statuses, seen = {}, Counter(), set()
+    loaded, observations = {}, {}
     with path.open(newline="") as source:
         for row in csv.DictReader(source):
             if by_frame:
@@ -58,17 +60,23 @@ def read_estimate(path, stamps, by_frame):
                 stamp = int(row["timestamp_ns"])
                 if stamp not in allowed:
                     raise ValueError(f"Mapping timestamp {stamp} does not belong to the reference scene")
-            if stamp in seen:
+            if stamp in observations:
                 raise ValueError(f"Repeated estimated scan timestamp: {stamp}")
-            seen.add(stamp)
-            statuses[row["status"]] += 1
+            observation = {"status": row["status"]}
+            for key in DIAGNOSTICS:
+                if row.get(key):
+                    metric = float(row[key])
+                    if not np.isfinite(metric) or metric < 0 or (key == "overlap" and metric > 1):
+                        raise ValueError(f"Invalid {key} at {stamp}")
+                    observation[key] = metric
+            observations[stamp] = observation
             if row["status"] not in ACCEPTED:
                 continue
             pose = np.array([float(row[key]) for key in COLUMNS])
             if not np.isfinite(pose).all() or not np.isclose(np.linalg.norm(pose[3:]), 1., atol=1e-5):
                 raise ValueError(f"Invalid accepted LiDAR pose at {stamp}")
             loaded[stamp] = pose
-    return loaded, dict(statuses)
+    return loaded, observations
 
 
 def write_tum(path, poses, common):
@@ -85,6 +93,37 @@ def score_evo(command, reference, estimate, result_path, *options):
                     "--save_results", str(result_path), *options], check=True)
     with ZipFile(result_path) as archive:
         return json.loads(archive.read("stats.json"))
+
+
+def aligned_position_errors(path, common):
+    with ZipFile(path) as archive:
+        errors = np.load(BytesIO(archive.read("error_array.npy")), allow_pickle=False)
+        relative = np.load(BytesIO(archive.read("timestamps.npy")), allow_pickle=False)
+    expected = [(stamp - common[0]) / 1e9 for stamp in common]
+    if (errors.shape != (len(common),) or relative.shape != (len(common),)
+            or not np.allclose(relative, expected, rtol=0, atol=5e-9)
+            or not np.isfinite(errors).all() or np.any(errors < 0)):
+        raise ValueError("evo did not return one position error for each matched scan in timestamp order")
+    return dict(zip(common, errors.tolist()))
+
+
+def write_diagnostics(path, indexed_frames, reference, observations, errors):
+    columns = ("session_frame", "scene_frame", "frame_id", "timestamp_ns",
+               "has_reference", "status", *DIAGNOSTICS, "ape_se3_m")
+    scored = []
+    with path.open("x", encoding="utf-8", newline="") as destination:
+        writer = csv.DictWriter(destination, fieldnames=columns)
+        writer.writeheader()
+        for ordinal, (session_frame, frame) in enumerate(indexed_frames, 1):
+            stamp = frame["timestamp_ns"]
+            observation = observations.get(stamp, {"status": "Not exported"})
+            row = {"session_frame": session_frame, "scene_frame": ordinal, "frame_id": frame["frame"],
+                   "timestamp_ns": stamp, "has_reference": int(stamp in reference),
+                   "ape_se3_m": errors.get(stamp), **observation}
+            writer.writerow(row)
+            if stamp in errors:
+                scored.append(row)
+    return sorted(scored, key=lambda row: row["ape_se3_m"], reverse=True)[:5]
 
 
 def main():
@@ -104,8 +143,9 @@ def main():
         ape, rpe = (shutil.which(command, path=binary_path) for command in ("evo_ape", "evo_rpe"))
         if not ape or not rpe:
             raise ValueError("Install evo and add its binaries to PATH or provide --evo-bin")
-        frames = [frame for frame in records(args.recording / "frames.jsonl")
-                  if args.scene is None or frame["scene"] == args.scene]
+        indexed_frames = [(index, frame) for index, frame in enumerate(records(args.recording / "frames.jsonl"), 1)
+                          if args.scene is None or frame["scene"] == args.scene]
+        frames = [frame for _, frame in indexed_frames]
         if len({(frame["scene"], frame["timestamp_domain"]) for frame in frames}) != 1:
             raise ValueError("Select one scene with a single timestamp domain")
         stamps = [frame["timestamp_ns"] for frame in frames]
@@ -135,17 +175,23 @@ def main():
                    "reference_distance_m": reference_distance,
                    "max_common_gap_ms": max(b - a for a, b in zip(common, common[1:])) / 1e6,
                    "rpe_distance_m": args.rpe_distance_m, "models": {}}
-        for name, (poses, statuses) in estimates.items():
+        for name, (poses, observations) in estimates.items():
             estimate = output / f"estimate-{name}.tum"
             write_tum(estimate, poses, common)
-            result = {"accepted_frames": len(poses), "statuses": statuses}
-            result["ape_se3_m"] = score_evo(ape, reference_path, estimate, output / f"{name}-ape.zip",
-                                            "--align", "--pose_relation", "trans_part")
+            result = {"accepted_frames": len(poses),
+                      "statuses": dict(Counter(row["status"] for row in observations.values()))}
+            ape_path = output / f"{name}-ape.zip"
+            result["ape_se3_m"] = score_evo(ape, reference_path, estimate, ape_path,
+                                           "--align", "--pose_relation", "trans_part")
             delta = ("--delta", str(args.rpe_distance_m), "--delta_unit", "m", "--all_pairs", "--pairs_from_reference")
             result["rpe_translation_m"] = score_evo(rpe, reference_path, estimate, output / f"{name}-rpe-m.zip",
                                                    "--pose_relation", "trans_part", *delta)
             result["rpe_rotation_deg"] = score_evo(rpe, reference_path, estimate, output / f"{name}-rpe-deg.zip",
                                                   "--pose_relation", "angle_deg", *delta)
+            diagnostics = f"{name}-frames.csv"
+            result["frames_csv"] = diagnostics
+            result["worst_frames"] = write_diagnostics(output / diagnostics, indexed_frames, reference,
+                                                       observations, aligned_position_errors(ape_path, common))
             summary["models"][name] = result
         with (output / "summary.json").open("x", encoding="utf-8") as destination:
             json.dump(summary, destination, allow_nan=False, indent=2)
