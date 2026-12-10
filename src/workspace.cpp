@@ -69,7 +69,7 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
     DrawSessionMenu(busy);
     ImGui::EndPopup();
   }
-  if (DrawSessionDialog(busy)) SwitchTo(current);
+  if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);
   if (confirm) ImGui::OpenPopup("Switch workspace");
   if (ImGui::BeginPopupModal("Switch workspace", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("Open the %s workspace?", next_name);

@@ -34,10 +34,17 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
   if (args.size() < 3) throw std::runtime_error("--session needs a prepared recording directory or frames.jsonl");
 
   std::size_t frame = 1;
+  bool open_scene = false;
   std::filesystem::path review_root;
   std::size_t consumed = 3;
   while (consumed < args.size()) {
     const auto& option = args[consumed];
+    if (option == "--session-scene") {
+      if (workspace != Workspace::Lidar) throw std::runtime_error("Use --session-scene with the LiDAR workspace");
+      open_scene = true;
+      ++consumed;
+      continue;
+    }
     if (option != "--session-frame" && option != "--session-labels") break;
     if (consumed + 1 >= args.size()) throw std::runtime_error("Missing value for " + option);
     const auto& value = args[consumed + 1];
@@ -53,7 +60,7 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
     consumed += 2;
   }
   perception::SetPreparedSession(perception::ReadPreparedSession(std::filesystem::u8path(args[2])), frame - 1,
-                                 std::move(review_root));
+                                 std::move(review_root), open_scene);
   args.erase(args.begin() + 1, args.begin() + consumed);
   InsertSessionInput(args, workspace);
 }
@@ -91,6 +98,7 @@ int Run(std::vector<std::string> args)
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
                 << "       perception_studio [vision|lidar] --session PATH [--session-frame N] [--session-labels DIR]\n"
+                << "       perception_studio lidar --session PATH --session-scene [--session-frame N]\n"
                 << "       perception_studio lidar --map-session PATH --output DIR [--scene NAME] [--first N] [--last N] [--method ICP|GICP|NDT]\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;

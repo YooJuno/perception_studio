@@ -46,11 +46,38 @@ function(perception_workspace_target)
         string(REPLACE "\n#endif\n  }" "\n  }" benchmark_tail "${benchmark_tail}")
         set(contents "${benchmark_head}${benchmark_tail}")
       else()
+        string(PREPEND contents "#include \"perception/lidar_session.hpp\"\n")
         perception_change(contents "ImGui::TextUnformatted(\"LiDAR Studio\");" [=[
+  if (studio.current_index < studio.frames.size())
+    perception::SyncPreparedLidarFrame(studio.frames[studio.current_index], studio.current_index);
   perception::DrawWorkspaceSwitch(perception::Workspace::Lidar,
     studio.live_stats.record_busy || studio.live_stats.recording || studio.export_future.valid() ||
     studio.detector_setup_progress.Active() || (studio.training_workspace && studio.training_workspace->Running()));
 ]=])
+        perception_change(contents "    const bool async_initial_bag=indexed_capture && !point_review && !inspect;" [=[
+    auto prepared_scene = point_review ? std::nullopt : perception::PreparedLidarScene();
+    const bool async_initial_bag=!prepared_scene && indexed_capture && !point_review && !inspect;
+]=])
+        perception_change(contents "    if (inspect && !input_selected && !state.bag_sources.empty()) {" [=[
+    if (prepared_scene) {
+      state.frames = std::move(prepared_scene->frames);
+    } else if (inspect && !input_selected && !state.bag_sources.empty()) {
+]=])
+        perception_change(contents "    state.input_fps_estimate = EstimateInputFps(state);\n    SyncPlaybackFpsToInput(state);\n    BuildFileGroups(state);\n    if (!state.frames.empty()) {" [=[
+    state.input_fps_estimate = prepared_scene ? std::optional<double>{prepared_scene->frames_per_second} : EstimateInputFps(state);
+    SyncPlaybackFpsToInput(state);
+    if (prepared_scene) {
+      ++state.input_revision;
+      state.file_groups.push_back({prepared_scene->manifest, prepared_scene->name, 0, state.frames.size() - 1});
+    } else {
+      BuildFileGroups(state);
+    }
+    if (!state.frames.empty()) {
+]=])
+        perception_change(contents "      LoadFrameByIndex(state, 0, !inspect);"
+          "      LoadFrameByIndex(state, prepared_scene ? prepared_scene->selected : 0, !inspect);")
+        perception_change(contents "<< \" frames | first frame \" << state.base_frame.points.size()"
+          "<< (prepared_scene ? \" frames | selected frame \" : \" frames | first frame \") << state.base_frame.points.size()")
         perception_change(contents "glfwCreateWindow(kWindowWidth, kWindowHeight, \"LiDAR Studio\", nullptr, nullptr)"
           "perception::CreateWindow(kWindowWidth, kWindowHeight)")
         perception_change(contents "glfwTerminate();" "perception::ReleaseGraphics();")

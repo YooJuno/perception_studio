@@ -1,4 +1,4 @@
-#include "perception/session.hpp"
+#include "perception/lidar_session.hpp"
 
 #include <lidar_viewer/mapping.hpp>
 
@@ -42,6 +42,34 @@ InputFormat ScanFormat(const SessionFrame& frame)
 }
 }
 
+std::vector<FrameHandle> MakeLidarFrames(const std::vector<const SessionFrame*>& frames,
+                                         std::size_t begin, std::size_t end)
+{
+  std::vector<FrameHandle> inputs;
+  inputs.reserve(end - begin);
+  std::optional<std::int64_t> previous;
+  const auto& domain = frames.at(begin)->timestamp_domain;
+  for (std::size_t index = begin; index < end; ++index) {
+    const auto& frame = *frames.at(index);
+    if (!frame.timestamp_ns || domain.empty() || frame.timestamp_domain != domain ||
+        (previous && *previous >= *frame.timestamp_ns)) {
+      throw std::runtime_error("A LiDAR sequence requires ordered scan timestamps in one clock domain");
+    }
+    previous = frame.timestamp_ns;
+    if (!std::filesystem::is_regular_file(frame.scan)) {
+      throw std::runtime_error("LiDAR scan is missing: " + frame.scan.u8string());
+    }
+    FrameHandle input;
+    input.path = frame.scan;
+    input.format = ScanFormat(frame);
+    input.scan_timestamp_ns = frame.timestamp_ns;
+    input.bag_timestamp_ns = *frame.timestamp_ns;
+    input.label = frame.token;
+    inputs.push_back(std::move(input));
+  }
+  return inputs;
+}
+
 int MapPreparedSession(const std::vector<std::string>& args)
 {
   if (args.size() < 3) throw std::runtime_error("--map-session needs a prepared recording directory or frames.jsonl");
@@ -80,28 +108,7 @@ int MapPreparedSession(const std::vector<std::string>& args)
   if (last == 0) last = selected.size();
   if (first >= last || last > selected.size()) throw std::runtime_error("Select a range containing at least two recorded scans");
 
-  std::vector<FrameHandle> frames;
-  frames.reserve(last - first + 1);
-  std::optional<std::int64_t> previous;
-  const auto& domain = selected[first - 1]->timestamp_domain;
-  for (std::size_t index = first - 1; index < last; ++index) {
-    const auto& frame = *selected[index];
-    if (!frame.timestamp_ns || frame.timestamp_domain.empty() || frame.timestamp_domain != domain ||
-        (previous && *previous >= *frame.timestamp_ns)) {
-      throw std::runtime_error("Mapping requires ordered scan timestamps in one clock domain");
-    }
-    previous = frame.timestamp_ns;
-    if (!std::filesystem::is_regular_file(frame.scan)) {
-      throw std::runtime_error("LiDAR scan is missing: " + frame.scan.u8string());
-    }
-    FrameHandle input;
-    input.path = frame.scan;
-    input.format = ScanFormat(frame);
-    input.scan_timestamp_ns = frame.timestamp_ns;
-    input.label = frame.token;
-    frames.push_back(std::move(input));
-  }
-
+  const auto frames = MakeLidarFrames(selected, first - 1, last);
   std::filesystem::create_directories(output);
   mapping::Progress progress;
   const auto result = mapping::Run(frames, first - 1, {}, methods, progress);

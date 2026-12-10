@@ -1,8 +1,9 @@
-#include "perception/session.hpp"
+#include "perception/lidar_session.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <future>
 #include <limits>
@@ -14,6 +15,9 @@ namespace {
 std::optional<PreparedSession> active_session;
 std::size_t active_frame{};
 std::filesystem::path active_review_root;
+bool active_lidar_scene{};
+std::vector<std::size_t> active_scene_indices;
+std::optional<LidarSessionSource> next_lidar_scene;
 lidar_viewer::FileDialog picker;
 bool picking_labels{};
 std::future<PreparedSession> loading;
@@ -33,6 +37,35 @@ void CheckFrame(const PreparedSession& session, std::size_t index, const std::fi
   }
   SessionInput(session.frames[index], Workspace::Vision, review_root);
   SessionInput(session.frames[index], Workspace::Lidar);
+}
+
+LidarSessionSource PrepareScene(const PreparedSession& session, std::size_t index,
+                               std::vector<std::size_t>& indices)
+{
+  const auto& scene = session.frames.at(index).scene;
+  std::vector<const SessionFrame*> frames;
+  std::vector<std::size_t> scene_indices;
+  LidarSessionSource source;
+  for (std::size_t item = 0; item < session.frames.size(); ++item) {
+    if (session.frames[item].scene != scene) continue;
+    if (item == index) source.selected = frames.size();
+    frames.push_back(&session.frames[item]);
+    scene_indices.push_back(item);
+  }
+  if (frames.size() < 2) throw std::runtime_error("The selected scene needs at least two LiDAR scans");
+  source.frames = MakeLidarFrames(frames, 0, frames.size());
+  source.manifest = session.manifest;
+  source.name = scene;
+  std::vector<std::int64_t> intervals;
+  intervals.reserve(frames.size() - 1);
+  for (std::size_t item = 1; item < frames.size(); ++item) {
+    intervals.push_back(*frames[item]->timestamp_ns - *frames[item - 1]->timestamp_ns);
+  }
+  const auto median = intervals.begin() + intervals.size() / 2;
+  std::nth_element(intervals.begin(), median, intervals.end());
+  source.frames_per_second = 1e9 / static_cast<double>(*median);
+  indices = std::move(scene_indices);
+  return source;
 }
 
 void PollFilePicker()
@@ -67,12 +100,31 @@ void PollFilePicker()
 }
 }
 
-void SetPreparedSession(PreparedSession session, std::size_t frame, std::filesystem::path review_root)
+void SetPreparedSession(PreparedSession session, std::size_t frame, std::filesystem::path review_root, bool open_scene)
 {
   CheckFrame(session, frame, review_root);
+  if (open_scene) next_lidar_scene = PrepareScene(session, frame, active_scene_indices);
   active_session = std::move(session);
   active_frame = frame;
   active_review_root = std::move(review_root);
+  active_lidar_scene = open_scene;
+}
+
+std::optional<LidarSessionSource> PreparedLidarScene()
+{
+  if (!active_session || !active_lidar_scene) return std::nullopt;
+  if (next_lidar_scene) return std::exchange(next_lidar_scene, std::nullopt);
+  return PrepareScene(*active_session, active_frame, active_scene_indices);
+}
+
+void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index)
+{
+  if (!active_session || !active_lidar_scene || index >= active_scene_indices.size()) return;
+  const auto session_index = active_scene_indices[index];
+  const auto& selected = active_session->frames[session_index];
+  if (frame.scan_timestamp_ns == selected.timestamp_ns && frame.path == selected.scan && frame.label == selected.token) {
+    active_frame = session_index;
+  }
 }
 
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace)
@@ -128,16 +180,19 @@ void DrawSessionMenu(bool busy)
   if (ImGui::MenuItem("Detach session", nullptr, false, available)) {
     active_session.reset();
     active_review_root.clear();
+    active_lidar_scene = false;
+    active_scene_indices.clear();
+    next_lidar_scene.reset();
   }
 }
 
-bool DrawSessionDialog(bool busy)
+std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 {
   PollFilePicker();
   if (std::exchange(show_dialog, false)) ImGui::OpenPopup("Prepared session");
-  if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
+  if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
 
-  bool open_frame = false;
+  std::optional<Workspace> open_workspace;
   if (loading.valid()) ImGui::TextUnformatted("Opening frame list…");
   const auto* session = pending_session ? &*pending_session : active_session ? &*active_session : nullptr;
   if (session && !loading.valid()) {
@@ -148,14 +203,20 @@ bool DrawSessionDialog(bool busy)
     if (!pending_review_root.empty()) ImGui::Text("Candidate labels: %s", pending_review_root.filename().u8string().c_str());
     ImGui::TextDisabled("Save any edits before opening a different frame.");
     ImGui::BeginDisabled(busy);
-    if (ImGui::Button("Open frame")) {
+    const bool open_frame = ImGui::Button("Open frame");
+    ImGui::SameLine();
+    const bool open_scene = ImGui::Button("Open LiDAR scene");
+    if (open_frame || open_scene) {
       try {
         CheckFrame(*session, index, pending_review_root);
+        if (open_scene) next_lidar_scene = PrepareScene(*session, index, active_scene_indices);
+        else next_lidar_scene.reset();
         if (pending_session) active_session = std::move(pending_session);
         pending_session.reset();
         active_frame = index;
         active_review_root = pending_review_root;
-        open_frame = true;
+        active_lidar_scene = open_scene;
+        open_workspace = open_scene ? Workspace::Lidar : current;
         ImGui::CloseCurrentPopup();
       } catch (const std::exception& problem) {
         error = problem.what();
@@ -173,6 +234,6 @@ bool DrawSessionDialog(bool busy)
   ImGui::EndDisabled();
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   ImGui::EndPopup();
-  return open_frame;
+  return open_workspace;
 }
 }

@@ -34,6 +34,6 @@ PreparedSession ReadPreparedSession(const std::filesystem::path& source);
 std::vector<std::string> SessionInput(const SessionFrame& frame, Workspace workspace,
                                       const std::filesystem::path& review_root = {});
 void DrawSessionMenu(bool busy);
-bool DrawSessionDialog(bool busy);
+std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy);
 int MapPreparedSession(const std::vector<std::string>& args);
 }
