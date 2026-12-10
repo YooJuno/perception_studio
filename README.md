@@ -201,6 +201,19 @@ sessions=tools/session_runs.py
 
 KITTI에서는 `tracks --align-scan-time`으로 스캔 시각의 ego pose를 보간할 수 있다. 이를 뒷받침하는 pose가 없는 관측은 건너뛰고 개수를 출력한다. 내보낸 관측에 원본 박스 크기와 방향이 있으면 LiDAR 좌표의 박스도 함께 저장한다.
 
+## 움직이는 객체를 제외한 점군
+
+스캔 시각에 맞춘 트랙과 KITTI 또는 nuScenes 녹화를 사용해 배경 스캔을 만든다. 여러 시각의 관측 위치가 같은 방향으로 움직이는 구간을 찾아 해당 객체의 3D 박스 내부 점만 제외한다. 정차한 물체와 움직임 근거가 부족한 구간은 보존한다.
+
+```sh
+"$python" tools/session_runs.py tracks "$prepared" "$run/tracks.tsv" \
+  --align-scan-time --output tracklets.jsonl
+"$python" tools/static_scene.py "$prepared" tracklets.jsonl --output /tmp/static-drive
+"$app" lidar --session /tmp/static-drive --session-scene
+```
+
+`motion.jsonl`에서 관측마다 추정 속도와 상태를 확인한다. 출력 세션에는 같은 프레임 ID, 영상, 보정과 시각이 유지되므로 원본과 지도 결과를 비교할 수 있다.
+
 ## LiDAR 오도메트리 정량 평가
 
 준비한 주행을 앱 실행 파일로 열어 ICP, GICP, NDT에서 같은 스캔을 처리한다. 각 결과의 `trajectory.csv`에는 스캔 번호와 타임스탬프가 포함된다. `--first`와 `--last`로 선택한 씬 안에서 1부터 시작하는 스캔 구간을 지정할 수 있다.

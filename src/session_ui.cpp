@@ -193,6 +193,12 @@ std::optional<LidarSessionSource> PreparedLidarScene()
   return PrepareScene(*active_session, active_frame, active_scene_indices);
 }
 
+std::optional<std::string> PreparedLidarProfile()
+{
+  if (active_session && active_session->frames[active_frame].dataset == "kitti-raw") return "kitti";
+  return std::nullopt;
+}
+
 void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index)
 {
   if (!active_session || !active_lidar_scene || index >= active_scene_indices.size()) return;

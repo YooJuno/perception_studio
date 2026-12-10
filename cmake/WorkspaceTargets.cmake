@@ -54,6 +54,12 @@ function(perception_workspace_target)
     studio.live_stats.record_busy || studio.live_stats.recording || studio.export_future.valid() ||
     studio.detector_setup_progress.Active() || (studio.training_workspace && studio.training_workspace->Running()));
 ]=])
+        perception_change(contents "    state.dataset_profile = point_review ? \"dataset\" : !state.frames.empty() && state.frames.front().dataset_sample ? \"dataset\" :\n      load_initial_input ? DetectDatasetProfile(input_path) : \"rosbag\";" [=[
+    const auto prepared_profile = point_review ? std::nullopt : perception::PreparedLidarProfile();
+    state.dataset_profile = prepared_profile ? *prepared_profile :
+      point_review ? "dataset" : !state.frames.empty() && state.frames.front().dataset_sample ? "dataset" :
+      load_initial_input ? DetectDatasetProfile(input_path) : "rosbag";
+]=])
         perception_change(contents "    const bool async_initial_bag=indexed_capture && !point_review && !inspect;" [=[
     auto prepared_scene = point_review ? std::nullopt : perception::PreparedLidarScene();
     const bool async_initial_bag=!prepared_scene && indexed_capture && !point_review && !inspect;

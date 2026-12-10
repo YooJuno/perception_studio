@@ -57,7 +57,7 @@ def run_session_check(executable):
         other_scene = {**frames[0], "scene": "other"}
         manifest.write_text("".join(json.dumps(frame) + "\n" for frame in (frames[0], other_scene, frames[1])))
         scene = subprocess.run([*command, "3", "--session-scene", "--inspect"], capture_output=True, text=True)
-        if scene.returncode or "2 frames | selected frame 2 points" not in scene.stdout:
+        if scene.returncode or "2 frames | selected frame 2 points | profile kitti" not in scene.stdout:
             raise RuntimeError(scene.stderr or scene.stdout or "The LiDAR workspace did not open the selected scene")
 
         summary = directory / "summary.json"
