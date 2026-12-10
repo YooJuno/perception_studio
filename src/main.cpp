@@ -1,8 +1,11 @@
 #include "perception/workspace.hpp"
+#include "perception/session.hpp"
 
+#include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -18,6 +21,34 @@ int RunLidarWorkspace(int argc, char** argv);
 
 namespace {
 using perception::Workspace;
+
+void InsertSessionInput(std::vector<std::string>& args, Workspace workspace)
+{
+  auto input = perception::WorkspaceSessionInput(workspace);
+  args.insert(args.begin() + 1, input.begin(), input.end());
+}
+
+void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
+{
+  if (args.size() < 2 || args[1] != "--session") return;
+  if (args.size() < 3) throw std::runtime_error("--session needs a prepared recording directory or frames.jsonl");
+
+  std::size_t frame = 1;
+  int consumed = 3;
+  if (args.size() > 3 && args[3] == "--session-frame") {
+    if (args.size() < 5) throw std::runtime_error("--session-frame needs a frame number");
+    const auto& value = args[4];
+    const auto end = value.data() + value.size();
+    const auto result = std::from_chars(value.data(), end, frame);
+    if (result.ec != std::errc{} || result.ptr != end || frame == 0) {
+      throw std::runtime_error("--session-frame needs a positive frame number");
+    }
+    consumed = 5;
+  }
+  perception::SetPreparedSession(perception::ReadPreparedSession(std::filesystem::u8path(args[2])), frame - 1);
+  args.erase(args.begin() + 1, args.begin() + consumed);
+  InsertSessionInput(args, workspace);
+}
 
 void SetVisionStateDirectory()
 {
@@ -51,6 +82,7 @@ int Run(std::vector<std::string> args)
     if (mode == "--help" || mode == "-h") {
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
+                << "       perception_studio [vision|lidar] --session PATH [--session-frame N] [workspace options]\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;
     }
@@ -59,13 +91,14 @@ int Run(std::vector<std::string> args)
       return 0;
     }
     if (mode == "lidar" || mode == "--benchmark-backend") workspace = Workspace::Lidar;
-    else if (mode != "vision") {
+    else if (mode != "vision" && mode != "--session") {
       std::cerr << "Unknown workspace. Use vision or lidar.\n";
       return 2;
     }
-    if (mode != "--benchmark-backend") args.erase(args.begin() + 1);
+    if (mode == "vision" || mode == "lidar") args.erase(args.begin() + 1);
   }
 
+  OpenSessionArgument(args, workspace);
   SetVisionStateDirectory();
   for (;;) {
     std::vector<char*> argv;
@@ -77,11 +110,12 @@ int Run(std::vector<std::string> args)
     if (status != 0 || !next) return status;
     workspace = *next;
     args.resize(1);
+    InsertSessionInput(args, workspace);
   }
 }
 }
 
-int main(int argc, char** argv)
+int main(int argc, char** argv) try
 {
 #ifdef _WIN32
   int count = 0;
@@ -94,4 +128,8 @@ int main(int argc, char** argv)
 #else
   return Run(std::vector<std::string>(argv, argv + argc));
 #endif
+}
+catch (const std::exception& error) {
+  std::cerr << "Perception Studio: " << error.what() << '\n';
+  return 1;
 }

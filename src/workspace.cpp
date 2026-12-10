@@ -1,4 +1,5 @@
 #include "perception/workspace.hpp"
+#include "perception/session.hpp"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
@@ -64,8 +65,11 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
   if (ImGui::BeginPopup("##PerceptionWorkspaceMenu")) {
     ImGui::MenuItem(vision ? "Vision" : "LiDAR", nullptr, true, false);
     confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
+    ImGui::Separator();
+    DrawSessionMenu(busy);
     ImGui::EndPopup();
   }
+  if (DrawSessionDialog(busy)) SwitchTo(current);
   if (confirm) ImGui::OpenPopup("Switch workspace");
   if (ImGui::BeginPopupModal("Switch workspace", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("Open the %s workspace?", next_name);

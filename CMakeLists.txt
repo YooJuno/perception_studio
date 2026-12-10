@@ -8,6 +8,7 @@ set(PERCEPTION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(CTest)
 find_package(glfw3 CONFIG REQUIRED)
+find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
 set(LIDAR_VIEWER_USER_SETTINGS ON CACHE BOOL "Use the user settings directory for LiDAR")
 set(LIDAR_VIEWER_ENABLE_CUDA OFF CACHE BOOL "Enable CUDA LiDAR algorithms")
@@ -23,10 +24,11 @@ set(CMAKE_PROJECT_vision_studio_INCLUDE "${PERCEPTION_ROOT}/cmake/WorkspaceTarge
 add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
-add_executable(perception_studio MACOSX_BUNDLE src/main.cpp src/workspace.cpp)
+add_executable(perception_studio MACOSX_BUNDLE src/main.cpp src/session.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include)
 target_compile_definitions(perception_studio PRIVATE PERCEPTION_VERSION="${PROJECT_VERSION}")
-target_link_libraries(perception_studio PRIVATE perception_lidar perception_vision lidar_viewer_imgui glfw)
+target_link_libraries(perception_studio PRIVATE perception_lidar perception_vision lidar_viewer_imgui
+  lidar_viewer_file_dialog glfw nlohmann_json::nlohmann_json)
 set_target_properties(perception_studio PROPERTIES
   MACOSX_BUNDLE_BUNDLE_NAME "Perception Studio"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.yoojuno.perception-studio"
@@ -66,6 +68,8 @@ if(BUILD_TESTING)
   add_test(NAME perception_version COMMAND perception_studio --version)
   add_test(NAME vision_runtime COMMAND perception_studio vision --runtime-check)
   add_test(NAME lidar_runtime COMMAND perception_studio lidar --version)
+  add_test(NAME perception_session COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_prepared_session.py"
+    "$<TARGET_FILE:perception_studio>")
   add_test(NAME perception_data COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests -v)
   set_tests_properties(perception_data PROPERTIES WORKING_DIRECTORY "${PERCEPTION_ROOT}")
 endif()
