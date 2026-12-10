@@ -197,4 +197,18 @@ sessions=tools/session_runs.py
 
 `changed`는 필요한 단계와 해당 씬만 돌려준다. 카메라 내부 보정만 바꾸면 카메라 라벨과 학습 export가 재처리 대상이 된다. 모델을 바꾸면 검출·추적과 downstream 라벨이 포함된다. `tracks`는 정합된 LiDAR pose가 있는 기록에서 확인된 궤적을 월드 좌표로 변환하고, 관측 위치와 관측 누락을 채운 예측 위치를 구분한다.
 
+## LiDAR 오도메트리 정량 평가
+
+같은 주행을 Mapping에서 여러 방식으로 실행하고 각각의 `trajectory.csv`를 내보낸다. 준비된 기록의 LiDAR 기준 pose와 추정 결과를 스캔 시각으로 매칭한다. 여러 방식이 모두 추정한 프레임으로 강체 정렬 APE와 5m 구간의 이동·회전 RPE를 계산하고, 각 방식의 등록 성공 프레임과 상태 수를 함께 저장한다. [evo 평가 지표](https://github.com/MichaelGrupp/evo/wiki/Metrics)
+
+```sh
+"$python" -m pip install evo==1.38.3
+"$python" tools/mapping_evaluation.py "$prepared" \
+  --trajectory ICP=/path/to/Mapping-ICP-1/trajectory.csv \
+  --trajectory GICP=/path/to/Mapping-GICP-1/trajectory.csv \
+  --evo-bin "$PWD/.venv/bin" --output odometry-comparison
+```
+
+스캔 시각이 없는 내보내기에는 `--associate-by-frame`을 사용한다. 이 모드에서는 준비된 기록과 Mapping 입력의 원본 프레임 순서가 같아야 한다. `--scene`은 여러 주행이 한 기록에 들어 있을 때 사용한다.
+
 MIT 라이선스. 원본 [Vision Studio](https://github.com/YooJuno/vision_studio)와 [LiDAR Studio](https://github.com/YooJuno/lidar_studio)는 커밋을 고정한 서브모듈로 가져온다. 모델과 데이터는 각 제공자의 조건을 따른다.
