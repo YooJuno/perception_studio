@@ -18,6 +18,7 @@ struct SessionCamera {
 struct SessionFrame {
   std::string scene;
   std::string token;
+  std::string dataset;
   std::filesystem::path scan;
   std::optional<std::int64_t> timestamp_ns;
   std::string timestamp_domain;
@@ -34,4 +35,5 @@ std::vector<std::string> SessionInput(const SessionFrame& frame, Workspace works
                                       const std::filesystem::path& review_root = {});
 void DrawSessionMenu(bool busy);
 bool DrawSessionDialog(bool busy);
+int MapPreparedSession(const std::vector<std::string>& args);
 }

@@ -199,13 +199,17 @@ sessions=tools/session_runs.py
 
 ## LiDAR 오도메트리 정량 평가
 
-같은 주행을 Mapping에서 여러 방식으로 실행하고 각각의 `trajectory.csv`를 내보낸다. 준비된 기록의 LiDAR 기준 pose와 추정 결과를 스캔 시각으로 매칭한다. 여러 방식이 모두 추정한 프레임으로 강체 정렬 APE와 5m 구간의 이동·회전 RPE를 계산하고, 각 방식의 등록 성공 프레임과 상태 수를 함께 저장한다. [evo 평가 지표](https://github.com/MichaelGrupp/evo/wiki/Metrics)
+준비한 주행을 앱 실행 파일로 열어 ICP, GICP, NDT에서 같은 스캔을 처리한다. 각 결과의 `trajectory.csv`에는 스캔 번호와 타임스탬프가 포함된다. `--first`와 `--last`로 선택한 씬 안에서 1부터 시작하는 스캔 구간을 지정할 수 있다.
+
+준비된 기록의 LiDAR 기준 pose와 추정 결과를 스캔 시각으로 매칭한다. 여러 방식이 모두 추정한 프레임으로 강체 정렬 APE와 5m 구간의 이동·회전 RPE를 계산하고, 각 방식의 등록 성공 프레임과 상태 수를 함께 저장한다. [evo 평가 지표](https://github.com/MichaelGrupp/evo/wiki/Metrics)
 
 ```sh
 "$python" -m pip install evo==1.38.3
+"$app" lidar --map-session "$prepared" --output /tmp/odometry-maps \
+  --method ICP --method GICP
 "$python" tools/mapping_evaluation.py "$prepared" \
-  --trajectory ICP=/path/to/Mapping-ICP-1/trajectory.csv \
-  --trajectory GICP=/path/to/Mapping-GICP-1/trajectory.csv \
+  --trajectory ICP=/tmp/odometry-maps/Mapping-ICP-1/trajectory.csv \
+  --trajectory GICP=/tmp/odometry-maps/Mapping-GICP-1/trajectory.csv \
   --evo-bin "$PWD/.venv/bin" --output odometry-comparison
 ```
 

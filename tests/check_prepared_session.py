@@ -18,6 +18,7 @@ def run_session_check(executable):
             image = directory / f"front {frame_number}.png"
             image.touch()
             frames.append({"scene": "fixture", "frame": str(frame_number), "lidar": scan.name,
+                           "dataset": "kitti-raw",
                            "timestamp_ns": 100 * frame_number, "timestamp_domain": "fixture_clock",
                            "cameras": [{"camera_id": "image_02", "image": image.name}]})
 
@@ -41,6 +42,16 @@ def run_session_check(executable):
                                capture_output=True, text=True)
         if stale.returncode == 0 or "do not match this session frame and timestamp" not in stale.stderr:
             raise RuntimeError("The app accepted prediction labels from a different measurement time")
+
+        mapping = [executable, "lidar", "--map-session", str(directory), "--output", str(directory / "maps")]
+        invalid_range = subprocess.run([*mapping, "--first", "2", "--last", "1"], capture_output=True, text=True)
+        if invalid_range.returncode == 0 or "range containing at least two recorded scans" not in invalid_range.stderr:
+            raise RuntimeError("The app accepted a reversed mapping range")
+        frames[1]["timestamp_ns"] = frames[0]["timestamp_ns"]
+        manifest.write_text("".join(json.dumps(frame) + "\n" for frame in frames))
+        duplicate_time = subprocess.run(mapping, capture_output=True, text=True)
+        if duplicate_time.returncode == 0 or "ordered scan timestamps in one clock domain" not in duplicate_time.stderr:
+            raise RuntimeError("The app accepted duplicate LiDAR timestamps for mapping")
 
 
 if __name__ == "__main__":

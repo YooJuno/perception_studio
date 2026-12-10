@@ -91,6 +91,7 @@ int Run(std::vector<std::string> args)
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
                 << "       perception_studio [vision|lidar] --session PATH [--session-frame N] [--session-labels DIR]\n"
+                << "       perception_studio lidar --map-session PATH --output DIR [--scene NAME] [--first N] [--last N] [--method ICP|GICP|NDT]\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;
     }
@@ -106,6 +107,9 @@ int Run(std::vector<std::string> args)
     if (mode == "vision" || mode == "lidar") args.erase(args.begin() + 1);
   }
 
+  if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--map-session") {
+    return perception::MapPreparedSession(args);
+  }
   OpenSessionArgument(args, workspace);
   SetVisionStateDirectory();
   for (;;) {

@@ -1,0 +1,121 @@
+#include "perception/session.hpp"
+
+#include <lidar_viewer/mapping.hpp>
+
+#include <algorithm>
+#include <charconv>
+#include <iostream>
+#include <set>
+#include <stdexcept>
+
+namespace perception {
+namespace {
+namespace mapping = lidar_viewer::mapping;
+
+std::size_t FrameNumber(const std::string& value)
+{
+  std::size_t number{};
+  const auto end = value.data() + value.size();
+  const auto parsed = std::from_chars(value.data(), end, number);
+  if (parsed.ec != std::errc{} || parsed.ptr != end || number == 0) {
+    throw std::runtime_error("Mapping frame numbers must be positive integers");
+  }
+  return number;
+}
+
+mapping::Method MappingMethod(const std::string& name)
+{
+  for (const auto method : mapping::kMethods) {
+    if (name == mapping::MethodName(method)) return method;
+  }
+  throw std::runtime_error("Choose one of the prepared-session methods: ICP, GICP, NDT");
+}
+
+InputFormat ScanFormat(const SessionFrame& frame)
+{
+  const auto extension = frame.scan.extension().u8string();
+  if (extension == ".pcd") return InputFormat::Pcd;
+  if (extension == ".npy") return InputFormat::Numpy;
+  if (extension == ".bin" && frame.dataset == "kitti-raw") return InputFormat::KittiXyzi;
+  if (extension == ".bin" && frame.dataset == "nuscenes") return InputFormat::NuScenesXyzir;
+  throw std::runtime_error("Unsupported scan format for frame " + frame.token);
+}
+}
+
+int MapPreparedSession(const std::vector<std::string>& args)
+{
+  if (args.size() < 3) throw std::runtime_error("--map-session needs a prepared recording directory or frames.jsonl");
+  std::filesystem::path output;
+  std::string scene;
+  std::size_t first = 1, last = 0;
+  std::vector<mapping::Method> methods;
+  for (std::size_t index = 3; index < args.size(); index += 2) {
+    const auto& option = args[index];
+    if (index + 1 >= args.size()) throw std::runtime_error("Missing value for " + option);
+    const auto& value = args[index + 1];
+    if (option == "--output") output = std::filesystem::u8path(value);
+    else if (option == "--scene") scene = value;
+    else if (option == "--first") first = FrameNumber(value);
+    else if (option == "--last") last = FrameNumber(value);
+    else if (option == "--method") {
+      const auto method = MappingMethod(value);
+      if (std::find(methods.begin(), methods.end(), method) != methods.end()) {
+        throw std::runtime_error("Repeated mapping method: " + value);
+      }
+      methods.push_back(method);
+    } else throw std::runtime_error("Unknown prepared-session mapping option: " + option);
+  }
+  if (output.empty()) throw std::runtime_error("Provide --output for the exported maps");
+  if (methods.empty()) methods.assign(mapping::kMethods.begin(), mapping::kMethods.end());
+
+  const auto recording = ReadPreparedSession(std::filesystem::u8path(args[2]));
+  std::vector<const SessionFrame*> selected;
+  std::set<std::string> scenes;
+  for (const auto& frame : recording.frames) {
+    if (!scene.empty() && frame.scene != scene) continue;
+    scenes.insert(frame.scene);
+    selected.push_back(&frame);
+  }
+  if (scenes.size() != 1) throw std::runtime_error("Select one recorded scene for mapping with --scene");
+  if (last == 0) last = selected.size();
+  if (first >= last || last > selected.size()) throw std::runtime_error("Select a range containing at least two recorded scans");
+
+  std::vector<FrameHandle> frames;
+  frames.reserve(last - first + 1);
+  std::optional<std::int64_t> previous;
+  const auto& domain = selected[first - 1]->timestamp_domain;
+  for (std::size_t index = first - 1; index < last; ++index) {
+    const auto& frame = *selected[index];
+    if (!frame.timestamp_ns || frame.timestamp_domain.empty() || frame.timestamp_domain != domain ||
+        (previous && *previous >= *frame.timestamp_ns)) {
+      throw std::runtime_error("Mapping requires ordered scan timestamps in one clock domain");
+    }
+    previous = frame.timestamp_ns;
+    if (!std::filesystem::is_regular_file(frame.scan)) {
+      throw std::runtime_error("LiDAR scan is missing: " + frame.scan.u8string());
+    }
+    FrameHandle input;
+    input.path = frame.scan;
+    input.format = ScanFormat(frame);
+    input.scan_timestamp_ns = frame.timestamp_ns;
+    input.label = frame.token;
+    frames.push_back(std::move(input));
+  }
+
+  std::filesystem::create_directories(output);
+  mapping::Progress progress;
+  const auto result = mapping::Run(frames, first - 1, {}, methods, progress);
+  bool succeeded = true;
+  for (const auto& method : result.methods) {
+    if (method.map.empty()) {
+      std::cerr << mapping::MethodName(method.method) << " produced no map.\n";
+      succeeded = false;
+      continue;
+    }
+    const auto directory = mapping::Export(method, output);
+    std::cout << mapping::MethodName(method.method) << ": " << directory.u8string() << '\n';
+  }
+  if (!result.first_read_error.empty()) std::cerr << result.first_read_error << '\n';
+  return succeeded && result.first_read_error.empty() ? 0 : 1;
+}
+}

@@ -33,6 +33,7 @@ SessionFrame ReadFrame(const Json& object, const std::filesystem::path& director
   SessionFrame frame;
   frame.scene = object.at("scene").get<std::string>();
   frame.token = object.at("frame").get<std::string>();
+  frame.dataset = object.value("dataset", "");
   if (frame.scene.empty() || frame.token.empty()) throw std::runtime_error("A scene or frame ID is empty");
   frame.scan = SensorPath(object.at(object.contains("lidar") ? "lidar" : "cloud"), directory);
   frame.timestamp_ns = Timestamp(object, "timestamp_ns");
