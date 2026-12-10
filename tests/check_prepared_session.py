@@ -60,6 +60,22 @@ def run_session_check(executable):
         if scene.returncode or "2 frames | selected frame 2 points" not in scene.stdout:
             raise RuntimeError(scene.stderr or scene.stdout or "The LiDAR workspace did not open the selected scene")
 
+        summary = directory / "summary.json"
+        report_frame = {"session_frame": 2, "frame_id": "2", "timestamp_ns": 200, "ape_se3_m": .5}
+        report = {"scene": "fixture", "timestamp_domain": "fixture_clock", "common_frames": 2,
+                  "models": {"ICP": {"ape_se3_m": {"rmse": .4}, "worst_frames": [report_frame]}}}
+        summary.write_text(json.dumps(report))
+        review_command = [executable, "lidar", "--session", str(directory), "--session-report", str(summary),
+                          "--session-scene", "--inspect"]
+        review = subprocess.run(review_command, capture_output=True, text=True)
+        if review.returncode or "2 frames | selected frame 2 points" not in review.stdout:
+            raise RuntimeError(review.stderr or review.stdout or "The app did not resolve the report frame by source ID")
+        report_frame["timestamp_ns"] = 201
+        summary.write_text(json.dumps(report))
+        stale_report = subprocess.run(review_command, capture_output=True, text=True)
+        if stale_report.returncode == 0 or "does not match this session and timestamp" not in stale_report.stderr:
+            raise RuntimeError("The app accepted an odometry report with a mismatched scan timestamp")
+
 
 if __name__ == "__main__":
     run_session_check(sys.argv[1])

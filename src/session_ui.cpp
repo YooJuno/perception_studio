@@ -1,4 +1,5 @@
 #include "perception/lidar_session.hpp"
+#include "perception/mapping_review.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
@@ -19,13 +20,17 @@ bool active_lidar_scene{};
 std::vector<std::size_t> active_scene_indices;
 std::optional<LidarSessionSource> next_lidar_scene;
 lidar_viewer::FileDialog picker;
-bool picking_labels{};
+enum class PickInput {Session, Labels, MappingReport};
+PickInput pick_input{};
 std::future<PreparedSession> loading;
 std::optional<PreparedSession> pending_session;
 std::filesystem::path pending_review_root;
 int selected_frame = 1;
 bool show_dialog{};
 std::string error;
+std::optional<MappingReview> mapping_review;
+std::string mapping_error;
+bool show_mapping_review{};
 
 void CheckFrame(const PreparedSession& session, std::size_t index, const std::filesystem::path& review_root)
 {
@@ -74,7 +79,12 @@ void PollFilePicker()
     if (auto picked = picker.Poll()) {
       if (!picked->error.empty()) throw std::runtime_error(picked->error);
       if (!picked->path.empty()) {
-        if (picking_labels) {
+        if (pick_input == PickInput::MappingReport) {
+          mapping_review = ReadMappingReview(picked->path, *active_session);
+          show_mapping_review = true;
+          return;
+        }
+        if (pick_input == PickInput::Labels) {
           pending_review_root = std::filesystem::absolute(picked->path);
           selected_frame = static_cast<int>(active_frame + 1);
         } else {
@@ -93,10 +103,76 @@ void PollFilePicker()
       selected_frame = 1;
     }
   } catch (const std::exception& problem) {
+    if (pick_input == PickInput::MappingReport) {
+      mapping_error = problem.what();
+      show_mapping_review = true;
+      return;
+    }
     error = problem.what();
     selected_frame = active_session ? static_cast<int>(active_frame + 1) : 1;
     show_dialog = true;
   }
+}
+
+std::optional<Workspace> DrawMappingReview(bool busy)
+{
+  if (std::exchange(show_mapping_review, false)) ImGui::OpenPopup("Odometry results");
+  if (!ImGui::BeginPopupModal("Odometry results", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
+  std::optional<Workspace> target;
+  if (mapping_review && active_session) {
+    ImGui::Text("%s  |  %zu matched scans", mapping_review->scene.c_str(), mapping_review->common_frames);
+    if (ImGui::BeginTabBar("Odometry methods")) {
+      for (const auto& method : mapping_review->methods) {
+        if (!ImGui::BeginTabItem(method.name.c_str())) continue;
+        ImGui::Text("Position RMSE  %.3f m", method.rmse_m);
+        if (ImGui::BeginTable("Frames", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH, {520, 0})) {
+          ImGui::TableSetupColumn("Session frame");
+          ImGui::TableSetupColumn("Position error");
+          ImGui::TableSetupColumn("Overlap");
+          ImGui::TableSetupColumn("Open");
+          ImGui::TableHeadersRow();
+          for (const auto& row : method.frames) {
+            ImGui::PushID(static_cast<int>(row.index));
+            ImGui::TableNextRow();
+            ImGui::TableNextColumn();
+            ImGui::Text("%zu", row.index + 1);
+            ImGui::TableNextColumn();
+            ImGui::Text("%.3f m", row.position_error_m);
+            ImGui::TableNextColumn();
+            if (row.overlap) ImGui::Text("%.1f%%", 100 * *row.overlap);
+            else ImGui::TextDisabled("—");
+            ImGui::TableNextColumn();
+            ImGui::BeginDisabled(busy);
+            const bool scan = ImGui::SmallButton("LiDAR");
+            ImGui::SameLine();
+            const bool camera = ImGui::SmallButton("Camera");
+            ImGui::EndDisabled();
+            if (scan || camera) {
+              try {
+                CheckFrame(*active_session, row.index, active_review_root);
+                if (scan && active_lidar_scene) {
+                  next_lidar_scene = PrepareScene(*active_session, row.index, active_scene_indices);
+                }
+                active_frame = row.index;
+                target = scan ? Workspace::Lidar : Workspace::Vision;
+                ImGui::CloseCurrentPopup();
+              } catch (const std::exception& problem) {
+                mapping_error = problem.what();
+              }
+            }
+            ImGui::PopID();
+          }
+          ImGui::EndTable();
+        }
+        ImGui::EndTabItem();
+      }
+      ImGui::EndTabBar();
+    }
+  }
+  if (!mapping_error.empty()) ImGui::TextWrapped("%s", mapping_error.c_str());
+  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+  return target;
 }
 }
 
@@ -141,7 +217,7 @@ void DrawSessionMenu(bool busy)
       error.clear();
       pending_session.reset();
       pending_review_root = active_review_root;
-      picking_labels = false;
+      pick_input = PickInput::Session;
       picker.OpenFile(active_session ? active_session->manifest.parent_path() : std::filesystem::current_path());
     } catch (const std::exception& problem) {
       error = problem.what();
@@ -162,7 +238,7 @@ void DrawSessionMenu(bool busy)
       error.clear();
       pending_session.reset();
       pending_review_root = active_review_root;
-      picking_labels = true;
+      pick_input = PickInput::Labels;
       picker.OpenDirectory(active_review_root.empty() ? active_session->manifest.parent_path() : active_review_root);
     } catch (const std::exception& problem) {
       error = problem.what();
@@ -177,6 +253,17 @@ void DrawSessionMenu(bool busy)
     error.clear();
     show_dialog = true;
   }
+  if (ImGui::MenuItem("Open odometry report…", nullptr, false, available)) {
+    mapping_error.clear();
+    mapping_review.reset();
+    pick_input = PickInput::MappingReport;
+    try {
+      picker.OpenFile(active_session->manifest.parent_path());
+    } catch (const std::exception& problem) {
+      mapping_error = problem.what();
+      show_mapping_review = true;
+    }
+  }
   if (ImGui::MenuItem("Detach session", nullptr, false, available)) {
     active_session.reset();
     active_review_root.clear();
@@ -189,6 +276,7 @@ void DrawSessionMenu(bool busy)
 std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 {
   PollFilePicker();
+  if (const auto target = DrawMappingReview(busy)) return target;
   if (std::exchange(show_dialog, false)) ImGui::OpenPopup("Prepared session");
   if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
 

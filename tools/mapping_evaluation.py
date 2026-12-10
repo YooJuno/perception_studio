@@ -170,7 +170,8 @@ def main():
         output.mkdir(parents=True)
         reference_path = output / "reference.tum"
         write_tum(reference_path, reference, common)
-        summary = {"scene": frames[0]["scene"], "reference_pose_frames": len(reference), "common_frames": len(common),
+        summary = {"scene": frames[0]["scene"], "timestamp_domain": frames[0]["timestamp_domain"],
+                   "reference_pose_frames": len(reference), "common_frames": len(common),
                    "recording_frames": len(frames), "association": "source_order" if args.associate_by_frame else "timestamp_ns",
                    "reference_distance_m": reference_distance,
                    "max_common_gap_ms": max(b - a for a, b in zip(common, common[1:])) / 1e6,

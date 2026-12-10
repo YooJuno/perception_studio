@@ -1,4 +1,5 @@
 #include "perception/workspace.hpp"
+#include "perception/mapping_review.hpp"
 #include "perception/session.hpp"
 
 #include <charconv>
@@ -33,9 +34,10 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
   if (args.size() < 2 || args[1] != "--session") return;
   if (args.size() < 3) throw std::runtime_error("--session needs a prepared recording directory or frames.jsonl");
 
-  std::size_t frame = 1;
+  std::optional<std::size_t> frame;
   bool open_scene = false;
   std::filesystem::path review_root;
+  std::filesystem::path mapping_report;
   std::size_t consumed = 3;
   while (consumed < args.size()) {
     const auto& option = args[consumed];
@@ -45,22 +47,40 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
       ++consumed;
       continue;
     }
-    if (option != "--session-frame" && option != "--session-labels") break;
+    if (option != "--session-frame" && option != "--session-labels" && option != "--session-report") break;
     if (consumed + 1 >= args.size()) throw std::runtime_error("Missing value for " + option);
     const auto& value = args[consumed + 1];
     if (option == "--session-frame") {
       const auto end = value.data() + value.size();
-      const auto result = std::from_chars(value.data(), end, frame);
-      if (result.ec != std::errc{} || result.ptr != end || frame == 0) {
+      std::size_t number{};
+      const auto result = std::from_chars(value.data(), end, number);
+      if (result.ec != std::errc{} || result.ptr != end || number == 0) {
         throw std::runtime_error("--session-frame needs a positive frame number");
       }
+      frame = number;
+    } else if (option == "--session-report") {
+      if (value.empty()) throw std::runtime_error("--session-report needs a mapping summary JSON");
+      mapping_report = std::filesystem::u8path(value);
     } else {
       review_root = std::filesystem::absolute(std::filesystem::u8path(value));
     }
     consumed += 2;
   }
-  perception::SetPreparedSession(perception::ReadPreparedSession(std::filesystem::u8path(args[2])), frame - 1,
-                                 std::move(review_root), open_scene);
+  auto session = perception::ReadPreparedSession(std::filesystem::u8path(args[2]));
+  if (!mapping_report.empty()) {
+    if (frame) throw std::runtime_error("Use --session-report or --session-frame to select a frame");
+    const auto report = perception::ReadMappingReview(mapping_report, session);
+    double highest_error = -1;
+    for (const auto& method : report.methods) {
+      for (const auto& row : method.frames) {
+        if (row.position_error_m > highest_error) {
+          highest_error = row.position_error_m;
+          frame = row.index + 1;
+        }
+      }
+    }
+  }
+  perception::SetPreparedSession(std::move(session), frame.value_or(1) - 1, std::move(review_root), open_scene);
   args.erase(args.begin() + 1, args.begin() + consumed);
   InsertSessionInput(args, workspace);
 }
@@ -97,7 +117,7 @@ int Run(std::vector<std::string> args)
     if (mode == "--help" || mode == "-h") {
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
-                << "       perception_studio [vision|lidar] --session PATH [--session-frame N] [--session-labels DIR]\n"
+                << "       perception_studio [vision|lidar] --session PATH [--session-frame N | --session-report FILE] [--session-labels DIR]\n"
                 << "       perception_studio lidar --session PATH --session-scene [--session-frame N]\n"
                 << "       perception_studio lidar --map-session PATH --output DIR [--scene NAME] [--first N] [--last N] [--method ICP|GICP|NDT]\n"
                 << "Run either workspace with --help to list its options.\n";

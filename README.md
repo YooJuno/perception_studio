@@ -217,6 +217,6 @@ sessions=tools/session_runs.py
 
 스캔 시각이 없는 내보내기에는 `--associate-by-frame`을 사용한다. 이 모드에서는 준비된 기록과 Mapping 입력의 원본 프레임 순서가 같아야 한다. `--scene`은 여러 주행이 한 기록에 들어 있을 때 사용한다.
 
-각 방식의 `*-frames.csv`에서 정합 상태, 점군 중첩률, inlier RMSE, 처리 시간과 기준 pose 대비 위치 오차를 확인할 수 있다. `summary.json`에는 위치 오차가 큰 프레임 5개가 들어 있다. 해당 행의 `session_frame`을 앱에서 선택하면 원본 스캔과 카메라 영상을 열 수 있다.
+각 방식의 `*-frames.csv`에서 정합 상태, 점군 중첩률, inlier RMSE, 처리 시간과 기준 pose 대비 위치 오차를 확인할 수 있다. 준비된 세션에서 **Open odometry report…**로 `summary.json`을 열면 방식별로 위치 오차가 큰 프레임 5개를 확인하고 해당 스캔이나 카메라 영상으로 이동할 수 있다.
 
 MIT 라이선스. 원본 [Vision Studio](https://github.com/YooJuno/vision_studio)와 [LiDAR Studio](https://github.com/YooJuno/lidar_studio)는 커밋을 고정한 서브모듈로 가져온다. 모델과 데이터는 각 제공자의 조건을 따른다.

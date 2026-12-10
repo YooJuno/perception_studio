@@ -24,7 +24,8 @@ set(CMAKE_PROJECT_vision_studio_INCLUDE "${PERCEPTION_ROOT}/cmake/WorkspaceTarge
 add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
-add_executable(perception_studio MACOSX_BUNDLE src/main.cpp src/session.cpp src/session_mapping.cpp src/session_ui.cpp src/workspace.cpp)
+add_executable(perception_studio MACOSX_BUNDLE
+  src/main.cpp src/mapping_review.cpp src/session.cpp src/session_mapping.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include)
 target_compile_definitions(perception_studio PRIVATE PERCEPTION_VERSION="${PROJECT_VERSION}")
 target_link_libraries(perception_studio PRIVATE perception_lidar perception_vision lidar_viewer_imgui
