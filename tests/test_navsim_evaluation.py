@@ -11,9 +11,18 @@ from tools.navsim_evaluation import (
     OFFSETS_NS, SUMMARY, compare_scores, constant_turn_rate_poses, load_predictions, resample_trajectory,
     split_tokens, summarize_scores,
 )
+from tools.navsim_review import choose_tokens
 
 
 class NavsimEvaluationTests(unittest.TestCase):
+    def test_review_selects_regressions_and_keeps_explicit_token_order(self):
+        reference = {"a": {"score": .8}, "b": {"score": .6}, "c": {"score": .2}}
+        candidate = {"a": {"score": .7}, "b": {"score": .1}, "c": {"score": .9}}
+        options = SimpleNamespace(token=None, selection="regressions", count=2)
+        self.assertEqual(choose_tokens(options, set(reference), reference, candidate), ["b", "a"])
+        options.token = ["c", "a"]
+        self.assertEqual(choose_tokens(options, set(reference), reference, candidate), ["c", "a"])
+
     def test_constant_turn_rate_matches_straight_and_curving_motion(self):
         def statuses(headings):
             return [SimpleNamespace(ego_pose=(0, 0, angle), ego_velocity=(5, 0)) for angle in headings]

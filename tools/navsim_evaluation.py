@@ -202,7 +202,7 @@ def check_metric_cache(cache, required):
         check_tokens(required, cached & required, "Metric cache (check the original absolute paths)")
 
 
-def read_scores(path, expected):
+def read_score_rows(path, expected):
     with path.open(newline="") as source:
         reader = csv.DictReader(source)
         if not {"token", "valid", "score"}.issubset(reader.fieldnames or ()):
@@ -219,8 +219,11 @@ def read_scores(path, expected):
     failures = [token for token, row in rows.items() if (row["valid"] or "").casefold() != "true"]
     if failures:
         raise ValueError(f"NAVSIM marked {len(failures)} score rows invalid: {', '.join(failures[:5])}")
+    return rows
 
-    scores = {token: float(row["score"] or "nan") for token, row in rows.items()}
+
+def read_scores(path, expected):
+    scores = {token: float(row["score"] or "nan") for token, row in read_score_rows(path, expected).items()}
     for token, value in scores.items():
         if not np.isfinite(value):
             raise ValueError(f"Non-finite score for {token}")

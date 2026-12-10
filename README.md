@@ -183,6 +183,17 @@ python tools/navsim_evaluation.py score warmup-ltf/first.jsonl warmup-ltf/second
 
 `score`는 공식 metric cache의 원래 절대 경로에서 원본 평가기를 실행한다. 출력은 공식 CSV와 EPDMS·단계별 점수·하위 토큰을 담은 `summary.json`이다. `smoke-tracking`은 합성 경로로 원본 추종 제어기를 확인하는 명령이다. [NAVSIM v2 지표](https://github.com/autonomousvision/navsim/blob/main/docs/metrics.md)
 
+평가 후 점수가 크게 떨어진 장면은 같은 토큰의 카메라 영상, BEV 지도와 두 모델의 궤적을 한 장으로 비교할 수 있다. `--token`을 추가하면 특정 장면을 고른다.
+
+```sh
+"$python" tools/navsim_review.py "$OPENSCENE_DATA_ROOT" --maps "$NUPLAN_MAPS_ROOT" --stage first \
+  --baseline baseline/first.jsonl --candidate learned/first.jsonl \
+  --baseline-scores baseline/scores.csv --candidate-scores learned/scores.csv \
+  --selection regressions --count 3 --output navsim-review
+```
+
+각 장면의 `metrics.json`에는 공식 하위 점수가 있다. `front.png`와 `scene.json`을 Vision에서 열어 원본 영상과 두 모델의 궤적을 확인할 수 있다. 원본 주행의 기록 궤적은 `reference.json`으로 저장한다.
+
 ## 주행 세션 품질과 재처리
 
 준비된 기록의 센서 파일, 타임스탬프, 보정, ego pose를 세션별 SHA-256으로 기록한다. `--versions`에는 `mapping_profile`, `detector_model`, `tracking_profile`, `label_profile` 버전을, `--artifact SCENE/KIND=PATH`에는 검출 결과·검토된 라벨·기준 지도의 경로를 추가할 수 있다. 인벤토리에는 프레임 수, 기간, 카메라별 시각 차이 P95와 허용치 초과 수, 최대 LiDAR 프레임 공백이 포함된다.
