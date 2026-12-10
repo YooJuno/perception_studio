@@ -3,14 +3,18 @@
 import argparse
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
+from http.client import IncompleteRead
+import io
 import json
 from pathlib import Path, PurePosixPath
 import pickle
+import re
 import shutil
 import ssl
 import tarfile
 from tempfile import NamedTemporaryFile
-from urllib.request import urlopen
+from time import sleep
+from urllib.request import Request, urlopen
 
 import certifi
 from PIL import Image
@@ -24,6 +28,7 @@ else:
 OPENSCENE_RELEASE = "https://huggingface.co/datasets/OpenDriveLab/OpenScene/resolve/a76f840b65e972bc45e56c2adced897498e9a026/openscene-v1.1"
 CAMERAS = ("CAM_L0", "CAM_F0", "CAM_R0")
 TLS_CONTEXT = ssl.create_default_context(cafile=certifi.where())
+ARCHIVE_BLOCK_BYTES = 16 * 1024 * 1024
 
 
 def original_camera_files(log_root, log_names, tokens):
@@ -93,22 +98,68 @@ def extract_cameras(stream, destination, requested):
     return missing
 
 
+class CameraArchiveStream(io.RawIOBase):
+    """Retry a compressed archive block without restarting the gzip decoder."""
+
+    def __init__(self, url, opener=urlopen):
+        super().__init__()
+        self.url = url
+        self.opener = opener
+        self.position = 0
+        self.total = None
+        self.etag = None
+
+    def readable(self):
+        return True
+
+    def readinto(self, buffer):
+        first = self.position
+        last = first + min(len(buffer), ARCHIVE_BLOCK_BYTES) - 1
+        if self.total is not None:
+            last = min(last, self.total - 1)
+        if last < first:
+            return 0
+
+        headers = {"Range": f"bytes={first}-{last}", "Accept-Encoding": "identity"}
+        if self.etag and not self.etag.startswith("W/"):
+            headers["If-Match"] = self.etag
+        request = Request(self.url, headers=headers)
+        for attempt in range(4):
+            try:
+                with self.opener(request, timeout=45, context=TLS_CONTEXT) as response:
+                    match = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", response.headers.get("Content-Range", ""))
+                    if response.status != 206 or not match or response.headers.get("Content-Encoding", "identity") != "identity":
+                        raise ValueError("OpenScene did not serve an unencoded byte range")
+                    start, end, total = map(int, match.groups())
+                    etag = response.headers.get("ETag")
+                    if ((start, end) != (first, min(last, total - 1)) or start > end
+                            or (self.total is not None and self.total != total)
+                            or (self.etag and self.etag != etag)):
+                        raise ValueError("OpenScene archive range or version changed during transfer")
+                    body = response.read(end - start + 1)
+                    if len(body) != end - start + 1:
+                        raise OSError("OpenScene returned an incomplete camera archive block")
+                self.total, self.etag = total, etag
+                buffer[:len(body)] = body
+                self.position += len(body)
+                return len(body)
+            except (OSError, IncompleteRead) as error:
+                if attempt == 3:
+                    name = self.url.rsplit("/", 1)[-1]
+                    raise OSError(f"Could not download bytes {first}–{last} of {name}: {error}") from error
+                sleep(.5 * (attempt + 1))
+
+
 def fetch_archive(shard, requested, destination):
     name = f"openscene_sensor_test_camera_{shard}.tgz"
     url = f"{OPENSCENE_RELEASE}/openscene_sensor_test_camera/{name}"
-    for attempt in range(2):
-        missing = {path for path in requested if not (destination / path).is_file()}
-        if not missing:
-            return
-        try:
-            with urlopen(url, timeout=45, context=TLS_CONTEXT) as stream:
-                unresolved = extract_cameras(stream, destination, missing)
-            if not unresolved:
-                return
-            raise ValueError(f"{name} lacks {len(unresolved)} required images")
-        except (OSError, tarfile.TarError, EOFError):
-            if attempt == 1:
-                raise
+    missing = {path for path in requested if not (destination / path).is_file()}
+    if not missing:
+        return
+    with io.BufferedReader(CameraArchiveStream(url), buffer_size=ARCHIVE_BLOCK_BYTES) as stream:
+        unresolved = extract_cameras(stream, destination, missing)
+    if unresolved:
+        raise ValueError(f"{name} lacks {len(unresolved)} required images")
 
 
 def main():
