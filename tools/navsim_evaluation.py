@@ -15,6 +15,8 @@ import yaml
 NAVSIM_ROOT = Path(__file__).resolve().parents[1] / "modules/navsim"
 SCRIPT_DIR = NAVSIM_ROOT / "navsim/planning/script"
 SPLITS = ("warmup_two_stage", "navhard_two_stage")
+LEARNED_AGENTS = {"ego-status-mlp": "ego_status_mlp_agent", "latent-transfuser": "transfuser_agent",
+                  "transfuser": "transfuser_agent"}
 SAMPLE_NS = 500_000_000
 HORIZON_NS = 4_000_000_000
 OFFSETS_NS = np.arange(SAMPLE_NS, HORIZON_NS + 1, SAMPLE_NS, dtype=np.int64)
@@ -102,47 +104,70 @@ def constant_turn_rate_poses(ego_statuses):
     return np.column_stack((chord * np.cos(half_turn), chord * np.sin(half_turn), heading))
 
 
-def reference_predictions(dataset, split, destination, stages, method):
+def generate_predictions(dataset, split, destination, stages, method, checkpoint=None, selected_stage="both"):
     maps = Path(os.environ.get("NUPLAN_MAPS_ROOT", dataset / "maps")).resolve()
     if not (maps / "nuplan-maps-v1.0.json").is_file():
         raise ValueError("Set NUPLAN_MAPS_ROOT to the extracted nuPlan maps directory")
     os.environ["NUPLAN_MAPS_ROOT"] = str(maps)
     sys.path.insert(0, str(NAVSIM_ROOT))
     from hydra.utils import instantiate
-    from navsim.agents.constant_velocity_agent import ConstantVelocityAgent
     from navsim.common.dataloader import SceneLoader
     from omegaconf import OmegaConf
 
-    split_config = SCRIPT_DIR / "config/common/train_test_split"
+    common_config = SCRIPT_DIR / "config/common"
+    split_config = common_config / "train_test_split"
     scene_filter = instantiate(OmegaConf.load(split_config / "scene_filter" / f"{split}.yaml"))
+    if selected_stage == "first":
+        scene_filter.include_synthetic_scenes = False
     dataset_split = yaml.safe_load((split_config / f"{split}.yaml").read_text())["data_split"]
     synthetic = dataset / split
-    agent = ConstantVelocityAgent()
+    agent_config = OmegaConf.load(common_config / "agent" / f"{LEARNED_AGENTS.get(method, 'constant_velocity_agent')}.yaml")
+    if checkpoint is not None:
+        if not checkpoint.is_file():
+            raise ValueError(f"Checkpoint does not exist: {checkpoint}")
+        agent_config.checkpoint_path = str(checkpoint.resolve())
+    if method == "latent-transfuser":
+        agent_config.config.latent = True
+    agent = instantiate(agent_config)
+    if agent.requires_scene:
+        raise ValueError("Evaluation agents may only use current and past sensor observations")
     loader = SceneLoader(data_path=dataset / "navsim_logs" / dataset_split,
                          original_sensor_path=dataset / "sensor_blobs" / dataset_split,
                          synthetic_scenes_path=synthetic / "synthetic_scene_pickles",
                          synthetic_sensor_path=synthetic / "sensor_blobs", scene_filter=scene_filter,
                          sensor_config=agent.get_sensor_config())
     agent.initialize()
-    available = (set(loader.tokens_stage_one), set(loader.reactive_tokens_stage_two))
-    for name, expected, actual in zip(("First stage", "Second stage"), stages, available):
-        check_tokens(expected, actual, name)
+    if selected_stage in ("first", "both"):
+        check_tokens(stages[0], set(loader.tokens_stage_one), "First stage")
+    if selected_stage in ("second", "both"):
+        check_tokens(stages[1], set(loader.reactive_tokens_stage_two), "Second stage")
 
     rows = {}
     for name, tokens in zip(("first", "second"), stages):
+        if selected_stage not in ("both", name):
+            continue
         rows[name] = []
         for token in sorted(tokens):
-            agent_input = loader.get_agent_input_from_token(token)
-            if method == "constant-turn-rate":
-                poses = constant_turn_rate_poses(agent_input.ego_statuses)
-            else:
-                poses = agent.compute_trajectory(agent_input).poses
-            row = {"token": token, "frame_id": "navsim_rear_axle", "units": "meters_radians",
-                   "future_offset_ns": OFFSETS_NS.tolist(), "predicted_xyh": poses.tolist()}
-            rows[name].append(json.dumps(row, allow_nan=False))
+            try:
+                agent_input = loader.get_agent_input_from_token(token)
+                if method == "constant-turn-rate":
+                    poses = constant_turn_rate_poses(agent_input.ego_statuses)
+                else:
+                    trajectory = agent.compute_trajectory(agent_input)
+                    if trajectory.trajectory_sampling.interval_length != SAMPLE_NS / 1e9:
+                        raise ValueError("Expected a trajectory sampled every 0.5 seconds")
+                    poses = trajectory.poses
+                if poses.shape != (len(OFFSETS_NS), 3):
+                    raise ValueError("Expected eight (x, y, heading) waypoints")
+                row = {"token": token, "frame_id": "navsim_rear_axle", "units": "meters_radians",
+                       "future_offset_ns": OFFSETS_NS.tolist(), "predicted_xyh": poses.tolist()}
+                rows[name].append(json.dumps(row, allow_nan=False))
+            except (OSError, KeyError, ValueError, RuntimeError) as error:
+                raise ValueError(f"{name} stage token {token}: {error}") from error
     destination.mkdir(parents=True)
     for name, stage in rows.items():
         (destination / f"{name}.jsonl").write_text("\n".join(stage) + "\n", encoding="utf-8")
+    return {"first_stage": len(rows.get("first", ())), "second_stage": len(rows.get("second", ()))}
 
 
 def pack_submission(destination, stages):
@@ -277,9 +302,13 @@ def main():
     commands.add_parser("smoke-tracking", help="Exercise NAVSIM's feedback controller on synthetic paths")
     constant_velocity = commands.add_parser("constant-velocity", help="Run the official constant-velocity reference agent")
     constant_turn = commands.add_parser("constant-turn-rate", help="Extrapolate speed and yaw rate from past ego poses")
-    for baseline in (constant_velocity, constant_turn):
-        baseline.add_argument("dataset", type=Path, help="NAVSIM dataset root containing navsim_logs and the split folder")
-        baseline.add_argument("--output", type=Path, required=True)
+    predict = commands.add_parser("predict", help="Run a learned agent from the pinned NAVSIM devkit")
+    for run_agent in (constant_velocity, constant_turn, predict):
+        run_agent.add_argument("dataset", type=Path, help="NAVSIM dataset root containing navsim_logs and the split folder")
+        run_agent.add_argument("--output", type=Path, required=True)
+    predict.add_argument("--agent", choices=LEARNED_AGENTS, required=True)
+    predict.add_argument("--checkpoint", type=Path, required=True, help="Trusted NAVSIM .ckpt for this agent")
+    predict.add_argument("--stage", choices=("both", "first", "second"), default="both")
     validate = commands.add_parser("validate", help="Check token coverage, coordinates and future times")
     pack = commands.add_parser("pack", help="Build a local NAVSIM pickle with the pinned Trajectory class")
     run = commands.add_parser("score", help="Score both stages with the official NAVSIM script")
@@ -305,10 +334,11 @@ def main():
             report = {"split": args.split, **compare_scores(args.reference, args.candidate, (first, second))}
             with args.output.open("x", encoding="utf-8") as output:
                 json.dump(report, output, indent=2, allow_nan=False)
-        elif args.command in ("constant-velocity", "constant-turn-rate"):
-            reference_predictions(args.dataset, args.split, args.output, (first, second), args.command)
-            report = {"split": args.split, "first_stage": len(first), "second_stage": len(second),
-                      "method": args.command, "predictions": str(args.output)}
+        elif args.command in ("constant-velocity", "constant-turn-rate", "predict"):
+            method = args.agent if args.command == "predict" else args.command
+            counts = generate_predictions(args.dataset, args.split, args.output, (first, second), method,
+                                          getattr(args, "checkpoint", None), getattr(args, "stage", "both"))
+            report = {"split": args.split, **counts, "method": method, "predictions": str(args.output)}
         else:
             stages = (load_predictions(args.first, first, "First stage"),
                       load_predictions(args.second, second, "Second stage"))
@@ -326,7 +356,7 @@ def main():
                 with (args.output / "summary.json").open("x") as output:
                     json.dump(report, output, indent=2, allow_nan=False)
         print(json.dumps(report))
-    except (OSError, ImportError, KeyError, ValueError, subprocess.CalledProcessError) as error:
+    except (OSError, ImportError, KeyError, ValueError, RuntimeError, subprocess.CalledProcessError) as error:
         parser.exit(1, f"NAVSIM: {error}\n")
 
 

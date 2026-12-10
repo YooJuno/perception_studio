@@ -6,10 +6,25 @@ import unittest
 
 import numpy as np
 
-from tools.perception_data import CAMERAS, nusc_frames, project, rectified_camera, transform, write_recording
+from tools.perception_data import CAMERAS, lidar_pose_at, nusc_frames, project, rectified_camera, transform, write_recording
 
 
 class PerceptionDataTests(unittest.TestCase):
+    def test_pose_interpolation_respects_time_coverage_and_shortest_rotation(self):
+        def rotation(degrees):
+            turn = np.deg2rad(degrees)
+            c, s = np.cos(turn), np.sin(turn)
+            return [[c, -s, 0], [s, c, 0], [0, 0, 1]]
+
+        epoch = 1_532_401_191_234_567_890
+        future = epoch + 100_000_000
+        track = ([epoch, future], {epoch: transform(rotation(170), (0, 0, 0)),
+                                  future: transform(rotation(-170), (2, 0, 0))})
+        mid = lidar_pose_at(track, epoch + 50_000_000, 100_000_000)
+        np.testing.assert_allclose(mid, transform(rotation(180), (1, 0, 0)), atol=1e-12)
+        self.assertIsNone(lidar_pose_at(track, epoch - 1, 100_000_000))
+        self.assertIsNone(lidar_pose_at(track, epoch + 50_000_000, 99_000_000))
+
     def test_nuscenes_cameras_use_their_own_ego_pose_and_exact_timestamps(self):
         with tempfile.TemporaryDirectory() as temporary:
             root = Path(temporary)
@@ -90,3 +105,27 @@ class PerceptionDataTests(unittest.TestCase):
             (run / "timings.tsv").write_text("scene\tframe\tdetector_ms\n")
             with self.assertRaisesRegex(ValueError, "same processed scans"):
                 project(recording, run, output, "test-model", 50_000_000, .35, False)
+
+    def test_kitti_projection_uses_lidar_and_camera_measurement_times(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            recording, run, output = (root / name for name in ("recording", "run", "out"))
+            for directory in (recording, run, output):
+                directory.mkdir()
+            stamp = 1_000_000_000
+            optical = transform([[0, -1, 0], [0, 0, -1], [1, 0, 0]], (0, 0, 0))
+            frame = {"scene": "drive", "frame": "aaa", "dataset": "kitti-raw", "timestamp_ns": stamp,
+                     "ego_timestamp_ns": stamp, "timestamp_domain": "fixture_clock",
+                     "cloud": str(root / "scan.bin"), "detector_from_lidar": transform(np.eye(3), (0, 0, 2)).tolist(),
+                     "world_from_lidar": np.eye(4).tolist(), "cameras": [
+                         rectified_camera("front", "fixture", root / "frame.png", stamp + 40_000_000,
+                                          "fixture_clock", np.eye(3), (640, 480), optical)]}
+            after = dict(frame, frame="bbb", timestamp_ns=stamp + 100_000_000, ego_timestamp_ns=stamp + 100_000_000,
+                         world_from_lidar=transform(np.eye(3), (0, 2, 0)).tolist(), cameras=[])
+            write_recording(recording, (frame, after))
+            (run / "detections.tsv").write_text("scene\tframe\tclass_id\tscore\tx\ty\tz\tlength\twidth\theight\tyaw\n")
+            (run / "timings.tsv").write_text("scene\tframe\tdetector_ms\ndrive\taaa\t1\ndrive\tbbb\t1\n")
+            report = project(recording, run, output, "test-model", 50_000_000, .35, False, compensate_ego_motion=True)
+            self.assertEqual(report["ego_motion_compensated_views"], 1)
+            review = json.loads((output / "drive/aaa/front.json").read_text())
+            self.assertAlmostEqual(review["calibration"]["T_camera_source"][0][3], .8)

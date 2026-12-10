@@ -1,10 +1,11 @@
 """Build real camera/LiDAR recordings and project LiDAR teacher predictions."""
 
 import argparse
+from bisect import bisect_left
 from collections import defaultdict
 import csv
 import json
-from math import cos, log, pi, radians, sin, tan
+from math import acos, cos, log, pi, radians, sin, tan
 from pathlib import Path
 import re
 import sys
@@ -21,7 +22,7 @@ from fetch_examples import Budget, HTTPRange, extract_zip, kitti_member, kitti_t
 from studio_sample_tools import _prefetch_stereo_groups, _reuse_stereo_file, _stereo_zip_groups
 from studio_scene_io import (
     _rotation_quaternion, project_teacher_boxes_to_camera, rigid_transform,
-    save_review, save_scene, validate_scene,
+    rotation_xyzw, save_review, save_scene, validate_scene,
 )
 
 DETECTOR_CLASSES = ("car", "bus", "truck", "person", "bicycle")
@@ -281,7 +282,47 @@ def save_preview(path, image_path, review):
         raise ValueError(f"Cannot write {path}")
 
 
-def project(recording, run, output, model, tolerance_ns, min_score, previews):
+def kitti_pose_tracks(records):
+    samples = defaultdict(dict)
+    for frame in records:
+        if frame["dataset"] != "kitti-raw" or "world_from_lidar" not in frame:
+            continue
+        poses = samples[frame["scene"], frame["timestamp_domain"]]
+        stamp = frame["ego_timestamp_ns"]
+        if stamp in poses:
+            raise ValueError(f"Repeated KITTI pose timestamp in {frame['scene']}: {stamp}")
+        poses[stamp] = rigid_transform(frame["world_from_lidar"])
+    return {key: (sorted(poses), poses) for key, poses in samples.items()}
+
+
+def lidar_pose_at(track, timestamp, max_gap_ns):
+    times, poses = track
+    if timestamp in poses:
+        return poses[timestamp]
+    right = bisect_left(times, timestamp)
+    if right == 0 or right == len(times):
+        return None
+    before, after = times[right - 1:right + 1]
+    if after - before > max_gap_ns:
+        return None
+    fraction = (timestamp - before) / (after - before)
+    left, right = poses[before], poses[after]
+    left_q = np.array(_rotation_quaternion(left[:3, :3]))
+    right_q = np.array(_rotation_quaternion(right[:3, :3]))
+    dot = float(left_q @ right_q)
+    if dot < 0:
+        dot, right_q = -dot, -right_q
+    if dot > .9995:
+        quaternion = (1 - fraction) * left_q + fraction * right_q
+    else:
+        angle = acos(dot)
+        quaternion = (sin((1 - fraction) * angle) * left_q + sin(fraction * angle) * right_q) / sin(angle)
+    translation = (1 - fraction) * left[:3, 3] + fraction * right[:3, 3]
+    return transform(rotation_xyzw((quaternion / np.linalg.norm(quaternion)).tolist()), translation)
+
+
+def project(recording, run, output, model, tolerance_ns, min_score, previews,
+            compensate_ego_motion=False, max_pose_gap_ns=250_000_000):
     results = defaultdict(list)
     with (run / "detections.tsv").open(newline="") as source:
         for row in csv.DictReader(source, delimiter="\t"):
@@ -294,7 +335,9 @@ def project(recording, run, output, model, tolerance_ns, min_score, previews):
     frame_keys = {(row["scene"], row["frame"]) for row in records}
     if not records or processed != frame_keys or not results.keys() <= frame_keys:
         raise ValueError("The detector run and recording must contain the same processed scans")
+    tracks = kitti_pose_tracks(records) if compensate_ego_motion else {}
     view_count = candidate_count = skipped = 0
+    compensated = no_pose = 0
     for frame in records:
         scene_id, token = frame["scene"], frame["frame"]
         if not re.fullmatch(r"[A-Za-z0-9_-]+", scene_id) or not re.fullmatch(r"[0-9a-f]+", token):
@@ -303,6 +346,9 @@ def project(recording, run, output, model, tolerance_ns, min_score, previews):
         folder = output / scene_id / token
         folder.mkdir(parents=True)
         save_scene(folder / "scene.json", scene)
+        compensate_kitti = compensate_ego_motion and frame["dataset"] == "kitti-raw"
+        track = tracks.get((scene_id, frame["timestamp_domain"]))
+        scan_pose = lidar_pose_at(track, frame["timestamp_ns"], max_pose_gap_ns) if track else None
         for camera in frame["cameras"]:
             name = camera["camera_id"]
             if not re.fullmatch(r"[A-Za-z0-9_-]+", name):
@@ -310,8 +356,21 @@ def project(recording, run, output, model, tolerance_ns, min_score, previews):
             if abs(camera["timestamp_ns"] - frame["timestamp_ns"]) > tolerance_ns:
                 skipped += 1
                 continue
+            camera_from_lidar = camera["T_camera_source"]
+            if compensate_kitti and camera["timestamp_domain"] != frame["timestamp_domain"]:
+                skipped += 1
+                no_pose += 1
+                continue
+            if compensate_kitti and camera["timestamp_ns"] != frame["timestamp_ns"]:
+                camera_pose = lidar_pose_at(track, camera["timestamp_ns"], max_pose_gap_ns) if track else None
+                if scan_pose is None or camera_pose is None:
+                    skipped += 1
+                    no_pose += 1
+                    continue
+                camera_from_lidar = rigid_transform(camera_from_lidar) @ np.linalg.solve(camera_pose, scan_pose)
+                compensated += 1
             review = project_teacher_boxes_to_camera(scene, camera["K"],
-                T_camera_lidar=camera["T_camera_source"], image_size=camera["image_size"],
+                T_camera_lidar=camera_from_lidar, image_size=camera["image_size"],
                 calibrated=camera["calibrated"], calibration_id=camera["calibration_id"], camera_id=name,
                 image_timestamp_ns=camera["timestamp_ns"], image_timestamp_domain=camera["timestamp_domain"],
                 min_confidence=min_score, max_time_delta_ns=tolerance_ns)
@@ -320,8 +379,11 @@ def project(recording, run, output, model, tolerance_ns, min_score, previews):
                 save_preview(folder / f"{name}.jpg", camera["image"], review)
             view_count += 1
             candidate_count += len(review["candidates"])
-    return {"frames": len(records), "camera_views": view_count, "candidates": candidate_count,
-            "skipped_camera_views": skipped}
+    report = {"frames": len(records), "camera_views": view_count, "candidates": candidate_count,
+              "skipped_camera_views": skipped}
+    if compensate_ego_motion:
+        report.update(ego_motion_compensated_views=compensated, missing_pose_views=no_pose)
+    return report
 
 
 def positive(value):
@@ -358,6 +420,8 @@ def main():
     label.add_argument("--max-skew-ms", type=int, choices=range(0, 1001), metavar="0..1000", default=50)
     label.add_argument("--min-score", type=float, default=.35)
     label.add_argument("--previews", action="store_true")
+    label.add_argument("--compensate-ego-motion", action="store_true", help="Align KITTI projections to the camera exposure time")
+    label.add_argument("--max-pose-gap-ms", type=int, choices=range(1, 1001), metavar="1..1000", default=250)
     args = parser.parse_args()
     try:
         args.output = args.output.resolve()
@@ -372,7 +436,8 @@ def main():
             if not 0 <= args.min_score <= 1:
                 raise ValueError("Score must be between 0 and 1")
             report = project(args.recording, args.run, args.output, args.model,
-                             args.max_skew_ms * 10**6, args.min_score, args.previews)
+                             args.max_skew_ms * 10**6, args.min_score, args.previews,
+                             args.compensate_ego_motion, args.max_pose_gap_ms * 10**6)
         elif args.command == "kitti":
             if not 0 < args.lidar_height < 10:
                 raise ValueError("Mount height must be between 0 and 10 meters")

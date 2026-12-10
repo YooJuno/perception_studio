@@ -16,7 +16,7 @@
 git clone --recurse-submodules https://github.com/YooJuno/perception_studio.git
 cd perception_studio
 python3 -m venv .venv
-.venv/bin/python -m pip install -r modules/vision/requirements.txt ijson PyYAML
+.venv/bin/python -m pip install -r modules/vision/requirements.txt ijson Pillow
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 cmake --build build --target perception_studio --parallel
@@ -73,6 +73,8 @@ labels="$HOME/Datasets/kitti-label-review"
 ```
 
 출력에는 센서 원점 기준 3D 박스와 카메라별 2D 후보, 모델 ID, 원본 시각, 시각 차이와 보정이 포함된다. 설정한 시각 범위 밖의 카메라는 건너뛴다. 후보는 **unreviewed** 상태로 저장한다. 박스 투영은 이미지 밖으로 나가는 부분을 잘라내며, 가려진 물체 판정은 별도로 필요하다.
+
+KITTI 투영에 `--compensate-ego-motion`을 추가하면 OXTS pose로 LiDAR와 카메라의 기록 시각 사이 센서 이동을 보정한다. 해당 시각을 감싸는 pose가 없거나 샘플 간격이 `--max-pose-gap-ms`를 넘으면 해당 영상을 건너뛴다. nuScenes는 기록에 포함된 센서별 촬영 시각의 pose를 사용한다.
 
 ## 외부 연구 모델과 비교
 
@@ -159,6 +161,19 @@ python tools/navsim_evaluation.py smoke-tracking
 `constant-turn-rate`는 현재 속도와 과거 ego pose의 회전율로 원호 궤적을 만드는 비교 기준선이다. 위의 `constant-velocity` 명령을 `constant-turn-rate`로 바꾸어 새 출력 경로에 예측을 저장한 뒤 같은 캐시로 평가한다.
 
 `python tools/navsim_evaluation.py compare reference.csv candidate.csv --output comparison.json`은 두 평가 CSV의 시나리오 집합을 대조하고, 단계별로 개선·악화된 토큰과 가장 큰 점수 차이를 저장한다.
+
+학습된 공식 agent는 `predict`로 실행한다. EgoStatusMLP는 차량 상태와 주행 명령, Latent TransFuser는 전방 카메라 세 대와 차량 상태, TransFuser는 카메라와 LiDAR를 사용한다. 신뢰하는 각 모델의 체크포인트를 지정한다. [NAVSIM 모델 구현](https://github.com/autonomousvision/navsim/blob/main/docs/agents.md#baselines) · [공식 체크포인트](https://huggingface.co/autonomousvision/navsim_baselines)
+
+```sh
+python tools/navsim_evaluation.py predict "$OPENSCENE_DATA_ROOT" \
+  --agent latent-transfuser --checkpoint /path/to/ltf_seed_0.ckpt --output warmup-ltf
+python tools/navsim_evaluation.py score warmup-ltf/first.jsonl warmup-ltf/second.jsonl \
+  --metric-cache "$cache" --output warmup-ltf-scores
+```
+
+원본 영상은 `sensor_blobs/test`, 합성 영상은 `warmup_two_stage/sensor_blobs`에서 읽는다. 한 단계만 추론할 때는 `--stage first` 또는 `--stage second`를 사용한다. 종합 점수에는 두 단계의 결과가 필요하다. [OpenScene 다운로드](https://github.com/OpenDriveLab/OpenScene/blob/main/docs/getting_started.md#download-data)
+
+`python tools/navsim_cameras.py "$OPENSCENE_DATA_ROOT"`는 지정한 split의 원본 전방 영상 누락 개수와 아카이브 번호를 출력한다. `--fetch`를 추가하면 필요한 아카이브를 스트리밍하고 해당 영상만 `sensor_blobs/test`에 저장한다. LiDAR 데이터가 필요한 TransFuser에는 공식 test LiDAR 파일도 필요하다. [OpenScene test 데이터](https://huggingface.co/datasets/OpenDriveLab/OpenScene/tree/main/openscene-v1.1)
 
 각 JSONL에는 해당 단계의 모든 토큰을 한 번씩 넣는다. 필드는 `token`, `frame_id` (`navsim_rear_axle`), `units` (`meters_radians`), `future_offset_ns`, `predicted_xyh`다. `predicted_xyh`는 현재 rear axle 기준 전방 X·왼쪽 Y·heading이며, 궤적은 4초 이상에 걸쳐 최대 0.5초 간격으로 입력한다. 현재 위치는 어댑터가 원점으로 넣고, 미래 위치는 공식 형식에 맞춰 0.5초 간격으로 변환한다.
 
