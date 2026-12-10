@@ -253,4 +253,6 @@ PATH="$PWD/.venv-inlier/bin:$PATH" .venv-inlier/bin/python -m pip install \
 
 한 녹화에서 최근 구간을 제외할 때는 `--exclusion-seconds`를 사용한다. 별도 녹화를 기준으로 검색하려면 `--prior-recording`과 `--prior-trajectory`를 함께 지정한다. PCD 입력에는 InLiER 환경의 Open3D가 필요하다. `closures.jsonl`은 후보 검토와 정합에 사용할 수 있다.
 
+스캔 시각의 기준 pose가 있는 같은 녹화에서는 `"$python" tools/loop_validation.py /tmp/loop-closures/closures.jsonl --output loop-review.json`으로 후보를 점검한다. 두 위치의 기준 거리와 6DoF 변환의 이동·회전 오차를 저장한다. 기준 좌표가 서로 다르거나 두 스캔 중 하나의 정확한 기준 pose를 구할 수 없으면 비교 불가로 표시한다.
+
 MIT 라이선스. 원본 [Vision Studio](https://github.com/YooJuno/vision_studio)와 [LiDAR Studio](https://github.com/YooJuno/lidar_studio)는 커밋을 고정한 서브모듈로 가져온다. 모델과 데이터는 각 제공자의 조건을 따른다.
