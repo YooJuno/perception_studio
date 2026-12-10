@@ -2,6 +2,7 @@
 
 #include "perception/workspace.hpp"
 
+#include <cstdint>
 #include <filesystem>
 #include <string>
 #include <vector>
@@ -10,12 +11,16 @@ namespace perception {
 struct SessionCamera {
   std::string channel;
   std::filesystem::path image;
+  std::optional<std::int64_t> timestamp_ns;
+  std::string timestamp_domain;
 };
 
 struct SessionFrame {
   std::string scene;
   std::string token;
   std::filesystem::path scan;
+  std::optional<std::int64_t> timestamp_ns;
+  std::string timestamp_domain;
   std::vector<SessionCamera> cameras;
 };
 
@@ -25,7 +30,8 @@ struct PreparedSession {
 };
 
 PreparedSession ReadPreparedSession(const std::filesystem::path& source);
-std::vector<std::string> SessionInput(const SessionFrame& frame, Workspace workspace);
+std::vector<std::string> SessionInput(const SessionFrame& frame, Workspace workspace,
+                                      const std::filesystem::path& review_root = {});
 void DrawSessionMenu(bool busy);
 bool DrawSessionDialog(bool busy);
 }

@@ -76,6 +76,8 @@ labels="$HOME/Datasets/kitti-label-review"
 
 KITTI 투영에 `--compensate-ego-motion`을 추가하면 OXTS pose로 LiDAR와 카메라의 기록 시각 사이 센서 이동을 보정한다. 해당 시각을 감싸는 pose가 없거나 샘플 간격이 `--max-pose-gap-ms`를 넘으면 해당 영상을 건너뛴다. nuScenes는 기록에 포함된 센서별 촬영 시각의 pose를 사용한다.
 
+준비된 세션에서 **Open candidate labels folder…**로 위 `project` 출력 폴더를 선택하면 Vision의 **Mapping**에서 같은 프레임의 3D 박스를 연다. 촬영 시각이 일치하는 투영 미리보기가 있으면 **Camera Viewer**에서 영상 위의 후보를 볼 수 있다.
+
 ## 외부 연구 모델과 비교
 
 Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게, 준비된 nuScenes의 **sample token**으로 모델 결과와 원본 프레임을 매칭한다.

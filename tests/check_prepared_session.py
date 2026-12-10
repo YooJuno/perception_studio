@@ -18,6 +18,7 @@ def run_session_check(executable):
             image = directory / f"front {frame_number}.png"
             image.touch()
             frames.append({"scene": "fixture", "frame": str(frame_number), "lidar": scan.name,
+                           "timestamp_ns": 100 * frame_number, "timestamp_domain": "fixture_clock",
                            "cameras": [{"camera_id": "image_02", "image": image.name}]})
 
         manifest = directory / "frames.jsonl"
@@ -29,6 +30,17 @@ def run_session_check(executable):
         missing = subprocess.run([*command, "3", "--inspect"], capture_output=True, text=True)
         if missing.returncode == 0 or "outside the frame list" not in missing.stderr:
             raise RuntimeError("The app accepted a frame beyond the end of the recording")
+
+        labels = directory / "candidates"
+        prediction = labels / "fixture/2/scene.json"
+        prediction.parent.mkdir(parents=True)
+        prediction.write_text(json.dumps({"scene_id": "2", "timestamp_ns": 100,
+                                          "timestamp_domain": "fixture_clock", "type": "SceneSnapshot",
+                                          "frame_id": "lidar_flu", "source": "prediction"}))
+        stale = subprocess.run([*command, "2", "--session-labels", str(labels), "--inspect"],
+                               capture_output=True, text=True)
+        if stale.returncode == 0 or "do not match this session frame and timestamp" not in stale.stderr:
+            raise RuntimeError("The app accepted prediction labels from a different measurement time")
 
 
 if __name__ == "__main__":

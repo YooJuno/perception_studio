@@ -34,18 +34,26 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
   if (args.size() < 3) throw std::runtime_error("--session needs a prepared recording directory or frames.jsonl");
 
   std::size_t frame = 1;
-  int consumed = 3;
-  if (args.size() > 3 && args[3] == "--session-frame") {
-    if (args.size() < 5) throw std::runtime_error("--session-frame needs a frame number");
-    const auto& value = args[4];
-    const auto end = value.data() + value.size();
-    const auto result = std::from_chars(value.data(), end, frame);
-    if (result.ec != std::errc{} || result.ptr != end || frame == 0) {
-      throw std::runtime_error("--session-frame needs a positive frame number");
+  std::filesystem::path review_root;
+  std::size_t consumed = 3;
+  while (consumed < args.size()) {
+    const auto& option = args[consumed];
+    if (option != "--session-frame" && option != "--session-labels") break;
+    if (consumed + 1 >= args.size()) throw std::runtime_error("Missing value for " + option);
+    const auto& value = args[consumed + 1];
+    if (option == "--session-frame") {
+      const auto end = value.data() + value.size();
+      const auto result = std::from_chars(value.data(), end, frame);
+      if (result.ec != std::errc{} || result.ptr != end || frame == 0) {
+        throw std::runtime_error("--session-frame needs a positive frame number");
+      }
+    } else {
+      review_root = std::filesystem::absolute(std::filesystem::u8path(value));
     }
-    consumed = 5;
+    consumed += 2;
   }
-  perception::SetPreparedSession(perception::ReadPreparedSession(std::filesystem::u8path(args[2])), frame - 1);
+  perception::SetPreparedSession(perception::ReadPreparedSession(std::filesystem::u8path(args[2])), frame - 1,
+                                 std::move(review_root));
   args.erase(args.begin() + 1, args.begin() + consumed);
   InsertSessionInput(args, workspace);
 }
@@ -82,7 +90,7 @@ int Run(std::vector<std::string> args)
     if (mode == "--help" || mode == "-h") {
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
-                << "       perception_studio [vision|lidar] --session PATH [--session-frame N] [workspace options]\n"
+                << "       perception_studio [vision|lidar] --session PATH [--session-frame N] [--session-labels DIR]\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;
     }

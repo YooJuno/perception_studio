@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstddef>
+#include <filesystem>
 #include <optional>
 #include <string>
 #include <vector>
@@ -14,6 +15,6 @@ GLFWwindow* CreateWindow(int width, int height);
 void ReleaseGraphics();
 void DrawWorkspaceSwitch(Workspace current, bool busy);
 std::optional<Workspace> TakeNextWorkspace();
-void SetPreparedSession(PreparedSession session, std::size_t frame);
+void SetPreparedSession(PreparedSession session, std::size_t frame, std::filesystem::path review_root = {});
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace);
 }
