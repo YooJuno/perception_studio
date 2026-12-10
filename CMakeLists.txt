@@ -7,6 +7,7 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(PERCEPTION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
 
 include(CTest)
+find_package(Eigen3 CONFIG REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
@@ -25,11 +26,12 @@ add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
 add_executable(perception_studio MACOSX_BUNDLE
-  src/main.cpp src/mapping_review.cpp src/session.cpp src/session_mapping.cpp src/session_ui.cpp src/workspace.cpp)
+  src/main.cpp src/loop_review.cpp src/loop_review_ui.cpp src/mapping_review.cpp src/session.cpp
+  src/session_mapping.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include)
 target_compile_definitions(perception_studio PRIVATE PERCEPTION_VERSION="${PROJECT_VERSION}")
 target_link_libraries(perception_studio PRIVATE perception_lidar perception_vision lidar_viewer_imgui
-  lidar_viewer_file_dialog lidar_viewer_mapping glfw nlohmann_json::nlohmann_json)
+  lidar_viewer_file_dialog lidar_viewer_mapping Eigen3::Eigen glfw nlohmann_json::nlohmann_json)
 set_target_properties(perception_studio PROPERTIES
   MACOSX_BUNDLE_BUNDLE_NAME "Perception Studio"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.yoojuno.perception-studio"

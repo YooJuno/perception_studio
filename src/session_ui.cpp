@@ -1,4 +1,5 @@
 #include "perception/lidar_session.hpp"
+#include "perception/loop_review.hpp"
 #include "perception/mapping_review.hpp"
 
 #include <imgui.h>
@@ -20,7 +21,7 @@ bool active_lidar_scene{};
 std::vector<std::size_t> active_scene_indices;
 std::optional<LidarSessionSource> next_lidar_scene;
 lidar_viewer::FileDialog picker;
-enum class PickInput {Session, Labels, MappingReport};
+enum class PickInput {Session, Labels, MappingReport, LoopReport};
 PickInput pick_input{};
 std::future<PreparedSession> loading;
 std::optional<PreparedSession> pending_session;
@@ -79,6 +80,10 @@ void PollFilePicker()
     if (auto picked = picker.Poll()) {
       if (!picked->error.empty()) throw std::runtime_error(picked->error);
       if (!picked->path.empty()) {
+        if (pick_input == PickInput::LoopReport) {
+          OpenLoopReview(picked->path);
+          return;
+        }
         if (pick_input == PickInput::MappingReport) {
           mapping_review = ReadMappingReview(picked->path, *active_session);
           show_mapping_review = true;
@@ -103,6 +108,10 @@ void PollFilePicker()
       selected_frame = 1;
     }
   } catch (const std::exception& problem) {
+    if (pick_input == PickInput::LoopReport) {
+      ShowLoopReviewError(problem.what());
+      return;
+    }
     if (pick_input == PickInput::MappingReport) {
       mapping_error = problem.what();
       show_mapping_review = true;
@@ -231,6 +240,14 @@ void DrawSessionMenu(bool busy)
       show_dialog = true;
     }
   }
+  if (ImGui::MenuItem("Open loop review…", nullptr, false, available)) {
+    pick_input = PickInput::LoopReport;
+    try {
+      picker.OpenFile(active_session ? active_session->manifest.parent_path() : std::filesystem::current_path());
+    } catch (const std::exception& problem) {
+      ShowLoopReviewError(problem.what());
+    }
+  }
   if (!active_session) return;
   if (ImGui::MenuItem("Choose session frame…", nullptr, false, available)) {
     pending_session.reset();
@@ -282,6 +299,7 @@ void DrawSessionMenu(bool busy)
 std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 {
   PollFilePicker();
+  DrawLoopReview();
   if (const auto target = DrawMappingReview(busy)) return target;
   if (std::exchange(show_dialog, false)) ImGui::OpenPopup("Prepared session");
   if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;

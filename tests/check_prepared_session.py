@@ -76,6 +76,21 @@ def run_session_check(executable):
         if stale_report.returncode == 0 or "does not match this session and timestamp" not in stale_report.stderr:
             raise RuntimeError("The app accepted an odometry report with a mismatched scan timestamp")
 
+        loop_file = directory / "loop-review.json"
+        anchor = {"recording": str(manifest), "scene": "fixture", "frame_id": "1",
+                  "timestamp_ns": 100, "timestamp_domain": "fixture_clock"}
+        query = {**anchor, "frame_id": "2", "timestamp_ns": 200}
+        loop = {"type": "LoopClosureReview", "schema_version": 1, "candidates": [{
+            "anchor": anchor, "query": query, "score": .4,
+            "T_anchor_lidar_from_query_lidar": [[1, 0, 0, 3], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]],
+            "reference_check": {"status": "unavailable"},
+        }]}
+        loop_file.write_text(json.dumps(loop))
+        opened_loop = subprocess.run([executable, "lidar", "--inspect-loop", str(loop_file)],
+                                     capture_output=True, text=True)
+        if opened_loop.returncode or "Query in anchor coordinates: 3 0 0 m" not in opened_loop.stdout:
+            raise RuntimeError(opened_loop.stderr or opened_loop.stdout or "The loop transform was not applied")
+
 
 if __name__ == "__main__":
     run_session_check(sys.argv[1])

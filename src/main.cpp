@@ -1,4 +1,5 @@
 #include "perception/workspace.hpp"
+#include "perception/loop_review.hpp"
 #include "perception/mapping_review.hpp"
 #include "perception/session.hpp"
 
@@ -120,6 +121,7 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio [vision|lidar] --session PATH [--session-frame N | --session-report FILE] [--session-labels DIR]\n"
                 << "       perception_studio lidar --session PATH --session-scene [--session-frame N]\n"
                 << "       perception_studio lidar --map-session PATH --output DIR [--scene NAME] [--first N] [--last N] [--method ICP|GICP|NDT]\n"
+                << "       perception_studio lidar --inspect-loop FILE\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;
     }
@@ -137,6 +139,20 @@ int Run(std::vector<std::string> args)
 
   if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--map-session") {
     return perception::MapPreparedSession(args);
+  }
+  if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--inspect-loop") {
+    if (args.size() != 3) throw std::runtime_error("--inspect-loop needs a loop review JSON report");
+    const auto candidates = perception::ReadLoopReview(std::filesystem::u8path(args[2]));
+    std::cout << "Loop candidates: " << candidates.size() << '\n';
+    if (!candidates.empty()) {
+      const auto& first = candidates.front();
+      const auto scan = perception::BuildLoopOverlay(first);
+      std::cout << "Anchor " << first.anchor.label << " | " << scan.anchor.points.size() << " points\n"
+                << "Query " << first.query.label << " | " << scan.query.points.size() << " points\n"
+                << "Query in anchor coordinates: " << scan.query.origin.x << ' ' << scan.query.origin.y << ' '
+                << scan.query.origin.z << " m\n";
+    }
+    return 0;
   }
   OpenSessionArgument(args, workspace);
   SetVisionStateDirectory();
