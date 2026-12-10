@@ -14,10 +14,10 @@ from zipfile import ZipFile
 import numpy as np
 
 if __package__:
-    from .perception_data import _rotation_quaternion, kitti_pose_tracks, lidar_pose_at, rigid_transform
+    from .perception_data import _rotation_quaternion, kitti_pose_tracks, world_lidar_at_scan
     from .research_results import records
 else:
-    from perception_data import _rotation_quaternion, kitti_pose_tracks, lidar_pose_at, rigid_transform
+    from perception_data import _rotation_quaternion, kitti_pose_tracks, world_lidar_at_scan
     from research_results import records
 
 ACCEPTED = {"Origin", "Registered", "LIO pose"}
@@ -30,15 +30,7 @@ def reference_poses(frames):
     poses = {}
     for frame in frames:
         timestamp = frame["timestamp_ns"]
-        if "world_from_lidar" not in frame:
-            continue
-        if frame["ego_timestamp_ns"] == timestamp:
-            pose = rigid_transform(frame["world_from_lidar"])
-        elif frame["dataset"] == "kitti-raw":
-            track = tracks.get((frame["scene"], frame["timestamp_domain"]))
-            pose = lidar_pose_at(track, timestamp, 250_000_000) if track else None
-        else:
-            pose = None
+        pose = world_lidar_at_scan(frame, tracks, 250_000_000)
         if pose is not None:
             poses[timestamp] = [*pose[:3, 3], *_rotation_quaternion(pose[:3, :3])]
     return poses

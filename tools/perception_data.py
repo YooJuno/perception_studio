@@ -285,7 +285,7 @@ def save_preview(path, image_path, review):
 def kitti_pose_tracks(records):
     samples = defaultdict(dict)
     for frame in records:
-        if frame["dataset"] != "kitti-raw" or "world_from_lidar" not in frame:
+        if frame.get("dataset") != "kitti-raw" or "world_from_lidar" not in frame:
             continue
         poses = samples[frame["scene"], frame["timestamp_domain"]]
         stamp = frame["ego_timestamp_ns"]
@@ -319,6 +319,17 @@ def lidar_pose_at(track, timestamp, max_gap_ns):
         quaternion = (sin((1 - fraction) * angle) * left_q + sin(fraction * angle) * right_q) / sin(angle)
     translation = (1 - fraction) * left[:3, 3] + fraction * right[:3, 3]
     return transform(rotation_xyzw((quaternion / np.linalg.norm(quaternion)).tolist()), translation)
+
+
+def world_lidar_at_scan(frame, kitti_tracks, max_gap_ns):
+    if "world_from_lidar" not in frame:
+        return None
+    if frame.get("ego_timestamp_ns") == frame["timestamp_ns"]:
+        return rigid_transform(frame["world_from_lidar"])
+    if frame.get("dataset") != "kitti-raw":
+        return None
+    track = kitti_tracks.get((frame["scene"], frame["timestamp_domain"]))
+    return lidar_pose_at(track, frame["timestamp_ns"], max_gap_ns) if track else None
 
 
 def project(recording, run, output, model, tolerance_ns, min_score, previews,

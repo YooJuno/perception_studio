@@ -199,6 +199,8 @@ sessions=tools/session_runs.py
 
 `changed`는 필요한 단계와 해당 씬만 돌려준다. 카메라 내부 보정만 바꾸면 카메라 라벨과 학습 export가 재처리 대상이 된다. 모델을 바꾸면 검출·추적과 downstream 라벨이 포함된다. `tracks`는 정합된 LiDAR pose가 있는 기록에서 확인된 궤적을 월드 좌표로 변환하고, 관측 위치와 관측 누락을 채운 예측 위치를 구분한다.
 
+KITTI에서는 `tracks --align-scan-time`으로 스캔 시각의 ego pose를 보간할 수 있다. 이를 뒷받침하는 pose가 없는 관측은 건너뛰고 개수를 출력한다. 내보낸 관측에 원본 박스 크기와 방향이 있으면 LiDAR 좌표의 박스도 함께 저장한다.
+
 ## LiDAR 오도메트리 정량 평가
 
 준비한 주행을 앱 실행 파일로 열어 ICP, GICP, NDT에서 같은 스캔을 처리한다. 각 결과의 `trajectory.csv`에는 스캔 번호와 타임스탬프가 포함된다. `--first`와 `--last`로 선택한 씬 안에서 1부터 시작하는 스캔 구간을 지정할 수 있다.

@@ -1,21 +1,26 @@
 """Fingerprint paired recordings and identify the sessions that need reprocessing."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import csv
 from functools import lru_cache
 import hashlib
 import json
+from math import cos, sin
 from pathlib import Path
 
 import numpy as np
 
 if __package__:
     from .research_results import records
-    from .perception_data import DETECTOR_CLASSES, rigid_transform
+    from .perception_data import (
+        DETECTOR_CLASSES, _rotation_quaternion, kitti_pose_tracks, rigid_transform, world_lidar_at_scan,
+    )
 else:
     from research_results import records
-    from perception_data import DETECTOR_CLASSES, rigid_transform
+    from perception_data import (
+        DETECTOR_CLASSES, _rotation_quaternion, kitti_pose_tracks, rigid_transform, world_lidar_at_scan,
+    )
 
 STAGES = {
     "mapping": {"lidar", "timestamps", "detector_alignment", "ego_pose", "mapping_profile"},
@@ -161,32 +166,52 @@ def select_recording(recording, destination, scenes):
         writer.writerows(row for row in reader if row["scene"] in scenes)
 
 
-def tracklets(recording, track_file, profile, max_skew_ns):
+def tracklets(recording, track_file, profile, max_skew_ns, *, alignment_gap_ns=None, counters=None):
     frames = {(row["scene"], row["frame"]): row for row in records(recording / "frames.jsonl")}
+    pose_tracks = kitti_pose_tracks(frames.values()) if alignment_gap_ns is not None else {}
     tracks = defaultdict(list)
     with track_file.open() as source:
         for row in csv.DictReader(source, delimiter="\t"):
             if row["profile"] != profile or row["confirmed"] != "1":
                 continue
             capture = frames[row["scene"], row["frame"]]
-            if ("world_from_lidar" not in capture or
+            if alignment_gap_ns is not None:
+                world_from_lidar = world_lidar_at_scan(capture, pose_tracks, alignment_gap_ns)
+                if world_from_lidar is None:
+                    if counters is not None:
+                        counters["missing_pose_observations"] += 1
+                    continue
+            elif ("world_from_lidar" not in capture or
                     abs(capture["ego_timestamp_ns"] - capture["timestamp_ns"]) > max_skew_ns):
                 raise ValueError(f"Missing or unsynchronized LiDAR pose in {capture['frame']}")
-            world_from_lidar = rigid_transform(capture["world_from_lidar"])
+            else:
+                world_from_lidar = rigid_transform(capture["world_from_lidar"])
             raw_from_detector = np.linalg.inv(rigid_transform(capture["detector_from_lidar"]))
-            world_from_detector = world_from_lidar @ raw_from_detector
-            center = world_from_detector[:3, :3] @ [float(row[axis]) for axis in "xyz"] + world_from_detector[:3, 3]
+            raw_center = raw_from_detector[:3, :3] @ [float(row[axis]) for axis in "xyz"] + raw_from_detector[:3, 3]
+            center = world_from_lidar[:3, :3] @ raw_center + world_from_lidar[:3, 3]
             label = int(row["class_id"])
             if not 0 <= label < len(DETECTOR_CLASSES) or not np.isfinite(center).all():
                 raise ValueError("Invalid track geometry or class")
-            tracks[row["scene"], row["id"]].append({
+            observation = {
                 "frame": row["frame"], "timestamp_ns": capture["timestamp_ns"],
                 "timestamp_domain": capture["timestamp_domain"], "class_name": DETECTOR_CLASSES[label],
                 "center_world_m": center.tolist(), "confidence": float(row["score"]),
                 "evidence": "predicted_gap" if row["predicted"] == "1" else "observed",
-            })
+            }
+            if all(row.get(field) for field in ("length", "width", "height", "yaw")):
+                size = [float(row[field]) for field in ("length", "width", "height")]
+                yaw = float(row["yaw"])
+                if not np.isfinite([*size, yaw]).all() or min(size) <= 0:
+                    raise ValueError("Invalid track box dimensions or yaw")
+                box_rotation = np.array(((cos(yaw), -sin(yaw), 0), (sin(yaw), cos(yaw), 0), (0, 0, 1)))
+                observation["box_lidar"] = {
+                    "center_m": raw_center.tolist(), "size_m": size,
+                    "orientation_xyzw": _rotation_quaternion(raw_from_detector[:3, :3] @ box_rotation),
+                }
+            tracks[row["scene"], row["id"]].append(observation)
     for (scene, track), observations in tracks.items():
         yield {"scene": scene, "track_id": track, "profile": profile,
+               "pose_alignment": "scan_time" if alignment_gap_ns is not None else "nearest_recorded",
                "observations": sorted(observations, key=lambda row: row["timestamp_ns"])}
 
 
@@ -209,6 +234,8 @@ def main():
     tracks.add_argument("recording", type=Path)
     tracks.add_argument("tracks", type=Path)
     tracks.add_argument("--profile", default="studio")
+    tracks.add_argument("--align-scan-time", action="store_true",
+                        help="Interpolate KITTI ego poses to scan time and skip observations without pose support")
     tracks.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
@@ -228,11 +255,14 @@ def main():
                 json.dump(report, output, indent=2, allow_nan=False)
             print(json.dumps({"sessions": len(report["sessions"]), "inventory": str(args.output)}))
         elif args.command == "tracks":
-            rows = list(tracklets(args.recording, args.tracks, args.profile, 50_000_000))
+            counters = Counter()
+            gap = 250_000_000 if args.align_scan_time else None
+            rows = list(tracklets(args.recording, args.tracks, args.profile, 50_000_000,
+                                  alignment_gap_ns=gap, counters=counters))
             with args.output.open("x") as output:
                 for row in rows:
                     output.write(json.dumps(row, allow_nan=False) + "\n")
-            print(json.dumps({"tracklets": len(rows)}))
+            print(json.dumps({"tracklets": len(rows), **counters}))
         else:
             result = changed(json.loads(args.previous.read_text()), json.loads(args.current.read_text()))
             if args.subset:

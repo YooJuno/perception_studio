@@ -1,3 +1,4 @@
+from collections import Counter
 import json
 from pathlib import Path
 import tempfile
@@ -48,3 +49,25 @@ class SessionRunsTests(unittest.TestCase):
             result, = track["observations"]
             self.assertEqual(result["center_world_m"], [107, 1, 2])
             self.assertEqual(result["evidence"], "predicted_gap")
+
+    def test_world_track_boxes_use_scan_time_and_skip_unbracketed_poses(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            frame = {"dataset": "kitti-raw", "scene": "drive", "frame": "a", "timestamp_ns": 200,
+                     "timestamp_domain": "clock", "ego_timestamp_ns": 100,
+                     "detector_from_lidar": transform(np.eye(3), (0, 0, 2)).tolist(),
+                     "world_from_lidar": transform(np.eye(3), (100, 0, 2)).tolist()}
+            later = {**frame, "frame": "b", "timestamp_ns": 400, "ego_timestamp_ns": 300,
+                     "world_from_lidar": transform(np.eye(3), (110, 0, 2)).tolist()}
+            (root / "frames.jsonl").write_text("".join(json.dumps(record) + "\n" for record in (frame, later)))
+            path = root / "tracks.tsv"
+            path.write_text("scene\tframe\tprofile\tid\tclass_id\tx\ty\tz\tscore\tconfirmed\tpredicted\tlength\twidth\theight\tyaw\n"
+                            "drive\ta\tstudio\t1\t0\t7\t1\t2\t0.7\t1\t0\t4\t2\t1\t0\n"
+                            "drive\tb\tstudio\t1\t0\t7\t1\t2\t0.7\t1\t0\t4\t2\t1\t0\n")
+            counters = Counter()
+            track, = tracklets(root, path, "studio", 50, alignment_gap_ns=250, counters=counters)
+            result, = track["observations"]
+            self.assertEqual(result["center_world_m"], [112, 1, 2])
+            self.assertEqual(result["box_lidar"], {"center_m": [7, 1, 0], "size_m": [4, 2, 1],
+                                                 "orientation_xyzw": [0, 0, 0, 1]})
+            self.assertEqual(counters, {"missing_pose_observations": 1})
