@@ -219,4 +219,23 @@ sessions=tools/session_runs.py
 
 각 방식의 `*-frames.csv`에서 정합 상태, 점군 중첩률, inlier RMSE, 처리 시간과 기준 pose 대비 위치 오차를 확인할 수 있다. 준비된 세션에서 **Open odometry report…**로 `summary.json`을 열면 방식별로 위치 오차가 큰 프레임 5개를 확인하고 해당 스캔이나 카메라 영상으로 이동할 수 있다.
 
+## 재방문 후보 찾기
+
+InLiER v1.2.1의 원본 실행기로 준비된 녹화에서 재방문 후보를 찾는다. 입력에는 LiDAR 원본 스캔과 앱 Mapping에서 얻은 시각 있는 오도메트리를 사용한다. 출력에는 후보의 양쪽 프레임, 시각, 점수와 query LiDAR 좌표를 anchor LiDAR 좌표로 옮기는 6DoF 변환을 담는다. [InLiER](https://github.com/LTU-RAI/InLiER/tree/v1.2.1)
+
+```sh
+git submodule update --init modules/inlier
+python3 -m venv .venv-inlier
+.venv-inlier/bin/python -m pip install cmake==3.29.6 scikit-build-core pybind11
+PATH="$PWD/.venv-inlier/bin:$PATH" .venv-inlier/bin/python -m pip install \
+  --no-build-isolation --config-settings cmake.define.CMAKE_DISABLE_FIND_PACKAGE_nanoflann=TRUE \
+  ./modules/inlier tqdm
+
+"$python" tools/loop_closures.py "$prepared" \
+  --trajectory /tmp/odometry-maps/Mapping-GICP-1/trajectory.csv \
+  --inlier .venv-inlier/bin/inlier --threshold .35 --output /tmp/loop-closures
+```
+
+한 녹화에서 최근 구간을 제외할 때는 `--exclusion-seconds`를 사용한다. 별도 녹화를 기준으로 검색하려면 `--prior-recording`과 `--prior-trajectory`를 함께 지정한다. PCD 입력에는 InLiER 환경의 Open3D가 필요하다. `closures.jsonl`은 후보 검토와 정합에 사용할 수 있다.
+
 MIT 라이선스. 원본 [Vision Studio](https://github.com/YooJuno/vision_studio)와 [LiDAR Studio](https://github.com/YooJuno/lidar_studio)는 커밋을 고정한 서브모듈로 가져온다. 모델과 데이터는 각 제공자의 조건을 따른다.

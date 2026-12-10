@@ -9,3 +9,6 @@
 [submodule "modules/navsim"]
 	path = modules/navsim
 	url = https://github.com/autonomousvision/navsim.git
+[submodule "modules/inlier"]
+	path = modules/inlier
+	url = https://github.com/LTU-RAI/InLiER.git
