@@ -1,5 +1,6 @@
 #include "session_detection_ui.hpp"
 #include "session_labels.hpp"
+#include "session_review_bundle_ui.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/config.hpp>
@@ -244,6 +245,11 @@ void DrawRun(const DetectionRun& run)
     }
   } else ImGui::TextDisabled("Official annotations are unavailable for this release.");
   if (ImGui::Button("Review current frame")) ReviewFrame(dialog.frame, run);
+  ImGui::SameLine();
+  if (ImGui::Button("Export reviewed frames…")) {
+    OpenReviewedSceneExport(dialog.session, run.directory / "labels", Scene());
+    ImGui::CloseCurrentPopup();
+  }
   ImGui::SameLine();
   if (ImGui::SmallButton("Copy result folder")) ImGui::SetClipboardText(run.directory.u8string().c_str());
   if (run.cases.empty()) return;

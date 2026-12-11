@@ -148,6 +148,19 @@ KITTI 투영에 `--compensate-ego-motion`을 추가하면 OXTS pose로 LiDAR와 
 
 **Driving examples**에 설치된 주행이 표시된다. `frames.jsonl` 옆의 `labels/`에 라벨이 있으면 세션을 열 때 자동으로 연결한다. **Review 3D labels…**에서 박스 중심·크기·yaw·클래스를 수정하면 영상 위 투영이 갱신된다. **Accept box**, **Reject box**로 검수한 뒤 **Export revision**을 누르면 `labels/<scene>/<frame>/reviews/vN/review.json`을 생성한다. 원본 스냅샷, 검수 판정, 승인한 3D 박스와 카메라별 투영을 함께 저장한다. 같은 프레임을 다시 열면 최근 검수본을 불러온다.
 
+nuScenes **Scene detection… → Export reviewed frames…**에서 저장한 검수본 중 승인 박스가 있는 프레임을 선택하고 저장할 폴더를 고른다. 새 묶음에 LiDAR 원본, 카메라 영상과 보정, 승인한 3D 박스와 2D 투영, 모델 실행 정보와 판정 이력이 담긴다. 묶음의 `frames.jsonl`을 **Open prepared session…**으로 다시 열 수 있다. 카메라 라벨은 LiDAR 박스의 기하 투영이며, 미검수 영역의 객체 유무와 가림은 미확정 상태로 둔다.
+
+```python
+from tools.reviewed_scene_dataset import ReviewedSceneDataset
+
+sample = ReviewedSceneDataset("scene-0916-reviewed")[0]
+points = sample["lidar_xyzi"]
+boxes = sample["boxes_3d"]
+front = sample["cameras"]["CAM_FRONT"]
+```
+
+`python tools/reviewed_scene_dataset.py ./scene-0916-reviewed`로 이동한 묶음의 센서 파일, 프레임 시각, 승인 라벨 연결을 검사할 수 있다. 스크립트에서 같은 묶음을 만들려면 실행 파일의 `--export-reviewed-scene RECORDING --labels RUN/result/labels --scene NAME --output NEW_DIR`를 사용한다. `--frame LIDAR_TOKEN`을 반복해 프레임을 지정할 수 있다.
+
 nuScenes Mini와 Trainval의 공식 주석은 준비한 기록에 연결할 수 있다. `sample_token`으로 키프레임을 검증하고 공식 3D 박스를 LiDAR 좌표로 변환한다. **Review 3D labels…**에서 각 카메라에 투영한 박스를 볼 수 있고, **Tracks → Review dataset tracks…**에서 같은 객체의 공식 ID로 프레임을 따라갈 수 있다. 검수본은 씬의 `labels/<scene>/track-reviews/` 아래에 저장된다. [nuScenes 주석 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/docs/schema_nuscenes.md)
 
 ```sh

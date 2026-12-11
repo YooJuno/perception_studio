@@ -5,6 +5,7 @@
 #include "mapping_review_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "session_detection_ui.hpp"
+#include "session_review_bundle_ui.hpp"
 #include "session_labels.hpp"
 #include "track_review.hpp"
 #include "tracking_evaluation.hpp"
@@ -485,6 +486,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   }
   DrawLabelReview();
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
+  DrawReviewedSceneExport();
   DrawTrackReview();
   DrawLoopReview();
   if (const auto target = DrawMappingReview(active_session, busy, OpenSessionReviewFrame)) return target;

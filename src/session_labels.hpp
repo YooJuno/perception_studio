@@ -22,12 +22,19 @@ struct ReviewCamera {
   std::string transform_source;
 };
 
+struct SavedLabelRevision {
+  std::size_t version;
+  nlohmann::json document;
+};
+
 struct LabelReview {
   SessionFrame frame;
   std::filesystem::path directory;
   nlohmann::json original;
   std::vector<ReviewBox> boxes;
   std::vector<ReviewCamera> cameras;
+  std::optional<SavedLabelRevision> revision;
+  bool archived{};
 };
 
 struct BoxProjection {
@@ -44,6 +51,7 @@ std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const Review
 std::filesystem::path WriteVersionedReview(const std::filesystem::path& revisions,
                                            const char* filename, nlohmann::json data);
 std::filesystem::path ExportLabelReview(const LabelReview& review);
+nlohmann::json LabelReviewSnapshot(const LabelReview& review);
 void OpenLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
                      const std::filesystem::path& root, const std::filesystem::path& comparison = {});
 void DrawLabelReview();

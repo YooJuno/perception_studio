@@ -235,6 +235,7 @@ void DrawBoxEditor()
     }
   }
   ImGui::EndChild();
+  if (review->archived) return;
   auto& box = boxes[box_index];
   std::array<char, 128> label{};
   std::snprintf(label.data(), label.size(), "%s", box.label.c_str());
@@ -312,7 +313,8 @@ void DrawLabelReview()
   if (review) {
     ImGui::Text("%s  |  Frame %zu / %zu", review->frame.scene.c_str(), frame_index + 1, session->frames.size());
     ImGui::SameLine();
-    ImGui::TextDisabled("%s", IsGroundTruth(*review) ? "Dataset annotations" : "Detector predictions");
+    ImGui::TextDisabled("%s", review->archived ? "Reviewed export" :
+                        IsGroundTruth(*review) ? "Dataset annotations" : "Detector predictions");
     if (!frame_note.empty()) ImGui::TextDisabled("%s", frame_note.c_str());
     ImGui::BeginDisabled(draft);
     const bool previous = ImGui::SmallButton("Previous labeled");
@@ -342,18 +344,20 @@ void DrawLabelReview()
       DrawBoxEditor();
       ImGui::EndTable();
     }
-    ImGui::BeginDisabled(!draft);
-    if (ImGui::Button("Export revision")) {
-      try {
-        saved_path = ExportLabelReview(*review).u8string();
-        draft = false;
-        error.clear();
-      } catch (const std::exception& problem) {
-        error = problem.what();
+    if (!review->archived) {
+      ImGui::BeginDisabled(!draft);
+      if (ImGui::Button("Export revision")) {
+        try {
+          saved_path = ExportLabelReview(*review).u8string();
+          draft = false;
+          error.clear();
+        } catch (const std::exception& problem) {
+          error = problem.what();
+        }
       }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
     }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
   }
 
   if (ImGui::Button(draft ? "Discard draft" : "Close")) {

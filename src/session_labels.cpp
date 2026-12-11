@@ -115,7 +115,7 @@ void RestoreLatestReview(LabelReview& review)
   }
   if (snapshot.empty()) return;
   std::ifstream stream(snapshot);
-  const auto data = Json::parse(stream);
+  auto data = Json::parse(stream);
   if (data.value("type", "") != "ReviewedLabelFrame" || data.value("version", std::size_t{}) != newest ||
       data.at("source_snapshot") != review.original) return;
   const auto& decisions = data.at("decisions");
@@ -131,7 +131,9 @@ void RestoreLatestReview(LabelReview& review)
     const auto q = decision.at("orientation_xyzw").get<std::array<double, 4>>();
     const Eigen::Quaterniond corrected(q[3], q[0], q[1], q[2]);
     if (!std::isfinite(corrected.norm()) || std::abs(corrected.norm() - 1.) > 1e-5) return;
-    const auto direction = corrected * Eigen::Vector3d::UnitX();
+    const auto orientation = corrected.normalized();
+    box.source_rotation = {orientation.x(), orientation.y(), orientation.z(), orientation.w()};
+    const auto direction = orientation * Eigen::Vector3d::UnitX();
     box.yaw_deg = std::atan2(direction.y(), direction.x()) / radians_per_degree;
     if (!ValidReviewBox(box) || box.label.empty()) return;
     const auto state = decision.value("review_state", "");
@@ -140,6 +142,7 @@ void RestoreLatestReview(LabelReview& review)
     else if (state != "unreviewed") return;
   }
   review.boxes = std::move(restored);
+  review.revision = SavedLabelRevision{newest, std::move(data)};
 }
 }
 
@@ -183,6 +186,12 @@ LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::pa
     box.yaw_deg = std::atan2(direction.y(), direction.x()) / radians_per_degree;
   }
   RestoreLatestReview(review);
+  std::error_code status;
+  if (std::filesystem::is_regular_file(root.parent_path() / "bundle.json", status) &&
+      std::filesystem::is_regular_file(review.directory / "saved-review.json", status)) {
+    review.archived = true;
+    for (auto& box : review.boxes) box.state = ReviewBox::State::Accepted;
+  }
 
   if (!frame.timestamp_ns || frame.timestamp_domain.empty()) return review;
   for (const auto& camera : frame.cameras) {
@@ -244,7 +253,7 @@ std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const Review
   return projected;
 }
 
-std::filesystem::path ExportLabelReview(const LabelReview& review)
+Json LabelReviewSnapshot(const LabelReview& review)
 {
   Json decisions = Json::array();
   Json accepted = Json::array();
@@ -274,12 +283,16 @@ std::filesystem::path ExportLabelReview(const LabelReview& review)
                       {"camera_from_lidar_row_major", camera.geometry.camera_from_lidar}, {"boxes", std::move(projections)}});
   }
 
-  return WriteVersionedReview(review.directory / "reviews", "review.json",
-      {{"schema_version", 1}, {"type", "ReviewedLabelFrame"},
-       {"dataset", review.frame.dataset}, {"scene", review.frame.scene}, {"frame", review.frame.token},
-       {"timestamp_ns", *review.frame.timestamp_ns}, {"timestamp_domain", review.frame.timestamp_domain},
-       {"frame_id", "lidar_flu"}, {"units", "meters"}, {"source_snapshot", review.original},
-       {"decisions", std::move(decisions)}, {"accepted_boxes", std::move(accepted)}, {"cameras", std::move(images)}});
+  return {{"schema_version", 1}, {"type", "ReviewedLabelFrame"},
+          {"dataset", review.frame.dataset}, {"scene", review.frame.scene}, {"frame", review.frame.token},
+          {"timestamp_ns", *review.frame.timestamp_ns}, {"timestamp_domain", review.frame.timestamp_domain},
+          {"frame_id", "lidar_flu"}, {"units", "meters"}, {"source_snapshot", review.original},
+          {"decisions", std::move(decisions)}, {"accepted_boxes", std::move(accepted)}, {"cameras", std::move(images)}};
+}
+
+std::filesystem::path ExportLabelReview(const LabelReview& review)
+{
+  return WriteVersionedReview(review.directory / "reviews", "review.json", LabelReviewSnapshot(review));
 }
 
 std::filesystem::path WriteVersionedReview(const std::filesystem::path& revisions,

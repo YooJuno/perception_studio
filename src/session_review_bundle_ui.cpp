@@ -1,0 +1,171 @@
+#include "session_review_bundle_ui.hpp"
+
+#include <imgui.h>
+#include <lidar_viewer/file_dialog.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <future>
+#include <utility>
+
+namespace perception {
+namespace {
+namespace fs = std::filesystem;
+
+struct ExportDialog {
+  std::shared_ptr<const PreparedSession> session;
+  fs::path labels, destination;
+  std::string scene, error;
+  std::vector<ReviewedFrameSelection> frames;
+  std::vector<bool> selected;
+  bool open{}, finished{};
+};
+
+ExportDialog dialog;
+std::future<std::vector<ReviewedFrameSelection>> reading;
+std::future<void> writing;
+lidar_viewer::FileDialog picker;
+
+void ReadSelection()
+{
+  if (reading.valid()) return;
+  dialog.frames.clear();
+  dialog.selected.clear();
+  dialog.error.clear();
+  reading = std::async(std::launch::async, [session = dialog.session, labels = dialog.labels, scene = dialog.scene] {
+    return FindReviewedFrames(*session, labels, scene);
+  });
+}
+
+void StartExport(const fs::path& parent)
+{
+  std::vector<ReviewedFrameSelection> selection;
+  for (std::size_t index = 0; index < dialog.frames.size(); ++index) {
+    if (dialog.selected[index]) selection.push_back(dialog.frames[index]);
+  }
+  const auto name = dialog.scene + "-reviewed";
+  dialog.destination = parent / fs::u8path(name);
+  for (std::size_t n = 2; fs::exists(dialog.destination); ++n) {
+    dialog.destination = parent / fs::u8path(name + "-" + std::to_string(n));
+  }
+  dialog.error.clear();
+  dialog.finished = false;
+  writing = std::async(std::launch::async, [session = dialog.session, labels = dialog.labels, scene = dialog.scene,
+                       selection = std::move(selection), output = dialog.destination] {
+    ExportReviewedScene(*session, labels, scene, selection, output);
+  });
+}
+
+void PollExport()
+{
+  using namespace std::chrono_literals;
+  if (reading.valid() && reading.wait_for(0ms) == std::future_status::ready) {
+    dialog.frames = reading.get();
+    dialog.selected.assign(dialog.frames.size(), true);
+  }
+  if (const auto path = picker.Poll()) {
+    if (!path->error.empty()) dialog.error = path->error;
+    else if (!path->path.empty()) StartExport(path->path);
+  }
+  if (writing.valid() && writing.wait_for(0ms) == std::future_status::ready) {
+    writing.get();
+    dialog.finished = true;
+  }
+}
+
+void DrawFrames()
+{
+  if (dialog.frames.empty()) {
+    if (!reading.valid() && dialog.error.empty()) ImGui::TextWrapped("Save a frame revision with at least one accepted box.");
+    return;
+  }
+  if (ImGui::SmallButton("Select all")) std::fill(dialog.selected.begin(), dialog.selected.end(), true);
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Clear selection")) std::fill(dialog.selected.begin(), dialog.selected.end(), false);
+  const auto count = std::min<std::size_t>(dialog.frames.size(), 9);
+  if (!ImGui::BeginTable("Reviewed frames", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg |
+                        ImGuiTableFlags_SizingStretchProp, {0.f, ImGui::GetFrameHeightWithSpacing() * float(count + 1)})) return;
+  ImGui::TableSetupColumn("Frame");
+  ImGui::TableSetupColumn("Revision");
+  ImGui::TableSetupColumn("Approved boxes");
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableHeadersRow();
+  for (std::size_t index = 0; index < dialog.frames.size(); ++index) {
+    const auto& frame = dialog.frames[index];
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    const auto label = std::to_string(frame.index + 1);
+    bool selected = dialog.selected[index];
+    if (ImGui::Checkbox(label.c_str(), &selected)) dialog.selected[index] = selected;
+    ImGui::TableSetColumnIndex(1);
+    ImGui::Text("v%zu", frame.version);
+    ImGui::TableSetColumnIndex(2);
+    ImGui::Text("%zu", frame.accepted);
+  }
+  ImGui::EndTable();
+}
+}
+
+void OpenReviewedSceneExport(std::shared_ptr<const PreparedSession> session, const fs::path& labels, std::string scene)
+{
+  if (!reading.valid() && !writing.valid() && !picker.Active()) {
+    dialog = {};
+    dialog.session = std::move(session);
+    dialog.labels = labels;
+    dialog.scene = std::move(scene);
+  }
+  dialog.open = true;
+}
+
+void DrawReviewedSceneExport()
+{
+  if (!dialog.session) return;
+  try {
+    if (std::exchange(dialog.open, false)) {
+      ImGui::OpenPopup("Export reviewed frames");
+      if (!writing.valid() && !picker.Active()) ReadSelection();
+    }
+    PollExport();
+  } catch (const std::exception& error) {
+    dialog.error = error.what();
+  }
+  const auto* viewport = ImGui::GetMainViewport();
+  const auto width = std::max(1.f, std::min(500.f, viewport->Size.x - 24.f));
+  ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
+  ImGui::SetNextWindowSizeConstraints({width, 0.f}, {width, std::max(1.f, viewport->Size.y - 24.f)});
+  if (!ImGui::BeginPopupModal("Export reviewed frames", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  ImGui::TextUnformatted(dialog.scene.c_str());
+  const bool busy = reading.valid() || writing.valid() || picker.Active();
+  if (reading.valid()) ImGui::TextDisabled("Reading saved reviews…");
+  if (writing.valid()) ImGui::TextDisabled("Copying sensor files and approved labels…");
+  ImGui::BeginDisabled(busy);
+  DrawFrames();
+  const auto count = std::count(dialog.selected.begin(), dialog.selected.end(), true);
+  ImGui::BeginDisabled(count == 0);
+  const auto button = "Export " + std::to_string(count) + (count == 1 ? " frame…" : " frames…");
+  if (ImGui::Button(button.c_str())) {
+    try { picker.OpenDirectory(dialog.finished ? dialog.destination.parent_path() : fs::current_path()); }
+    catch (const std::exception& error) { dialog.error = error.what(); }
+  }
+  ImGui::EndDisabled();
+  if (!dialog.error.empty()) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Reload reviews")) {
+      try { ReadSelection(); }
+      catch (const std::exception& error) { dialog.error = error.what(); }
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Close")) {
+    ImGui::CloseCurrentPopup();
+    dialog = {};
+  }
+  ImGui::EndDisabled();
+  if (dialog.finished) {
+    ImGui::TextWrapped("%s", dialog.destination.u8string().c_str());
+    if (ImGui::SmallButton("Copy export path")) ImGui::SetClipboardText(dialog.destination.u8string().c_str());
+  }
+  if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());
+  ImGui::EndPopup();
+}
+}

@@ -8,6 +8,7 @@
 #include "loop_maps.hpp"
 #include "navsim_review_ui.hpp"
 #include "nuscenes_import_ui.hpp"
+#include "session_review_bundle.hpp"
 
 #include <csignal>
 #include <charconv>
@@ -133,6 +134,7 @@ int Run(std::vector<std::string> args)
 #endif
   if (const auto status = perception::industrial::RunCommand(args)) return *status;
   if (args.size() > 1 && args[1] == "--session-quality") return perception::PrintSessionQuality(args);
+  if (args.size() > 1 && args[1] == "--export-reviewed-scene") return perception::ExportReviewedSceneCommand(args);
   auto workspace = Workspace::Vision;
   if (args.size() > 1) {
     const std::string_view mode = args[1];
@@ -148,6 +150,7 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio lidar --rebuild-loop-maps GRAPH [--voxel M]\n"
                 << "       perception_studio lidar --compare-static-maps FILTERED [--voxel M]\n"
                 << "       perception_studio --session-quality PATH [--max-skew-ms MS]\n"
+                << "       perception_studio --export-reviewed-scene PATH --labels DIR --scene NAME --output DIR [--frame TOKEN ...]\n"
                 << "       perception_studio vision --navsim-review DIRECTORY\n"
                 << "       perception_studio vision --trajectory-review DIRECTORY|REPORT.json\n"
                 << "       perception_studio --industrial-job FILE [--output REPORT]\n"
