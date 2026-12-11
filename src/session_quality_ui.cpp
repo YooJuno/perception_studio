@@ -1,0 +1,213 @@
+#include "perception/session_quality.hpp"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <chrono>
+#include <future>
+#include <limits>
+#include <utility>
+
+namespace perception {
+namespace {
+struct QualityReview {
+  std::shared_ptr<const PreparedSession> session;
+  SessionQuality quality;
+  double limit_ms;
+};
+
+std::optional<QualityReview> review;
+std::future<QualityReview> checking;
+std::string selected_scene;
+std::string error;
+double limit_ms = DefaultSessionSkewMs;
+bool show_review{};
+
+void CheckQuality(std::shared_ptr<const PreparedSession> session, std::filesystem::path manifest)
+{
+  if (checking.valid()) return;
+  error.clear();
+  const double requested = limit_ms;
+  checking = std::async(std::launch::async, [session = std::move(session), path = std::move(manifest), requested]() mutable {
+    if (!session) session = std::make_shared<PreparedSession>(ReadPreparedSession(path));
+    auto quality = AnalyzeSessionQuality(*session, requested);
+    return QualityReview{std::move(session), std::move(quality), requested};
+  });
+}
+
+void PollQuality()
+{
+  if (!checking.valid() || checking.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  try {
+    review = checking.get();
+    if (review->quality.count(selected_scene) == 0) selected_scene = review->quality.begin()->first;
+  } catch (const std::exception& problem) {
+    error = problem.what();
+  }
+}
+
+void DrawTimingRow(const char* name, const SessionTimingQuality& timing)
+{
+  ImGui::TableNextRow();
+  ImGui::TableNextColumn();
+  ImGui::TextUnformatted(name);
+  ImGui::TableNextColumn();
+  ImGui::Text("%zu", timing.paired);
+  ImGui::TableNextColumn();
+  if (timing.p95_ms) ImGui::Text("%.2f ms", *timing.p95_ms);
+  else ImGui::TextDisabled("—");
+  ImGui::TableNextColumn();
+  ImGui::Text("%zu", timing.above_limit);
+}
+
+void DrawTiming(const SessionSceneQuality& scene)
+{
+  if (!ImGui::BeginTable("Timing coverage", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) return;
+  ImGui::TableSetupColumn("Sensor");
+  ImGui::TableSetupColumn("Paired");
+  ImGui::TableSetupColumn("P95 skew");
+  ImGui::TableSetupColumn("Above limit");
+  ImGui::TableHeadersRow();
+  for (const auto& [camera, timing] : scene.cameras) DrawTimingRow(camera.c_str(), timing);
+  DrawTimingRow("Ego pose", scene.ego);
+  ImGui::EndTable();
+}
+
+std::optional<Workspace> DrawIssues(const SessionSceneQuality& scene, bool busy, const QualityNavigation& navigate)
+{
+  std::optional<Workspace> target;
+  if (scene.issues.empty()) {
+    ImGui::TextDisabled("No issues in this scene.");
+    return target;
+  }
+  if (!ImGui::BeginTable("Session quality issues", 5,
+      ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY, {0.f, 260.f})) return target;
+  ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 58.f);
+  ImGui::TableSetupColumn("Sensor", ImGuiTableColumnFlags_WidthFixed, 118.f);
+  ImGui::TableSetupColumn("Issue");
+  ImGui::TableSetupColumn("Timing", ImGuiTableColumnFlags_WidthFixed, 87.f);
+  ImGui::TableSetupColumn("Open", ImGuiTableColumnFlags_WidthFixed, 90.f);
+  ImGui::TableHeadersRow();
+
+  ImGuiListClipper clipper;
+  clipper.Begin(static_cast<int>(std::min(scene.issues.size(),
+                static_cast<std::size_t>(std::numeric_limits<int>::max()))));
+  while (clipper.Step()) {
+    for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
+      const auto& issue = scene.issues[static_cast<std::size_t>(index)];
+      ImGui::PushID(index);
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::Text("%zu", issue.frame + 1);
+      ImGui::TableNextColumn();
+      const char* sensor = issue.sensor == QualitySensor::Lidar ? "LiDAR" :
+                           issue.sensor == QualitySensor::Ego ? "Ego pose" : "Camera";
+      ImGui::TextUnformatted(issue.camera.empty() ? sensor : issue.camera.c_str());
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(issue.detail.data(), issue.detail.data() + issue.detail.size());
+      ImGui::TableNextColumn();
+      if (issue.offset_ms) ImGui::Text("%+.2f ms", *issue.offset_ms);
+      else if (issue.interval_ms) ImGui::Text("%.2f ms", *issue.interval_ms);
+      else ImGui::TextDisabled("—");
+      ImGui::TableNextColumn();
+      const bool camera = issue.sensor == QualitySensor::Camera && !issue.camera.empty() &&
+                          issue.code != "missing_camera" && issue.code != "missing_image" &&
+                          issue.code != "duplicate_channel";
+      ImGui::BeginDisabled(busy || issue.code == "missing_scan");
+      const bool open_scan = ImGui::SmallButton("Scan");
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+      ImGui::BeginDisabled(busy || !camera);
+      const bool open_image = ImGui::SmallButton("Image");
+      ImGui::EndDisabled();
+      if (open_scan || open_image) {
+        const auto workspace = open_scan ? Workspace::Lidar : Workspace::Vision;
+        try {
+          navigate(review->session, issue.frame, workspace, open_image ? std::string_view(issue.camera) : "");
+          target = workspace;
+          ImGui::CloseCurrentPopup();
+        } catch (const std::exception& problem) {
+          error = problem.what();
+        }
+      }
+      ImGui::PopID();
+    }
+  }
+  ImGui::EndTable();
+  return target;
+}
+}
+
+bool SessionQualityBusy()
+{
+  return checking.valid();
+}
+
+void OpenSessionQuality(std::shared_ptr<const PreparedSession> session)
+{
+  review.reset();
+  selected_scene.clear();
+  show_review = true;
+  CheckQuality(std::move(session), {});
+}
+
+void OpenSessionQuality(const std::filesystem::path& manifest)
+{
+  review.reset();
+  selected_scene.clear();
+  show_review = true;
+  CheckQuality({}, manifest);
+}
+
+void ShowSessionQualityError(std::string message)
+{
+  review.reset();
+  error = std::move(message);
+  show_review = true;
+}
+
+std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& navigate)
+{
+  PollQuality();
+  if (std::exchange(show_review, false)) ImGui::OpenPopup("Session quality");
+  if (!ImGui::BeginPopupModal("Session quality", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
+
+  std::optional<Workspace> target;
+  if (review) {
+    ImGui::SetNextItemWidth(625.f);
+    if (ImGui::BeginCombo("##Quality scene", selected_scene.c_str())) {
+      for (const auto& [name, unused] : review->quality) {
+        if (ImGui::Selectable(name.c_str(), name == selected_scene)) selected_scene = name;
+      }
+      ImGui::EndCombo();
+    }
+    const auto& scene = review->quality.at(selected_scene);
+    ImGui::Text("%zu / %zu frames with issues  |  offset limit %.2f ms",
+                scene.affected_frames, scene.frames, review->limit_ms);
+    if (scene.maximum_scan_gap_ms) {
+      ImGui::Text("Largest LiDAR interval: %.2f ms", *scene.maximum_scan_gap_ms);
+      if (scene.typical_scan_interval_ms) {
+        ImGui::SameLine();
+        ImGui::TextDisabled("Median %.2f ms", *scene.typical_scan_interval_ms);
+      }
+    }
+    DrawTiming(scene);
+    if (!checking.valid()) target = DrawIssues(scene, busy, navigate);
+    ImGui::SetNextItemWidth(150.f);
+    ImGui::BeginDisabled(checking.valid());
+    ImGui::InputDouble("Time offset limit (ms)", &limit_ms, 0., 0., "%.2f");
+    ImGui::SameLine();
+    if (ImGui::Button("Run checks")) CheckQuality(review->session, {});
+    ImGui::EndDisabled();
+  }
+  if (checking.valid()) ImGui::TextUnformatted("Checking recording…");
+  if (!error.empty()) {
+    ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 625.f);
+    ImGui::TextUnformatted(error.c_str());
+    ImGui::PopTextWrapPos();
+  }
+  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+  return target;
+}
+}

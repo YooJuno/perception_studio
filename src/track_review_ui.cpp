@@ -1,0 +1,514 @@
+#include "track_review.hpp"
+#include "perception/lidar_session.hpp"
+
+#include <imgui.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <future>
+#include <limits>
+#include <optional>
+#include <utility>
+
+namespace perception {
+namespace {
+constexpr const char* kTitle = "Track review";
+constexpr ImU32 kDetected = IM_COL32(90, 218, 158, 255);
+constexpr ImU32 kPredicted = IM_COL32(128, 176, 238, 255);
+constexpr ImU32 kInterpolated = IM_COL32(251, 189, 90, 255);
+std::future<TrackReview> loading;
+std::optional<TrackReview> review;
+std::size_t track_index{};
+std::size_t point_index{};
+std::optional<std::size_t> fragment;
+std::optional<std::size_t> requested_frame;
+std::optional<std::size_t> displayed_scan;
+std::vector<ImVec2> scan_points;
+int frame_slider = 1;
+double max_gap_s = 1.;
+float zoom = 1.f;
+std::string error;
+std::string status;
+std::filesystem::path exported;
+bool show{};
+bool draft{};
+struct SwitchReview {
+  TrackSwitchFocus focus;
+  std::filesystem::path revisions;
+  void (*back)(){};
+};
+std::optional<SwitchReview> switch_review;
+
+const char* EvidenceLabel(TrackEvidence evidence, const ReviewTrack& track)
+{
+  return evidence == TrackEvidence::Observed ? (track.dataset_annotations ? "Dataset annotation" : "Detection") :
+         evidence == TrackEvidence::Predicted ? "Tracker prediction" : "Interpolation";
+}
+
+const char* DecisionLabel(ReviewBox::State state)
+{
+  return state == ReviewBox::State::Accepted ? "Accepted" :
+         state == ReviewBox::State::Rejected ? "Rejected" : "Unreviewed";
+}
+
+ImU32 EvidenceColor(TrackEvidence evidence)
+{
+  return evidence == TrackEvidence::Observed ? kDetected :
+         evidence == TrackEvidence::Predicted ? kPredicted : kInterpolated;
+}
+
+void SelectTrack(std::size_t index)
+{
+  track_index = index;
+  point_index = 0;
+  frame_slider = 1;
+  fragment.reset();
+  zoom = 1.f;
+}
+
+void SelectObservation(const TrackReviewLocation& location)
+{
+  SelectTrack(location.track);
+  point_index = location.observation;
+  frame_slider = static_cast<int>(point_index + 1);
+}
+
+void SelectFrameInTrack(std::size_t track, std::size_t frame)
+{
+  const auto& observations = review->tracks[track].observations;
+  const auto at = std::lower_bound(observations.begin(), observations.end(), frame,
+    [](const auto& row, auto value) { return row.frame < value; });
+  if (at != observations.end() && at->frame == frame) {
+    SelectObservation({track, static_cast<std::size_t>(at - observations.begin())});
+  }
+}
+
+std::string TrackSummary(const ReviewTrack& track)
+{
+  return "#" + (track.dataset_annotations ? track.id.substr(0, 8) : track.id) + "  " + track.label + "  |  " +
+         std::to_string(track.observations.front().frame + 1) + "–" +
+         std::to_string(track.observations.back().frame + 1);
+}
+
+void DrawFragmentContext(const ReviewTrack& primary, const ReviewTrack& other)
+{
+  const auto& frames = review->session->frames;
+  auto a = primary.observations.begin(), b = other.observations.begin();
+  const auto next_detection = [](auto current, auto end) {
+    return std::find_if(current, end, [](const auto& point) {
+      return point.evidence == TrackEvidence::Observed && point.box.state != ReviewBox::State::Rejected;
+    });
+  };
+  auto shortest = std::numeric_limits<std::int64_t>::max();
+  const TrackObservation* start = nullptr;
+  const TrackObservation* end = nullptr;
+  while (true) {
+    a = next_detection(a, primary.observations.end());
+    b = next_detection(b, other.observations.end());
+    if (a == primary.observations.end() || b == other.observations.end()) break;
+    const auto dt = *frames[b->frame].timestamp_ns - *frames[a->frame].timestamp_ns;
+    if (std::abs(dt) < shortest) {
+      shortest = std::abs(dt);
+      start = &*a;
+      end = &*b;
+    }
+    if (dt > 0) ++a;
+    else ++b;
+  }
+  if (!start) return;
+  ImGui::TextDisabled("Closest observations %.2f s apart", shortest / 1e9);
+  const auto& first_pose = review->scan_poses[start->frame];
+  const auto& second_pose = review->scan_poses[end->frame];
+  if (!first_pose || !second_pose) return;
+  const Eigen::Vector3d first = *first_pose * Eigen::Map<const Eigen::Vector3d>(start->box.center.data());
+  const Eigen::Vector3d second = *second_pose * Eigen::Map<const Eigen::Vector3d>(end->box.center.data());
+  ImGui::SameLine();
+  ImGui::TextDisabled("· %.2f m apart in world coordinates", (second - first).norm());
+}
+
+void DrawTrackSelector()
+{
+  ImGui::SetNextItemWidth(std::min(525.f, ImGui::GetContentRegionAvail().x));
+  const auto current = TrackSummary(review->tracks[track_index]);
+  if (!ImGui::BeginCombo("##track", current.c_str())) return;
+  for (std::size_t index = 0; index < review->tracks.size(); ++index) {
+    const auto& track = review->tracks[index];
+    const auto name = TrackSummary(track) + "  |  " + track.scene + " · " + track.profile;
+    ImGui::PushID(static_cast<int>(index));
+    if (ImGui::Selectable(name.c_str(), index == track_index)) SelectTrack(index);
+    ImGui::PopID();
+  }
+  ImGui::EndCombo();
+}
+
+void DrawJoin()
+{
+  ImGui::SetNextItemWidth(290.f);
+  const auto name = fragment ? TrackSummary(review->tracks[*fragment]) : "Choose track fragment";
+  if (ImGui::BeginCombo("##fragment", name.c_str())) {
+    bool found = false;
+    for (std::size_t index = 0; index < review->tracks.size(); ++index) {
+      if (!CanJoinTracks(review->tracks[track_index], review->tracks[index])) continue;
+      found = true;
+      ImGui::PushID(static_cast<int>(index));
+      if (ImGui::Selectable(TrackSummary(review->tracks[index]).c_str(), fragment == index)) fragment = index;
+      ImGui::PopID();
+    }
+    if (!found) ImGui::TextDisabled("No compatible track fragments.");
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!fragment);
+  if (ImGui::Button("Join to selected ID")) {
+    const auto other = *fragment;
+    const auto from = TrackSummary(review->tracks[other]);
+    const auto to = review->tracks[track_index].id;
+    try {
+      JoinTracks(*review, track_index, other);
+      SelectTrack(track_index - (other < track_index ? 1 : 0));
+      draft = true;
+      error.clear();
+      status = "Joined " + from + " to #" + to + ".";
+    } catch (const std::exception& problem) {
+      error = problem.what();
+    }
+  }
+  ImGui::EndDisabled();
+  if (fragment) DrawFragmentContext(review->tracks[track_index], review->tracks[*fragment]);
+}
+
+void DrawSwitchReview()
+{
+  try {
+    const auto [before, after] = LocateTrackSwitch(*review, switch_review->focus);
+    const auto& first = review->tracks[before.track];
+    const auto& second = review->tracks[after.track];
+    const auto& focus = switch_review->focus;
+    const auto previous = "Previous ID #" + focus.previous_id + "##before";
+    const auto changed = "Changed ID #" + focus.current_id + "##after";
+    if (ImGui::Button(previous.c_str())) SelectObservation(before);
+    ImGui::SameLine();
+    if (ImGui::Button(changed.c_str())) SelectObservation(after);
+    if (before.track == after.track) {
+      ImGui::TextDisabled("Both observations use track #%s", first.id.c_str());
+      return;
+    }
+    const bool allowed = CanJoinTracks(first, second);
+    const auto conflict = allowed ? std::nullopt : ConflictingTrackFrame(first, second);
+    if (allowed || conflict) {
+      ImGui::SameLine();
+      ImGui::BeginDisabled(!allowed);
+      const auto keep = "Keep ID #" + first.id;
+      const bool join = ImGui::Button(keep.c_str());
+      ImGui::EndDisabled();
+      if (join) {
+        const auto prior_id = first.id;
+        JoinTracks(*review, before.track, after.track);
+        draft = true;
+        const auto locations = LocateTrackSwitch(*review, focus);
+        SelectObservation(locations[1]);
+        error.clear();
+        status = "Joined track fragments under #" + prior_id + ".";
+        return;
+      }
+      if (conflict) {
+        ImGui::Text("Overlap at scan %zu. Reject the incorrect observation before joining.", *conflict + 1);
+        if (ImGui::SmallButton("Previous ID at overlap")) SelectFrameInTrack(before.track, *conflict);
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Changed ID at overlap")) SelectFrameInTrack(after.track, *conflict);
+      }
+    } else {
+      ImGui::TextDisabled("Joining requires the same object class and capture clock.");
+    }
+    DrawFragmentContext(first, second);
+  } catch (const std::exception& problem) {
+    error = problem.what();
+  }
+}
+
+void LoadSelectedScan(std::size_t index)
+{
+  scan_points.clear();
+  displayed_scan = index;
+  const auto& frame = review->session->frames[index];
+  const auto handles = MakeLidarFrames({&frame}, 0, 1);
+  const auto cloud = LoadFramePoints(handles.front());
+  const auto step = std::max<std::size_t>(1, (cloud.points.size() + 27'999) / 28'000);
+  scan_points.reserve(cloud.points.size() / step + 1);
+  for (std::size_t point = 0; point < cloud.points.size(); point += step) {
+    const auto& p = cloud.points[point];
+    scan_points.emplace_back(p.x, p.y);
+  }
+}
+
+void DrawScan(const TrackObservation& point)
+{
+  if (displayed_scan != point.frame) {
+    try {
+      LoadSelectedScan(point.frame);
+    } catch (const std::exception& problem) {
+      error = problem.what();
+    }
+  }
+  const auto origin = ImGui::GetCursorScreenPos();
+  const ImVec2 size{ImGui::GetContentRegionAvail().x, 300.f};
+  if (size.x < 1.f) return;
+  ImGui::InvisibleButton("##TrackScan", size);
+  if (ImGui::IsItemHovered() && ImGui::GetIO().MouseWheel != 0.) {
+    zoom = std::clamp(zoom * std::exp(.18f * ImGui::GetIO().MouseWheel), .25f, 12.f);
+  }
+  const ImVec2 end{origin.x + size.x, origin.y + size.y};
+  const auto& box = point.box;
+  const float scale = std::min(size.x, size.y) * zoom / 26.f;
+  const auto screen = [&](double x, double y) {
+    return ImVec2{origin.x + size.x / 2.f - float(y - box.center[1]) * scale,
+                  origin.y + size.y / 2.f - float(x - box.center[0]) * scale};
+  };
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(origin, end, IM_COL32(12, 19, 27, 255), 6);
+  draw->PushClipRect(origin, end, true);
+  for (const auto& sample : scan_points) {
+    const auto pixel = screen(sample.x, sample.y);
+    if (pixel.x < origin.x || pixel.x >= end.x || pixel.y < origin.y || pixel.y >= end.y) continue;
+    draw->AddRectFilled(pixel, {pixel.x + 1.4f, pixel.y + 1.4f}, IM_COL32(158, 174, 190, 140));
+  }
+  const auto q = ReviewBoxOrientation(box);
+  const Eigen::Quaterniond orientation(q[3], q[0], q[1], q[2]);
+  const Eigen::Map<const Eigen::Vector3d> center(box.center.data());
+  const auto to_screen = [&](double x, double y) {
+    const Eigen::Vector3d p = center + orientation * Eigen::Vector3d(x, y, 0.);
+    return screen(p.x(), p.y());
+  };
+  const double x = box.size[0] / 2., y = box.size[1] / 2.;
+  const ImVec2 corners[]{to_screen(-x,-y), to_screen(-x,y), to_screen(x,y), to_screen(x,-y)};
+  const auto color = EvidenceColor(point.evidence);
+  draw->AddPolyline(corners, 4, color, ImDrawFlags_Closed, 2.0f);
+  draw->AddLine(to_screen(0., 0.), to_screen(x, 0.), color, 2.0f);
+  draw->AddText({origin.x + 9, origin.y + 7}, color, "LiDAR top view");
+  draw->PopClipRect();
+}
+
+void DrawObservationTable(const ReviewTrack& track)
+{
+  const auto& points = track.observations;
+  ImGui::SetNextItemWidth(-58.f);
+  ImGui::SliderInt("Scan", &frame_slider, 1, static_cast<int>(points.size()), "%d", ImGuiSliderFlags_AlwaysClamp);
+  if (ImGui::IsItemDeactivatedAfterEdit()) point_index = static_cast<std::size_t>(frame_slider - 1);
+  if (!ImGui::BeginTable("##observations", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg, {0.f, 152.f})) return;
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableSetupColumn("Frame");
+  ImGui::TableSetupColumn("Source");
+  ImGui::TableSetupColumn("Decision");
+  ImGui::TableHeadersRow();
+  ImGuiListClipper clipper;
+  clipper.Begin(static_cast<int>(points.size()));
+  while (clipper.Step()) {
+    for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
+      const auto& row = points[static_cast<std::size_t>(index)];
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      const auto frame = std::to_string(row.frame + 1);
+      if (ImGui::Selectable(frame.c_str(), point_index == static_cast<std::size_t>(index),
+                            ImGuiSelectableFlags_SpanAllColumns)) {
+        point_index = static_cast<std::size_t>(index);
+        frame_slider = index + 1;
+      }
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(EvidenceLabel(row.evidence, track));
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(DecisionLabel(row.box.state));
+    }
+  }
+  ImGui::EndTable();
+}
+
+void DrawDecision(ReviewTrack& track)
+{
+  auto& sample = track.observations[point_index];
+  auto& box = sample.box;
+  if (sample.anchors) ImGui::TextDisabled("Between frames %zu and %zu", (*sample.anchors)[0]+1, (*sample.anchors)[1]+1);
+  else ImGui::TextDisabled("Source ID #%s", sample.source_id.c_str());
+  const double minimum = .01, maximum = 1e6;
+  ImGui::SetNextItemWidth(-68.f);
+  bool edited = ImGui::DragScalarN("Center", ImGuiDataType_Double, box.center.data(), 3, .025f, nullptr, nullptr, "%.2f");
+  ImGui::SetNextItemWidth(-68.f);
+  edited |= ImGui::DragScalarN("Size", ImGuiDataType_Double, box.size.data(), 3, .02f, &minimum, &maximum, "%.2f",
+                               ImGuiSliderFlags_AlwaysClamp);
+  ImGui::SetNextItemWidth(-68.f);
+  edited |= ImGui::DragScalar("Yaw °", ImGuiDataType_Double, &box.yaw_deg, .3f, nullptr, nullptr, "%.1f");
+  if (edited) {
+    box.state = ReviewBox::State::Pending;
+    draft = true;
+  }
+  if (ImGui::Button("Accept box")) {
+    if (ValidReviewBox(box)) {
+      box.state = ReviewBox::State::Accepted;
+      draft = true;
+      error.clear();
+    } else error = "The box needs finite coordinates and positive size.";
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Reject box")) {
+    box.state = ReviewBox::State::Rejected;
+    draft = true;
+  }
+  if (ImGui::SmallButton(track.dataset_annotations ? "Accept annotations in track" : "Accept detections in track")) {
+    for (auto& row : track.observations) {
+      if (row.evidence == TrackEvidence::Observed && row.box.state == ReviewBox::State::Pending &&
+          ValidReviewBox(row.box)) row.box.state = ReviewBox::State::Accepted;
+    }
+    draft = true;
+  }
+}
+}
+
+void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path,
+                     std::optional<std::size_t> initial_frame)
+{
+  if (loading.valid()) return;
+  review.reset();
+  exported.clear();
+  error.clear();
+  status.clear();
+  scan_points.clear();
+  displayed_scan.reset();
+  requested_frame = initial_frame;
+  switch_review.reset();
+  draft = false;
+  show = true;
+  loading = std::async(std::launch::async, ReadTrackReview, std::move(session), path);
+}
+
+void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
+                           const std::filesystem::path& revisions, TrackSwitchFocus focus, void (*back)())
+{
+  if (loading.valid()) throw std::runtime_error("Track review is still opening");
+  const auto latest = LatestTrackReviewFile(revisions);
+  OpenTrackReview(std::move(session), latest.empty() ? tracklets : latest);
+  switch_review = SwitchReview{std::move(focus), revisions, back};
+}
+
+void ShowTrackReviewError(std::string message)
+{
+  review.reset();
+  switch_review.reset();
+  exported.clear();
+  status.clear();
+  error = std::move(message);
+  show = true;
+}
+
+bool TrackReviewBusy()
+{
+  return loading.valid();
+}
+
+void DrawTrackReview()
+{
+  if (loading.valid() && loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    try {
+      review = loading.get();
+      SelectTrack(0);
+      if (switch_review) {
+        review->revision_root = switch_review->revisions;
+        SelectObservation(LocateTrackSwitch(*review, switch_review->focus)[0]);
+      } else if (requested_frame) {
+        auto nearest = std::numeric_limits<double>::infinity();
+        for (std::size_t index = 0; index < review->tracks.size(); ++index) {
+          const auto& observations = review->tracks[index].observations;
+          const auto at = std::lower_bound(observations.begin(), observations.end(), *requested_frame,
+                                           [](const auto& row, auto frame) {return row.frame < frame;});
+          if (at == observations.end() || at->frame != *requested_frame) continue;
+          const auto distance = std::hypot(at->box.center[0], at->box.center[1]);
+          if (distance >= nearest) continue;
+          nearest = distance;
+          SelectObservation({index, static_cast<std::size_t>(at - observations.begin())});
+        }
+      }
+    } catch (const std::exception& problem) {
+      error = problem.what();
+    }
+  }
+  if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
+  const auto viewport = ImGui::GetMainViewport()->Size;
+  ImGui::SetNextWindowSize({std::min(1060.f, viewport.x - 24.f), std::min(630.f, viewport.y - 24.f)}, ImGuiCond_Appearing);
+  if (!ImGui::BeginPopupModal(kTitle)) return;
+
+  if (loading.valid()) ImGui::TextUnformatted("Opening tracks…");
+  if (review) {
+    if (switch_review) {
+      DrawSwitchReview();
+    } else {
+      DrawTrackSelector();
+      DrawJoin();
+    }
+    auto& track = review->tracks[track_index];
+    ImGui::SetNextItemWidth(108.f);
+    ImGui::InputDouble("Max gap (s)", &max_gap_s, .1, 0., "%.2f");
+    ImGui::SameLine();
+    if (ImGui::Button("Propose gaps")) {
+      const auto selected = track.observations[point_index].frame;
+      try {
+        const auto added = ProposeTrackGaps(*review, track, max_gap_s);
+        if (added) {
+          const auto old = std::lower_bound(track.observations.begin(), track.observations.end(), selected,
+              [](const auto& p, auto index){return p.frame < index;});
+          point_index = static_cast<std::size_t>(old - track.observations.begin());
+          frame_slider = static_cast<int>(point_index + 1);
+          draft = true;
+        }
+        status = added ? std::to_string(added) + " boxes proposed for review." :
+          "No eligible gaps between detections with scan-time poses.";
+        error.clear();
+      } catch (const std::exception& problem) {
+        error = problem.what();
+      }
+    }
+    if (ImGui::BeginTable("##TrackPanels", 2, ImGuiTableFlags_BordersInnerV | ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("Scan", ImGuiTableColumnFlags_WidthStretch, 2.f);
+      ImGui::TableSetupColumn("Observations", ImGuiTableColumnFlags_WidthStretch, 1.2f);
+      ImGui::TableNextColumn();
+      DrawScan(track.observations[point_index]);
+      const auto& point = track.observations[point_index];
+      ImGui::Text("Session frame %zu · %s · %s", point.frame + 1,
+                  EvidenceLabel(point.evidence, track), DecisionLabel(point.box.state));
+      ImGui::TableNextColumn();
+      DrawObservationTable(track);
+      DrawDecision(track);
+      ImGui::EndTable();
+    }
+    if (review->missing_boxes) ImGui::TextDisabled("%zu source rows have no 3D box geometry.", review->missing_boxes);
+    ImGui::BeginDisabled(!draft);
+    if (ImGui::Button("Export revision")) {
+      try {
+        exported = ExportTrackReview(*review);
+        error.clear();
+        draft = false;
+      } catch (const std::exception& problem) {
+        error = problem.what();
+      }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+  }
+  const auto close = switch_review ? (draft ? "Discard and return" : "Return to evaluation") :
+                                      (draft ? "Discard draft" : "Close");
+  if (ImGui::Button(close)) {
+    const auto back = switch_review ? switch_review->back : nullptr;
+    review.reset();
+    scan_points.clear();
+    displayed_scan.reset();
+    switch_review.reset();
+    ImGui::CloseCurrentPopup();
+    if (back) back();
+  }
+  if (!status.empty()) ImGui::TextWrapped("%s", status.c_str());
+  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+  if (!exported.empty()) {
+    ImGui::TextWrapped("%s", exported.u8string().c_str());
+    if (ImGui::SmallButton("Copy export path")) ImGui::SetClipboardText(exported.u8string().c_str());
+  }
+  ImGui::EndPopup();
+}
+}

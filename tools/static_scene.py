@@ -4,15 +4,17 @@ import argparse
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
+import signal
+import sys
 from tempfile import TemporaryDirectory
 
 import numpy as np
 
 if __package__:
-    from .perception_data import rotation_xyzw, write_recording
+    from .perception_data import kitti_pose_tracks, rotation_xyzw, world_lidar_at_scan, write_recording
     from .research_results import records
 else:
-    from perception_data import rotation_xyzw, write_recording
+    from perception_data import kitti_pose_tracks, rotation_xyzw, world_lidar_at_scan, write_recording
     from research_results import records
 
 
@@ -51,31 +53,87 @@ def motion_for_track(observations, stationary_speed, moving_speed):
             yield observed[index], state, speed
 
 
-def moving_boxes(track_path, frames, annotations, stats, stationary_speed, moving_speed):
+def moving_boxes(track_path, frames, poses, annotations, stats, stationary_speed, moving_speed, *,
+                 scene=None, profile=None, approved_only=False):
+    revision = track_path.suffix.lower() == ".json"
+    if revision:
+        document = json.loads(track_path.read_text(encoding="utf-8"))
+        if (document.get("type") != "ReviewedTracklets" or document.get("schema_version") != 1
+                or document.get("frame_id") != "lidar_flu" or document.get("units") != "meters"):
+            raise ValueError("Choose a ReviewedTracklets revision in LiDAR coordinates")
+        tracks = document["tracks"]
+    else:
+        tracks = records(track_path)
+    if approved_only and not revision:
+        raise ValueError("Approved boxes require a saved track revision")
+    available, processed = set(), set()
     boxes = defaultdict(list)
-    for track in records(track_path):
-        if track.get("pose_alignment") != "scan_time":
-            raise ValueError("Export tracklets with tracks --align-scan-time before separating moving objects")
-        observations = track["observations"]
-        stats["predicted_gap_observations"] += sum(row["evidence"] == "predicted_gap" for row in observations)
+    for track in tracks:
+        if scene is not None and track["scene"] != scene:
+            continue
+        available.add(track["profile"])
+        if profile is not None and track["profile"] != profile:
+            continue
+        key = track["scene"], track["profile"], track["track_id"]
+        if key in processed:
+            raise ValueError("Repeated track within one recording and tracker profile")
+        processed.add(key)
+        observations = []
+        used = set()
+        for row in track["observations"]:
+            key = track["scene"], row["frame"]
+            frame = frames.get(key)
+            if (frame is None or key in used or row["timestamp_ns"] != frame["timestamp_ns"] or
+                    row["timestamp_domain"] != frame["timestamp_domain"]):
+                raise ValueError("A track observation does not match a unique source scan and timestamp")
+            used.add(key)
+            state = row.get("state", "unreviewed")
+            if state not in {"unreviewed", "accepted", "rejected"}:
+                raise ValueError("Invalid track review state")
+            if state == "rejected":
+                stats["rejected_observations"] += 1
+                continue
+            evidence = row["evidence"]
+            if evidence not in {"observed", "predicted_gap", "interpolated"}:
+                raise ValueError("Invalid track observation evidence")
+            if evidence != "observed":
+                stats[f"{evidence}_observations"] += 1
+                continue
+            box = row.get("box_lidar")
+            if revision or "center_world_m" not in row:
+                pose = poses.get(key)
+                if pose is None or box is None:
+                    stats["missing_geometry_or_pose"] += 1
+                    continue
+                center = np.asarray(box["center_m"], dtype=float)
+                row = {**row, "center_world_m": (pose[:3, :3] @ center + pose[:3, 3]).tolist()}
+            elif track.get("pose_alignment") != "scan_time":
+                raise ValueError("Export tracklets with tracks --align-scan-time before separating moving objects")
+            observations.append(row)
         for observation, state, speed in motion_for_track(observations, stationary_speed, moving_speed):
             key = track["scene"], observation["frame"]
-            frame = frames.get(key)
-            if (frame is None or observation["timestamp_ns"] != frame["timestamp_ns"] or
-                    observation["timestamp_domain"] != frame["timestamp_domain"]):
-                raise ValueError("A track observation does not match its source scan and timestamp")
             box = observation.get("box_lidar")
             stats[f"{state}_observations"] += 1
-            if state == "moving" and box is not None:
+            selected = not approved_only or observation.get("state") == "accepted"
+            if selected and state == "moving" and box is not None:
+                stats["masking_boxes"] += 1
                 boxes[key].append(box)
             annotations.write(json.dumps({"scene": key[0], "frame": key[1], "track_id": track["track_id"],
+                                          "profile": track["profile"],
                                           "class_name": observation["class_name"], "state": state,
                                           "speed_m_s": speed, "box_lidar": box}, allow_nan=False) + "\n")
+    if not processed:
+        suffix = f" Available profiles: {', '.join(sorted(available))}." if available else ""
+        raise ValueError(f"No tracks match the selected scene and profile.{suffix}")
+    if profile is None and len(available) > 1:
+        raise ValueError(f"Choose one tracker profile: {', '.join(sorted(available))}")
     return boxes
 
 
 def points_inside_boxes(xyz, boxes, padding):
     inside = np.zeros(len(xyz), dtype=bool)
+    order = np.argsort(xyz[:, 0]) if len(boxes) > 3 else None
+    first_axis = xyz[order, 0] if order is not None else None
     for box in boxes:
         center = np.asarray(box["center_m"], dtype=float)
         size = np.asarray(box["size_m"], dtype=float)
@@ -83,20 +141,27 @@ def points_inside_boxes(xyz, boxes, padding):
             raise ValueError("Invalid oriented box in LiDAR coordinates")
         rotation = rotation_xyzw(box["orientation_xyzw"])
         half_size = size / 2 + padding
-        candidates = np.flatnonzero(~inside & np.all(np.abs(xyz - center) <= np.abs(rotation) @ half_size, axis=1))
+        bounds = np.abs(rotation) @ half_size
+        if order is None:
+            candidates = np.flatnonzero(~inside & np.all(np.abs(xyz - center) <= bounds, axis=1))
+        else:
+            left = first_axis.searchsorted(center[0] - bounds[0])
+            right = first_axis.searchsorted(center[0] + bounds[0], side="right")
+            sample = order[left:right]
+            candidates = sample[~inside[sample] & np.all(np.abs(xyz[sample, 1:] - center[1:]) <= bounds[1:], axis=1)]
         local = (xyz[candidates] - center) @ rotation
         inside[candidates] = np.all(np.abs(local) <= half_size, axis=1)
     return inside
 
 
-def cleaned_frames(frames, boxes, stage, output, padding, stats):
+def cleaned_frames(frames, boxes, stage, output, padding, stats, with_detector):
     for ordinal, frame in enumerate(frames.values(), 1):
         candidates = boxes.get((frame["scene"], frame["frame"]), ())
         if not candidates:
             yield frame
             continue
         path = Path(frame["lidar"])
-        fields = {"kitti-raw": 4, "nuscenes": 5}.get(frame["dataset"])
+        fields = {"kitti-raw": 4, "boreas-objects-v1": 4, "nuscenes": 5}.get(frame["dataset"])
         if not fields or path.suffix.lower() != ".bin" or path.stat().st_size % (4 * fields):
             raise ValueError(f"Unsupported raw scan format for removing a moving object: {path}")
         points = np.fromfile(path, dtype="<f4").reshape(-1, fields)
@@ -112,27 +177,46 @@ def cleaned_frames(frames, boxes, stage, output, padding, stats):
         lidar = Path("scans") / name
         cloud = lidar if fields == 5 else Path("detector-input") / name
         retained.tofile(stage / lidar)
-        if fields == 4:
+        if fields == 4 and with_detector:
             packed = np.zeros((len(retained), 5), dtype="<f4")
             packed[:, :4] = retained
             packed.tofile(stage / cloud)
         stats["changed_scans"] += 1
         stats["removed_points"] += count
-        yield {**frame, "lidar": str(output / lidar), "cloud": str(output / cloud)}
+        cleaned = {**frame, "lidar": str(output / lidar)}
+        if with_detector:
+            cleaned["cloud"] = str(output / cloud)
+        else:
+            cleaned.pop("cloud", None)
+        yield cleaned
 
 
-def generate(recording, tracklets, output, stationary_speed, moving_speed, padding):
-    manifest = recording / "frames.jsonl"
+def generate(recording, tracklets, output, stationary_speed, moving_speed, padding, *,
+             scene=None, profile=None, approved_only=False):
+    manifest = recording / "frames.jsonl" if recording.is_dir() else recording
     frames = {}
     for frame in records(manifest):
+        if scene is not None and frame["scene"] != scene:
+            continue
         key = frame["scene"], frame["frame"]
         if key in frames:
             raise ValueError("Repeated scene and frame identifier")
         for name in ("lidar", "cloud"):
-            frame[name] = str((manifest.parent / frame[name]).resolve())
+            if name in frame:
+                frame[name] = str((manifest.parent / frame[name]).resolve())
+        if not Path(frame["lidar"]).is_file():
+            raise ValueError(f"Original LiDAR scan is missing: {frame['lidar']}")
         for camera in frame["cameras"]:
             camera["image"] = str((manifest.parent / camera["image"]).resolve())
         frames[key] = frame
+    if not frames:
+        raise ValueError("No scans in the selected scene")
+    timed = {key: frame for key, frame in frames.items()
+             if frame.get("ego_timestamp_domain", frame["timestamp_domain"]) == frame["timestamp_domain"]}
+    kitti = kitti_pose_tracks(timed.values())
+    poses = {key: pose for key, frame in timed.items()
+             if (pose := world_lidar_at_scan(frame, kitti, 250_000_000)) is not None}
+    with_detector = all("cloud" in frame and "detector_from_lidar" in frame for frame in frames.values())
     stats = Counter(frames=len(frames), changed_scans=0, removed_points=0)
     output = output.resolve()
     if output.exists():
@@ -141,11 +225,27 @@ def generate(recording, tracklets, output, stationary_speed, moving_speed, paddi
     with TemporaryDirectory(prefix=f".{output.name}-", dir=output.parent) as directory:
         stage = Path(directory) / "output"
         (stage / "scans").mkdir(parents=True)
-        (stage / "detector-input").mkdir()
+        if with_detector:
+            (stage / "detector-input").mkdir()
         with (stage / "motion.jsonl").open("w", encoding="utf-8") as annotations:
-            boxes = moving_boxes(tracklets, frames, annotations, stats, stationary_speed, moving_speed)
-        write_recording(stage, cleaned_frames(frames, boxes, stage, output, padding, stats))
-        summary = {**stats, "source_recording": str(manifest.resolve()), "tracklets": str(tracklets.resolve()),
+            boxes = moving_boxes(tracklets, frames, poses, annotations, stats, stationary_speed, moving_speed,
+                                 scene=scene, profile=profile, approved_only=approved_only)
+        cleaned = cleaned_frames(frames, boxes, stage, output, padding, stats, with_detector)
+        if with_detector:
+            write_recording(stage, cleaned)
+        else:
+            with (stage / "frames.jsonl").open("w", encoding="utf-8") as capture:
+                for frame in cleaned:
+                    capture.write(json.dumps(frame, allow_nan=False) + "\n")
+        with (stage / "map-poses.jsonl").open("w", encoding="utf-8") as capture:
+            for (scene_id, token), pose in poses.items():
+                original = frames[scene_id, token]
+                capture.write(json.dumps({"scene": scene_id, "frame": token, "timestamp_ns": original["timestamp_ns"],
+                                          "timestamp_domain": original["timestamp_domain"],
+                                          "world_from_lidar": pose.tolist()}, allow_nan=False) + "\n")
+        summary = {"type": "StaticScene", "schema_version": 1, **stats, "posed_frames": len(poses),
+                   "source_recording": str(manifest.resolve()), "tracklets": str(tracklets.resolve()),
+                   "scene": scene, "profile": profile, "approved_only": approved_only,
                    "stationary_speed_m_s": stationary_speed, "moving_speed_m_s": moving_speed, "padding_m": padding}
         (stage / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         stage.rename(output)
@@ -160,13 +260,22 @@ def main():
     parser.add_argument("--stationary-speed", type=float, default=.3)
     parser.add_argument("--moving-speed", type=float, default=1.)
     parser.add_argument("--padding-m", type=float, default=0.)
+    parser.add_argument("--scene")
+    parser.add_argument("--profile")
+    parser.add_argument("--approved-only", action="store_true", help="Remove points only for approved detections")
     args = parser.parse_args()
+
+    def cancelled(signum, _):
+        sys.exit(128 + signum)
+
+    signal.signal(signal.SIGTERM, cancelled)
     try:
         if (not np.isfinite([args.stationary_speed, args.moving_speed, args.padding_m]).all()
                 or not 0 <= args.stationary_speed < args.moving_speed or args.padding_m < 0):
             raise ValueError("Set increasing nonnegative speeds and a nonnegative box padding")
         report = generate(args.recording, args.tracklets, args.output,
-                          args.stationary_speed, args.moving_speed, args.padding_m)
+                          args.stationary_speed, args.moving_speed, args.padding_m,
+                          scene=args.scene, profile=args.profile, approved_only=args.approved_only)
         print(json.dumps(report))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Static scene: {error}\n")

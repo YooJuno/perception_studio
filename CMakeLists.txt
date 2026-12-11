@@ -11,6 +11,12 @@ find_package(Eigen3 CONFIG REQUIRED)
 find_package(glfw3 CONFIG REQUIRED)
 find_package(nlohmann_json CONFIG REQUIRED)
 find_package(Python3 COMPONENTS Interpreter REQUIRED)
+find_package(OpenCV CONFIG REQUIRED COMPONENTS core imgcodecs imgproc OPTIONAL_COMPONENTS calib3d calib geometry objdetect)
+if(NOT (TARGET opencv_calib3d OR (TARGET opencv_calib AND TARGET opencv_geometry AND TARGET opencv_objdetect)))
+  message(FATAL_ERROR "OpenCV camera calibration components are required for Industrial 3D")
+endif()
+find_package(PCL REQUIRED COMPONENTS common filters features registration)
+find_package(assimp CONFIG REQUIRED)
 set(LIDAR_VIEWER_USER_SETTINGS ON CACHE BOOL "Use the user settings directory for LiDAR")
 set(LIDAR_VIEWER_ENABLE_CUDA OFF CACHE BOOL "Enable CUDA LiDAR algorithms")
 set(LIDAR_STUDIO_ENABLE_LIO ON CACHE BOOL "Build the LiDAR-IMU replay helpers")
@@ -25,13 +31,33 @@ set(CMAKE_PROJECT_vision_studio_INCLUDE "${PERCEPTION_ROOT}/cmake/WorkspaceTarge
 add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
+add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/track_review.cpp)
+target_include_directories(perception_review_core PUBLIC include)
+target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json PRIVATE ${OpenCV_LIBS})
+
 add_executable(perception_studio MACOSX_BUNDLE
-  src/main.cpp src/loop_review.cpp src/loop_review_ui.cpp src/mapping_review.cpp src/session.cpp
-  src/session_mapping.cpp src/session_ui.cpp src/workspace.cpp)
-target_include_directories(perception_studio PRIVATE include)
-target_compile_definitions(perception_studio PRIVATE PERCEPTION_VERSION="${PROJECT_VERSION}")
-target_link_libraries(perception_studio PRIVATE perception_lidar perception_vision lidar_viewer_imgui
-  lidar_viewer_file_dialog lidar_viewer_mapping Eigen3::Eigen glfw nlohmann_json::nlohmann_json)
+  src/main.cpp src/boreas_examples_ui.cpp src/industrial.cpp src/industrial_bop_results.cpp src/industrial_calibration.cpp src/industrial_cli.cpp
+  src/industrial_consistency.cpp src/industrial_consistency_ui.cpp src/industrial_dataset.cpp
+  src/industrial_foundationpose.cpp src/industrial_mask_model.cpp
+  src/industrial_mask_preview.cpp src/industrial_pose.cpp src/industrial_segmentation.cpp src/industrial_ui.cpp
+  src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp
+  src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
+  src/map_pair.cpp src/mapping_review.cpp src/mapping_review_ui.cpp src/session_mapping.cpp src/session_motion.cpp
+  src/static_map.cpp src/static_map_ui.cpp
+  src/session_labels_ui.cpp src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
+  src/session_quality.cpp src/session_quality_ui.cpp
+  src/navsim_review_ui.cpp src/nuscenes_import_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
+target_include_directories(perception_studio PRIVATE include
+  "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"
+  "${PERCEPTION_ROOT}/modules/lidar/src/viewer/panels")
+file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" PERCEPTION_PYTHON_PATH)
+target_compile_definitions(perception_studio PRIVATE PERCEPTION_VERSION="${PROJECT_VERSION}"
+  PERCEPTION_PYTHON="${PERCEPTION_PYTHON_PATH}"
+  PERCEPTION_TOOLS="${PERCEPTION_ROOT}/tools"
+  PERCEPTION_INDUSTRIAL_TOOLS="${PERCEPTION_ROOT}/tools/industrial")
+target_link_libraries(perception_studio PRIVATE perception_review_core perception_lidar perception_vision lidar_viewer_imgui
+  lidar_viewer_file_dialog lidar_viewer_mapping Eigen3::Eigen glfw nlohmann_json::nlohmann_json
+  lidar_viewer_export pcl_features pcl_registration pcl_filters ${OpenCV_LIBS} assimp::assimp)
 set_target_properties(perception_studio PROPERTIES
   MACOSX_BUNDLE_BUNDLE_NAME "Perception Studio"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.yoojuno.perception-studio"
@@ -72,6 +98,12 @@ if(BUILD_TESTING)
   add_test(NAME vision_runtime COMMAND perception_studio vision --runtime-check)
   add_test(NAME lidar_runtime COMMAND perception_studio lidar --version)
   add_test(NAME perception_session COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_prepared_session.py"
+    "$<TARGET_FILE:perception_studio>")
+  add_executable(perception_track_review_test tests/check_track_review.cpp)
+  target_include_directories(perception_track_review_test PRIVATE src)
+  target_link_libraries(perception_track_review_test PRIVATE perception_review_core)
+  add_test(NAME perception_track_review COMMAND perception_track_review_test)
+  add_test(NAME perception_industrial COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_industrial.py"
     "$<TARGET_FILE:perception_studio>")
   add_test(NAME perception_data COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests -v)
   set_tests_properties(perception_data PROPERTIES WORKING_DIRECTORY "${PERCEPTION_ROOT}")

@@ -35,16 +35,20 @@ class ReferenceRecordings:
         if (row is None or row["timestamp_ns"] != endpoint["timestamp_ns"] or
                 row["timestamp_domain"] != endpoint["timestamp_domain"]):
             raise ValueError("A loop endpoint does not match its reference recording and timestamp")
-        return path, world_lidar_at_scan(row, tracks, 250_000_000)
+        world = row.get("reference_world_frame")
+        if world is not None and (not isinstance(world, str) or not world.strip()):
+            raise ValueError("A declared reference world frame needs a nonempty string ID")
+        return path, world_lidar_at_scan(row, tracks, 250_000_000), world
 
 
 def reference_check(candidate, references, max_distance, max_translation, max_rotation):
     anchor, query = candidate["anchor"], candidate["query"]
     estimate = rigid_transform(candidate["T_anchor_lidar_from_query_lidar"])
-    anchor_path, anchor_pose = references.resolve(anchor)
-    query_path, query_pose = references.resolve(query)
-    if (anchor_path != query_path or anchor["scene"] != query["scene"] or
-            anchor["timestamp_domain"] != query["timestamp_domain"]):
+    anchor_path, anchor_pose, anchor_world = references.resolve(anchor)
+    query_path, query_pose, query_world = references.resolve(query)
+    same_capture = (anchor_path == query_path and anchor["scene"] == query["scene"] and
+                    anchor["timestamp_domain"] == query["timestamp_domain"])
+    if anchor_world != query_world or (not same_capture and anchor_world is None):
         return {"status": "unavailable", "reason": "independent_world_frames"}
     if anchor_pose is None or query_pose is None:
         return {"status": "unavailable", "reason": "missing_scan_time_reference"}

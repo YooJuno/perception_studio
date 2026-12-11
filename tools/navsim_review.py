@@ -10,8 +10,10 @@ import numpy as np
 import yaml
 
 if __package__:
+    from .navsim_branches import read_details
     from .navsim_evaluation import NAVSIM_ROOT, SCRIPT_DIR, SPLITS, load_predictions, read_score_rows, split_tokens
 else:
+    from navsim_branches import read_details
     from navsim_evaluation import NAVSIM_ROOT, SCRIPT_DIR, SPLITS, load_predictions, read_score_rows, split_tokens
 
 METRICS = ("no_at_fault_collisions", "drivable_area_compliance", "driving_direction_compliance",
@@ -28,11 +30,16 @@ def stage_metrics(row, stage):
     return values
 
 
-def choose_tokens(options, candidates, baseline, model):
+def choose_tokens(options, candidates, baseline, model, branches=None):
     if options.token:
         if len(set(options.token)) != len(options.token) or not set(options.token) <= candidates:
             raise ValueError("Choose distinct native tokens from the selected stage")
         return options.token
+    if options.selection == "weighted-loss":
+        if branches is None:
+            raise ValueError("Weighted loss selection needs Stage 2 scores with branch details")
+        return sorted((token for token in candidates if branches[token]["epdms_loss"] > 1e-9),
+                      key=lambda token: (-branches[token]["epdms_loss"], token))[:options.count]
     deltas = {token: model[token]["score"] - baseline[token]["score"] for token in candidates}
     if options.selection == "regressions":
         return sorted((token for token in candidates if deltas[token] < -1e-9),
@@ -56,6 +63,9 @@ def scene_loader(dataset, split, stage, tokens, maps):
     frame_filter.include_synthetic_scenes = stage == "second"
     if stage == "first":
         frame_filter.tokens = list(tokens)
+    else:
+        frame_filter.tokens = []
+        frame_filter.synthetic_scene_tokens = list(tokens)
     data_split = yaml.safe_load((config / f"{split}.yaml").read_text())["data_split"]
     sensors = SensorConfig.build_no_sensors()
     sensors.cam_f0 = [frame_filter.num_history_frames - 1]
@@ -67,7 +77,7 @@ def scene_loader(dataset, split, stage, tokens, maps):
                        scene_filter=frame_filter, sensor_config=sensors)
 
 
-def render(scene, output, stage, paths, metrics):
+def render(scene, output, stage, paths, metrics, branch=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -125,11 +135,15 @@ def render(scene, output, stage, paths, metrics):
     figure.text(.042, .850, f"{token}   ·   {stage.capitalize()} stage   ·   "
                            f"{metrics[0][0]} {first_score:.3f}   /   {metrics[1][0]} {second_score:.3f}",
                 fontsize=10, color="#4a5c71")
-    baseline_drivable = metrics[0][1].get("drivable_area_compliance")
-    candidate_drivable = metrics[1][1].get("drivable_area_compliance")
-    if baseline_drivable is not None and candidate_drivable is not None and baseline_drivable != candidate_drivable:
-        figure.text(.042, .802, f"Drivable area compliance   {baseline_drivable:g} → {candidate_drivable:g}",
-                    fontsize=9.5, color="#4a5c71")
+    penalties = (("no_at_fault_collisions", "No at-fault collision"), ("drivable_area_compliance", "Drivable area"),
+                 ("driving_direction_compliance", "Driving direction"), ("traffic_light_compliance", "Traffic lights"))
+    changes = []
+    for field, label in penalties:
+        old, new = (values.get(field) for _, values in metrics)
+        if old is not None and new is not None and old != new:
+            changes.append(f"{label} {old:g} → {new:g}")
+    if changes:
+        figure.text(.042, .802, "   ·   ".join(changes), fontsize=9.5, color="#4a5c71")
     output.mkdir(parents=True)
     figure.savefig(output / "review.png", dpi=175)
     plt.close(figure)
@@ -148,9 +162,11 @@ def render(scene, output, stage, paths, metrics):
             **snapshot, "source": "ground_truth", "vector_map": lines[2:],
             "provenance": {"producer": "official NAVSIM scene", "dataset_id": "navsim", "annotation_origin": "dataset"},
         })
-    (output / "metrics.json").write_text(json.dumps(
-        {"token": token, "stage": stage, "map": scene.scene_metadata.map_name,
-         "models": dict(metrics), "delta": second_score - first_score}, indent=2, allow_nan=False) + "\n")
+    report = {"token": token, "stage": stage, "map": scene.scene_metadata.map_name,
+              "models": dict(metrics), "delta": second_score - first_score}
+    if branch is not None:
+        report["branch"] = branch
+    (output / "metrics.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
 
 def main():
@@ -158,6 +174,7 @@ def main():
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--maps", required=True, type=Path)
     parser.add_argument("--split", choices=SPLITS, default=SPLITS[0])
+    parser.add_argument("--group", action="append", default=[])
     parser.add_argument("--stage", choices=("first", "second"), default="first")
     parser.add_argument("--baseline", required=True, type=Path, help="Trajectory JSONL for the chosen stage")
     parser.add_argument("--candidate", required=True, type=Path, help="Trajectory JSONL for the chosen stage")
@@ -166,7 +183,8 @@ def main():
     parser.add_argument("--baseline-name", default="Baseline")
     parser.add_argument("--candidate-name", default="Candidate")
     parser.add_argument("--token", action="append")
-    parser.add_argument("--selection", choices=("regressions", "improvements", "lowest"), default="regressions")
+    parser.add_argument("--selection", choices=("regressions", "improvements", "lowest", "weighted-loss"),
+                        default="regressions")
     parser.add_argument("--count", type=int, default=3)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -175,7 +193,7 @@ def main():
             raise ValueError("Choose a positive scene count and distinct model names")
         if not (args.maps / "nuplan-maps-v1.0.json").is_file():
             raise ValueError("Select the extracted nuPlan maps directory")
-        first, second = split_tokens(args.split)
+        first, second = split_tokens(args.split, args.group)
         stage_tokens = first if args.stage == "first" else second
         baseline_path = load_predictions(args.baseline, stage_tokens, "baseline")
         candidate_path = load_predictions(args.candidate, stage_tokens, "candidate")
@@ -183,7 +201,13 @@ def main():
         candidate_rows = read_score_rows(args.candidate_scores, first | second)
         baseline = {token: stage_metrics(baseline_rows[token], args.stage) for token in stage_tokens}
         candidate = {token: stage_metrics(candidate_rows[token], args.stage) for token in stage_tokens}
-        chosen = choose_tokens(args, stage_tokens, baseline, candidate)
+        baseline_branches = candidate_branches = None
+        if args.stage == "second":
+            baseline_branches = read_details(args.baseline_scores, (first, second))
+            candidate_branches = read_details(args.candidate_scores, (first, second))
+        if args.selection == "weighted-loss" and (baseline_branches is None or candidate_branches is None):
+            raise ValueError("Weighted loss selection needs Stage 2 scores from --branch-details for both models")
+        chosen = choose_tokens(args, stage_tokens, baseline, candidate, candidate_branches)
         if not chosen:
             print(json.dumps({"scenes": []}))
             return
@@ -197,8 +221,15 @@ def main():
                      (args.candidate_name, Trajectory(candidate_path[token]))]
             if args.stage == "first":
                 paths.append(("Recorded trajectory", scene.get_future_trajectory()))
+            branch = None
+            if baseline_branches is not None and candidate_branches is not None:
+                old, new = baseline_branches[token], candidate_branches[token]
+                if old["parent"] != new["parent"]:
+                    raise ValueError(f"Different Stage 1 parents for {token}")
+                branch = {"parent": old["parent"], "models": [{"name": args.baseline_name, **old},
+                                                              {"name": args.candidate_name, **new}]}
             render(scene, args.output / token, args.stage, paths,
-                   [(args.baseline_name, baseline[token]), (args.candidate_name, candidate[token])])
+                   [(args.baseline_name, baseline[token]), (args.candidate_name, candidate[token])], branch)
         print(json.dumps({"scenes": chosen, "output": str(args.output.resolve())}))
     except (OSError, ValueError, KeyError, RuntimeError) as error:
         parser.exit(1, f"NAVSIM review: {error}\n")

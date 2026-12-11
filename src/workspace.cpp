@@ -1,8 +1,12 @@
 #include "perception/workspace.hpp"
+#include "perception/industrial.hpp"
 #include "perception/session.hpp"
+#include "navsim_review_ui.hpp"
+#include "session_labels.hpp"
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <exception>
 #include <utility>
 
 namespace perception {
@@ -11,6 +15,7 @@ struct WindowPosition { int x, y, width, height; bool maximized; };
 
 std::optional<WindowPosition> last_window;
 std::optional<Workspace> next_workspace;
+std::string switch_error;
 
 void SwitchTo(Workspace workspace)
 {
@@ -40,6 +45,13 @@ GLFWwindow* CreateWindow(int width, int height)
   return window;
 }
 
+void ReleaseWorkspaceImages()
+{
+  industrial::ReleaseMaskPreview();
+  ReleaseLabelReviewImages();
+  ReleaseNavsimReviewImages();
+}
+
 void ReleaseGraphics()
 {
   if (next_workspace) glfwDefaultWindowHints();
@@ -66,23 +78,40 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
     ImGui::MenuItem(vision ? "Vision" : "LiDAR", nullptr, true, false);
     confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
     ImGui::Separator();
+    industrial::DrawMenu(busy);
     DrawSessionMenu(busy);
+    if (vision) DrawNavsimReviewMenu(busy);
     ImGui::EndPopup();
   }
   if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);
-  if (confirm) ImGui::OpenPopup("Switch workspace");
+  industrial::DrawWindow();
+  if (vision) DrawNavsimReview();
+  if (confirm) {
+    switch_error.clear();
+    ImGui::OpenPopup("Switch workspace");
+  }
   if (ImGui::BeginPopupModal("Switch workspace", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
     ImGui::Text("Open the %s workspace?", next_name);
     ImGui::TextDisabled("Save results you want to keep before switching.");
     ImGui::BeginDisabled(busy);
     if (ImGui::Button("Open")) {
-      SwitchTo(next);
-      ImGui::CloseCurrentPopup();
+      try {
+        WorkspaceSessionInput(next);
+        SwitchTo(next);
+        ImGui::CloseCurrentPopup();
+      } catch (const std::exception& problem) {
+        switch_error = problem.what();
+      }
     }
     ImGui::SetItemDefaultFocus();
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+    if (!switch_error.empty()) {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 420.f);
+      ImGui::TextUnformatted(switch_error.c_str());
+      ImGui::PopTextWrapPos();
+    }
     ImGui::EndPopup();
   }
 }

@@ -20,7 +20,11 @@ def key(row):
 
 
 def examples(recording, targets):
-    captures = {key(frame): frame for frame in records(recording / "frames.jsonl")}
+    return camera_features(records(recording / "frames.jsonl"), targets)
+
+
+def camera_features(frames, targets):
+    captures = {key(frame): frame for frame in frames}
     rig = None
     offsets = None
     features = []
@@ -66,9 +70,10 @@ def train_joint(x, y, channels, epochs, regularization):
     planner = rng.normal(0, (channels * width)**-.5, (channels * width, y.shape[1]))
     offset = np.zeros(y.shape[1])
     coefficient = regularization / (features * width)
+    camera_rows = x.reshape(-1, features)
     initial_loss = final_loss = None
     for epoch in range(epochs + 1):
-        encoded, cameras = joint_encode(x, encoder, bias, channels)
+        encoded, _ = joint_encode(x, encoder, bias, channels)
         shared = encoded.reshape(len(x), -1)
         error = shared @ planner + offset - y
         loss = float(np.mean(error**2))
@@ -80,7 +85,7 @@ def train_joint(x, y, channels, epochs, regularization):
         gradient = (2.0 / error.size) * error
         back = (gradient @ planner.T).reshape(encoded.shape) * (1 - encoded**2)
         # Differentiate the supervised waypoint loss through both components.
-        encoder -= .035 * (np.einsum("ncf,nch->fh", cameras, back) + coefficient * encoder)
+        encoder -= .035 * (camera_rows.T @ back.reshape(-1, width) + coefficient * encoder)
         bias -= .035 * back.sum((0, 1))
         planner -= .035 * (shared.T @ gradient + coefficient * planner)
         offset -= .035 * gradient.sum(0)
@@ -98,8 +103,8 @@ def velocity_prior(targets, steps):
     return prior
 
 
-def fit(recording, targets, output, regularization, epochs=0, residual=False):
-    x, rig, offsets = examples(recording, targets)
+def fit(recording, targets, output, regularization, epochs=0, residual=False, features=None, feature_scale_floor=None):
+    x, rig, offsets = examples(recording, targets) if features is None else features
     reference = np.asarray([row["recorded_xy"] for row in targets], dtype=float)
     if reference.shape != (len(x), len(offsets), 2) or not np.isfinite(reference).all():
         raise ValueError("Targets must have finite X/Y positions for every future time")
@@ -110,7 +115,13 @@ def fit(recording, targets, output, regularization, epochs=0, residual=False):
     if epochs:
         params, report = train_joint(x, y - intercept, len(rig), epochs, regularization)
     else:
-        params = {"weights": np.linalg.solve(x.T @ x + regularization * np.eye(x.shape[1]), x.T @ (y - intercept))}
+        penalty = regularization
+        params = {}
+        if feature_scale_floor is not None:
+            params["ridge_scale"] = np.maximum(x.std(0), feature_scale_floor)
+            x = x / params["ridge_scale"]
+            penalty *= len(x)
+        params["weights"] = np.linalg.solve(x.T @ x + penalty * np.eye(x.shape[1]), x.T @ (y - intercept))
         report = {}
     scenes = sorted({(row["dataset"], row["scene"]) for row in targets})
     with output.open("xb") as checkpoint:
@@ -121,19 +132,21 @@ def fit(recording, targets, output, regularization, epochs=0, residual=False):
             "velocity_residual": residual, **report}
 
 
-def predict(recording, targets, checkpoint, output):
+def predict(recording, targets, checkpoint, output, features=None):
     with np.load(checkpoint, allow_pickle=False) as model:
         training_scenes = {tuple(scene) for scene in model["scenes"]}
         if training_scenes & {(row["dataset"], row["scene"]) for row in targets}:
             raise ValueError("Use whole held-out scenes for evaluation")
-        x, rig, offsets = examples(recording, targets)
+        x, rig, offsets = examples(recording, targets) if features is None else features
         if list(rig) != model["rig"].tolist() or offsets != model["offsets"].tolist():
-            raise ValueError("The training and evaluation camera rigs or horizons differ")
+            raise ValueError("The training and evaluation input channels or horizons differ")
         x = x - model["center"]
         if "encoder" in model:
             shared, _ = joint_encode(x / model["feature_scale"], model["encoder"], model["encoder_bias"], len(rig))
             residual = (shared.reshape(len(x), -1) @ model["planner"] + model["planner_bias"]) * model["waypoint_scale"]
         else:
+            if "ridge_scale" in model:
+                x = x / model["ridge_scale"]
             residual = x @ model["weights"]
         prediction = (residual + model["intercept"]).reshape(len(x), -1, 2)
         if "velocity_residual" in model and model["velocity_residual"].item():

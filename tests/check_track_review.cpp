@@ -1,0 +1,172 @@
+#include "track_review.hpp"
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <stdexcept>
+
+using namespace perception;
+using Json = nlohmann::json;
+
+namespace {
+void Check(bool condition, const char* message)
+{
+  if (!condition) throw std::runtime_error(message);
+}
+
+struct TestDirectory {
+  std::filesystem::path path;
+  TestDirectory() {
+    const auto nonce = std::chrono::steady_clock::now().time_since_epoch().count();
+    path = std::filesystem::temp_directory_path() / ("perception-track-review-" + std::to_string(nonce));
+    Check(std::filesystem::create_directory(path), "Cannot set up track review test directory");
+  }
+  ~TestDirectory() {
+    std::error_code error;
+    std::filesystem::remove_all(path, error);
+  }
+};
+
+constexpr std::array<std::int64_t, 8> kTime{
+    0, 100'000'000, 200'000'000, 300'000'000, 400'000'000, 500'000'000, 2'000'000'000, 2'100'000'000};
+
+void MakeManifest(const std::filesystem::path& file)
+{
+  std::ofstream stream(file);
+  for (std::size_t frame = 0; frame < kTime.size(); ++frame) {
+    const double x = static_cast<double>(frame);
+    const Json pose = {{1, 0, 0, x}, {0, 1, 0, 0}, {0, 0, 1, 0}, {0, 0, 0, 1}};
+    stream << Json{{"scene", "street"}, {"frame", std::to_string(frame)}, {"lidar", "sample.bin"},
+                   {"timestamp_ns", kTime[frame]}, {"timestamp_domain", "clock"}, {"ego_timestamp_ns", kTime[frame]},
+                   {"world_from_lidar", pose}, {"cameras", Json::array()}}.dump() << '\n';
+  }
+}
+
+Json Sample(std::size_t frame, double yaw, bool predicted = false)
+{
+  constexpr double kHalfRad = .008726646259971647;
+  const auto x = predicted ? 99. : 10. + frame;
+  return {{"frame", std::to_string(frame)}, {"timestamp_ns", kTime[frame]}, {"timestamp_domain", "clock"},
+          {"evidence", predicted ? "predicted_gap" : "observed"}, {"class_name", "car"},
+          {"box_lidar", {{"center_m", {x, 0., 0.}}, {"size_m", {4., 2., 1.6}},
+                         {"orientation_xyzw", {0., 0., std::sin(yaw*kHalfRad), std::cos(yaw*kHalfRad)}}}}};
+}
+
+Json Track(const char* id, Json samples)
+{
+  return {{"track_id", id}, {"scene", "street"}, {"profile", "studio"}, {"observations", std::move(samples)}};
+}
+
+const TrackObservation& ByFrame(const ReviewTrack& track, std::size_t frame)
+{
+  const auto point = std::find_if(track.observations.begin(), track.observations.end(),
+                                  [&](const auto& entry){return entry.frame == frame;});
+  Check(point != track.observations.end(), "A recorded frame was lost");
+  return *point;
+}
+}
+
+int main()
+{
+  const TestDirectory directory;
+  const auto manifest = directory.path / "frames.jsonl";
+  const auto source = directory.path / "tracklets.jsonl";
+  MakeManifest(manifest);
+  {
+    std::ofstream stream(source);
+    stream << Track("1", {Sample(0, 179), Sample(1, 179), Sample(2, 0, true)}).dump() << '\n';
+    stream << Track("7", {Sample(4, -179), Sample(5, -179), Sample(7, -179)}).dump() << '\n';
+    stream << Track("9", {Sample(1, 0)}).dump() << '\n';
+  }
+
+  const auto session = std::make_shared<const PreparedSession>(ReadPreparedSession(manifest));
+  auto review = ReadTrackReview(session, source);
+  Check(review.tracks.size() == 3, "Both fragments and the overlapping track are required");
+  Check(DefaultTrackReviewFile(*session) == source, "The default source file could not be found");
+  Check(!CanJoinTracks(review.tracks[0], review.tracks[2]), "Simultaneous detections must not be merged");
+  Check(ConflictingTrackFrame(review.tracks[0], review.tracks[2]) == 1, "Expected the overlapping scan");
+  auto resolved_conflict = review;
+  resolved_conflict.tracks[2].observations.front().box.state = ReviewBox::State::Rejected;
+  JoinTracks(resolved_conflict, 0, 2);
+  Check(ByFrame(resolved_conflict.tracks[0], 1).source_id == "1" &&
+        ByFrame(resolved_conflict.tracks[0], 1).box.state != ReviewBox::State::Rejected,
+        "The rejected observation must not replace the remaining detection");
+
+  const TrackSwitchFocus focus{"street", "studio", "1", "7", 1, 4};
+  const auto before = LocateTrackSwitch(review, focus);
+  Check(before[0].track == 0 && before[0].observation == 1 &&
+        before[1].track == 1 && before[1].observation == 0,
+        "ID switches must open the two exact observations");
+  JoinTracks(review, 0, 1);
+  Check(review.tracks.size() == 2 && review.tracks[0].source_ids == std::vector<std::string>{"1", "7"},
+        "The primary ID and both source IDs must survive the merge");
+
+  auto missing_pose = review;
+  missing_pose.scan_poses[3].reset();
+  Check(ProposeTrackGaps(missing_pose, missing_pose.tracks[0], 5.) == 0,
+        "A proposal crossed a missing ego pose");
+  Check(ProposeTrackGaps(review, review.tracks[0], 5.) == 2,
+        "Expected proposals at frames 2 and 3 only");
+  auto& track = review.tracks[0];
+  const auto& interpolated = ByFrame(track, 2);
+  Check(interpolated.evidence == TrackEvidence::Interpolated &&
+        interpolated.box.state == ReviewBox::State::Pending &&
+        interpolated.anchors == std::optional<std::array<std::size_t, 2>>{{1, 4}},
+        "Interpolated geometry must retain both anchors and await review");
+  Check(std::abs(interpolated.box.center[0] - 12.) < 1e-8, "The moving LiDAR frame was ignored");
+  Check(std::abs(interpolated.box.yaw_deg) > 179., "Interpolation must take the short path across ±180 degrees");
+  Check(std::none_of(track.observations.begin(), track.observations.end(),
+      [](const auto& row){return row.frame == 6;}), "A proposal crossed a recording gap");
+  auto point = std::find_if(track.observations.begin(), track.observations.end(),
+                            [](const auto& row){return row.frame == 2;});
+  point->box.state = ReviewBox::State::Accepted;
+  const auto first = ExportTrackReview(review);
+  const auto second = ExportTrackReview(review);
+  Check(first.parent_path().filename() == "v1" && second.parent_path().filename() == "v2",
+        "Export must create sequential immutable revisions");
+  Check(DefaultTrackReviewFile(*session) == second && std::filesystem::is_regular_file(first),
+        "Unable to resume the newest revision");
+  std::ifstream exported(second);
+  const auto saved = Json::parse(exported);
+  Check(saved.at("accepted_labels").size() == 1 &&
+        saved.at("accepted_labels")[0].at("evidence") == "interpolated",
+        "A saved review must include approved evidence only as training labels");
+  const auto reopened = ReadTrackReview(session, second);
+  Check(ByFrame(reopened.tracks[0], 2).box.state == ReviewBox::State::Accepted,
+        "Approvals must survive reopening");
+  const auto joined = LocateTrackSwitch(reopened, focus);
+  Check(joined[0].track == joined[1].track && reopened.tracks[joined[0].track].id == "1",
+        "The original ID switch should locate both observations after re-opening the merged track");
+  auto scoped = reopened;
+  scoped.revision_root = directory.path / "evaluation" / "review-revisions";
+  const auto scoped_revision = ExportTrackReview(scoped);
+  Check(LatestTrackReviewFile(scoped.revision_root) == scoped_revision && DefaultTrackReviewFile(*session) == second,
+        "A tracking evaluation revision should stay under its run");
+
+  const auto reference_path = directory.path / "labels" / "street" / "tracklets.jsonl";
+  std::filesystem::create_directories(reference_path.parent_path());
+  auto reference_track = Track("reference", {Sample(0, 0)});
+  reference_track["source"] = "ground_truth";
+  std::ofstream(reference_path) << reference_track.dump() << '\n';
+  const auto reference = ReadTrackReview(session, reference_path);
+  Check(reference.tracks.front().dataset_annotations, "Dataset track provenance was lost");
+  const auto reference_revision = ExportTrackReview(reference);
+  const auto reopened_reference = ReadTrackReview(session, reference_revision);
+  Check(reopened_reference.tracks.front().dataset_annotations &&
+        reopened_reference.revision_root == reference_path.parent_path() / "track-reviews" &&
+        DefaultTrackReviewFile(*session) == second, "Reference and detection revisions must remain independent");
+
+  auto stale = Sample(0, 0);
+  stale["timestamp_ns"] = 1;
+  const auto other_file = directory.path / "stale.jsonl";
+  std::ofstream(other_file) << Track("1", {stale}).dump() << '\n';
+  try {
+    ReadTrackReview(session, other_file);
+  } catch (const std::exception& problem) {
+    Check(std::string(problem.what()).find("different scan timestamp") != std::string::npos,
+          "Expected a source timestamp mismatch");
+    return 0;
+  }
+  throw std::runtime_error("A tracklet with a wrong capture timestamp was accepted");
+}

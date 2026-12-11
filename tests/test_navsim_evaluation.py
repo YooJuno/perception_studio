@@ -7,14 +7,62 @@ import unittest
 
 import numpy as np
 
+from tools.navsim_branches import attribute, read_details, write_details
 from tools.navsim_evaluation import (
     OFFSETS_NS, SUMMARY, compare_scores, constant_turn_rate_poses, load_predictions, resample_trajectory,
-    split_tokens, summarize_scores,
+    split_groups, split_tokens, summarize_scores,
 )
 from tools.navsim_review import choose_tokens
 
 
 class NavsimEvaluationTests(unittest.TestCase):
+    def test_branch_details_reconcile_with_official_two_stage_totals(self):
+        groups = [("a", "b", [("x", "u"), ("y", "v")])]
+        scores = {"a": .8, "b": .4, "x": 0., "y": .8, "u": 1., "v": .2,
+                  **dict(zip(SUMMARY, (.6, .4, .2)))}
+        weights = {"a": 1., "b": 1., "x": .75, "y": .25, "u": .5, "v": .5}
+        rows = [{"token": token, "weight": weight, "score": scores[token], "endpoint_x": 10., "endpoint_y": 20.,
+                 "start_point_x": 13., "start_point_y": 24.} for token, weight in weights.items()]
+        report = attribute(rows, groups, scores, SUMMARY)
+        self.assertEqual(report["x"]["parent"], "a")
+        self.assertEqual(report["x"]["distance_m"], 5.)
+        self.assertEqual(report["x"]["epdms_contribution"], 0.)
+        self.assertAlmostEqual(report["x"]["epdms_loss"], .3)
+        self.assertAlmostEqual(sum(row["epdms_contribution"] for row in report.values()), .2)
+        options = SimpleNamespace(token=None, selection="weighted-loss", count=1)
+        self.assertEqual(choose_tokens(options, set(report), scores, scores, report), ["x"])
+        with self.assertRaisesRegex(ValueError, "must cover each official token"):
+            attribute(rows[:-1], groups, scores, SUMMARY)
+        with self.assertRaisesRegex(ValueError, "weight sum"):
+            attribute(rows[:-1] + [dict(rows[-1], weight=.2)], groups, scores, SUMMARY)
+        with self.assertRaisesRegex(ValueError, "EPDMS"):
+            attribute(rows, groups, {**scores, SUMMARY[2]: .4}, SUMMARY)
+
+        with TemporaryDirectory() as directory:
+            csv_file = Path(directory) / "official.csv"
+            csv_file.write_text("official fixture contents")
+            write_details(csv_file, report)
+            stages = ({"a", "b"}, set(report))
+            self.assertEqual(read_details(csv_file, stages), report)
+            csv_file.write_text("different official csv")
+            with self.assertRaisesRegex(ValueError, "does not match the supplied score CSV"):
+                read_details(csv_file, stages)
+
+    def test_navhard_requires_complete_official_groups(self):
+        split = "navhard_two_stage"
+        groups = split_groups(split)
+        first, second = split_tokens(split)
+        self.assertEqual((len(groups), len(first), len(second)), (225, 450, 5462))
+        group = "557a287c11cc5960"
+        original, synthetic = split_tokens(split, [group])
+        self.assertEqual(original, {group, "48fecfd582935aac"})
+        self.assertEqual(len(synthetic), 20)
+        self.assertTrue(synthetic < second)
+        with self.assertRaisesRegex(ValueError, "distinct group IDs"):
+            split_tokens(split, [group, group])
+        with self.assertRaisesRegex(ValueError, "distinct group IDs"):
+            split_tokens(split, ["48fecfd582935aac"])
+
     def test_review_selects_regressions_and_keeps_explicit_token_order(self):
         reference = {"a": {"score": .8}, "b": {"score": .6}, "c": {"score": .2}}
         candidate = {"a": {"score": .7}, "b": {"score": .1}, "c": {"score": .9}}
@@ -118,5 +166,7 @@ class NavsimEvaluationTests(unittest.TestCase):
             self.assertEqual(result["stage_one"]["largest_regressions"][0]["token"], "a")
             self.assertEqual(result["stage_two"]["largest_improvements"][0]["token"], "c")
             self.assertEqual(result["stage_two"]["unchanged"], 1)
+            self.assertAlmostEqual(result["stage_two"]["mean_token_score"]["delta"], .25)
+            self.assertEqual(result["stage_two"]["delta"], 0.)
             with self.assertRaisesRegex(ValueError, "missing"):
                 compare_scores(reference, candidate, ({"a"}, {"b", "d"}))

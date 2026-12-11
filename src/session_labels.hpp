@@ -1,0 +1,51 @@
+#pragma once
+
+#include "perception/session.hpp"
+
+#include <nlohmann/json.hpp>
+#include <memory>
+
+namespace perception {
+struct ReviewBox {
+  std::string id;
+  std::string label;
+  std::array<double, 3> center;
+  std::array<double, 3> size;
+  std::array<double, 4> source_rotation;
+  double yaw_deg{};
+  enum class State { Pending, Accepted, Rejected } state{State::Pending};
+};
+
+struct ReviewCamera {
+  SessionCamera stream;
+  SessionCameraGeometry geometry;
+  std::string transform_source;
+};
+
+struct LabelReview {
+  SessionFrame frame;
+  std::filesystem::path directory;
+  nlohmann::json original;
+  std::vector<ReviewBox> boxes;
+  std::vector<ReviewCamera> cameras;
+};
+
+struct BoxProjection {
+  std::vector<std::array<double, 4>> edges;
+  std::array<double, 4> bounds;
+};
+
+nlohmann::json ReadSessionLabelScene(const std::filesystem::path& scene, const SessionFrame& frame);
+void RequireSameLabelFrame(const nlohmann::json& review, const SessionFrame& frame);
+LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::path& root);
+bool ValidReviewBox(const ReviewBox& box);
+std::array<double, 4> ReviewBoxOrientation(const ReviewBox& box);
+std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const ReviewCamera& camera);
+std::filesystem::path WriteVersionedReview(const std::filesystem::path& revisions,
+                                           const char* filename, nlohmann::json data);
+std::filesystem::path ExportLabelReview(const LabelReview& review);
+void OpenLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
+                     const std::filesystem::path& root, const std::filesystem::path& comparison = {});
+void DrawLabelReview();
+void ReleaseLabelReviewImages();
+}

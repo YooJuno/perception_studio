@@ -92,5 +92,144 @@ def run_session_check(executable):
             raise RuntimeError(opened_loop.stderr or opened_loop.stdout or "The loop transform was not applied")
 
 
+def run_loop_map_check(executable):
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        rows = []
+        for name, correction in (("prior", 0), ("revisit", 2)):
+            recording = directory / name
+            recording.mkdir()
+            (recording / "scan.bin").write_bytes(struct.pack("<4f", 10, 2, 0, .5))
+            manifest = recording / "frames.jsonl"
+            frame = {"scene": "fixture", "frame": "1", "lidar": "scan.bin", "dataset": "kitti-raw",
+                     "timestamp_ns": 10, "timestamp_domain": "clock", "cameras": []}
+            manifest.write_text("".join(json.dumps(row) + "\n" for row in
+                                        (frame, {**frame, "frame": "2", "timestamp_ns": 20})))
+            rows.append({"recording": str(manifest), "scene": "fixture", "frame_id": "1", "timestamp_ns": 10,
+                         "timestamp_domain": "clock", "segment_start": True, "initial": [0, 0, 0, 0, 0, 0, 1],
+                         "optimized": [correction, 0, 0, 0, 0, 0, 1]})
+        graph = {"type": "LoopPoseGraph", "schema_version": 1, "pose_count": 2, "scan_poses": rows}
+        report = directory / "summary.json"
+        report.write_text(json.dumps(graph))
+        command = [executable, "lidar", "--rebuild-loop-maps", str(directory), "--voxel", "0.2"]
+        result = Path(subprocess.check_output(command, text=True).strip())
+        lidar_only = [executable, "lidar", "--session", rows[0]["recording"], "--session-scene", "--inspect"]
+        opened = subprocess.run(lidar_only, capture_output=True, text=True)
+        assert opened.returncode == 0 and "2 frames | selected frame 1 points" in opened.stdout, opened.stderr
+
+        def coordinates(name, folder=result):
+            payload = (folder / name).read_bytes().split(b"DATA binary\n", 1)[1]
+            return [xyz for xyz in struct.iter_unpack("<3f", payload)]
+
+        assert coordinates("initial.pcd") == [(10., 2., 0.)]
+        assert coordinates("optimized.pcd") == [(10., 2., 0.), (12., 2., 0.)]
+        assert (result / "comparison.json").is_file()
+        rows[1]["timestamp_ns"] = 11
+        report.write_text(json.dumps(graph))
+        invalid = subprocess.run(command, capture_output=True, text=True)
+        assert invalid.returncode != 0 and "does not match a unique source scan" in invalid.stderr
+        assert list(directory.glob("maps-*")) == [result]
+
+        rows[1]["timestamp_ns"] = 10
+        for row, delta in zip(rows, (1, 2)):
+            row["initial"][0], row["optimized"][0] = 100, 100 + delta
+        graph["gnss"] = {"reference_world_frame": "fixture_enu"}
+        report.write_text(json.dumps(graph))
+        absolute = Path(subprocess.check_output(command, text=True).strip())
+        assert coordinates("initial.pcd", absolute) == [(110., 2., 0.)]
+        assert coordinates("optimized.pcd", absolute) == [(111., 2., 0.), (112., 2., 0.)]
+
+
+def run_motion_check(executable):
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        frames = []
+        header = b"{'descr': '<f4', 'fortran_order': False, 'shape': (2, 4), }"
+        header += b" " * (-(len(header) + 11) % 64) + b"\n"
+        for index, stamp in enumerate((1_000_000_000, 1_100_000_000)):
+            scan = directory / f"{index}.npy"
+            scan.write_bytes(b"\x93NUMPY\x01\x00" + struct.pack("<H", len(header)) + header
+                             + struct.pack("<8f", 10, 2, 0, .5, 15, 2, 0, .5))
+            scan.with_suffix(".times").write_bytes(struct.pack("<8sqq2I", b"SCANTIME", stamp - 5, stamp, 0, 10))
+            frames.append({"scene": "fixture", "frame": str(index), "lidar": scan.name, "dataset": "boreas",
+                           "timestamp_ns": stamp, "timestamp_domain": "clock", "cameras": []})
+        (directory / "frames.jsonl").write_text("".join(json.dumps(frame) + "\n" for frame in frames))
+        metadata_path = directory / "session-imu.json"
+        metadata = {"type": "PreparedLidarImu", "schema_version": 1, "scene": "fixture", "timestamp_domain": "clock",
+                    "source": "fixture IMU", "imu_frame": "fixture_imu", "lidar_frame": "fixture_lidar"}
+        metadata_path.write_text(json.dumps(metadata))
+        (directory / "imu-from-lidar.txt").write_text("1 0 0 0\n0 1 0 0\n0 0 1 0\n")
+        (directory / "timed-imu.tsv").write_text("".join(f"{stamp}\t0\t0\t9.81\t0\t0\t0\n"
+                                                      for stamp in range(900_000_000, 1_200_000_001, 5_000_000)))
+        command = [executable, "lidar", "--session", str(directory), "--session-scene", "--inspect"]
+        validated = subprocess.check_output(command, text=True)
+        assert "fixture IMU (61 samples, 0 ms skew)" in validated
+        metadata_path.write_text(json.dumps({**metadata, "timestamp_domain": "unrelated"}))
+        mismatch = subprocess.run(command, capture_output=True, text=True)
+        assert mismatch.returncode and "must share a clock" in mismatch.stderr
+        metadata_path.write_text(json.dumps(metadata))
+        (directory / "1.times").write_bytes(struct.pack("<8sqq2I", b"SCANTIME", 1_100_000_000, 1_100_000_001, 0, 10))
+        unmatched = subprocess.run(command, capture_output=True, text=True)
+        assert unmatched.returncode and "Point timestamps do not match the prepared scan" in unmatched.stderr
+
+
+def run_quality_check(executable):
+    with TemporaryDirectory() as temporary:
+        directory = Path(temporary)
+        for name in ("scan.bin", "front.png", "side.png"):
+            (directory / name).touch()
+        pose = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+        front = {"camera_id": "front", "image": "front.png", "timestamp_ns": 120_000_000,
+                 "timestamp_domain": "shared", "calibrated": True,
+                 "K": [[600, 0, 320], [0, 600, 240], [0, 0, 1]], "T_camera_source": pose}
+        side = {**front, "camera_id": "side", "image": "side.png", "timestamp_ns": 74_000_000}
+        good = {"scene": "drive", "frame": "first", "lidar": "scan.bin", "timestamp_ns": 100_000_000,
+                "timestamp_domain": "shared", "cameras": [front, side],
+                "ego_timestamp_ns": 100_000_000, "world_from_ego": pose, "world_from_lidar": pose}
+        bad_front = {**front, "timestamp_domain": "unrelated", "image": "missing.png",
+                     "K": [[-600, 0, 320], [0, 600, 240], [0, 0, 1]]}
+        bad = {**good, "frame": "second", "lidar": "missing.bin", "timestamp_ns": 99_000_000,
+               "cameras": [bad_front], "ego_timestamp_ns": 124_000_000,
+               "world_from_ego": None, "world_from_lidar": [[2, 0, 0, 0], *pose[1:]]}
+        other = {**good, "scene": "other", "cameras": [front]}
+        gap_frames = [
+            {**good, "scene": "gap", "frame": str(index), "timestamp_ns": time, "ego_timestamp_ns": time,
+             "cameras": [{**front, "timestamp_ns": time}]}
+            for index, time in enumerate((0, 100_000_000, 200_000_000, 700_000_000))
+        ]
+        manifest = directory / "frames.jsonl"
+        manifest.write_text("".join(json.dumps(frame) + "\n" for frame in (good, other, bad, *gap_frames)))
+        command = [executable, "--session-quality", str(directory)]
+        report = json.loads(subprocess.check_output(command, text=True))
+        drive = report["scenes"]["drive"]
+        assert drive["frames"] == drive["affected_frames"] == 2
+        assert drive["cameras"]["front"] == {"paired": 1, "above_limit": 0, "p95_ms": 20., "maximum_ms": 20.}
+        assert drive["cameras"]["side"]["above_limit"] == 1
+        assert report["scenes"]["other"]["issues"] == []
+        gap = report["scenes"]["gap"]
+        assert gap["affected_frames"] == 1 and gap["typical_scan_interval_ms"] == 100.
+        assert gap["issues"][0]["code"] == "scan_gap" and gap["issues"][0]["interval_ms"] == 500.
+        assert "offset_ms" not in gap["issues"][0]
+        findings = {(row["session_frame"], row["sensor"], row.get("camera_id"), row["code"]): row
+                    for row in drive["issues"]}
+        assert findings[1, "camera", "side", "time_offset"]["offset_ms"] == -26.
+        assert findings[3, "ego", None, "time_offset"]["offset_ms"] == 25.
+        assert findings[3, "camera", "front", "clock_mismatch"]["frame_id"] == "second"
+        assert (3, "camera", "front", "missing_image") in findings
+        assert (3, "camera", "front", "invalid_calibration") in findings
+        assert (3, "camera", "side", "missing_camera") in findings
+        assert (3, "lidar", None, "missing_scan") in findings
+        assert (3, "lidar", None, "scan_order") in findings
+        assert (3, "lidar", None, "invalid_pose") in findings
+        assert (3, "ego", None, "missing_pose") in findings
+        looser = json.loads(subprocess.check_output([*command, "--max-skew-ms", "26"], text=True))
+        assert looser["scenes"]["drive"]["cameras"]["side"]["above_limit"] == 0
+        invalid = subprocess.run([*command, "--max-skew-ms", "nan"], capture_output=True, text=True)
+        assert invalid.returncode != 0 and "finite and nonnegative" in invalid.stderr
+
+
 if __name__ == "__main__":
     run_session_check(sys.argv[1])
+    run_loop_map_check(sys.argv[1])
+    run_motion_check(sys.argv[1])
+    run_quality_check(sys.argv[1])

@@ -6,7 +6,7 @@ from tools.perception_data import transform
 from tools.imitate import train_joint
 from tools.planner_diagnostics import compare
 from tools.research_results import (
-    OCC_SHAPE, detection_scene, future_trajectory_targets, map_scene, occupancy_metrics,
+    OCC_SHAPE, detection_scene, future_trajectory_targets, map_scene, motion_labels, occupancy_metrics,
     occupancy_scene, trajectory_metrics, vla_trajectory,
 )
 
@@ -60,6 +60,44 @@ class ResearchResultsTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Timestamp"):
             trajectory_metrics(targets, prediction, "fixture")
 
+    def test_long_horizon_cannot_skip_a_gap_between_waypoints(self):
+        frames = []
+        for index, seconds in enumerate((0., .5, 1., 2.5, 3., 3.5, 4.)):
+            timestamp = self.frame["timestamp_ns"] + round(seconds * 1e9)
+            world = transform(np.eye(3), (seconds, 0., 0.)).tolist()
+            frames.append(dict(self.frame, frame=str(index), timestamp_ns=timestamp, ego_timestamp_ns=timestamp,
+                               world_from_ego=world))
+        targets = list(future_trajectory_targets(frames, 1, 1_000_000_000))
+        self.assertEqual([row["frame"] for row in targets], ["0", "3", "4"])
+        self.assertIsNone(targets[1]["past_speed_mps"])
+        self.assertAlmostEqual(targets[-1]["past_speed_mps"], 1.)
+
+    def test_required_history_stays_before_prediction_origin_and_after_pose_gaps(self):
+        frames = []
+        for index, seconds in enumerate((0., .5, 1., 1.5, 2., 3.5, 4., 4.5, 5., 5.5)):
+            stamp = self.frame["timestamp_ns"] + round(seconds * 1e9)
+            frames.append(dict(self.frame, frame=str(index), timestamp_ns=stamp, ego_timestamp_ns=stamp,
+                               world_from_ego=transform(np.eye(3), (seconds, 0, 0))))
+        options = {"history_offsets_ns": (-1_000_000_000, -500_000_000)}
+        targets = list(future_trajectory_targets(frames, 1, 500_000_000, **options))
+        self.assertEqual([row["frame"] for row in targets], ["2", "3", "7", "8"])
+        self.assertEqual(targets[0]["history_xy_yaw"], [[-1, 0, 0], [-.5, 0, 0]])
+        frames[3]["world_from_ego"][0, 3] += 10
+        updated = next(future_trajectory_targets(frames, 1, 500_000_000, **options))
+        self.assertEqual(updated["history_xy_yaw"], targets[0]["history_xy_yaw"])
+        self.assertNotEqual(updated["recorded_xy"], targets[0]["recorded_xy"])
+
+    def test_motion_labels_keep_stationary_separate_from_stopping_and_restarting(self):
+        offsets = np.arange(1, 5) * 500_000_000
+        straight = np.zeros(4)
+        xy = lambda forward: np.column_stack((forward, straight))
+        self.assertEqual(motion_labels(xy([0, 0, 0, 0]), straight, offsets, None), ["stationary"])
+        self.assertEqual(motion_labels(xy([2, 3, 3, 3]), straight, offsets, 4.), ["stop"])
+        self.assertEqual(motion_labels(xy([0, 0, 1, 3]), straight, offsets, .3), ["restart"])
+        self.assertEqual(motion_labels(xy([0, 0, 1, 3]), straight, offsets, None), [])
+        self.assertEqual(motion_labels(xy([0, 0, 1, 3]), np.deg2rad([0, 0, 5, 17]), offsets, .3),
+                         ["restart", "left_turn"])
+
     def test_alpamayo_selects_explicit_candidate_and_interpolates_timed_points(self):
         frame = dict(self.frame, frame_id="ego_flu", units="meters",
                      future_offset_ns=[50_000_000, 150_000_000])
@@ -81,6 +119,29 @@ class ResearchResultsTests(unittest.TestCase):
         self.assertEqual(report["worst_vs_constant_velocity"][0]["ade_delta_vs_velocity_m"], 4)
         with self.assertRaisesRegex(ValueError, "horizon mismatch"):
             compare([target], {"camera": [dict(prediction, future_offset_ns=[1, 2])]})
+
+    def test_planner_motion_metrics_separate_runs_of_labeled_frames(self):
+        timestamp = self.frame["timestamp_ns"]
+        samples = [(0, "stop", 1.), (100, "stop", 3.), (200, None, 0.),
+                   (300, "stop", 8.), (1300, "stop", 5.)]
+        targets = [dict(self.frame, frame=str(i), timestamp_ns=timestamp + offset * 1_000_000,
+                        frame_id="ego_flu", units="meters", future_offset_ns=[500_000_000],
+                        recorded_xy=[[0, 0]], constant_velocity_xy=[[error, 0]], motion_labels=[event] if event else [])
+                   for i, (offset, event, error) in enumerate(samples)]
+        report = compare(targets[::-1], {})["models"]["constant_velocity"]["by_motion"]["stop"]
+        self.assertEqual((report["frames"], report["episodes"]), (4, 3))
+        self.assertAlmostEqual(report["ade_m"], 17 / 4)
+        self.assertAlmostEqual(report["episode_macro_ade_m"], (2 + 8 + 5) / 3)
+
+    def test_stationary_drift_counts_departures_that_return_before_the_endpoint(self):
+        stationary = dict(self.frame, frame_id="ego_flu", units="meters", future_offset_ns=[500_000_000, 1_000_000_000],
+                          recorded_xy=[[0, 0], [0, 0]], constant_velocity_xy=[[0, 0], [0, 0]], motion_labels=["stationary"])
+        rolling = dict(stationary, frame="rolling", recorded_xy=[[.4, 0], [.65, 0]])
+        targets = [stationary, rolling]
+        paths = [dict(row, predicted_xy=[[1, 0], [0, 0]]) for row in targets]
+        report = compare(targets, {"model": paths})["models"]["model"]["stationary_drift"]
+        self.assertEqual(report, {"frames": 1, "frames_above_threshold": 1, "threshold_m": .5,
+                                  "p95_max_displacement_m": 1.})
 
     def test_joint_encoder_and_planner_reduce_the_supervised_loss(self):
         rng = np.random.default_rng(5)

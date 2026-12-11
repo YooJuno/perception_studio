@@ -73,6 +73,23 @@ def camera_archives(files, index):
     return grouped
 
 
+def check_jpeg(path):
+    with Image.open(path) as image:
+        if image.format != "JPEG":
+            raise ValueError(f"Expected a JPEG camera frame: {path}")
+        image.load()
+
+
+def missing_cameras(destination, requested):
+    missing = set()
+    for path in requested:
+        try:
+            check_jpeg(destination / path)
+        except (OSError, ValueError, Image.DecompressionBombError):
+            missing.add(path)
+    return missing
+
+
 def extract_cameras(stream, destination, requested):
     missing = set(requested)
     with tarfile.open(fileobj=stream, mode="r|gz") as archive:
@@ -87,8 +104,7 @@ def extract_cameras(stream, destination, requested):
             try:
                 with output, archive.extractfile(member) as source:
                     shutil.copyfileobj(source, output)
-                with Image.open(temporary) as image:
-                    image.verify()
+                check_jpeg(temporary)
                 temporary.replace(final_path)
             finally:
                 temporary.unlink(missing_ok=True)
@@ -153,7 +169,7 @@ class CameraArchiveStream(io.RawIOBase):
 def fetch_archive(shard, requested, destination):
     name = f"openscene_sensor_test_camera_{shard}.tgz"
     url = f"{OPENSCENE_RELEASE}/openscene_sensor_test_camera/{name}"
-    missing = {path for path in requested if not (destination / path).is_file()}
+    missing = missing_cameras(destination, requested)
     if not missing:
         return
     with io.BufferedReader(CameraArchiveStream(url), buffer_size=ARCHIVE_BLOCK_BYTES) as stream:
@@ -166,6 +182,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("dataset", type=Path)
     parser.add_argument("--split", choices=SPLITS, default=SPLITS[0])
+    parser.add_argument("--group", action="append", default=[])
     parser.add_argument("--fetch", action="store_true", help="Stream the needed OpenScene archives and retain selected JPEGs")
     args = parser.parse_args()
     try:
@@ -175,9 +192,9 @@ def main():
             raise ValueError("The camera archive index covers the OpenScene test split")
         log_names = yaml.safe_load((split_root / "scene_filter" / f"{args.split}.yaml").read_text())["log_names"]
         destination = args.dataset / "sensor_blobs/test"
-        first, _ = split_tokens(args.split)
+        first, _ = split_tokens(args.split, args.group)
         files = original_camera_files(args.dataset / "navsim_logs/test", log_names, first)
-        missing = {path for path in files if not (destination / path).is_file()}
+        missing = missing_cameras(destination, files)
         archives = {}
         if missing:
             with urlopen(f"{OPENSCENE_RELEASE}/openscene_sensor_test_0-31.json", timeout=30, context=TLS_CONTEXT) as source:
@@ -187,7 +204,7 @@ def main():
                 tasks = [pool.submit(fetch_archive, shard, paths, destination) for shard, paths in archives.items()]
                 for task in tasks:
                     task.result()
-            missing = {path for path in files if not (destination / path).is_file()}
+            missing = missing_cameras(destination, files)
         print(json.dumps({"split": args.split, "scenarios": len(first), "images": len(files), "missing": len(missing),
                           "archives": {str(shard): len(paths) for shard, paths in sorted(archives.items())}}))
     except (OSError, KeyError, ValueError, tarfile.TarError, EOFError) as error:

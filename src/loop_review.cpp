@@ -1,5 +1,6 @@
 #include "perception/loop_review.hpp"
 #include "perception/lidar_session.hpp"
+#include "session_labels.hpp"
 
 #include <Eigen/Geometry>
 #include <nlohmann/json.hpp>
@@ -63,13 +64,8 @@ lidar_viewer::mapping::Pose ReadRelativePose(const Json& source)
   return {{translation.x(), translation.y(), translation.z()},
           {rotation.x(), rotation.y(), rotation.z(), rotation.w()}};
 }
-}
-
-std::vector<LoopCandidate> ReadLoopReview(const std::filesystem::path& path)
+std::vector<LoopCandidate> ParseCandidates(const Json& document)
 {
-  std::ifstream file(path);
-  if (!file) throw std::runtime_error("Cannot open loop review: " + path.u8string());
-  const auto document = Json::parse(file);
   if (document.value("type", "") != "LoopClosureReview" || document.value("schema_version", 0) != 1) {
     throw std::runtime_error("Expected a LoopClosureReview report");
   }
@@ -97,6 +93,61 @@ std::vector<LoopCandidate> ReadLoopReview(const std::filesystem::path& path)
     result.push_back(std::move(candidate));
   }
   return result;
+}
+}
+
+LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
+{
+  std::ifstream file(path);
+  if (!file) throw std::runtime_error("Cannot open loop review: " + path.u8string());
+  auto document = Json::parse(file);
+  LoopReviewDocument review;
+  if (document.value("type", "") == "ReviewedLoopClosures") {
+    if (document.value("schema_version", 0) != 1) throw std::runtime_error("Unknown loop revision format");
+    review.source = std::filesystem::u8path(document.at("source_review").get<std::string>());
+    review.revision = std::filesystem::absolute(path);
+    review.original = document.at("original_review");
+    review.candidates = ParseCandidates(review.original);
+    const auto& decisions = document.at("decisions");
+    if (!decisions.is_array() || decisions.size() != review.candidates.size()) {
+      throw std::runtime_error("Loop revision requires one decision per candidate");
+    }
+    for (const auto& entry : decisions) {
+      if (entry == "approved") review.decisions.push_back(LoopDecision::Approved);
+      else if (entry == "rejected") review.decisions.push_back(LoopDecision::Rejected);
+      else if (entry == "unreviewed") review.decisions.push_back(LoopDecision::Unreviewed);
+      else throw std::runtime_error("Invalid loop decision");
+    }
+  } else {
+    review.source = std::filesystem::absolute(path);
+    review.candidates = ParseCandidates(document);
+    review.original = std::move(document);
+    review.decisions.resize(review.candidates.size(), LoopDecision::Unreviewed);
+  }
+  return review;
+}
+
+std::vector<LoopCandidate> ReadLoopReview(const std::filesystem::path& path)
+{
+  return ReadLoopDecisions(path).candidates;
+}
+
+std::filesystem::path ExportLoopDecisions(const LoopReviewDocument& review)
+{
+  Json decisions = Json::array();
+  Json accepted = Json::array();
+  const auto& source_candidates = review.original.at("candidates");
+  if (review.decisions.size() != source_candidates.size()) throw std::runtime_error("Incomplete loop decisions");
+  for (std::size_t index = 0; index < review.decisions.size(); ++index) {
+    const auto decision = review.decisions[index];
+    if (decision == LoopDecision::Approved) accepted.push_back(source_candidates.at(index));
+    decisions.push_back(decision == LoopDecision::Approved ? "approved" :
+                        decision == LoopDecision::Rejected ? "rejected" : "unreviewed");
+  }
+  return WriteVersionedReview(review.source.parent_path() / "loop-reviews" / review.source.stem(),
+      "loops.json", {{"schema_version", 1}, {"type", "ReviewedLoopClosures"},
+      {"source_review", review.source.u8string()}, {"original_review", review.original},
+      {"decisions", std::move(decisions)}, {"approved_candidates", std::move(accepted)}});
 }
 
 LoopOverlay BuildLoopOverlay(const LoopCandidate& candidate)

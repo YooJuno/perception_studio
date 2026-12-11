@@ -41,16 +41,24 @@ def stage_recording(recording, trajectory, scene, output):
             raise ValueError(f"Missing or empty LiDAR scan: {scan}")
         if extension == ".bin" and (not fields or scan.stat().st_size % (4 * fields)):
             raise ValueError(f"Unsupported binary LiDAR layout: {scan}")
-        if extension not in (".bin", ".pcd"):
-            raise ValueError(f"InLiER requires a raw XYZI bin or PCD scan: {scan}")
+        if extension not in (".bin", ".pcd", ".npy"):
+            raise ValueError(f"InLiER requires a raw XYZI bin, NumPy XYZ/XYZI, or PCD scan: {scan}")
         sources.append((scan, extension, fields))
-    if len({extension for _, extension, _ in sources}) != 1:
+    if len({".bin" if extension == ".npy" else extension for _, extension, _ in sources}) != 1:
         raise ValueError("InLiER needs a consistent scan file format within each recording")
     scans = output / "scans"
     scans.mkdir(parents=True)
     for index, (scan, extension, fields) in enumerate(sources):
-        destination = scans / f"{index:08d}{extension}"
-        if extension == ".bin" and fields == 5:
+        staged_extension = ".bin" if extension == ".npy" else extension
+        destination = scans / f"{index:08d}{staged_extension}"
+        if extension == ".npy":
+            points = np.load(scan, mmap_mode="r", allow_pickle=False)
+            if points.ndim != 2 or not len(points) or points.shape[1] not in (3, 4) or points.dtype.kind != "f":
+                raise ValueError(f"Expected a nonempty floating-point NumPy XYZ/XYZI scan: {scan}")
+            xyzi = np.zeros((len(points), 4), dtype="<f4")
+            xyzi[:, :points.shape[1]] = points
+            xyzi.tofile(destination)
+        elif extension == ".bin" and fields == 5:
             points = np.fromfile(scan, dtype="<f4").reshape(-1, 5)
             points[:, :4].tofile(destination)
         else:

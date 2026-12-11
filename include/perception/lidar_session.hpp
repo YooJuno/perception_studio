@@ -19,6 +19,8 @@ struct LidarSessionSource {
 
 std::vector<FrameHandle> MakeLidarFrames(const std::vector<const SessionFrame*>& frames,
                                          std::size_t begin, std::size_t end);
+bool AttachPreparedMotion(const PreparedSession& session, const SessionFrame& scene,
+                          std::vector<FrameHandle>& frames);
 std::optional<LidarSessionSource> PreparedLidarScene();
 std::optional<std::string> PreparedLidarProfile();
 void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index);

@@ -1,6 +1,6 @@
 #include "perception/lidar_session.hpp"
 
-#include <lidar_viewer/mapping.hpp>
+#include <lidar_viewer/lio_mapping.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -28,7 +28,8 @@ mapping::Method MappingMethod(const std::string& name)
   for (const auto method : mapping::kMethods) {
     if (name == mapping::MethodName(method)) return method;
   }
-  throw std::runtime_error("Choose one of the prepared-session methods: ICP, GICP, NDT");
+  if (name == mapping::MethodName(mapping::Method::RkoLio)) return mapping::Method::RkoLio;
+  throw std::runtime_error("Choose one of the prepared-session methods: ICP, GICP, NDT, RKO-LIO");
 }
 
 InputFormat ScanFormat(const SessionFrame& frame)
@@ -36,7 +37,9 @@ InputFormat ScanFormat(const SessionFrame& frame)
   const auto extension = frame.scan.extension().u8string();
   if (extension == ".pcd") return InputFormat::Pcd;
   if (extension == ".npy") return InputFormat::Numpy;
-  if (extension == ".bin" && frame.dataset == "kitti-raw") return InputFormat::KittiXyzi;
+  if (extension == ".bin" && (frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1")) {
+    return InputFormat::KittiXyzi;
+  }
   if (extension == ".bin" && frame.dataset == "nuscenes") return InputFormat::NuScenesXyzir;
   throw std::runtime_error("Unsupported scan format for frame " + frame.token);
 }
@@ -108,10 +111,22 @@ int MapPreparedSession(const std::vector<std::string>& args)
   if (last == 0) last = selected.size();
   if (first >= last || last > selected.size()) throw std::runtime_error("Select a range containing at least two recorded scans");
 
-  const auto frames = MakeLidarFrames(selected, first - 1, last);
+  auto frames = MakeLidarFrames(selected, first - 1, last);
+  mapping::LioInput lio;
+  if (std::find(methods.begin(), methods.end(), mapping::Method::RkoLio) != methods.end()) {
+    if (!AttachPreparedMotion(recording, *selected.front(), frames)) {
+      throw std::runtime_error("RKO-LIO needs raw IMU, per-point timestamps and calibration for this scene");
+    }
+    lio.rko_worker = mapping::FindLioWorker(mapping::Method::RkoLio);
+    lio.before_range = first - 1;
+    lio.scan_paths.reserve(last);
+    for (std::size_t index = 0; index < last; ++index) lio.scan_paths.push_back(selected[index]->scan);
+    const auto& imu = *frames.front().imu_timeline;
+    std::cout << imu.topic << ": " << imu.received_timestamps.size() << " IMU samples\n";
+  }
   std::filesystem::create_directories(output);
   mapping::Progress progress;
-  const auto result = mapping::Run(frames, first - 1, {}, methods, progress);
+  const auto result = mapping::RunComparison(frames, first - 1, {}, methods, lio, progress);
   bool succeeded = true;
   for (const auto& method : result.methods) {
     if (method.map.empty()) {
@@ -123,6 +138,7 @@ int MapPreparedSession(const std::vector<std::string>& args)
     std::cout << mapping::MethodName(method.method) << ": " << directory.u8string() << '\n';
   }
   if (!result.first_read_error.empty()) std::cerr << result.first_read_error << '\n';
-  return succeeded && result.first_read_error.empty() ? 0 : 1;
+  if (!result.odometry_error.empty()) std::cerr << result.odometry_error << '\n';
+  return succeeded && result.first_read_error.empty() && result.odometry_error.empty() ? 0 : 1;
 }
 }

@@ -16,6 +16,12 @@ OCC_SHAPE = (200, 200, 16)
 OCC_CLASSES = ("others", "barrier", "bicycle", "bus", "car", "construction_vehicle",
                "motorcycle", "pedestrian", "traffic_cone", "trailer", "truck", "driveable_surface",
                "other_flat", "sidewalk", "terrain", "manmade", "vegetation", "free")
+MOTION_LOOKBACK_NS = 500_000_000
+MAX_POSE_GAP_NS = 750_000_000
+STOPPED_MPS = .5
+MOVING_MPS = 1.
+TURN_YAW_DEGREES = 15.
+TURN_MIN_TRAVEL_M = 2.
 
 
 def records(path):
@@ -120,7 +126,32 @@ def occupancy_metrics(prediction, ground_truth, mask):
             "miou": float(np.mean(list(per_class.values()))) if per_class else None}
 
 
-def future_trajectory_targets(frames, steps, interval_ns, max_gap_ns=750_000_000):
+def motion_labels(xy, yaw_change, offsets_ns, past_speed):
+    interval_starts = np.r_[0, offsets_ns[:-1]]
+    distances = np.linalg.norm(np.diff(np.vstack((np.zeros(2), xy)), axis=0), axis=1)
+    speed = distances * 1e9 / (offsets_ns - interval_starts)
+    ending_speed = speed[offsets_ns > offsets_ns[-1] - MOTION_LOOKBACK_NS]
+    events = []
+    if np.all(speed <= STOPPED_MPS):
+        events.append("stationary")
+    if past_speed is not None:
+        if past_speed >= MOVING_MPS and np.all(ending_speed <= STOPPED_MPS):
+            events.append("stop")
+        if past_speed <= STOPPED_MPS and np.all(ending_speed >= MOVING_MPS):
+            events.append("restart")
+    if distances.sum() >= TURN_MIN_TRAVEL_M:
+        threshold = np.deg2rad(TURN_YAW_DEGREES)
+        if np.max(yaw_change) >= threshold:
+            events.append("left_turn")
+        if np.min(yaw_change) <= -threshold:
+            events.append("right_turn")
+    return events
+
+
+def future_trajectory_targets(frames, steps, interval_ns, max_gap_ns=MAX_POSE_GAP_NS, history_offsets_ns=()):
+    history_offsets = np.asarray(history_offsets_ns, dtype=np.int64)
+    if np.any(history_offsets >= 0) or np.any(np.diff(history_offsets) <= 0):
+        raise ValueError("Pose history offsets must be strictly increasing and precede the prediction origin")
     groups = defaultdict(list)
     for frame in frames:
         if "world_from_ego" not in frame:
@@ -135,6 +166,8 @@ def future_trajectory_targets(frames, steps, interval_ns, max_gap_ns=750_000_000
             raise ValueError("Repeated or invalid ego-pose timestamps")
         poses = np.stack([rigid_transform(frame["world_from_ego"]) for frame in group])
         positions = poses[:, :3, 3]
+        yaw = np.unwrap(np.arctan2(poses[:, 1, 0], poses[:, 0, 0]))
+        gaps_before = np.r_[0, np.cumsum(np.diff(times) > max_gap_ns)]
         for i, frame in enumerate(group):
             query = times[i] + offsets
             right = np.searchsorted(times, query)
@@ -142,21 +175,46 @@ def future_trajectory_targets(frames, steps, interval_ns, max_gap_ns=750_000_000
                 break
             left = right - 1
             gaps = times[right] - times[left]
-            if np.any(gaps > max_gap_ns):
+            if gaps_before[right[-1]] != gaps_before[i]:
                 continue
             fraction = ((query - times[left]) / gaps)[:, None]
             future = positions[left] + fraction * (positions[right] - positions[left])
             rotation = poses[i, :3, :3]
             target = ((future - positions[i]) @ rotation)[:, :2]
+            yaw_change = yaw[left] + fraction[:, 0] * (yaw[right] - yaw[left]) - yaw[i]
+            history = None
+            if len(history_offsets):
+                history_times = times[i] + history_offsets
+                after = np.searchsorted(times, history_times, side="right")
+                before = after - 1
+                if before[0] < 0 or after[-1] > i or gaps_before[before[0]] != gaps_before[i]:
+                    continue
+                weights = (history_times - times[before]) / (times[after] - times[before])
+                history_world = positions[before] + weights[:, None] * (positions[after] - positions[before])
+                history_xy = ((history_world - positions[i]) @ rotation)[:, :2]
+                history_yaw = yaw[before] + weights * (yaw[after] - yaw[before]) - yaw[i]
+                history = np.column_stack((history_xy, history_yaw)).tolist()
             velocity = np.zeros(2)
             if i and times[i] - times[i - 1] <= max_gap_ns:
                 velocity = ((positions[i] - positions[i - 1]) @ rotation)[:2] / ((times[i] - times[i-1]) / 1e9)
-            yield {
+            past_time = times[i] - MOTION_LOOKBACK_NS
+            past_index = np.searchsorted(times, past_time, side="right") - 1
+            past_speed = None
+            if past_index >= 0 and gaps_before[past_index] == gaps_before[i]:
+                progress = (past_time - times[past_index]) / (times[past_index + 1] - times[past_index])
+                past_position = positions[past_index] + progress * (positions[past_index + 1] - positions[past_index])
+                past_speed = float(np.linalg.norm(((positions[i] - past_position) @ rotation)[:2])) / (
+                    MOTION_LOOKBACK_NS / 1e9)
+            row = {
                 "dataset": dataset, "scene": scene, "frame": frame["frame"], "timestamp_domain": domain,
                 "timestamp_ns": int(times[i]), "frame_id": "ego_flu", "units": "meters",
                 "future_offset_ns": offsets.tolist(), "recorded_xy": target.tolist(),
                 "constant_velocity_xy": (offsets[:, None] * 1e-9 * velocity).tolist(),
+                "past_speed_mps": past_speed, "motion_labels": motion_labels(target, yaw_change, offsets, past_speed),
             }
+            if history is not None:
+                row["history_xy_yaw"] = history
+            yield row
 
 
 def aligned_trajectories(targets, rows):

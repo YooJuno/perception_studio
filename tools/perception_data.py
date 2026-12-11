@@ -46,7 +46,7 @@ def rectified_camera(name, model, image, time_ns, domain, intrinsic, size, camer
     }
 
 
-def fetch_kitti(drive, root, start, count, budget):
+def fetch_kitti(drive, root, start, count, budget, stride=1):
     if not re.fullmatch(r"\d{4}_\d{2}_\d{2}_drive_\d{4}", drive):
         raise ValueError("Expected a drive such as 2011_09_26_drive_0005")
     day, sequence = drive[:10], drive + "_sync"
@@ -68,7 +68,7 @@ def fetch_kitti(drive, root, start, count, budget):
         for stream, suffix in streams:
             timestamp = f"{prefix}/{stream}/timestamps.txt"
             kitti_member(remote, archive, timestamp, root, timestamp)
-            for frame in range(start, start + count):
+            for frame in range(start, start + count * stride, stride):
                 member = f"{prefix}/{stream}/data/{frame:010d}{suffix}"
                 info = archive.getinfo(member)
                 if _reuse_stereo_file(remote, info, root, member, ()) is None:
@@ -172,7 +172,8 @@ def nusc_transform(record):
 def nusc_frames(root, version, scenes, cap):
     metadata = root / version
     available = {row["name"]: row for row in nusc._records(metadata / "scene.json")}
-    wanted = {available[name]["token"]: available[name] for name in dict.fromkeys(scenes)}
+    names = available if scenes is None else dict.fromkeys(scenes)
+    wanted = {available[name]["token"]: available[name] for name in names}
     samples = {row["token"]: row for row in nusc._records(metadata / "sample.json")
                if row["scene_token"] in wanted}
     order = {scene["name"]: nusc._sample_chain(scene, samples)[:cap] for scene in wanted.values()}
@@ -207,11 +208,15 @@ def nusc_frames(root, version, scenes, cap):
             for name in CAMERAS:
                 camera = group[name]
                 calibration = calibrations[camera["calibrated_sensor_token"]]
-                world_from_camera = poses[camera["ego_pose_token"]] @ nusc_transform(calibration)
+                ego_from_camera = nusc_transform(calibration)
+                world_from_camera = poses[camera["ego_pose_token"]] @ ego_from_camera
                 image = nusc._blob(root, camera["filename"])
-                cameras.append(rectified_camera(name, calibration["token"], image,
+                record = rectified_camera(name, calibration["token"], image,
                     camera["timestamp"] * 1000, domain, calibration["camera_intrinsic"],
-                    (camera["width"], camera["height"]), np.linalg.solve(world_from_camera, world_from_lidar)))
+                    (camera["width"], camera["height"]), np.linalg.solve(world_from_camera, world_from_lidar))
+                record.update(sample_data_token=camera["token"],
+                              T_camera_lidar_same_time=np.linalg.solve(ego_from_camera, lidar_mount).tolist())
+                cameras.append(record)
             cloud = nusc._blob(root, lidar["filename"])
             yield {
                 "dataset": "nuscenes", "scene": scene, "frame": lidar["token"], "sample_token": token,
@@ -240,7 +245,7 @@ def write_recording(output, records):
     return total
 
 
-def teacher_scene(frame, detections, model):
+def teacher_scene(frame, detections, model, ego_center_lidar=None):
     raw_from_detector = np.linalg.inv(rigid_transform(frame["detector_from_lidar"]))
     boxes = []
     for index, row in enumerate(detections):
@@ -251,11 +256,18 @@ def teacher_scene(frame, detections, model):
         rotation = np.array(((cos(yaw), -sin(yaw), 0), (sin(yaw), cos(yaw), 0), (0, 0, 1)))
         center = np.array([float(row[key]) for key in ("x", "y", "z")])
         center = raw_from_detector[:3, :3] @ center + raw_from_detector[:3, 3]
+        orientation = raw_from_detector[:3, :3] @ rotation
+        dimensions = [float(row[key]) for key in ("length", "width", "height")]
+        category = DETECTOR_CLASSES[label]
+        if ego_center_lidar is not None and category in ("car", "bus", "truck"):
+            ego_in_box = orientation.T @ (ego_center_lidar - center)
+            if np.all(np.abs(ego_in_box[:2]) <= .5 * np.asarray(dimensions[:2])):
+                continue
         boxes.append({
-            "id": f"teacher-{index}", "class_name": DETECTOR_CLASSES[label],
+            "id": f"teacher-{index}", "class_name": category,
             "center": center.tolist(),
-            "size": [float(row[key]) for key in ("length", "width", "height")],
-            "orientation_xyzw": _rotation_quaternion(raw_from_detector[:3, :3] @ rotation),
+            "size": dimensions,
+            "orientation_xyzw": _rotation_quaternion(orientation),
             "confidence": float(row["score"]),
         })
     return validate_scene({
@@ -332,8 +344,33 @@ def world_lidar_at_scan(frame, kitti_tracks, max_gap_ns):
     return lidar_pose_at(track, frame["timestamp_ns"], max_gap_ns) if track else None
 
 
+def benchmark_transforms(manifest, recording, records, processed):
+    with manifest.open(newline="", encoding="utf-8") as source:
+        rows = {}
+        for row in csv.DictReader(source, delimiter="\t"):
+            key = row["scene"], row["frame"]
+            if key in rows:
+                raise ValueError(f"Repeated scan in benchmark manifest: {key}")
+            rows[key] = row
+    if rows.keys() != processed:
+        raise ValueError("The benchmark manifest does not match the completed detector scans")
+    transforms = {}
+    for frame in records:
+        key = frame["scene"], frame["frame"]
+        row = rows[key]
+        if (row["keyframe"] != "1" or int(row["timestamp_ns"]) != frame["timestamp_ns"]
+                or (manifest.parent / row["cloud"]).resolve() != (recording / frame["cloud"]).resolve()):
+            raise ValueError(f"Benchmark keyframe does not match the prepared scan: {key}")
+        rotation = [float(row[f"r{i}{j}"]) for i in range(3) for j in range(3)]
+        # The benchmark rotates around the LiDAR origin and only adds mount height.
+        # Horizontal calibration offsets are used by the evaluator in the ego frame.
+        transforms[key] = rigid_transform(transform(rotation, (0., 0., float(row["tz"]))))
+    return transforms
+
+
 def project(recording, run, output, model, tolerance_ns, min_score, previews,
-            compensate_ego_motion=False, max_pose_gap_ns=250_000_000):
+            compensate_ego_motion=False, max_pose_gap_ns=250_000_000, run_manifest=None,
+            exclude_ego_vehicles=False, filter_snapshot=False):
     results = defaultdict(list)
     with (run / "detections.tsv").open(newline="") as source:
         for row in csv.DictReader(source, delimiter="\t"):
@@ -344,16 +381,34 @@ def project(recording, run, output, model, tolerance_ns, min_score, previews,
     with (recording / "frames.jsonl").open() as frames:
         records = [json.loads(line) for line in frames]
     frame_keys = {(row["scene"], row["frame"]) for row in records}
-    if not records or processed != frame_keys or not results.keys() <= frame_keys:
+    if (not records or not results.keys() <= processed or not frame_keys <= processed
+            or (run_manifest is None and processed != frame_keys)):
         raise ValueError("The detector run and recording must contain the same processed scans")
+    transforms = benchmark_transforms(run_manifest, recording, records, processed) if run_manifest else {}
     tracks = kitti_pose_tracks(records) if compensate_ego_motion else {}
     view_count = candidate_count = skipped = 0
     compensated = no_pose = 0
+    removed_ego_boxes = 0
+    ego_centers = {}
+    if exclude_ego_vehicles:
+        for frame in records:
+            if (frame.get("ego_timestamp_ns") != frame["timestamp_ns"] or "world_from_ego" not in frame
+                    or "world_from_lidar" not in frame):
+                raise ValueError(f"Ego exclusion needs an ego and LiDAR pose at scan time: {frame['frame']}")
+            lidar_from_ego = np.linalg.solve(rigid_transform(frame["world_from_lidar"]),
+                                             rigid_transform(frame["world_from_ego"]))
+            ego_centers[frame["scene"], frame["frame"]] = lidar_from_ego[:3, 3]
     for frame in records:
         scene_id, token = frame["scene"], frame["frame"]
         if not re.fullmatch(r"[A-Za-z0-9_-]+", scene_id) or not re.fullmatch(r"[0-9a-f]+", token):
             raise ValueError("Invalid recording identifiers")
-        scene = teacher_scene(frame, results.get((scene_id, token), ()), model)
+        key = scene_id, token
+        detector_frame = dict(frame, detector_from_lidar=transforms[key]) if key in transforms else frame
+        detections = results.get(key, ())
+        if filter_snapshot:
+            detections = [row for row in detections if float(row["score"]) >= min_score]
+        scene = teacher_scene(detector_frame, detections, model, ego_centers.get(key))
+        removed_ego_boxes += len(detections) - len(scene["boxes"])
         folder = output / scene_id / token
         folder.mkdir(parents=True)
         save_scene(folder / "scene.json", scene)
@@ -394,6 +449,8 @@ def project(recording, run, output, model, tolerance_ns, min_score, previews,
               "skipped_camera_views": skipped}
     if compensate_ego_motion:
         report.update(ego_motion_compensated_views=compensated, missing_pose_views=no_pose)
+    if exclude_ego_vehicles:
+        report["ego_vehicle_boxes_removed"] = removed_ego_boxes
     return report
 
 
@@ -412,6 +469,7 @@ def main():
     fetch.add_argument("--output", required=True, type=Path)
     fetch.add_argument("--start", type=int, default=0)
     fetch.add_argument("--frames", type=positive, default=12)
+    fetch.add_argument("--stride", type=positive, default=1, help="Step between downloaded synchronized frames")
     fetch.add_argument("--max-mb", type=positive, default=256)
     kitti = commands.add_parser("kitti", help="Index synchronized rectified KITTI Raw drives")
     kitti.add_argument("drives", nargs="+", type=Path)
@@ -419,7 +477,9 @@ def main():
     nusc_parser = commands.add_parser("nuscenes", help="Index six-camera nuScenes keyframes by scene")
     nusc_parser.add_argument("root", type=Path)
     nusc_parser.add_argument("--version", choices=("v1.0-mini", "v1.0-trainval", "v1.0-test"), default="v1.0-mini")
-    nusc_parser.add_argument("--scene", required=True, action="append")
+    selected_scenes = nusc_parser.add_mutually_exclusive_group(required=True)
+    selected_scenes.add_argument("--scene", action="append")
+    selected_scenes.add_argument("--all-scenes", action="store_true", help="Index every scene in the selected release")
     for prepare in (kitti, nusc_parser):
         prepare.add_argument("--max-frames", type=positive, help="Limit each sequence for a quick check")
         prepare.add_argument("--output", required=True, type=Path)
@@ -431,6 +491,8 @@ def main():
     label.add_argument("--max-skew-ms", type=int, choices=range(0, 1001), metavar="0..1000", default=50)
     label.add_argument("--min-score", type=float, default=.35)
     label.add_argument("--previews", action="store_true")
+    label.add_argument("--run-manifest", type=Path, help="Use a completed benchmark's frames.tsv to link its camera keyframes")
+    label.add_argument("--exclude-ego-vehicles", action="store_true", help="Exclude vehicle boxes whose footprint contains the recorded ego origin")
     label.add_argument("--compensate-ego-motion", action="store_true", help="Align KITTI projections to the camera exposure time")
     label.add_argument("--max-pose-gap-ms", type=int, choices=range(1, 1001), metavar="1..1000", default=250)
     args = parser.parse_args()
@@ -441,14 +503,14 @@ def main():
             if args.start < 0:
                 raise ValueError("Start frame must be nonnegative")
             budget = Budget(args.output / "download-ledger.json", args.max_mb * 1_000_000)
-            path = fetch_kitti(args.drive, args.output, args.start, args.frames, budget)
-            report = {"drive": str(path), "frames": args.frames}
+            path = fetch_kitti(args.drive, args.output, args.start, args.frames, budget, args.stride)
+            report = {"drive": str(path), "frames": args.frames, "start": args.start, "stride": args.stride}
         elif args.command == "project":
             if not 0 <= args.min_score <= 1:
                 raise ValueError("Score must be between 0 and 1")
             report = project(args.recording, args.run, args.output, args.model,
                              args.max_skew_ms * 10**6, args.min_score, args.previews,
-                             args.compensate_ego_motion, args.max_pose_gap_ms * 10**6)
+                             args.compensate_ego_motion, args.max_pose_gap_ms * 10**6, args.run_manifest, args.exclude_ego_vehicles)
         elif args.command == "kitti":
             if not 0 < args.lidar_height < 10:
                 raise ValueError("Mount height must be between 0 and 10 meters")

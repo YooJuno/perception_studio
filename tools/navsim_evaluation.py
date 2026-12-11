@@ -6,11 +6,18 @@ import json
 import os
 from pathlib import Path
 import pickle
+from statistics import fmean
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 import numpy as np
 import yaml
+
+if __package__:
+    from . import navsim_branches
+else:
+    import navsim_branches
 
 NAVSIM_ROOT = Path(__file__).resolve().parents[1] / "modules/navsim"
 SCRIPT_DIR = NAVSIM_ROOT / "navsim/planning/script"
@@ -23,11 +30,21 @@ OFFSETS_NS = np.arange(SAMPLE_NS, HORIZON_NS + 1, SAMPLE_NS, dtype=np.int64)
 SUMMARY = ("extended_pdm_score_stage_one", "extended_pdm_score_stage_two", "extended_pdm_score_combined")
 
 
-def split_tokens(split):
+def split_groups(split, selected=()):
     config = SCRIPT_DIR / "config/common/train_test_split" / f"{split}.yaml"
     if not config.is_file():
         raise ValueError("Initialize the NAVSIM submodule with git submodule update --init")
     mapping = yaml.safe_load(config.read_text())["reactive_all_mapping"]
+    if not selected:
+        return mapping
+    ids = {row[0] for row in mapping}
+    if len(set(selected)) != len(selected) or set(selected) - ids:
+        raise ValueError("Choose distinct group IDs from the official split")
+    return [row for row in mapping if row[0] in selected]
+
+
+def split_tokens(split, selected=()):
+    mapping = split_groups(split, selected)
     first = {token for current, earlier, _ in mapping for token in (current, earlier)}
     second = {token for _, _, pairs in mapping for pair in pairs for token in pair}
     if not first or not second or first & second:
@@ -104,10 +121,17 @@ def constant_turn_rate_poses(ego_statuses):
     return np.column_stack((chord * np.cos(half_turn), chord * np.sin(half_turn), heading))
 
 
+def maps_directory(dataset):
+    configured = os.environ.get("NUPLAN_MAPS_ROOT")
+    paths = [Path(configured)] if configured else [dataset / "nuplan-maps-v1.0", dataset / "maps"]
+    for path in paths:
+        if (path / "nuplan-maps-v1.0.json").is_file():
+            return path.resolve()
+    raise ValueError("Set NUPLAN_MAPS_ROOT to the extracted nuPlan maps directory")
+
+
 def generate_predictions(dataset, split, destination, stages, method, checkpoint=None, selected_stage="both"):
-    maps = Path(os.environ.get("NUPLAN_MAPS_ROOT", dataset / "maps")).resolve()
-    if not (maps / "nuplan-maps-v1.0.json").is_file():
-        raise ValueError("Set NUPLAN_MAPS_ROOT to the extracted nuPlan maps directory")
+    maps = maps_directory(dataset)
     os.environ["NUPLAN_MAPS_ROOT"] = str(maps)
     sys.path.insert(0, str(NAVSIM_ROOT))
     from hydra.utils import instantiate
@@ -117,6 +141,8 @@ def generate_predictions(dataset, split, destination, stages, method, checkpoint
     common_config = SCRIPT_DIR / "config/common"
     split_config = common_config / "train_test_split"
     scene_filter = instantiate(OmegaConf.load(split_config / "scene_filter" / f"{split}.yaml"))
+    scene_filter.tokens = sorted(stages[0]) if selected_stage != "second" else []
+    scene_filter.synthetic_scene_tokens = sorted(stages[1]) if selected_stage != "first" else None
     if selected_stage == "first":
         scene_filter.include_synthetic_scenes = False
     dataset_split = yaml.safe_load((split_config / f"{split}.yaml").read_text())["data_split"]
@@ -168,6 +194,27 @@ def generate_predictions(dataset, split, destination, stages, method, checkpoint
     for name, stage in rows.items():
         (destination / f"{name}.jsonl").write_text("\n".join(stage) + "\n", encoding="utf-8")
     return {"first_stage": len(rows.get("first", ())), "second_stage": len(rows.get("second", ()))}
+
+
+def build_cache(dataset, destination, split, stages, subset):
+    if destination.exists():
+        raise ValueError("Choose a new metric cache directory")
+    maps = maps_directory(dataset)
+    dataset, destination = dataset.resolve(), destination.resolve()
+    env = dict(os.environ, NUPLAN_MAPS_ROOT=str(maps), OPENSCENE_DATA_ROOT=str(dataset),
+               NAVSIM_EXP_ROOT=str(destination.parent),
+               PYTHONPATH=str(NAVSIM_ROOT) + os.pathsep + os.environ.get("PYTHONPATH", ""))
+    synthetic = dataset / split / "synthetic_scene_pickles"
+    if not synthetic.is_dir():
+        raise ValueError(f"Missing synthetic scene metadata for {split}: {synthetic}")
+    args = [sys.executable, str(SCRIPT_DIR / "run_metric_caching.py"), f"train_test_split={split}",
+            "worker=sequential", f"metric_cache_path={json.dumps(str(destination))}",
+            f"synthetic_scenes_path={json.dumps(str(synthetic))}"]
+    if subset:
+        args.extend((f"train_test_split.scene_filter.tokens={json.dumps(sorted(stages[0]))}",
+                     f"+train_test_split.scene_filter.synthetic_scene_tokens={json.dumps(sorted(stages[1]))}"))
+    subprocess.run(args, cwd=NAVSIM_ROOT, env=env, check=True)
+    check_metric_cache(destination, stages[0] | stages[1])
 
 
 def pack_submission(destination, stages):
@@ -250,15 +297,22 @@ def compare_scores(reference, candidate, stages):
         pairs = [{"token": token, **paired(token)} for token in sorted(tokens)]
         improvements = sorted((row for row in pairs if row["delta"] > 1e-9), key=lambda row: -row["delta"])
         regressions = sorted((row for row in pairs if row["delta"] < -1e-9), key=lambda row: row["delta"])
+        token_means = {key: fmean(row[key] for row in pairs) for key in ("reference", "candidate", "delta")}
         report[name] = {**paired(aggregate), "tokens": len(pairs), "improved": len(improvements),
                         "regressed": len(regressions), "unchanged": len(pairs) - len(improvements) - len(regressions),
+                        "mean_token_score": token_means,
                         "largest_improvements": improvements[:5], "largest_regressions": regressions[:5]}
+    reference_branches = navsim_branches.read_details(reference, stages)
+    candidate_branches = navsim_branches.read_details(candidate, stages)
+    if reference_branches is not None and candidate_branches is not None:
+        report["branches"] = navsim_branches.compare_details(reference_branches, candidate_branches)
     return report
 
 
-def score_submission(destination, submission, cache, split):
+def score_submission(destination, submission, cache, split, trace=None):
     script = SCRIPT_DIR / "run_pdm_score_from_submission.py"
-    command = [sys.executable, str(script), f"train_test_split={split}", "experiment_name=perception_studio",
+    runner = [str(script)] if trace is None else [navsim_branches.__file__, str(trace)]
+    command = [sys.executable, *runner, f"train_test_split={split}", "experiment_name=perception_studio",
                f"submission_file_path={json.dumps(str(submission.resolve()))}",
                f"metric_cache_path={json.dumps(str(cache.resolve()))}",
                f"output_dir={json.dumps(str(destination.resolve()))}"]
@@ -300,8 +354,10 @@ def smoke_tracking():
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--split", choices=SPLITS, default=SPLITS[0])
+    parser.add_argument("--group", action="append", default=[], help="Keep a whole official group by its current Stage 1 token")
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("tokens", help="List the official scenario tokens for both stages")
+    commands.add_parser("groups", help="List the official Stage 1 pairs and their synthetic scene counts")
     commands.add_parser("smoke-tracking", help="Exercise NAVSIM's feedback controller on synthetic paths")
     constant_velocity = commands.add_parser("constant-velocity", help="Run the official constant-velocity reference agent")
     constant_turn = commands.add_parser("constant-turn-rate", help="Extrapolate speed and yaw rate from past ego poses")
@@ -314,6 +370,9 @@ def main():
     predict.add_argument("--stage", choices=("both", "first", "second"), default="both")
     validate = commands.add_parser("validate", help="Check token coverage, coordinates and future times")
     pack = commands.add_parser("pack", help="Build a local NAVSIM pickle with the pinned Trajectory class")
+    cache = commands.add_parser("cache", help="Run the official metric cache builder")
+    cache.add_argument("dataset", type=Path)
+    cache.add_argument("--output", type=Path, required=True)
     run = commands.add_parser("score", help="Score both stages with the official NAVSIM script")
     for command in (validate, pack, run):
         command.add_argument("first", type=Path)
@@ -321,6 +380,7 @@ def main():
     pack.add_argument("--output", type=Path, required=True)
     run.add_argument("--metric-cache", type=Path, required=True)
     run.add_argument("--output", type=Path, required=True)
+    run.add_argument("--branch-details", action="store_true", help="Record official follow-up weights and EPDMS contributions")
     compare = commands.add_parser("compare", help="Compare two official score CSVs on the same scenarios")
     compare.add_argument("reference", type=Path)
     compare.add_argument("candidate", type=Path)
@@ -330,22 +390,31 @@ def main():
         if args.command == "smoke-tracking":
             print(json.dumps(smoke_tracking()))
             return
-        first, second = split_tokens(args.split)
+        first, second = split_tokens(args.split, args.group)
+        scope = {"split": args.split}
+        if args.group:
+            scope["groups"] = [row[0] for row in split_groups(args.split, args.group)]
         if args.command == "tokens":
-            report = {"split": args.split, "first": sorted(first), "second": sorted(second)}
+            report = {**scope, "first": sorted(first), "second": sorted(second)}
+        elif args.command == "groups":
+            report = {**scope, "groups": [{"current": current, "previous": previous, "stage_two_pairs": len(pairs)}
+                       for current, previous, pairs in split_groups(args.split, args.group)]}
+        elif args.command == "cache":
+            build_cache(args.dataset, args.output, args.split, (first, second), bool(args.group))
+            report = {**scope, "metric_cache": str(args.output), "tokens": len(first | second)}
         elif args.command == "compare":
-            report = {"split": args.split, **compare_scores(args.reference, args.candidate, (first, second))}
+            report = {**scope, **compare_scores(args.reference, args.candidate, (first, second))}
             with args.output.open("x", encoding="utf-8") as output:
                 json.dump(report, output, indent=2, allow_nan=False)
         elif args.command in ("constant-velocity", "constant-turn-rate", "predict"):
             method = args.agent if args.command == "predict" else args.command
             counts = generate_predictions(args.dataset, args.split, args.output, (first, second), method,
                                           getattr(args, "checkpoint", None), getattr(args, "stage", "both"))
-            report = {"split": args.split, **counts, "method": method, "predictions": str(args.output)}
+            report = {**scope, **counts, "method": method, "predictions": str(args.output)}
         else:
             stages = (load_predictions(args.first, first, "First stage"),
                       load_predictions(args.second, second, "Second stage"))
-            report = {"split": args.split, "first_stage": len(first), "second_stage": len(second)}
+            report = {**scope, "first_stage": len(first), "second_stage": len(second)}
             if args.command == "pack":
                 pack_submission(args.output, stages)
                 report["submission"] = str(args.output)
@@ -354,8 +423,16 @@ def main():
                 args.output.mkdir(parents=True)
                 submission = args.output / "submission.pkl"
                 pack_submission(submission, stages)
-                results = score_submission(args.output, submission, args.metric_cache, args.split)
-                report.update(summarize_scores(results, first | second))
+                with TemporaryDirectory() as temporary:
+                    trace = Path(temporary) / "aggregation.json" if args.branch_details else None
+                    results = score_submission(args.output, submission, args.metric_cache, args.split, trace)
+                    report.update(summarize_scores(results, first | second))
+                    if trace is not None:
+                        groups = split_groups(args.split, args.group)
+                        details = navsim_branches.attribute(json.loads(trace.read_text()), groups,
+                                                            read_scores(results, first | second), SUMMARY)
+                        navsim_branches.write_details(results, details)
+                        report["branch_details"] = navsim_branches.DETAILS
                 with (args.output / "summary.json").open("x") as output:
                     json.dump(report, output, indent=2, allow_nan=False)
         print(json.dumps(report))

@@ -1,4 +1,5 @@
 #include "perception/loop_review.hpp"
+#include "loop_optimizer_ui.hpp"
 
 #include <imgui.h>
 
@@ -16,12 +17,14 @@ constexpr ImU32 kAnchor = IM_COL32(67, 213, 236, 175);
 constexpr ImU32 kQuery = IM_COL32(255, 173, 85, 175);
 constexpr const char* kTitle = "Loop closure review";
 
-std::future<std::vector<LoopCandidate>> report_job;
+std::future<LoopReviewDocument> report_job;
 std::future<LoopOverlay> overlay_job;
-std::vector<LoopCandidate> candidates;
+std::optional<LoopReviewDocument> review;
 std::optional<LoopOverlay> overlay;
 std::string error;
+std::filesystem::path exported;
 bool open_popup{};
+bool changed{};
 int selected = 1;
 int draft = 1;
 bool show_anchor = true, show_query = true;
@@ -48,7 +51,7 @@ void FitOverlay()
 
 void StartOverlay()
 {
-  const auto& candidate = candidates.at(static_cast<std::size_t>(selected - 1));
+  const auto& candidate = review->candidates.at(static_cast<std::size_t>(selected - 1));
   overlay.reset();
   error.clear();
   overlay_job = std::async(std::launch::async, BuildLoopOverlay, candidate);
@@ -58,12 +61,13 @@ void PollJobs()
 {
   try {
     if (report_job.valid() && report_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-      candidates = report_job.get();
-      if (candidates.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
-        candidates.clear();
+      review = report_job.get();
+      if (review->candidates.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
+        review.reset();
         throw std::runtime_error("The loop report has too many candidates to browse");
       }
-      if (!candidates.empty()) StartOverlay();
+      exported = review->revision;
+      if (!review->candidates.empty()) StartOverlay();
     }
     if (overlay_job.valid() && overlay_job.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       overlay = overlay_job.get();
@@ -77,7 +81,7 @@ void PollJobs()
 void DrawOverlay()
 {
   const auto available = ImGui::GetContentRegionAvail();
-  const ImVec2 size{available.x, std::max(220.f, available.y - ImGui::GetFrameHeightWithSpacing() * 2)};
+  const ImVec2 size{available.x, std::max(220.f, available.y - ImGui::GetFrameHeightWithSpacing() * 5)};
   const auto origin = ImGui::GetCursorScreenPos();
   ImGui::InvisibleButton("Loop clouds", size);
   const auto& io = ImGui::GetIO();
@@ -115,20 +119,26 @@ void DrawOverlay()
 
 void OpenLoopReview(const std::filesystem::path& path)
 {
-  candidates.clear();
+  ResetLoopOptimizer();
+  review.reset();
   overlay.reset();
   error.clear();
+  exported.clear();
+  changed = false;
   selected = draft = 1;
   show_anchor = show_query = true;
   open_popup = true;
-  report_job = std::async(std::launch::async, ReadLoopReview, path);
+  report_job = std::async(std::launch::async, ReadLoopDecisions, path);
 }
 
 void ShowLoopReviewError(std::string message)
 {
-  candidates.clear();
+  ResetLoopOptimizer();
+  review.reset();
   overlay.reset();
   error = std::move(message);
+  exported.clear();
+  changed = false;
   open_popup = true;
 }
 
@@ -139,10 +149,11 @@ void DrawLoopReview()
   ImGui::SetNextWindowSize({std::min(860.f, display.x - 24), std::min(680.f, display.y - 24)}, ImGuiCond_Appearing);
   if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
   PollJobs();
-  if (candidates.empty()) {
+  if (!review || review->candidates.empty()) {
     if (report_job.valid()) ImGui::TextUnformatted("Reading loop review…");
     else if (error.empty()) ImGui::TextUnformatted("No loop candidates in this report.");
   } else {
+    const auto& candidates = review->candidates;
     ImGui::SetNextItemWidth(240);
     ImGui::BeginDisabled(overlay_job.valid() || candidates.size() == 1);
     ImGui::SliderInt("Candidate", &draft, 1, static_cast<int>(candidates.size()));
@@ -175,11 +186,56 @@ void DrawLoopReview()
       if (ImGui::SmallButton("Fit")) FitOverlay();
       DrawOverlay();
     }
+    auto& decision = review->decisions.at(static_cast<std::size_t>(selected - 1));
+    ImGui::BeginDisabled(overlay_job.valid());
+    if (ImGui::RadioButton("Unreviewed", decision == LoopDecision::Unreviewed)) {
+      decision = LoopDecision::Unreviewed;
+      changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Approve", decision == LoopDecision::Approved)) {
+      decision = LoopDecision::Approved;
+      changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Reject", decision == LoopDecision::Rejected)) {
+      decision = LoopDecision::Rejected;
+      changed = true;
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const auto approved = std::count(review->decisions.begin(), review->decisions.end(), LoopDecision::Approved);
+    ImGui::TextDisabled("%td approved", approved);
+    ImGui::BeginDisabled(!changed);
+    if (ImGui::Button("Export revision")) {
+      try {
+        exported = ExportLoopDecisions(*review);
+        changed = false;
+        error.clear();
+      } catch (const std::exception& problem) {
+        error = problem.what();
+      }
+    }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
   }
-  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::BeginDisabled(report_job.valid() || overlay_job.valid());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  ImGui::BeginDisabled(report_job.valid() || overlay_job.valid() || LoopOptimizerBusy());
+  if (ImGui::Button(changed ? "Discard draft" : "Close")) ImGui::CloseCurrentPopup();
   ImGui::EndDisabled();
+  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+  if (!exported.empty()) ImGui::TextWrapped("%s", exported.u8string().c_str());
+  if (review && !review->candidates.empty()) {
+    const auto approved = std::count(review->decisions.begin(), review->decisions.end(), LoopDecision::Approved);
+    const int selected_approved = review->decisions.at(static_cast<std::size_t>(selected - 1)) == LoopDecision::Approved
+      ? selected : 0;
+    const auto inspect = DrawLoopOptimizer(exported, changed, static_cast<std::size_t>(approved), selected_approved);
+    if (inspect && *inspect > 0 && *inspect != selected && !overlay_job.valid() &&
+        static_cast<std::size_t>(*inspect) <= review->candidates.size()) {
+      selected = draft = *inspect;
+      StartOverlay();
+      ImGui::SetScrollY(0.f);
+    }
+  }
   ImGui::EndPopup();
 }
 }

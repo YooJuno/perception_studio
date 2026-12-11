@@ -14,6 +14,8 @@ function(perception_workspace_target)
     set(module vision)
   else()
     set(module lidar)
+    include("${PERCEPTION_ROOT}/cmake/PreparedLioIntegration.cmake")
+    perception_prepared_lio()
   endif()
   set(runtime "perception_${module}")
   get_target_property(sources "${PROJECT_NAME}" SOURCES)
@@ -32,6 +34,7 @@ function(perception_workspace_target)
           "perception::DrawWorkspaceSwitch(perception::Workspace::Vision, s.busy);")
         perception_change(contents "glfwCreateWindow(1540,920,\"Vision Studio\",nullptr,nullptr)"
           "perception::CreateWindow(1540,920)")
+        perception_change(contents "glfwDestroyWindow(window);" "perception::ReleaseWorkspaceImages(); glfwDestroyWindow(window);")
         perception_change(contents "glfwTerminate();" "perception::ReleaseGraphics();")
       elseif(source STREQUAL "src/main.cpp")
         perception_change(contents "int main(int argc, char ** argv)" "int RunLidarWorkspace(int argc, char ** argv)")
@@ -84,8 +87,16 @@ function(perception_workspace_target)
           "      LoadFrameByIndex(state, prepared_scene ? prepared_scene->selected : 0, !inspect);")
         perception_change(contents "<< \" frames | first frame \" << state.base_frame.points.size()"
           "<< (prepared_scene ? \" frames | selected frame \" : \" frames | first frame \") << state.base_frame.points.size()")
+        perception_change(contents "      if (state.input_fps_estimate) {"
+          [=[      if (prepared_scene && state.base_frame.imu && state.frames.front().imu_timeline) {
+        const auto& imu = *state.base_frame.imu;
+        std::cout << " | " << imu.topic << " (" << state.frames.front().imu_timeline->received_timestamps.size()
+          << " samples, " << imu.skew_ms << " ms skew)";
+      }
+      if (state.input_fps_estimate) {]=])
         perception_change(contents "glfwCreateWindow(kWindowWidth, kWindowHeight, \"LiDAR Studio\", nullptr, nullptr)"
           "perception::CreateWindow(kWindowWidth, kWindowHeight)")
+        perception_change(contents "glfwDestroyWindow(window);" "perception::ReleaseWorkspaceImages(); glfwDestroyWindow(window);")
         perception_change(contents "glfwTerminate();" "perception::ReleaseGraphics();")
       endif()
       get_filename_component(filename "${source}" NAME)
