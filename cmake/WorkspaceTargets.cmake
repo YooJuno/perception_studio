@@ -107,6 +107,17 @@ class Backend {]=])
         perception_change(contents [=[  if(path.empty())return;
   u.playing=false;
   u.route_dataset=true;]=] [=[  if(path.empty()||s.prepared_frame_pending||perception::PreparedVisionFrameRequestPending())return;
+  try {
+    if(perception::TryOpenStaticResult(std::filesystem::u8path(path))) {
+      u.playing=false;
+      u.open_data_panel=false;
+      u.settings_error.clear();
+      return;
+    }
+  } catch(const std::exception& problem) {
+    u.settings_error=problem.what();
+    return;
+  }
   u.playing=false;
   u.route_dataset=true;]=])
         perception_change(contents [=[      glfwPollEvents();auto state=backend.Get();const auto&s=*state;const auto download=downloader.Get();]=]

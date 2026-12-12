@@ -41,6 +41,7 @@ void SameLineIfFits(const char* next_label);
 bool CanOpenPreparedRecording();
 bool OpenPreparedRecordingPicker();
 bool DrawPreparedSessionOpenButton(bool busy);
+bool TryOpenStaticResult(const std::filesystem::path& source);
 void DrawWorkspaceSwitch(Workspace current, bool busy);
 bool WorkspaceSwitchPending(Workspace workspace);
 std::optional<Workspace> TakeNextWorkspace();

@@ -383,6 +383,31 @@ void AuditAnnotations(const fs::path& dataset)
   error.clear();
 }
 
+fs::path StaticResultFolder(const fs::path& source)
+{
+  const auto path = fs::absolute(source);
+  std::error_code status;
+  if (fs::is_directory(path, status)) return path;
+  if (path.filename() == "summary.json") return path.parent_path();
+  if (path.filename() == "index.json" && path.parent_path().filename() == "objects")
+    return path.parent_path().parent_path();
+  return path;
+}
+
+void LoadStaticResult(const fs::path& source)
+{
+  const auto folder = StaticResultFolder(source);
+  auto loaded = ReadStaticSceneSummary(folder);
+  filtered = folder;
+  summary = std::move(loaded);
+  error.clear();
+  result.reset();
+  ReadObjects();
+  ReadAnnotationContext();
+  result_page = object_report.is_null() ? 0 : 1;
+  if (summary->posed_frames >= 2) Build();
+}
+
 void Poll()
 {
   if (object_loading.valid() && object_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -400,13 +425,7 @@ void Poll()
       } else if (picking == PickInput::AnnotationComparison) {
         ReadAnnotationComparison(picked->path);
       } else if (picking == PickInput::Result) {
-        filtered = picked->path.parent_path();
-        summary = ReadStaticSceneSummary(filtered);
-        result.reset();
-        ReadObjects();
-        ReadAnnotationContext();
-        result_page = 0;
-        if (summary->posed_frames >= 2) Build();
+        LoadStaticResult(picked->path);
       } else {
         tracklets = std::move(picked->path);
         accumulate_objects = tracklets.extension() == ".json";
@@ -915,16 +934,23 @@ void OpenStaticResult(const fs::path& folder)
 {
   if (filtering.Running() || auditing.Running() || rebuilding.valid() || object_loading.valid())
     throw std::runtime_error("Wait for the current static background job");
-  filtered = fs::absolute(folder);
-  if (filtered.filename() == "summary.json") filtered = filtered.parent_path();
-  summary = ReadStaticSceneSummary(filtered);
-  error.clear();
-  result.reset();
-  ReadObjects();
-  ReadAnnotationContext();
-  result_page = object_report.is_null() ? 0 : 1;
-  if (summary->posed_frames >= 2) Build();
+  LoadStaticResult(folder);
   show = true;
+}
+
+bool TryOpenStaticResult(const fs::path& source)
+{
+  std::error_code status;
+  if (!fs::exists(source, status)) return false;
+  const auto folder = StaticResultFolder(source);
+  const auto summary_path = folder / "summary.json";
+  if (!fs::is_regular_file(summary_path, status)) return false;
+  if (fs::file_size(summary_path, status) > 32 * 1024 * 1024 || status) return false;
+  std::ifstream input(summary_path);
+  const auto report = nlohmann::json::parse(input, nullptr, false);
+  if (!report.is_object() || !report.contains("type") || report.at("type") != "StaticScene") return false;
+  OpenStaticResult(folder);
+  return true;
 }
 
 void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view selected_profile, fs::path location)
