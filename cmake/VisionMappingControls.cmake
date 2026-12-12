@@ -77,7 +77,7 @@ function(perception_vision_mapping_controls source)
     if(ImGui::CollapsingHeader("Frame range",ImGuiTreeNodeFlags_SpanLabelWidth)) {]=] [=[  const float toolbar_height=std::max(28.f,ImGui::GetFrameHeight());
   const bool building_map=s.busy&&s.operation=="mapping";
   const bool finishing_build=!building_map&&u.work_was_building;
-  if(building_map&&!u.work_was_building) {
+  if(building_map&&!u.work_was_building&&!s.mapping_resuming) {
     u.work_follow_build=true;
     u.work_fit_pending=true;
   }
@@ -107,6 +107,17 @@ function(perception_vision_mapping_controls source)
     u.map_first=std::clamp(u.map_first,0,frames-2);
     clamp_last();
   }
+  const bool resume_available=can_map&&Backend::CanResumeMapping(s,active_path,u.map_first,u.map_last-u.map_first+1);
+  const bool preserve_camera_on_input=building_map||finishing_build||
+    (has_session&&s.paused_mapping_generation==s.source_generation);
+  const auto launch_map=[&](bool resume) {
+    u.playing=false;
+    if(!resume)u.work_fit_pending=true;
+    u.work_show_preview=false;
+    if(u.work_show_input)u.needs_frame=true;
+    u.work_show_input=false;
+    backend.RunMapping(active_path,u.map_first,u.map_last-u.map_first+1,resume);
+  };
   ImGui::SeparatorText("Input recording");
   if(s.source.empty())Muted("No recording selected");
   else {
@@ -144,6 +155,10 @@ function(perception_vision_mapping_controls source)
     const int count=u.map_last-u.map_first+1;
     ImGui::TextDisabled("%d frames selected",count);]=] [=[      if(ImGui::SmallButton("Next frame"))request({{"action","mapping_step"}});
       ImGui::EndDisabled();
+      if(resume_available) {
+        SameLineIfFits("Start over");
+        if(ImGui::SmallButton("Start over"))launch_map(false);
+      }
     }
     ImGui::EndDisabled();
   };
@@ -155,8 +170,14 @@ function(perception_vision_mapping_controls source)
       else u.needs_frame=true;
     }
     if(ImGui::Button("Change dataset",{-1,toolbar_height}))ShowDatasetPicker(u,DatasetPurpose::Mapping,true);
-    ImGui::Spacing();
-    const int count=u.map_last-u.map_first+1;]=])
+    ImGui::Spacing();]=])
+  perception_change(${source} [=[    if(PrimaryButton("Build 3D map",{-1,0})) {
+      u.playing=false;
+      u.work_fit_pending=true;
+      u.work_show_preview=false;
+      backend.RunMapping(active_path,u.map_first,count);
+    }]=] [=[    const auto build_label=resume_available||(building_map&&s.mapping_resuming)?"Continue mapping":"Build 3D map";
+    if(PrimaryButton(build_label,{-1,0}))launch_map(resume_available);]=])
   perception_change(${source} [=[      ImGui::SetNextItemWidth(64.f);
       ImGui::InputInt("First",&u.map_first,0);
       u.map_first=std::clamp(u.map_first,0,frames-2);
@@ -372,7 +393,7 @@ function(perception_vision_mapping_controls source)
     SameLineIfFits(fit);
     if(ImGui::Button(fit,{0,toolbar_height})) {
       u.work_fit_pending=true;
-      if(building_map)u.work_follow_build=false;
+      if(preserve_camera_on_input)u.work_follow_build=false;
     }
     ImGui::EndDisabled();
   }
@@ -390,7 +411,7 @@ function(perception_vision_mapping_controls source)
   if(has_map) {]=])
   perception_change(${source} [=[    DrawSceneViewport(renderer,u.work_scene,u.work_camera,area,.3f);
     SceneViewportHelp(u.work_camera);]=] [=[    DrawSceneViewport(renderer,u.work_scene,u.work_camera,area,.3f,[&](bool moved) {
-      if(moved&&(building_map||finishing_build)) {
+      if(moved&&preserve_camera_on_input) {
         u.work_follow_build=false;
         u.work_fit_pending=false;
       }

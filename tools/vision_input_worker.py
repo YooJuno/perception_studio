@@ -77,7 +77,7 @@ def live_mapping_preview(workbench):
               "next_frame": session.next_frame, "accepted_poses": len(accepted), "pose_count": len(accepted),
               "last_pose": accepted[-1] if accepted else None, "cloud_points": cloud_size,
               "cloud_voxel_size_m": session.cloud.voxel_size_m, "landmark_count": len(session.landmarks),
-              "grid_status": None}
+              "grid_status": None, "exports": dict(session.exports)}
     report.pop("preview_frame", None)
     return {"kind": "rgbd_mapping", "preview_kind": "live_mapping", "report": report,
             "primitives": {"frame_id": session.frame_id, "units": "meters",
@@ -154,11 +154,21 @@ def main():
                 return mapping_input(self.source, request)
             if op == "prepared_frame":
                 return prepared_frame(self, base_engine, request)
-            response = super().handle(request)
+            action = request.get("action") if op == "workbench" else None
+            session = getattr(getattr(self, "workbench", None), "session", None)
+            previous_poses = len(session.poses) if action in {"mapping_advance", "mapping_step"} and session else None
+            try:
+                response = super().handle(request)
+            finally:
+                if previous_poses is not None and len(session.poses) > previous_poses and session.exports:
+                    session.exports.clear()
+                    self.workbench.state["report"]["exports"] = {}
+                    if self.workbench.mapping is not None:
+                        self.workbench.mapping["exports"] = {}
             metadata = response[0]
-            if op == "workbench" and request.get("action") == "mapping_advance" and request.get("preview") is True:
+            if action == "mapping_advance" and request.get("preview") is True:
                 metadata["workspace"] = live_mapping_preview(self.workbench)
-            if op == "workbench" and request.get("action") == "scene_open" and request.get("recording_scene") is True:
+            if action == "scene_open" and request.get("recording_scene") is True:
                 metadata["workspace"]["recording_input"] = getattr(self.source, "input_path", None)
             if op in {"open", "demo"} and hasattr(self, "workbench"):
                 attached = self.workbench.state.get("recording_input")

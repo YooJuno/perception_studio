@@ -140,7 +140,7 @@ class VisionPreparedFrameTests(unittest.TestCase):
                 self.assertFalse(workspace.get("recording_input"))
                 self.assertEqual(workspace["report"]["scene_id"], fixture["scene_id"])
 
-    def test_live_mapping_keeps_legacy_progress_and_final_export(self):
+    def test_live_mapping_preserves_progress_and_exports_when_resumed(self):
         from modules.vision.tests.test_rgbd import Fixture
 
         with TemporaryDirectory() as directory:
@@ -150,18 +150,40 @@ class VisionPreparedFrameTests(unittest.TestCase):
             advance = {"op": "workbench", "action": "mapping_advance", "frames": 1}
             result = {"op": "workbench", "action": "mapping_result"}
             save = {"op": "workbench", "action": "mapping_export"}
-            requests = [open_mapping, advance, {**advance, "preview": True}, advance, result,
-                        {**save, "output_dir": str(root / "with-preview")},
-                        open_mapping, advance, advance, advance, result,
-                        {**save, "output_dir": str(root / "baseline")}]
-            replies = self.worker_requests(requests, root)
-            for request, (metadata, _) in zip(requests, replies):
-                self.assertTrue(metadata["ok"], f"{request} {metadata.get('error', '')}")
+            requests = {
+                "open": open_mapping,
+                "first_frame": advance,
+                "paused": result,
+                "save_prefix": {**save, "output_dir": str(root / "prefix")},
+                "invalid_advance": {**advance, "frames": 0},
+                "still_paused": result,
+                "resumed_preview": {**advance, "preview": True},
+                "last_frame": advance,
+                "resumed_result": result,
+                "save_resumed": {**save, "output_dir": str(root / "resumed")},
+                "open_baseline": open_mapping,
+                "baseline_prefix": {**advance, "frames": 2},
+                "finish_baseline": advance,
+                "baseline_result": result,
+                "save_baseline": {**save, "output_dir": str(root / "baseline")},
+            }
+            replies = dict(zip(requests, self.worker_requests(list(requests.values()), root)))
+            for step, (metadata, _) in replies.items():
+                self.assertEqual(metadata["ok"], step != "invalid_advance", f"{step} {metadata.get('error', '')}")
 
-            legacy, pixels = replies[8]
+            def report_for(step):
+                return replies[step][0]["workspace"]["report"]
+
+            paused = report_for("paused")
+            self.assertEqual((paused["processed_frames"], paused["next_frame"]), (1, 1))
+            prefix = report_for("save_prefix")["exports"]
+            self.assertEqual(report_for("still_paused")["exports"], prefix)
+            self.assertEqual(report_for("still_paused")["processed_frames"], 1)
+
+            legacy, pixels = replies["baseline_prefix"]
             self.assertEqual(legacy, {"ok": True, "processed_frames": 2, "next_frame": 2, "image_bytes": 0})
             self.assertEqual(pixels, b"")
-            live, pixels = replies[2]
+            live, pixels = replies["resumed_preview"]
             preview = live.pop("workspace")
             self.assertEqual(live, legacy)
             self.assertEqual(pixels, b"")
@@ -169,6 +191,7 @@ class VisionPreparedFrameTests(unittest.TestCase):
             self.assertNotIn("preview_frame", preview["report"])
             report, primitives = preview["report"], preview["primitives"]
             self.assertEqual((report["processed_frames"], report["next_frame"], report["accepted_poses"]), (2, 2, 2))
+            self.assertEqual(report["exports"], {})
             self.assertIsNone(report["grid_status"])
             self.assertEqual((primitives["frame_id"], primitives["units"]), ("camera0_flu", "meters"))
             self.assertGreater(report["cloud_points"], 4000)
@@ -182,18 +205,27 @@ class VisionPreparedFrameTests(unittest.TestCase):
             np.testing.assert_allclose(segment["end"], [0., -7 * 3 / 220, 0.], atol=.025)
             self.assertEqual(report["last_pose"]["timestamp_ns"], fixture.manifest["frames"][1]["timestamp_ns"])
 
-            final, pixels = replies[4]
-            baseline = replies[10][0]["workspace"]["report"]
+            final, pixels = replies["resumed_result"]
+            baseline = report_for("baseline_result")
             self.assertTrue(pixels)
             self.assertEqual(final["workspace"]["preview_kind"], "frame")
             report = final["workspace"]["report"]
             self.assertEqual((report["processed_frames"], report["accepted_poses"], report["next_frame"]), (3, 3, None))
+            self.assertEqual(report["exports"], {})
             for key in ("processed_frames", "next_frame", "accepted_poses", "cloud_points", "landmark_count", "grid_status"):
                 self.assertEqual(report[key], baseline[key], key)
-            saved = replies[5][0]["workspace"]["report"]["exports"]
-            baseline_saved = replies[11][0]["workspace"]["report"]["exports"]
+            saved = report_for("save_resumed")["exports"]
+            baseline_saved = report_for("save_baseline")["exports"]
             for key in ("ply", "trajectory_tum"):
                 self.assertEqual(Path(saved[key]).read_bytes(), Path(baseline_saved[key]).read_bytes(), key)
             with np.load(saved["landmarks_npz"]) as landmarks, np.load(baseline_saved["landmarks_npz"]) as baseline_landmarks:
                 for key in ("points", "descriptors"):
                     np.testing.assert_array_equal(landmarks[key], baseline_landmarks[key])
+            self.assertNotEqual(saved["directory"], prefix["directory"])
+            prefix_metadata = json.loads(Path(prefix["metadata"]).read_text(encoding="utf-8"))
+            self.assertEqual((prefix_metadata["processed_frames"], prefix_metadata["next_frame"]), (1, 1))
+            self.assertEqual(len(Path(prefix["trajectory_tum"]).read_text(encoding="utf-8").splitlines()), 2)
+            ply_header = Path(prefix["ply"]).read_text(encoding="ascii").split("end_header", 1)[0]
+            self.assertIn(f"element vertex {paused['cloud_points']}\n", ply_header)
+            with np.load(prefix["landmarks_npz"]) as landmarks:
+                self.assertEqual(len(landmarks["points"]), paused["landmark_count"])

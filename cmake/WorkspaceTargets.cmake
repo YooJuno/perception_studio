@@ -38,9 +38,13 @@ function(perception_workspace_target)
         perception_change(backend [=[  bool busy{};
 };
 class Backend {]=] [=[  bool busy{};
+  bool mapping_resuming{};
+  std::optional<std::uint64_t> paused_mapping_generation;
   std::uint64_t prepared_frame_pending{}, prepared_frame_finished{}, prepared_frame_applied{};
 };
 class Backend {]=])
+        perception_change(backend [=[#include <mutex>]=] [=[#include <mutex>
+#include <optional>]=])
         perception_change(backend [=[  void Open(const std::string&path,const std::string&scenario="drive") {
     Cancel();]=] [=[  void Open(const std::string&path,const std::string&scenario="drive") {
     if(Get()->prepared_frame_pending)return;
@@ -58,6 +62,60 @@ class Backend {]=])
       });]=])
         perception_change(backend [=[    if(reply.pixels||kind_changed) {]=]
           [=[    if(reply.pixels||kind_changed||(workspace.contains("preview_kind")&&workspace.at("preview_kind")=="live_mapping")) {]=])
+        perception_change(backend [=[        ApplyWorkspace(s,reply);
+        s.busy=false;s.operation.clear();s.status=action=="mapping_export"?"Map saved":"Workbench result ready";]=]
+          [=[        ApplyWorkspace(s,reply);
+        if(action=="mapping_open"||action=="mapping_run")s.paused_mapping_generation.reset();
+        s.busy=false;s.operation.clear();s.status=action=="mapping_export"?"Map saved":"Workbench result ready";]=])
+        perception_change(backend [=[  void RunMapping(const std::string& path,int first_frame,int count) {
+    const auto generation=Get()->source_generation;
+    if(generation!=generation_)return;
+    cancel_=false;
+    Enqueue([=] {
+      if(generation!=generation_)return;
+      Publish([&](Snapshot&s){
+        s.busy=true;s.operation="mapping";s.error.clear();s.status="Building 3D map...";
+        s.completed=0;s.total=count;
+      });
+      const auto opened=Rpc({{"op","workbench"},{"action","mapping_open"},{"path",path},
+                             {"first_frame",first_frame},{"max_frames",count}});
+      if(generation!=generation_)return;
+      Publish([&](Snapshot&s){ApplyWorkspace(s,opened);});]=] [=[  static bool CanResumeMapping(const Snapshot& s,const std::string& path,int first_frame,int count) {
+    if(s.busy||!s.error.empty()||s.paused_mapping_generation!=s.source_generation||
+       s.workspace->value("kind","")!="rgbd_mapping")return false;
+    const auto& report=s.workspace->at("report");
+    const int processed=report.value("processed_frames",0);
+    const auto next=report.find("next_frame");
+    return processed>0&&processed<count&&report.value("source_path","")==path&&
+      report.value("first_frame",-1)==first_frame&&report.value("last_frame",-1)==first_frame+count-1&&
+      next!=report.end()&&next->is_number_integer()&&next->get<int>()==first_frame+processed;
+  }
+  void RunMapping(const std::string& path,int first_frame,int count,bool resume=false) {
+    const auto snapshot=Get();
+    const auto generation=snapshot->source_generation;
+    const auto workspace_revision=snapshot->workspace_revision;
+    if(generation!=generation_||(resume&&!CanResumeMapping(*snapshot,path,first_frame,count)))return;
+    cancel_=false;
+    Enqueue([=] {
+      if(generation!=generation_)return;
+      int starting_progress=0;
+      if(resume) {
+        const auto paused=Get();
+        if(paused->workspace_revision!=workspace_revision||!CanResumeMapping(*paused,path,first_frame,count))return;
+        starting_progress=paused->workspace->at("report").at("processed_frames").get<int>();
+      }
+      Publish([&](Snapshot&s){
+        s.busy=true;s.operation="mapping";s.error.clear();
+        s.status=resume?"Continuing 3D map...":"Building 3D map...";
+        s.completed=starting_progress;s.total=count;
+        s.mapping_resuming=resume;s.paused_mapping_generation.reset();
+      });
+      if(!resume) {
+        const auto opened=Rpc({{"op","workbench"},{"action","mapping_open"},{"path",path},
+                               {"first_frame",first_frame},{"max_frames",count}});
+        if(generation!=generation_)return;
+        Publish([&](Snapshot&s){ApplyWorkspace(s,opened);});
+      }]=])
         perception_change(backend [=[      int processed=0;
       std::string mapping_error;
       try {
@@ -67,7 +125,7 @@ class Backend {]=])
           const int next=batch.meta.at("processed_frames").get<int>();
           if(next<=processed||next>count)throw std::runtime_error("Mapping progress disagrees with the selected range");
           processed=next;
-          Publish([&](Snapshot&s){s.completed=processed;});]=] [=[      int processed=0;
+          Publish([&](Snapshot&s){s.completed=processed;});]=] [=[      int processed=starting_progress;
       auto last_preview=std::chrono::steady_clock::time_point{};
       std::string mapping_error;
       try {
@@ -86,6 +144,14 @@ class Backend {]=])
             s.completed=processed;
           });
           if(preview)last_preview=std::chrono::steady_clock::now();]=])
+        perception_change(backend [=[        else if(cancel_&&s.completed<s.total)
+          s.status=s.completed?"Mapping stopped. Partial map ready.":"Mapping stopped before the first frame";]=]
+          [=[        else if(cancel_&&s.completed<s.total) {
+          if(s.completed>0)s.paused_mapping_generation=generation;
+          s.status=s.completed?"Mapping stopped. Partial map ready.":"Mapping stopped before the first frame";
+        }]=])
+        perception_change(backend [=[        s.busy=false;s.operation.clear();s.error=mapping_error;]=]
+          [=[        s.busy=false;s.mapping_resuming=false;s.operation.clear();s.error=mapping_error;]=])
         perception_change(backend [=[  void Calibration(const std::string&path) {]=] [=[  // Camera pixels and the scene are committed in one snapshot.
   void OpenPreparedFrame(perception::PreparedVisionFrameRequest request) {
     const auto generation=++generation_;
