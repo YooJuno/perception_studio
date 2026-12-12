@@ -156,11 +156,12 @@ constexpr int kExamplesPage=4;]=])
             ImGui::EndTable();
           }
           ImGui::Spacing();
-          ImGui::SeparatorText("Find data for a different task");
-          for(const auto purpose:{DatasetPurpose::Detection,DatasetPurpose::Stereo,DatasetPurpose::Mapping,DatasetPurpose::Surround}) {
-            if(purpose!=DatasetPurpose::Detection)SameLineIfFits(PurposeLabel(purpose));
-            if(ImGui::Button(PurposeLabel(purpose)))ShowDatasetPicker(u,purpose,true);
-          }
+          ImGui::SeparatorText("More camera examples");
+          if(ImGui::Button(PurposeLabel(DatasetPurpose::Detection)))
+            ShowDatasetPicker(u,DatasetPurpose::Detection,true);
+          SameLineIfFits(PurposeLabel(DatasetPurpose::Surround));
+          if(ImGui::Button(PurposeLabel(DatasetPurpose::Surround)))
+            ShowDatasetPicker(u,DatasetPurpose::Surround,true);
       } else if(u.page==0&&s.source.empty()) {
         ImGui::TextWrapped(s.busy?"Opening the recording...":"Open a recording to see the camera images and available tools.");
       } else if(u.page==0&&IsSurround(s)) {

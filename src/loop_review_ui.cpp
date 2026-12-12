@@ -16,7 +16,9 @@ namespace perception {
 namespace {
 constexpr ImU32 kAnchor = IM_COL32(67, 213, 236, 175);
 constexpr ImU32 kQuery = IM_COL32(255, 173, 85, 175);
-constexpr const char* kTitle = "Loop closure review";
+constexpr const char* kTitle = "Loop closure review###LoopClosureReview";
+constexpr const char* kAlignmentTitle = "Scan alignment result###LoopClosureReview";
+constexpr const char* kRevisitTitle = "Recording revisits###LoopClosureReview";
 
 std::future<LoopReviewDocument> report_job;
 std::future<LoopOverlay> overlay_job;
@@ -29,7 +31,7 @@ bool changed{};
 int selected = 1;
 int draft = 1;
 bool show_anchor = true, show_query = true;
-ImVec2 center, pan;
+ImVec2 center, pan, review_viewport_size;
 float extent = 10.f, zoom = 1.f;
 
 void FitOverlay()
@@ -79,7 +81,7 @@ void PollJobs()
   }
 }
 
-void DrawOverlay()
+void DrawOverlay(const char* orientation)
 {
   const auto available = ImGui::GetContentRegionAvail();
   const ImVec2 size{available.x, std::max(220.f, available.y - ImGui::GetFrameHeightWithSpacing() * 5)};
@@ -113,7 +115,7 @@ void DrawOverlay()
   };
   if (show_anchor) points(overlay->anchor, kAnchor);
   if (show_query) points(overlay->query, kQuery);
-  draw->AddText(ImVec2{origin.x + 10, origin.y + 8}, IM_COL32(177, 189, 203, 255), "Anchor frame | forward up");
+  draw->AddText(ImVec2{origin.x + 10, origin.y + 8}, IM_COL32(177, 189, 203, 255), orientation);
   draw->PopClipRect();
 }
 }
@@ -145,23 +147,42 @@ void ShowLoopReviewError(std::string message)
 
 void DrawLoopReview()
 {
-  if (std::exchange(open_popup, false)) ImGui::OpenPopup(kTitle);
-  const auto display = ImGui::GetIO().DisplaySize;
-  ImGui::SetNextWindowSize({std::min(860.f, display.x - 24), std::min(680.f, display.y - 24)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
   PollJobs();
-  const bool research = review && (review->kiss_matcher || review->map_closures);
-  if (review && review->kiss_matcher) {
+  const bool alignment = review && review->kiss_matcher.has_value();
+  const bool revisits = review && review->map_closures.has_value();
+  const bool research = alignment || revisits;
+  const char* title = alignment ? kAlignmentTitle : revisits ? kRevisitTitle : kTitle;
+  const bool opening = std::exchange(open_popup, false);
+  if (opening) ImGui::OpenPopup(title);
+  if (!ImGui::IsPopupOpen(title)) return;
+  const auto* viewport = ImGui::GetMainViewport();
+  const ImVec2 available{std::max(1.f, viewport->WorkSize.x - 24.f), std::max(1.f, viewport->WorkSize.y - 24.f)};
+  if (opening || review_viewport_size.x != viewport->WorkSize.x || review_viewport_size.y != viewport->WorkSize.y) {
+    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
+    ImGui::SetNextWindowSize({std::min(860.f, available.x), std::min(680.f, available.y)}, ImGuiCond_Always);
+    review_viewport_size = viewport->WorkSize;
+  }
+  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, available);
+  const bool busy = report_job.valid() || overlay_job.valid() || LoopOptimizerBusy();
+  bool keep_open = true;
+  if (!ImGui::BeginPopupModal(title, research && !busy ? &keep_open : nullptr)) return;
+  if (alignment) {
     const auto& stats = *review->kiss_matcher;
     ImGui::Text("KISS-Matcher %s · %zu final inliers · %.1f ms", stats.version.c_str(), stats.final_inliers, stats.elapsed_ms);
     ImGui::TextDisabled("Upstream returned %s · %zu rotation inliers", stats.upstream_valid ? "valid" : "invalid", stats.rotation_inliers);
-  } else if (review && review->map_closures) {
+  } else if (revisits) {
     const auto& stats = *review->map_closures;
-    ImGui::Text("MapClosures %s · %zu scans · %zu local maps", stats.version.c_str(), stats.scans, stats.local_maps);
+    ImGui::Text("MapClosures %s · %zu scans · %zu local map%s", stats.version.c_str(), stats.scans,
+                stats.local_maps, stats.local_maps == 1 ? "" : "s");
   }
   if (!review || review->candidates.empty()) {
     if (report_job.valid()) ImGui::TextUnformatted("Reading loop review…");
-    else if (error.empty()) ImGui::TextUnformatted(review && review->kiss_matcher ? "No rigid alignment available." : "No loop candidates in this report.");
+    else if (error.empty() && alignment) ImGui::TextUnformatted("The method could not align these scans.");
+    else if (error.empty() && revisits) {
+      ImGui::TextWrapped("%s", review->map_closures->local_maps < 2 ?
+        "No revisits found. This recording produced fewer than two local maps to compare." :
+        "The search found no revisit candidates in this recording.");
+    } else if (error.empty()) ImGui::TextUnformatted("No loop candidates in this report.");
   } else {
     const auto& candidates = review->candidates;
     if (!research || candidates.size() > 1) {
@@ -175,7 +196,14 @@ void DrawLoopReview()
       ImGui::EndDisabled();
     }
     const auto& row = candidates.at(static_cast<std::size_t>(selected - 1));
-    ImGui::Text("Anchor %s    Query %s", row.anchor.label.c_str(), row.query.label.c_str());
+    if (alignment) {
+      ImGui::TextWrapped("Reference scan %s", row.anchor.label.c_str());
+      ImGui::TextWrapped("Aligned scan %s", row.query.label.c_str());
+    } else if (revisits) {
+      ImGui::Text("%s (first) and %s (revisit)", row.anchor.label.c_str(), row.query.label.c_str());
+    } else {
+      ImGui::Text("Anchor %s    Query %s", row.anchor.label.c_str(), row.query.label.c_str());
+    }
     if (row.score) {
       ImGui::SameLine();
       ImGui::Text("Score %.3f", *row.score);
@@ -187,7 +215,7 @@ void DrawLoopReview()
     if (row.reference_status == LoopReference::Unavailable) {
       ImGui::TextDisabled("Reference pose unavailable");
     } else if (row.reference_status == LoopReference::Measured) {
-      ImGui::Text("Reference distance %.2f m · Alignment error %.2f m / %.2f deg",
+      ImGui::TextWrapped("Reference distance %.2f m · Alignment error %.2f m / %.2f deg",
                   *row.reference_distance_m, *row.translation_error_m, *row.rotation_error_deg);
     } else {
       const bool consistent = row.reference_status == LoopReference::Consistent;
@@ -199,15 +227,16 @@ void DrawLoopReview()
     if (overlay_job.valid()) ImGui::TextUnformatted("Opening scans…");
     if (overlay) {
       ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(90, 222, 244, 255));
-      ImGui::Checkbox("Anchor", &show_anchor);
+      ImGui::Checkbox(alignment ? "Reference scan" : revisits ? "First map" : "Anchor", &show_anchor);
       ImGui::PopStyleColor();
       ImGui::SameLine();
       ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 184, 103, 255));
-      ImGui::Checkbox("Query", &show_query);
+      ImGui::Checkbox(alignment ? "Aligned scan" : revisits ? "Revisit map" : "Query", &show_query);
       ImGui::PopStyleColor();
       ImGui::SameLine();
       if (ImGui::SmallButton("Fit")) FitOverlay();
-      DrawOverlay();
+      DrawOverlay(alignment ? "Reference scan | forward up" : revisits ? "First map | forward up" :
+        "Anchor frame | forward up");
     }
   }
   if (review && !review->candidates.empty() && !research) {
@@ -244,9 +273,11 @@ void DrawLoopReview()
     ImGui::EndDisabled();
     SameLineIfFits(changed ? "Discard draft" : "Close");
   }
-  ImGui::BeginDisabled(report_job.valid() || overlay_job.valid() || LoopOptimizerBusy());
-  if (ImGui::Button(changed ? "Discard draft" : "Close")) ImGui::CloseCurrentPopup();
-  ImGui::EndDisabled();
+  if (!research) {
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(changed ? "Discard draft" : "Close")) ImGui::CloseCurrentPopup();
+    ImGui::EndDisabled();
+  }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   if (!exported.empty()) ImGui::TextWrapped("%s", exported.u8string().c_str());
   if (review && !review->candidates.empty() && !research) {
