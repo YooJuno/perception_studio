@@ -1,5 +1,6 @@
 #include "session_review_bundle.hpp"
 #include "session_labels.hpp"
+#include "track_review.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -42,6 +43,71 @@ void CheckModel(const LabelReview& review, const Json& run)
       review.original.at("provenance").at("model_id") != run.at("model")) {
     throw std::runtime_error("The saved review uses a different detection model.");
   }
+}
+
+struct TrackFrameBox {
+  ReviewBox geometry;
+  Json provenance;
+};
+
+struct TrackBundleSource {
+  std::size_t version{};
+  Json document;
+  std::map<std::size_t, std::vector<TrackFrameBox>> frames;
+};
+
+TrackBundleSource ReadTrackBundle(const PreparedSession& session, const fs::path& labels, std::string_view scene,
+                                  const fs::path& revision, const Json& run)
+{
+  const auto root = fs::canonical(labels.parent_path() / "track-review");
+  const auto file = fs::canonical(revision);
+  if (!run.value("sweeps", false) || file.filename() != "tracks.json" || file.parent_path().parent_path() != root / "reviews") {
+    throw std::runtime_error("Choose a track revision saved in this detector run.");
+  }
+  std::ifstream input(file);
+  auto document = Json::parse(input);
+  const auto version = document.at("version").get<std::size_t>();
+  if (!version || !fs::equivalent(fs::u8path(document.at("recording").get<std::string>()), session.manifest) ||
+      !fs::equivalent(fs::u8path(document.at("source_tracklets").get<std::string>()), root / "tracklets.jsonl")) {
+    throw std::runtime_error("The track revision describes a different capture or detector run.");
+  }
+  auto source = std::shared_ptr<const PreparedSession>(&session, [](const PreparedSession*) {});
+  const auto track_review = ReadTrackReview(std::move(source), file);
+  TrackBundleSource tracks{version, std::move(document), {}};
+  for (const auto& track : track_review.tracks) {
+    if (track.scene != scene || track.profile != "studio" || track.dataset_annotations) {
+      throw std::runtime_error("The track revision does not match the detector scene and profile.");
+    }
+    for (const auto& row : track.observations) {
+      Json provenance{{"track_id", track.id}, {"profile", track.profile}, {"source_track_id", row.source_id},
+                      {"evidence", TrackEvidenceName(row.evidence)}};
+      if (row.anchors) provenance["anchor_frames"] = {session.frames.at((*row.anchors)[0]).token,
+                                                     session.frames.at((*row.anchors)[1]).token};
+      tracks.frames[row.frame].push_back({row.box, std::move(provenance)});
+    }
+  }
+  return tracks;
+}
+
+LabelReview TrackFrameReview(const SessionFrame& frame, const fs::path& labels, const TrackBundleSource& source,
+                             std::size_t index)
+{
+  auto review = LoadLabelReview(frame, labels, false);
+  review.boxes.clear();
+  review.original["boxes"] = Json::array();
+  Json track_boxes = Json::object();
+  for (const auto& observation : source.frames.at(index)) {
+    const auto& box = observation.geometry;
+    review.boxes.push_back(box);
+    review.original["boxes"].push_back({{"id", box.id}, {"class_name", box.label}, {"center", box.center},
+                                       {"size", box.size}, {"orientation_xyzw", ReviewBoxOrientation(box)}});
+    track_boxes[box.id] = observation.provenance;
+  }
+  auto saved = LabelReviewSnapshot(review);
+  saved["version"] = source.version;
+  saved["track_boxes"] = std::move(track_boxes);
+  review.revision = SavedLabelRevision{source.version, std::move(saved)};
+  return review;
 }
 
 class StagedBundle {
@@ -178,10 +244,20 @@ Json ExportFrame(const PreparedSession& session, const fs::path& root, Json reco
 }
 
 std::vector<ReviewedFrameSelection> FindReviewedFrames(const PreparedSession& session,
-    const fs::path& labels, std::string_view scene)
+    const fs::path& labels, std::string_view scene, const fs::path& track_revision)
 {
   const auto run = ReadDetectorRun(session, labels, scene);
   std::vector<ReviewedFrameSelection> result;
+  if (!track_revision.empty()) {
+    const auto tracks = ReadTrackBundle(session, labels, scene, track_revision, run);
+    for (const auto& [index, rows] : tracks.frames) {
+      const auto count = std::count_if(rows.begin(), rows.end(), [](const auto& row) {
+        return row.geometry.state == ReviewBox::State::Accepted;
+      });
+      if (count) result.push_back({index, tracks.version, static_cast<std::size_t>(count)});
+    }
+    return result;
+  }
   for (std::size_t index = 0; index < session.frames.size(); ++index) {
     const auto& frame = session.frames[index];
     if (frame.scene != scene || frame.dataset != "nuscenes" ||
@@ -196,10 +272,13 @@ std::vector<ReviewedFrameSelection> FindReviewedFrames(const PreparedSession& se
 }
 
 void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
-    std::string_view scene, const std::vector<ReviewedFrameSelection>& selection, const fs::path& output)
+    std::string_view scene, const std::vector<ReviewedFrameSelection>& selection, const fs::path& output,
+    const fs::path& track_revision)
 {
   if (selection.empty()) throw std::runtime_error("Save and select at least one frame with approved boxes.");
   const auto run = ReadDetectorRun(session, labels, scene);
+  const auto tracks = track_revision.empty() ? std::optional<TrackBundleSource>{} :
+      std::optional<TrackBundleSource>{ReadTrackBundle(session, labels, scene, track_revision, run)};
   std::map<std::size_t, ReviewedFrameSelection> selected;
   for (const auto& item : selection) {
     const auto& frame = session.frames.at(item.index);
@@ -219,7 +298,8 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
     if (line.find_first_not_of(" \r\t") == std::string::npos) continue;
     const auto found = selected.find(index++);
     if (found == selected.end()) continue;
-    const auto review = LoadLabelReview(session.frames.at(found->first), labels);
+    const auto& frame = session.frames.at(found->first);
+    const auto review = tracks ? TrackFrameReview(frame, labels, *tracks, found->first) : LoadLabelReview(frame, labels);
     if (!review.revision || review.revision->version != found->second.version || AcceptedCount(review) != found->second.accepted) {
       throw std::runtime_error("A selected review changed. Reopen the frame selection and export again.");
     }
@@ -231,10 +311,15 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
   }
   if (written != selected.size()) throw std::runtime_error("The source recording no longer contains the selected frames.");
   manifest.close();
-  WriteJson(bundle.Path() / "bundle.json", {{"type", "ReviewedSceneBundle"}, {"schema_version", 1},
+  Json info{{"type", "ReviewedSceneBundle"}, {"schema_version", 1},
       {"dataset", "nuscenes"}, {"scene", scene}, {"coverage", "reviewed_candidates"}, {"frames", written},
       {"approved_boxes", boxes}, {"camera_images", cameras}, {"source_recording", session.manifest.u8string()},
-      {"source_run", fs::absolute(labels).parent_path().u8string()}, {"detector", "detector-run.json"}});
+      {"source_run", fs::absolute(labels).parent_path().u8string()}, {"detector", "detector-run.json"}};
+  if (tracks) {
+    info["track_revision"] = "track-revision.json";
+    WriteJson(bundle.Path() / "track-revision.json", tracks->document);
+  }
+  WriteJson(bundle.Path() / "bundle.json", info);
   WriteJson(bundle.Path() / "detector-run.json", run);
   bundle.Finish();
 }
@@ -242,7 +327,7 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
 int ExportReviewedSceneCommand(const std::vector<std::string>& args)
 {
   if (args.size() < 3) throw std::runtime_error("--export-reviewed-scene needs a prepared recording path.");
-  fs::path labels, output;
+  fs::path labels, output, track_revision;
   std::string scene;
   std::set<std::string> tokens;
   for (std::size_t i = 3; i < args.size(); i += 2) {
@@ -252,12 +337,13 @@ int ExportReviewedSceneCommand(const std::vector<std::string>& args)
     if (option == "--labels") labels = fs::u8path(value);
     else if (option == "--output") output = fs::u8path(value);
     else if (option == "--scene") scene = value;
+    else if (option == "--track-revision") track_revision = fs::u8path(value);
     else if (option != "--frame" || !tokens.insert(value).second) throw std::runtime_error("Invalid or repeated option: " + option);
   }
   if (scene.empty() || labels.empty() || output.empty()) throw std::runtime_error("Provide --scene, --labels and --output.");
   const auto session = ReadPreparedSession(fs::u8path(args[2]));
   labels = fs::canonical(labels);
-  auto selected = FindReviewedFrames(session, labels, scene);
+  auto selected = FindReviewedFrames(session, labels, scene, track_revision);
   if (!tokens.empty()) {
     const auto count = tokens.size();
     selected.erase(std::remove_if(selected.begin(), selected.end(), [&](const auto& item) {
@@ -265,7 +351,7 @@ int ExportReviewedSceneCommand(const std::vector<std::string>& args)
     }), selected.end());
     if (selected.size() != count) throw std::runtime_error("Some selected frames have no saved approvals in this run.");
   }
-  ExportReviewedScene(session, labels, scene, selected, output);
+  ExportReviewedScene(session, labels, scene, selected, output, track_revision);
   std::cout << "Exported " << selected.size() << " reviewed frames to " << output.u8string() << '\n';
   return 0;
 }

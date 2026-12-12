@@ -44,7 +44,7 @@ struct BoxProjection {
 
 nlohmann::json ReadSessionLabelScene(const std::filesystem::path& scene, const SessionFrame& frame);
 void RequireSameLabelFrame(const nlohmann::json& review, const SessionFrame& frame);
-LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::path& root);
+LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::path& root, bool restore_saved = true);
 bool ValidReviewBox(const ReviewBox& box);
 std::array<double, 4> ReviewBoxOrientation(const ReviewBox& box);
 std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const ReviewCamera& camera);

@@ -46,7 +46,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/static_map.cpp src/static_map_ui.cpp
   src/session_labels_ui.cpp src/session_review_bundle_ui.cpp src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
-  src/navsim_review_ui.cpp src/nuscenes_import_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
+  src/navsim_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include
   "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"
   "${PERCEPTION_ROOT}/modules/lidar/src/viewer/panels")

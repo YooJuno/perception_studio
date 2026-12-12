@@ -150,7 +150,7 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio lidar --rebuild-loop-maps GRAPH [--voxel M]\n"
                 << "       perception_studio lidar --compare-static-maps FILTERED [--voxel M]\n"
                 << "       perception_studio --session-quality PATH [--max-skew-ms MS]\n"
-                << "       perception_studio --export-reviewed-scene PATH --labels DIR --scene NAME --output DIR [--frame TOKEN ...]\n"
+                << "       perception_studio --export-reviewed-scene PATH --labels DIR --scene NAME --output DIR [--frame TOKEN ...] [--track-revision FILE]\n"
                 << "       perception_studio vision --navsim-review DIRECTORY\n"
                 << "       perception_studio vision --trajectory-review DIRECTORY|REPORT.json\n"
                 << "       perception_studio --industrial-job FILE [--output REPORT]\n"

@@ -55,6 +55,9 @@ std::filesystem::path ExportTrackReview(const TrackReview& review);
 
 void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path,
                      std::optional<std::size_t> initial_frame = std::nullopt);
+void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
+                        const std::filesystem::path& revisions, std::optional<std::size_t> initial_frame,
+                        void (*back)());
 void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                            const std::filesystem::path& revisions, TrackSwitchFocus focus, void (*back)());
 void ShowTrackReviewError(std::string message);

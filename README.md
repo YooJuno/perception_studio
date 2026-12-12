@@ -400,6 +400,14 @@ LiDAR 평면에서 현재 박스를 살펴보고, **Join to selected ID**로 끊
 
 검출, 트래커 예측, 보간은 별도로 표시한다. **Accept box**와 **Reject box**로 검수한 뒤 **Export revision**을 누르면 `track-reviews/vN/tracks.json`을 만든다. 원본 ID 연결 관계와 판정을 보존하고, 승인한 박스만 `accepted_labels`에 넣는다.
 
+### nuScenes 트래킹 평가와 검수
+
+가져온 씬에서 **Scene detection… → Run tracking at the full LiDAR sweep rate**를 켜고 실행한 뒤 **Review tracks…**를 연다. 트래커는 연속 스윕을 처리하고 검수와 평가는 카메라 키프레임에서 진행한다. ID 변경·재관측 행에서 이전과 현재 박스로 이동한다. **Keep ID**로 같은 객체의 ID를 합치고, **Propose gaps**로 누락 프레임의 보간 박스를 제안한 뒤 승인 여부를 정한다.
+
+**Export revision → Return to evaluation → Compare saved revision**에서 원래 검출 점수와 같은 공식 주석으로 IDF1·ID 변경·누락·오검출을 다시 계산한다. **Export approved track boxes…**로 승인한 프레임을 내보내면 Python `ReviewedSceneDataset`의 `track_targets`에서 트랙 ID·관측 근거·보간 앵커를 읽을 수 있다.
+
+CenterPoint tiny로 nuScenes Mini 두 씬의 788스캔을 처리했다. 검증용으로 ID를 한 쌍씩 병합하고 보간 후보를 검수했을 때 `scene-0103`의 ID 변경은 14 → 13회, IDF1은 52.94 → 53.22%였다. `scene-0916`은 16 → 15회, 43.47 → 44.07%였다. 두 씬의 누락과 오검출 수는 같았다.
+
 ### Boreas 트래킹 평가
 
 Boreas Objects 주행을 연 뒤 **LiDAR → Tracks → Tracking evaluation… → Evaluate CenterPoint tiny**로 실행한다. 한 번 검출한 박스로 기본 설정(3프레임 확인, 0.8초 유지), 조기 확인(2프레임), 장기 예측 유지(1.5초)를 비교한다. 첫 실행에서 평가용 Python 환경에 TrackEval 1.3.0을 설치한다. 결과에서 차량·보행자의 HOTA·IDF1·ID 변경·누락·오검출을 확인하고, ID 변경 행에서 이전 또는 변경된 LiDAR 스캔을 연다. [TrackEval](https://github.com/JonathonLuiten/TrackEval) · [Boreas 데이터셋](https://doi.org/10.1177/02783649231160195)

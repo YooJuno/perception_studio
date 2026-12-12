@@ -71,7 +71,7 @@ def fixture(root):
                    "boxes": boxes})
     manifest.write_text("\n".join(map(json.dumps, frames)) + "\n", encoding="utf-8")
     write_json(labels.parent / "summary.json", {"type": "NuScenesSceneDetection", "version": 1, "scene": scene,
-                                               "manifest": str(manifest), "model": "tiny", "score": .35})
+                                               "manifest": str(manifest), "model": "tiny", "score": .35, "sweeps": True})
     write_revision(labels, frames[0], 1, ["rejected", "accepted", "unreviewed"])
     write_revision(labels, frames[0], 2, ["accepted", "rejected", "unreviewed"])
     write_revision(labels, frames[1], 1, ["accepted", "rejected", "rejected"])
@@ -124,5 +124,49 @@ def check_review_bundle(executable):
         assert opened.returncode == 0 and "selected frame 3 points" in opened.stdout, opened
 
 
+def check_track_bundle(executable):
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        scene, recording, labels, frames = fixture(root)
+        track_root = labels.parent / "track-review"
+        track_root.mkdir()
+        source = track_root / "tracklets.jsonl"
+
+        def capture(index):
+            return {key: frames[index][key] for key in ("frame", "timestamp_ns", "timestamp_domain")}
+
+        def observation(index, state, evidence="observed"):
+            return {**capture(index), "class_name": "car", "source_track_id": "7", "state": state,
+                    "evidence": evidence, "box_lidar": {"center_m": [12., 0., 0.], "size_m": [4., 2., 2.],
+                    "orientation_xyzw": [0., 0., 0., 1.]}}
+
+        first = observation(0, "accepted")
+        middle = {**observation(1, "accepted", "interpolated"), "anchors": [capture(0), capture(2)]}
+        last = observation(2, "rejected")
+        track = {"track_id": "7", "profile": "studio", "scene": scene}
+        source.write_text(json.dumps({**track, "observations": [first, last]}) + "\n", encoding="utf-8")
+        revision = track_root / "reviews/v1/tracks.json"
+        write_json(revision, {"type": "ReviewedTracklets", "schema_version": 1, "version": 1,
+                              "recording": str(recording / "frames.jsonl"), "source_tracklets": str(source),
+                              "frame_id": "lidar_flu", "units": "meters", "tracks": [
+                                  {**track, "observations": [first, middle, last]},
+                                  {**track, "track_id": "8", "observations": [observation(1, "unreviewed")]},
+                              ]})
+        output = root / "track export"
+        cmd = [executable, "--export-reviewed-scene", str(recording), "--labels", str(labels), "--scene", scene,
+               "--output", str(output), "--track-revision", str(revision)]
+        subprocess.run(cmd, check=True, capture_output=True, text=True)
+        dataset = ReviewedSceneDataset(output)
+        assert len(dataset) == 2 and dataset.info["approved_boxes"] == 2
+        assert (output / dataset.info["track_revision"]).is_file()
+        assert dataset[0]["track_targets"]["7"]["evidence"] == "observed"
+        assert dataset[1]["track_targets"]["7"] == {
+            "profile": "studio", "track_id": "7", "source_track_id": "7", "evidence": "interpolated",
+            "anchor_frames": [frames[0]["frame"], frames[2]["frame"]],
+        }
+        assert [box["id"] for box in dataset[1]["boxes_3d"]] == ["7"]
+
+
 if __name__ == "__main__":
     check_review_bundle(sys.argv[1])
+    check_track_bundle(sys.argv[1])

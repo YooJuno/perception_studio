@@ -89,8 +89,11 @@ class ReviewedSceneDataset:
                 raise ValueError(f"Camera label provenance differs for {camera['camera_id']}")
             cameras[camera["camera_id"]] = {**camera, "image": self._file(camera["image"]),
                                             "boxes_2d": projection["boxes"]}
+        track_boxes = saved.get("track_boxes", {})
+        track_targets = {box["id"]: track_boxes[box["id"]] for box in boxes} if track_boxes else {}
         return {"frame": frame, "lidar_xyzi": np.ascontiguousarray(points[:, :4]), "boxes_3d": boxes,
                 "cameras": cameras, "coverage": review["coverage"], "camera_label_type": review["camera_label_type"],
+                "track_targets": track_targets,
                 "split_group": (frame["dataset"], frame["scene"])}
 
 

@@ -14,7 +14,7 @@ namespace fs = std::filesystem;
 
 struct ExportDialog {
   std::shared_ptr<const PreparedSession> session;
-  fs::path labels, destination;
+  fs::path labels, destination, track_revision;
   std::string scene, error;
   std::vector<ReviewedFrameSelection> frames;
   std::vector<bool> selected;
@@ -32,8 +32,9 @@ void ReadSelection()
   dialog.frames.clear();
   dialog.selected.clear();
   dialog.error.clear();
-  reading = std::async(std::launch::async, [session = dialog.session, labels = dialog.labels, scene = dialog.scene] {
-    return FindReviewedFrames(*session, labels, scene);
+  reading = std::async(std::launch::async, [session = dialog.session, labels = dialog.labels, scene = dialog.scene,
+                       revision = dialog.track_revision] {
+    return FindReviewedFrames(*session, labels, scene, revision);
   });
 }
 
@@ -43,7 +44,7 @@ void StartExport(const fs::path& parent)
   for (std::size_t index = 0; index < dialog.frames.size(); ++index) {
     if (dialog.selected[index]) selection.push_back(dialog.frames[index]);
   }
-  const auto name = dialog.scene + "-reviewed";
+  const auto name = dialog.scene + (dialog.track_revision.empty() ? "-reviewed" : "-reviewed-tracks");
   dialog.destination = parent / fs::u8path(name);
   for (std::size_t n = 2; fs::exists(dialog.destination); ++n) {
     dialog.destination = parent / fs::u8path(name + "-" + std::to_string(n));
@@ -51,8 +52,8 @@ void StartExport(const fs::path& parent)
   dialog.error.clear();
   dialog.finished = false;
   writing = std::async(std::launch::async, [session = dialog.session, labels = dialog.labels, scene = dialog.scene,
-                       selection = std::move(selection), output = dialog.destination] {
-    ExportReviewedScene(*session, labels, scene, selection, output);
+                       selection = std::move(selection), output = dialog.destination, revision = dialog.track_revision] {
+    ExportReviewedScene(*session, labels, scene, selection, output, revision);
   });
 }
 
@@ -76,7 +77,7 @@ void PollExport()
 void DrawFrames()
 {
   if (dialog.frames.empty()) {
-    if (!reading.valid() && dialog.error.empty()) ImGui::TextWrapped("Save a frame revision with at least one accepted box.");
+    if (!reading.valid() && dialog.error.empty()) ImGui::TextWrapped("Save a revision with at least one accepted box.");
     return;
   }
   if (ImGui::SmallButton("Select all")) std::fill(dialog.selected.begin(), dialog.selected.end(), true);
@@ -106,13 +107,15 @@ void DrawFrames()
 }
 }
 
-void OpenReviewedSceneExport(std::shared_ptr<const PreparedSession> session, const fs::path& labels, std::string scene)
+void OpenReviewedSceneExport(std::shared_ptr<const PreparedSession> session, const fs::path& labels, std::string scene,
+                             const fs::path& track_revision)
 {
   if (!reading.valid() && !writing.valid() && !picker.Active()) {
     dialog = {};
     dialog.session = std::move(session);
     dialog.labels = labels;
     dialog.scene = std::move(scene);
+    dialog.track_revision = track_revision;
   }
   dialog.open = true;
 }

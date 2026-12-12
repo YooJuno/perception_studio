@@ -4,6 +4,7 @@
 #include "boreas_examples_ui.hpp"
 #include "mapping_review_ui.hpp"
 #include "nuscenes_import_ui.hpp"
+#include "nuscenes_track_review_ui.hpp"
 #include "session_detection_ui.hpp"
 #include "session_review_bundle_ui.hpp"
 #include "session_labels.hpp"
@@ -486,6 +487,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   }
   DrawLabelReview();
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
+  DrawNuScenesTrackReview();
   DrawReviewedSceneExport();
   DrawTrackReview();
   DrawLoopReview();

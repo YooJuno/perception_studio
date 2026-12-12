@@ -1,5 +1,6 @@
 #include "session_detection_ui.hpp"
 #include "session_labels.hpp"
+#include "nuscenes_track_review_ui.hpp"
 #include "session_review_bundle_ui.hpp"
 
 #include <imgui.h>
@@ -252,6 +253,10 @@ void DrawRun(const DetectionRun& run)
   }
   ImGui::SameLine();
   if (ImGui::SmallButton("Copy result folder")) ImGui::SetClipboardText(run.directory.u8string().c_str());
+  if (run.sweeps && ImGui::Button("Review tracks…")) {
+    OpenNuScenesTrackReview(dialog.session, dialog.frame, run.directory);
+    ImGui::CloseCurrentPopup();
+  }
   if (run.cases.empty()) return;
   ImGui::Spacing();
   if (ImGui::BeginTable("Frames with detection errors", 3,

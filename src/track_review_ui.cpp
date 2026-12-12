@@ -33,12 +33,9 @@ std::string status;
 std::filesystem::path exported;
 bool show{};
 bool draft{};
-struct SwitchReview {
-  TrackSwitchFocus focus;
-  std::filesystem::path revisions;
-  void (*back)(){};
-};
-std::optional<SwitchReview> switch_review;
+std::optional<TrackSwitchFocus> switch_focus;
+std::filesystem::path run_revisions;
+void (*return_to_report)(){};
 
 const char* EvidenceLabel(TrackEvidence evidence, const ReviewTrack& track)
 {
@@ -181,12 +178,12 @@ void DrawJoin()
 void DrawSwitchReview()
 {
   try {
-    const auto [before, after] = LocateTrackSwitch(*review, switch_review->focus);
+    const auto [before, after] = LocateTrackSwitch(*review, *switch_focus);
     const auto& first = review->tracks[before.track];
     const auto& second = review->tracks[after.track];
-    const auto& focus = switch_review->focus;
+    const auto& focus = *switch_focus;
     const auto previous = "Previous ID #" + focus.previous_id + "##before";
-    const auto changed = "Changed ID #" + focus.current_id + "##after";
+    const auto changed = (focus.previous_id == focus.current_id ? "Reacquired ID #" : "Changed ID #") + focus.current_id + "##after";
     if (ImGui::Button(previous.c_str())) SelectObservation(before);
     ImGui::SameLine();
     if (ImGui::Button(changed.c_str())) SelectObservation(after);
@@ -374,25 +371,38 @@ void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::
   scan_points.clear();
   displayed_scan.reset();
   requested_frame = initial_frame;
-  switch_review.reset();
+  switch_focus.reset();
+  run_revisions.clear();
+  return_to_report = nullptr;
   draft = false;
   show = true;
   loading = std::async(std::launch::async, ReadTrackReview, std::move(session), path);
 }
 
-void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
-                           const std::filesystem::path& revisions, TrackSwitchFocus focus, void (*back)())
+void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
+                        const std::filesystem::path& revisions, std::optional<std::size_t> initial_frame,
+                        void (*back)())
 {
   if (loading.valid()) throw std::runtime_error("Track review is still opening");
   const auto latest = LatestTrackReviewFile(revisions);
-  OpenTrackReview(std::move(session), latest.empty() ? tracklets : latest);
-  switch_review = SwitchReview{std::move(focus), revisions, back};
+  OpenTrackReview(std::move(session), latest.empty() ? tracklets : latest, initial_frame);
+  run_revisions = revisions;
+  return_to_report = back;
+}
+
+void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
+                           const std::filesystem::path& revisions, TrackSwitchFocus focus, void (*back)())
+{
+  OpenRunTrackReview(std::move(session), tracklets, revisions, std::nullopt, back);
+  switch_focus = std::move(focus);
 }
 
 void ShowTrackReviewError(std::string message)
 {
   review.reset();
-  switch_review.reset();
+  switch_focus.reset();
+  run_revisions.clear();
+  return_to_report = nullptr;
   exported.clear();
   status.clear();
   error = std::move(message);
@@ -410,9 +420,9 @@ void DrawTrackReview()
     try {
       review = loading.get();
       SelectTrack(0);
-      if (switch_review) {
-        review->revision_root = switch_review->revisions;
-        SelectObservation(LocateTrackSwitch(*review, switch_review->focus)[0]);
+      if (!run_revisions.empty()) review->revision_root = run_revisions;
+      if (switch_focus) {
+        SelectObservation(LocateTrackSwitch(*review, *switch_focus)[0]);
       } else if (requested_frame) {
         auto nearest = std::numeric_limits<double>::infinity();
         for (std::size_t index = 0; index < review->tracks.size(); ++index) {
@@ -437,7 +447,7 @@ void DrawTrackReview()
 
   if (loading.valid()) ImGui::TextUnformatted("Opening tracks…");
   if (review) {
-    if (switch_review) {
+    if (switch_focus) {
       DrawSwitchReview();
     } else {
       DrawTrackSelector();
@@ -492,14 +502,14 @@ void DrawTrackReview()
     ImGui::EndDisabled();
     ImGui::SameLine();
   }
-  const auto close = switch_review ? (draft ? "Discard and return" : "Return to evaluation") :
+  const auto close = return_to_report ? (draft ? "Discard and return" : "Return to evaluation") :
                                       (draft ? "Discard draft" : "Close");
   if (ImGui::Button(close)) {
-    const auto back = switch_review ? switch_review->back : nullptr;
+    const auto back = std::exchange(return_to_report, nullptr);
     review.reset();
     scan_points.clear();
     displayed_scan.reset();
-    switch_review.reset();
+    switch_focus.reset();
     ImGui::CloseCurrentPopup();
     if (back) back();
   }

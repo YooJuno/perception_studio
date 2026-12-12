@@ -6,6 +6,6 @@
 
 namespace perception {
 void OpenReviewedSceneExport(std::shared_ptr<const PreparedSession> session,
-    const std::filesystem::path& labels, std::string scene);
+    const std::filesystem::path& labels, std::string scene, const std::filesystem::path& track_revision = {});
 void DrawReviewedSceneExport();
 }

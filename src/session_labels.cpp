@@ -160,7 +160,7 @@ std::array<double, 4> ReviewBoxOrientation(const ReviewBox& box)
   return {q.x(), q.y(), q.z(), q.w()};
 }
 
-LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::path& root)
+LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::path& root, bool restore_saved)
 {
   LabelReview review;
   review.frame = frame;
@@ -185,7 +185,7 @@ LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::pa
     const auto direction = orientation * Eigen::Vector3d::UnitX();
     box.yaw_deg = std::atan2(direction.y(), direction.x()) / radians_per_degree;
   }
-  RestoreLatestReview(review);
+  if (restore_saved) RestoreLatestReview(review);
   std::error_code status;
   if (std::filesystem::is_regular_file(root.parent_path() / "bundle.json", status) &&
       std::filesystem::is_regular_file(review.directory / "saved-review.json", status)) {

@@ -8,9 +8,9 @@ struct ReviewedFrameSelection {
 };
 
 std::vector<ReviewedFrameSelection> FindReviewedFrames(const PreparedSession& session,
-    const std::filesystem::path& labels, std::string_view scene);
+    const std::filesystem::path& labels, std::string_view scene, const std::filesystem::path& track_revision = {});
 void ExportReviewedScene(const PreparedSession& session, const std::filesystem::path& labels,
     std::string_view scene, const std::vector<ReviewedFrameSelection>& selection,
-    const std::filesystem::path& output);
+    const std::filesystem::path& output, const std::filesystem::path& track_revision = {});
 int ExportReviewedSceneCommand(const std::vector<std::string>& args);
 }
