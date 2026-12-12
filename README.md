@@ -678,7 +678,17 @@ python tools/lidar_research_workflow.py run --method kiss-matcher --cache ./rese
 "$app" vision --object-clouds ./object-result
 ~~~
 
-nuScenes의 공식 3D 박스는 점 단위 객체 분할 정답과 범위가 다르다. 점 단위 참조가 없는 실행의 point_purity_reference는 비어 있다. 사람의 검수가 없는 기준선은 관측 상태를 unreviewed로 유지해 저장한다.
+사람의 검수가 없는 기준선은 관측 상태를 `unreviewed`로 저장한다. nuScenes Mini 객체 점군은 공식 Panoptic 주석과 대조해 복셀화 전 원본 점의 클래스 일치율을 계산할 수 있다. 예를 들어 차량 트랙에서는 `car`로 분류된 점이 일치로 집계된다. 주석이 비어 있거나 범위를 벗어난 점은 분모에서 제외하며, 센서를 탑재한 차량의 점(`vehicle.ego`)은 기본 분모에 포함하고 별도로 집계한다. 이 지표는 클래스 일치율이다. [nuScenes Panoptic 주석 형식](https://www.nuscenes.org/tutorials/nuscenes_lidarseg_panoptic_tutorial.html)
+
+~~~sh
+curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
+"$python" tools/object_cloud_purity.py ./object-result \
+  --panoptic-archive ./nuScenes-panoptic-v1.0-mini.tar.gz \
+  --output ./object-result/objects/point-purity.json
+"$app" vision --object-clouds ./object-result
+~~~
+
+도구는 공식 압축 파일과 기록에 사용한 스캔의 SHA-256을 확인한다. 별도로 저장한 `point-purity.json`에는 씬·클래스·트랙별 통계가 들어간다. 앱의 **Object clouds**에서 출처가 같은 보고서를 읽어 선택한 트랙의 순도와 차량 자체에서 온 점 수를 보여준다.
 
 ## LiDAR 오도메트리 정량 평가
 

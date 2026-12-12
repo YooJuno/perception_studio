@@ -17,6 +17,7 @@ if(NOT (TARGET opencv_calib3d OR (TARGET opencv_calib AND TARGET opencv_geometry
 endif()
 find_package(PCL REQUIRED COMPONENTS common filters features registration)
 find_package(assimp CONFIG REQUIRED)
+find_package(OpenSSL REQUIRED COMPONENTS Crypto)
 set(LIDAR_VIEWER_USER_SETTINGS ON CACHE BOOL "Use the user settings directory for LiDAR")
 set(LIDAR_VIEWER_ENABLE_CUDA OFF CACHE BOOL "Enable CUDA LiDAR algorithms")
 set(LIDAR_STUDIO_ENABLE_LIO ON CACHE BOOL "Build the LiDAR-IMU replay helpers")
@@ -60,7 +61,7 @@ target_compile_definitions(perception_studio PRIVATE PERCEPTION_VERSION="${PROJE
   PERCEPTION_INDUSTRIAL_TOOLS="${PERCEPTION_ROOT}/tools/industrial")
 target_link_libraries(perception_studio PRIVATE perception_review_core perception_lidar perception_vision lidar_viewer_imgui
   lidar_viewer_file_dialog lidar_viewer_mapping Eigen3::Eigen glfw nlohmann_json::nlohmann_json
-  lidar_viewer_export pcl_features pcl_registration pcl_filters ${OpenCV_LIBS} assimp::assimp)
+  lidar_viewer_export pcl_features pcl_registration pcl_filters ${OpenCV_LIBS} assimp::assimp OpenSSL::Crypto)
 set_target_properties(perception_studio PROPERTIES
   MACOSX_BUNDLE_BUNDLE_NAME "Perception Studio"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.yoojuno.perception-studio"

@@ -6,12 +6,15 @@
 #include <lidar_viewer/file_dialog.hpp>
 #include <lidar_viewer/data_io.hpp>
 #include <nlohmann/json.hpp>
+#include <openssl/evp.h>
 #include <fstream>
 #include <lidar_viewer/training_job.hpp>
 
 #include <algorithm>
 #include <chrono>
+#include <cstdint>
 #include <future>
+#include <limits>
 #include <map>
 #include <utility>
 
@@ -34,6 +37,7 @@ fs::path tracklets, runs, filtered;
 std::string scene, error;
 std::array<char, 120> profile{};
 bool approved_only{}, show{}, accumulate_objects{}, can_audit{};
+ImVec2 dialog_viewport_size{};
 StaticMotionSettings motion;
 fs::path annotation_dataset, audit_file, pending_audit;
 std::string annotation_release;
@@ -46,6 +50,10 @@ std::optional<AnnotationComparison> annotation_comparison;
 int annotation_table{};
 float object_voxel = .03f, object_inset = .05f;
 nlohmann::json object_report;
+struct ObjectPurity {
+  std::size_t evaluated{}, matching{}, ego{}, void_points{}, unknown{};
+};
+std::vector<std::optional<ObjectPurity>> object_purity;
 int object_index{}, observation_index{}, object_display = 1;
 std::array<std::vector<Vec3>, 2> object_points;
 std::future<std::array<std::vector<Vec3>, 2>> object_loading;
@@ -103,15 +111,85 @@ void LoadObjectPoints()
   });
 }
 
+std::string IndexSha256(std::string_view contents)
+{
+  std::array<unsigned char, EVP_MAX_MD_SIZE> bytes{};
+  unsigned count{};
+  if (EVP_Digest(contents.data(), contents.size(), bytes.data(), &count, EVP_sha256(), nullptr) != 1 || count != 32)
+    return {};
+  constexpr std::string_view digits = "0123456789abcdef";
+  std::string hex(count * 2, '0');
+  for (unsigned i = 0; i < count; ++i) {
+    hex[2 * i] = digits[bytes[i] >> 4];
+    hex[2 * i + 1] = digits[bytes[i] & 15];
+  }
+  return hex;
+}
+
+auto ObjectIdentity(const nlohmann::json& row)
+{
+  return std::array{row.at("scene").get<std::string>(), row.at("profile").get<std::string>(),
+                    row.at("track_id").get<std::string>()};
+}
+
+std::size_t PurityCount(const nlohmann::json& row, const char* key)
+{
+  const auto& value = row.at(key);
+  if (!value.is_number_unsigned() || value.get<std::uint64_t>() > std::numeric_limits<std::size_t>::max())
+    throw std::runtime_error("Invalid point-purity count");
+  return value.get<std::size_t>();
+}
+
+std::vector<std::optional<ObjectPurity>> ReadObjectPurity(const fs::path& file,
+    std::string_view index_contents, const nlohmann::json& tracks)
+{
+  try {
+    if (!fs::is_regular_file(file) || fs::file_size(file) > 32 * 1024 * 1024) return {};
+    std::ifstream input(file, std::ios::binary);
+    const auto report = nlohmann::json::parse(input);
+    if (report.value("type", "") != "ObjectCloudSemanticPurity" || report.at("schema_version") != 1 ||
+        !report.at("summary").is_object()) return {};
+    const auto digest = IndexSha256(index_contents);
+    const auto& rows = report.at("tracks");
+    if (digest.empty() || report.at("source").at("index_sha256") != digest ||
+        !rows.is_array() || rows.size() != tracks.size()) return {};
+    std::map<std::array<std::string, 3>, std::size_t> indices;
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+      if (!indices.emplace(ObjectIdentity(tracks[i]), i).second) return {};
+    }
+    std::vector<std::optional<ObjectPurity>> values(tracks.size());
+    for (const auto& row : rows) {
+      const auto found = indices.find(ObjectIdentity(row));
+      if (found == indices.end() || values[found->second]) return {};
+      const auto selected = PurityCount(row, "selected_points");
+      const ObjectPurity purity{PurityCount(row, "evaluated_points"), PurityCount(row, "matching_points"),
+        PurityCount(row, "ego_points"), PurityCount(row, "void_points"), PurityCount(row, "unknown_points")};
+      if (selected != tracks[found->second].at("measured_points") || purity.evaluated > selected ||
+          purity.matching > purity.evaluated || purity.ego > purity.evaluated - purity.matching ||
+          purity.void_points > selected - purity.evaluated ||
+          purity.unknown != selected - purity.evaluated - purity.void_points) return {};
+      values[found->second] = purity;
+    }
+    return values;
+  } catch (const std::exception&) {
+    return {};
+  }
+}
+
 void ReadObjects()
 {
   object_report = {};
+  object_purity.clear();
   object_points = {};
   const auto path = filtered / "objects/index.json";
   if (!fs::is_regular_file(path)) return;
-  if (fs::file_size(path) > 32 * 1024 * 1024) throw std::runtime_error("Object cloud index is too large");
-  std::ifstream stream(path);
-  auto report = nlohmann::json::parse(stream);
+  const auto size = fs::file_size(path);
+  if (size > 32 * 1024 * 1024) throw std::runtime_error("Object cloud index is too large");
+  std::ifstream stream(path, std::ios::binary);
+  std::string contents(static_cast<std::size_t>(size), '\0');
+  if (!stream.read(contents.data(), static_cast<std::streamsize>(contents.size())) ||
+      stream.peek() != std::istream::traits_type::eof()) throw std::runtime_error("Cannot read the object cloud index");
+  auto report = nlohmann::json::parse(contents);
   if (report.value("type", "") != "ObjectClouds" || report.value("schema_version", 0) != 1 ||
       !report.at("tracks").is_array() || report.at("tracks").empty()) {
     throw std::runtime_error("Choose a reviewed object cloud result");
@@ -120,6 +198,7 @@ void ReadObjects()
     if (!track.at("observations").is_array() || track.at("observations").empty())
       throw std::runtime_error("An object cloud track has no observations");
   }
+  object_purity = ReadObjectPurity(path.parent_path() / "point-purity.json", contents, report.at("tracks"));
   object_report = std::move(report);
   object_index = observation_index = 0;
   const auto& tracks = object_report.at("tracks");
@@ -453,6 +532,23 @@ void DrawObjects()
   ImGui::Text("%zu measured returns from %zu scans · %zu accumulated voxels",
     track.at("measured_points").get<std::size_t>(), track.at("measured_scans").get<std::size_t>(),
     track.at("points").get<std::size_t>());
+  if (static_cast<std::size_t>(object_index) < object_purity.size() && object_purity[object_index]) {
+    const auto& purity = *object_purity[object_index];
+    if (purity.evaluated) {
+      ImGui::TextWrapped("Semantic purity %.1f%% | %zu ego returns",
+        100. * purity.matching / purity.evaluated, purity.ego);
+    } else ImGui::TextWrapped("Semantic purity unavailable (no labeled returns)");
+    if (ImGui::BeginItemTooltip()) {
+      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.f);
+      ImGui::TextWrapped("nuScenes Panoptic class labels. %zu of %zu labeled crop returns matched the track category. "
+        "The denominator includes ego returns. %zu void and %zu unknown returns were excluded.",
+        purity.matching, purity.evaluated, purity.void_points, purity.unknown);
+      if (const auto without_ego = purity.evaluated - purity.ego)
+        ImGui::Text("Purity excluding ego %.1f%% (%zu labeled returns)", 100. * purity.matching / without_ego, without_ego);
+      ImGui::PopTextWrapPos();
+      ImGui::EndTooltip();
+    }
+  }
   ImGui::TextWrapped("Frame %s · %s · %s", observation.at("frame").get<std::string>().c_str(),
     observation.at("evidence").get<std::string>().c_str(), observation.at("status").get<std::string>().c_str());
   if (observation.value("overlap_points", 0) > 0)
@@ -775,6 +871,7 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
   motion = {};
   accumulate_objects = tracklets.extension() == ".json";
   object_report = {};
+  object_purity.clear();
   annotation_audit = {};
   annotation_comparison.reset();
   can_audit = false;
@@ -792,10 +889,19 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
 void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool busy,
                    void (*open_recording)(fs::path, std::string_view))
 {
-  if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
-  const auto display = ImGui::GetIO().DisplaySize;
-  ImGui::SetNextWindowSize({std::min(1030.f, display.x - 24), std::min(680.f, display.y - 24)}, ImGuiCond_Appearing);
+  const bool opening = std::exchange(show, false);
+  if (opening) ImGui::OpenPopup(kTitle);
+  if (!ImGui::IsPopupOpen(kTitle)) return;
+  const auto* viewport = ImGui::GetMainViewport();
+  const auto size = viewport->WorkSize;
+  const bool viewport_changed = size.x != dialog_viewport_size.x || size.y != dialog_viewport_size.y;
+  const ImVec2 limit{std::max(1.f, size.x - 24.f), std::max(1.f, size.y - 24.f)};
+  const auto condition = viewport_changed ? ImGuiCond_Always : ImGuiCond_Appearing;
+  if (opening || viewport_changed) ImGui::SetNextWindowPos(viewport->GetWorkCenter(), condition, {.5f, .5f});
+  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, limit);
+  ImGui::SetNextWindowSize({std::min(1030.f, limit.x), std::min(680.f, limit.y)}, condition);
   if (!ImGui::BeginPopupModal(kTitle)) return;
+  dialog_viewport_size = size;
   try {
     Poll();
     if (!summary && session) DrawInput(*session, busy);
