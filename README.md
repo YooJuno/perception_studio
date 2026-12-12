@@ -61,6 +61,17 @@ Studio Python으로 준비 녹화를 검사하고 공식 주석부터 열 수 �
 
 원저자 평가기는 `mini_val` 81개 프레임을 처리한다. 실행기는 원저자 융합 코드가 사용하는 같은 LiDAR 검출에서 융합 전 결과를 저장하고, 두 결과의 공식 지표와 가중치·출력 해시를 함께 남긴다. 앱에서 `lcf3d-mini-val/provenance.json`을 직접 열거나, 마지막 명령이 만든 `fusion-results/report.json`을 연다.
 
+표준 예측 JSON도 공식 nuScenes 평가기로 채점할 수 있다. `mini_val` 또는 `val` 전체 샘플을 담은 준비 녹화가 필요하다. 보고서 생성 시 동일한 예측 파일과 녹화를 지정하면 **Report summary**에 공식 mAP·NDS와 평가 분할이 표시된다.
+
+```sh
+python3 -m venv .venv-nuscenes-eval
+.venv-nuscenes-eval/bin/python -m pip install nuscenes-devkit==1.2.0 ijson
+.venv-nuscenes-eval/bin/python tools/nuscenes_official_metrics.py "$prepared_recording" \
+  --submission ./results_nusc.json --output ./official-evaluation
+.venv/bin/python tools/fusion_comparison.py "$prepared_recording" --submission ./results_nusc.json \
+  --official-evaluation ./official-evaluation --output ./scored-review
+```
+
 ## 이어서 개발하기
 
 **nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교를 구현했다.** 공식 객체 박스로 이동 객체 점 제거율과 정지 객체 점 보존율을 확인할 수 있다. 검수 수정본과 점 단위 참조를 사용하면 더 넓은 범위에서 품질을 비교할 수 있다. 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 카메라 모델용 CUDA 환경 준비는 같은 컴퓨터에서 병행할 수 있다.

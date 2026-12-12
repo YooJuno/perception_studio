@@ -138,7 +138,7 @@ class SubmissionInput:
         return data
 
 
-def read_recording_submission(path, sample_tokens):
+def read_nuscenes_submission(path, sample_tokens):
     try:
         import ijson
     except ImportError as error:
@@ -171,16 +171,22 @@ def read_recording_submission(path, sample_tokens):
 
     if sections != {"meta", "results"}:
         raise ValueError(f"Expected meta and results objects in {path.name}")
-    if (meta.get("use_lidar") is not True or type(meta.get("use_camera")) is not bool
-            or meta.get("use_radar", False) is not False or meta.get("use_map", False) is not False):
-        raise ValueError("Choose nuScenes predictions that use LiDAR with optional camera input (no radar or map input)")
     missing = sample_tokens - results.keys()
     if missing:
         raise ValueError(f"{path.name} is missing {len(missing)} recorded samples, including {min(missing)}")
-    mode = "fusion" if meta["use_camera"] else "lidar"
     provenance = {"submission": {"format": "nuScenes detection JSON", "file": path.name,
                                  "sha256": source.digest.hexdigest(), "meta": meta}}
-    return mode, {"results": results}, provenance
+    return {"meta": meta, "results": results}, provenance
+
+
+def read_recording_submission(path, sample_tokens):
+    submission, provenance = read_nuscenes_submission(path, sample_tokens)
+    meta = submission["meta"]
+    if (meta.get("use_lidar") is not True or type(meta.get("use_camera")) is not bool
+            or meta.get("use_radar", False) is not False or meta.get("use_map", False) is not False):
+        raise ValueError("Choose nuScenes predictions that use LiDAR with optional camera input (no radar or map input)")
+    mode = "fusion" if meta["use_camera"] else "lidar"
+    return mode, {"results": submission["results"]}, provenance
 
 
 def read_recording_submissions(paths, sample_tokens):
@@ -198,6 +204,37 @@ def read_recording_submissions(paths, sample_tokens):
         origins[mode] = provenance["submission"]
     provenance = {"submission": next(iter(origins.values()))} if len(origins) == 1 else {"submissions": origins}
     return submissions, sources, provenance
+
+
+def attach_official_evaluation(directories, modes, provenance, plan):
+    expected_split = {"v1.0-mini": "mini_val", "v1.0-trainval": "val"}[plan["release"]]
+    sample_count = len(plan["samples"])
+    origins = provenance["submissions"] if "submissions" in provenance else {modes[0]: provenance["submission"]}
+    detectors = {}
+    for directory in directories:
+        record = read_json(directory / "provenance.json")
+        dataset = record["dataset"]
+        evaluator = record["evaluator"]
+        if (record.get("type") != "NuScenesOfficialDetectionMetrics" or record.get("schema_version") != 1
+                or evaluator["package"] != "nuscenes-devkit" or evaluator["config"] != "detection_cvpr_2019"
+                or dataset["version"] != plan["release"] or dataset["split"] != expected_split
+                or dataset["samples"] != sample_count or dataset["prepared_manifest_sha256"] != plan["prepared_sha256"]):
+            raise ValueError("Official evaluation must cover this full recording and nuScenes validation split")
+        source = record["submission"]
+        mode = next((key for key, origin in origins.items()
+                     if origin["sha256"] == source["sha256"] and origin["meta"] == source["meta"]), None)
+        if mode is None or mode in detectors:
+            raise ValueError("Choose one official evaluation per imported prediction source")
+        metrics_bytes = (directory / "metrics_summary.json").read_bytes()
+        digest = sha256_digest(metrics_bytes).hexdigest()
+        if record["artifacts"]["metrics_summary.json"] != digest:
+            raise ValueError("The official metrics summary differs from its recorded hash")
+        metrics = json.loads(metrics_bytes)
+        scores = {name: metrics[name] for name in ("mean_ap", "nd_score")}
+        if any(type(score) not in (float, int) or not 0 <= score <= 1 for score in scores.values()):
+            raise ValueError("Expected official mAP and NDS in the interval from 0 to 1")
+        detectors[mode] = {**scores, "evaluator": evaluator, "metrics_sha256": digest}
+    provenance["official_evaluation"] = {"split": expected_split, "samples": sample_count, "detectors": detectors}
 
 
 def read_lcf3d_run(directory, release):
@@ -370,6 +407,8 @@ def build_report(args):
             "prepared_sha256": sha256(manifest), "cameras_per_frame": len(CAMERAS),
             "samples": [{"sample_token": frame["sample_token"], "lidar_token": frame["frame"], "scene": frame["scene"],
                          "timestamp_ns": frame["timestamp_ns"]} for frame in frames]}
+    if args.official_evaluation:
+        attach_official_evaluation(args.official_evaluation, modes, provenance, plan)
     return report, plan
 
 
@@ -386,12 +425,16 @@ def main():
     source.add_argument("--submission", type=Path, action="append",
                         help="Standard nuScenes detection JSON; repeat once to compare LiDAR and camera + LiDAR")
     source.add_argument("--lidar-labels", type=Path, action="append", help="Saved Studio LiDAR prediction labels directory; repeat for disjoint scenes")
+    parser.add_argument("--official-evaluation", type=Path, action="append",
+                        help="Verified official score directory for an imported --submission; repeat for the other detector")
     args = parser.parse_args()
     try:
         if not 0 <= args.score <= 1:
             raise ValueError("Choose a confidence between 0 and 1")
         if args.submission and len(args.submission) > 2:
             raise ValueError("Choose at most two nuScenes prediction files")
+        if args.official_evaluation and (not args.submission or len(args.official_evaluation) > len(args.submission)):
+            raise ValueError("Choose at most one official evaluation for each standard submission")
         output = args.output.resolve()
         if output.exists():
             raise FileExistsError(f"Choose a new comparison directory: {output}")

@@ -693,6 +693,22 @@ std::optional<FusionIssueFilter> DrawSummaryTable(const char* id, const char* la
   return request;
 }
 
+void DrawOfficialMetrics(const FusionOfficialEvaluation& official)
+{
+  ImGui::TextWrapped("nuScenes devkit %s   ·   %zu sample%s", official.split.c_str(), official.samples,
+                     official.samples == 1 ? "" : "s");
+  const bool paired = official.lidar && official.fusion;
+  const auto draw_scores = [paired](ComparisonSource source, const FusionOfficialScores& scores) {
+    char label[96];
+    std::snprintf(label, sizeof(label), "%s   mAP %.2f%%   NDS %.2f%%", SourceLabel(source),
+                  100.0 * scores.mean_ap, 100.0 * scores.nd_score);
+    if (!paired) SameLineIfFits(label);
+    ImGui::TextWrapped("%s", label);
+  };
+  if (official.lidar) draw_scores(ComparisonSource::Lidar, *official.lidar);
+  if (official.fusion) draw_scores(ComparisonSource::Fusion, *official.fusion);
+}
+
 void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
 {
   if (!state.results_error.empty()) ImGui::TextWrapped("%s", state.results_error.c_str());
@@ -749,6 +765,7 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
     total_link(overall.changes->recovered, " recovered", FusionIssueKind::Recovered, FusionDetector::Fusion, false);
     total_link(overall.changes->newly_missed, " newly missed", FusionIssueKind::NewlyMissed, FusionDetector::Fusion, true);
   }
+  if (summary.official) DrawOfficialMetrics(*summary.official);
   ImGui::SeparatorText("Scenes");
   if (auto picked = DrawSummaryTable("##FusionSummaryScenes", "Scene", summary.by_scene, true, active, both, changes)) {
     request = std::move(picked);

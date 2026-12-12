@@ -42,10 +42,21 @@ struct FusionSummaryRow {
   std::optional<FusionSummaryChanges> changes;
 };
 
+struct FusionOfficialScores {
+  double mean_ap{}, nd_score{};
+};
+
+struct FusionOfficialEvaluation {
+  std::string split;
+  std::size_t samples{};
+  std::optional<FusionOfficialScores> lidar, fusion;
+};
+
 struct FusionSummary {
   std::size_t frames{};
   FusionSummaryRow overall;
   std::vector<FusionSummaryRow> by_scene, by_class;
+  std::optional<FusionOfficialEvaluation> official;
 };
 
 enum class FusionIssueKind { Missed, FalsePositive, Recovered, NewlyMissed };

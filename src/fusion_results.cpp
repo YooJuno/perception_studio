@@ -80,6 +80,41 @@ std::vector<FusionSummaryRow> ReadSummaryRows(const Json& rows)
   return result;
 }
 
+std::optional<FusionOfficialScores> ReadOfficialScores(const Json& detectors, const char* key)
+{
+  const auto found = detectors.find(key);
+  if (found == detectors.end() || !found->is_object()) return std::nullopt;
+  const auto ap = found->find("mean_ap"), nds = found->find("nd_score");
+  if (ap == found->end() || !ap->is_number() || nds == found->end() || !nds->is_number()) return std::nullopt;
+  const auto score = FusionOfficialScores{ap->get<double>(), nds->get<double>()};
+  if (!(score.mean_ap >= 0. && score.mean_ap <= 1. && score.nd_score >= 0. && score.nd_score <= 1.)) return std::nullopt;
+  return score;
+}
+
+std::optional<FusionOfficialEvaluation> ReadOfficialEvaluation(const Json& report, const FusionSummary& summary)
+{
+  const auto provenance = report.find("provenance");
+  if (provenance == report.end() || !provenance->is_object()) return std::nullopt;
+  const auto imported = provenance->find("official_evaluation");
+  const bool attached = imported != provenance->end();
+  const auto metadata = attached ? imported : provenance->find("dataset");
+  if (metadata == provenance->end() || !metadata->is_object()) return std::nullopt;
+  const auto& metrics = attached ? *metadata : *provenance;
+  const auto scores = metrics.find(attached ? "detectors" : "original_metrics");
+  if (scores == metrics.end() || !scores->is_object()) return std::nullopt;
+  const auto split = metadata->find("split"), samples = metadata->find("samples");
+  if (split == metadata->end() || !split->is_string() || samples == metadata->end() || !samples->is_number_unsigned())
+    return std::nullopt;
+  const auto count = samples->get<std::uint64_t>();
+  const auto name = split->get<std::string>();
+  if ((name != "mini_val" && name != "val") || count == 0 || count > std::numeric_limits<std::size_t>::max() ||
+      (attached && count != summary.frames)) return std::nullopt;
+  FusionOfficialEvaluation result{name, static_cast<std::size_t>(count),
+      summary.overall.lidar ? ReadOfficialScores(*scores, "lidar") : std::nullopt,
+      summary.overall.fusion ? ReadOfficialScores(*scores, "fusion") : std::nullopt};
+  return result.lidar || result.fusion ? std::make_optional(std::move(result)) : std::nullopt;
+}
+
 std::optional<FusionSummary> ReadSummary(const Json& report)
 {
   const auto found = report.find("summary");
@@ -100,7 +135,7 @@ std::optional<FusionSummary> ReadSummary(const Json& report)
     throw std::runtime_error("The summary detectors do not cover the same recorded frames.");
 
   FusionSummary summary{frames, ReadSummaryRow(*found, "All frames"), ReadSummaryRows(found->at("by_scene")),
-                        ReadSummaryRows(found->at("by_class"))};
+                        ReadSummaryRows(found->at("by_class")), {}};
   const auto matches_sources = [&](const FusionSummaryRow& row) {
     return row.lidar.has_value() == has_lidar && row.fusion.has_value() == has_fusion &&
            row.changes.has_value() == (has_lidar && has_fusion);
@@ -108,6 +143,7 @@ std::optional<FusionSummary> ReadSummary(const Json& report)
   if (!matches_sources(summary.overall) || !std::all_of(summary.by_scene.begin(), summary.by_scene.end(), matches_sources) ||
       !std::all_of(summary.by_class.begin(), summary.by_class.end(), matches_sources))
     throw std::runtime_error("The detection summary does not match the available detectors.");
+  summary.official = ReadOfficialEvaluation(report, summary);
   return summary;
 }
 

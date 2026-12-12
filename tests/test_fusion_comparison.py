@@ -2,12 +2,37 @@ import tempfile
 import unittest
 from pathlib import Path
 
-from tools.fusion_comparison import (LCF3D_REPOSITORY, LCF3D_REVISION, compare,
+from tools.fusion_comparison import (LCF3D_REPOSITORY, LCF3D_REVISION, attach_official_evaluation, compare,
                                      predictions, read_lcf3d_run, read_recording_submission,
                                      read_recording_submissions, sha256, summarize_report, write_json)
 
 
 class FusionComparisonTests(unittest.TestCase):
+    def test_official_scores_require_the_same_recording_submission_and_artifact_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            scores = {"mean_ap": .49, "nd_score": .54}
+            metrics = root / "metrics_summary.json"
+            write_json(metrics, scores)
+            source = {"sha256": "prediction-digest", "meta": {"use_lidar": True, "use_camera": False}}
+            dataset = {"version": "v1.0-mini", "split": "mini_val", "samples": 81,
+                       "prepared_manifest_sha256": "recording-digest"}
+            evaluator = {"package": "nuscenes-devkit", "version": "1.2.0", "config": "detection_cvpr_2019"}
+            write_json(root / "provenance.json", {"type": "NuScenesOfficialDetectionMetrics", "schema_version": 1,
+                       "submission": source, "dataset": dataset, "evaluator": evaluator,
+                       "artifacts": {metrics.name: sha256(metrics)}})
+            plan = {"release": "v1.0-mini", "samples": [None] * 81, "prepared_sha256": "recording-digest"}
+            provenance = {"submission": source}
+            attach_official_evaluation([root], ("lidar",), provenance, plan)
+            self.assertEqual(provenance["official_evaluation"]["detectors"]["lidar"]["mean_ap"], .49)
+            with self.assertRaisesRegex(ValueError, "full recording"):
+                attach_official_evaluation([root], ("lidar",), provenance, {**plan, "samples": [None] * 40})
+            with self.assertRaisesRegex(ValueError, "prediction source"):
+                attach_official_evaluation([root], ("lidar",), {"submission": {**source, "sha256": "another"}}, plan)
+            metrics.write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(ValueError, "recorded hash"):
+                attach_official_evaluation([root], ("lidar",), provenance, plan)
+
     def test_two_standard_submissions_require_one_of_each_mode_and_record_both_sources(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
