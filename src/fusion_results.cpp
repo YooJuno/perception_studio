@@ -3,6 +3,7 @@
 #include <Eigen/Geometry>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <fstream>
 #include <limits>
@@ -167,6 +168,24 @@ std::optional<FusionDetectionResult> ReadDetection(const char* key, const Json& 
     throw std::runtime_error("The comparison has inconsistent matched and missed object counts.");
   return detection;
 }
+}
+
+bool IsNuScenesSubmission(const std::filesystem::path& path)
+{
+  // A submission may be larger than an entire preview report. Inspect only its first top-level key.
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(path, error)) return false;
+  std::array<char, 4096> buffer;
+  std::ifstream stream(path, std::ios::binary);
+  stream.read(buffer.data(), buffer.size());
+  std::string_view header(buffer.data(), static_cast<std::size_t>(stream.gcount()));
+  if (header.substr(0, 3) == "\xef\xbb\xbf") header.remove_prefix(3);
+  constexpr auto whitespace = " \t\r\n";
+  const auto object = header.find_first_not_of(whitespace);
+  if (object == std::string_view::npos || header[object] != '{') return false;
+  const auto key = header.find_first_not_of(whitespace, object + 1);
+  if (key == std::string_view::npos) return false;
+  return header.substr(key, 6) == "\"meta\"" || header.substr(key, 9) == "\"results\"";
 }
 
 std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path)

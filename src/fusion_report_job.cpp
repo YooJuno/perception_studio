@@ -14,6 +14,17 @@ namespace fs = std::filesystem;
 
 void FusionReportJob::Start(const fs::path& manifest, const fs::path& reports_root, const fs::path& lcf3d_run)
 {
+  StartWithSource(manifest, reports_root, "--lcf3d-run", lcf3d_run);
+}
+
+void FusionReportJob::StartSubmission(const fs::path& manifest, const fs::path& reports_root, const fs::path& submission)
+{
+  StartWithSource(manifest, reports_root, "--submission", submission);
+}
+
+void FusionReportJob::StartWithSource(const fs::path& manifest, const fs::path& reports_root,
+                                      const char* option, const fs::path& source)
+{
   if (Active()) throw std::runtime_error("A comparison report is already being created.");
   const auto script = fs::u8path(PERCEPTION_TOOLS) / "fusion_comparison.py";
   if (!fs::is_regular_file(script)) throw std::runtime_error("The comparison helper is missing from this build.");
@@ -31,7 +42,7 @@ void FusionReportJob::Start(const fs::path& manifest, const fs::path& reports_ro
   auto output = job / "result";
   std::vector<std::string> command{python.u8string(), "-u", script.u8string(), manifest.u8string(),
                                    "--output", output.u8string()};
-  if (!lcf3d_run.empty()) command.insert(command.end(), {"--lcf3d-run", lcf3d_run.u8string()});
+  if (!source.empty()) command.insert(command.end(), {option, source.u8string()});
   worker_.StartCommand(command, job / "run.log");
   output_ = std::move(output);
 }

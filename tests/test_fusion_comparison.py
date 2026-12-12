@@ -3,10 +3,47 @@ import unittest
 from pathlib import Path
 
 from tools.fusion_comparison import (LCF3D_REPOSITORY, LCF3D_REVISION, compare,
-                                     read_lcf3d_run, sha256, summarize_report, write_json)
+                                     predictions, read_lcf3d_run, read_recording_submission,
+                                     sha256, summarize_report, write_json)
 
 
 class FusionComparisonTests(unittest.TestCase):
+    def test_standard_submission_selects_recorded_samples_and_keeps_exact_source_hash(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "results_nusc.json"
+            box = {"sample_token": "sample", "translation": [8, 21, 3], "size": [2, 4, 1.5],
+                   "rotation": [2**-.5, 0, 0, 2**-.5], "detection_name": "car", "detection_score": .8}
+            meta = {"use_lidar": True, "use_camera": True, "use_external": True}
+            write_json(path, {"results": {"extra": [], "sample": [box], "empty": []}, "meta": meta})
+            path.write_bytes(b"\xef\xbb\xbf" + path.read_bytes())
+            mode, submission, origin = read_recording_submission(path, {"sample", "empty"})
+            self.assertEqual(mode, "fusion")
+            self.assertEqual(submission["results"], {"sample": [box], "empty": []})
+            self.assertEqual(origin["submission"]["sha256"], sha256(path))
+            self.assertEqual(origin["submission"]["meta"], meta)
+            pose = [[0, -1, 0, 10], [1, 0, 0, 20], [0, 0, 1, 0], [0, 0, 0, 1]]
+            frame = {"frame": "recorded-lidar", "dataset": "nuscenes", "timestamp_ns": 1,
+                     "timestamp_domain": "unix_epoch", "sample_token": "sample", "world_from_lidar": pose}
+            converted, = predictions(frame, submission, path.stem)
+            self.assertEqual(converted["center"], [1.0, 2.0, 3.0])
+            self.assertEqual(converted["size"], [4, 2, 1.5])
+
+    def test_standard_submission_rejects_missing_samples_and_wrong_modalities(self):
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "results_nusc.json"
+            for text, reason in (
+                ('{"meta":{"use_lidar":true,"use_camera":false},"results":{"other":[]}}', "missing 1 recorded"),
+                ('{"meta":{"use_lidar":true,"use_camera":false},"results":{"sample":{}}}', "prediction array"),
+                ('{"meta":{"use_lidar":true,"use_camera":false},"results":{"sample":[],"sample":[]}}', "prediction array"),
+                ('{"meta":{"use_lidar":false,"use_camera":true},"results":{"sample":[]}}', "use LiDAR"),
+                ('{"meta":{"use_lidar":true,"use_camera":0},"results":{"sample":[]}}', "use LiDAR"),
+                ('{"meta":{"use_lidar":true,"use_camera":false,"use_radar":true},"results":{"sample":[]}}', "use LiDAR"),
+            ):
+                with self.subTest(reason=reason, text=text):
+                    path.write_text(text, encoding="utf-8")
+                    with self.assertRaisesRegex(ValueError, reason):
+                        read_recording_submission(path, {"sample"})
+
     def test_paired_summary_tracks_labels_per_frame_and_keeps_false_positive_only_classes(self):
         car = {"id": "car-track", "class_name": "car"}
         pedestrian = {"id": "person-track", "class_name": "pedestrian"}

@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 from hashlib import sha256 as sha256_digest
+from itertools import chain
 import json
 import math
 from pathlib import Path
@@ -124,6 +125,62 @@ def read_submission(path, camera):
             or not isinstance(submission["results"], dict)):
         raise ValueError(f"nuScenes modalities in {path.name} do not match the requested detector source")
     return submission
+
+
+class SubmissionInput:
+    def __init__(self, stream):
+        self.stream = stream
+        self.digest = sha256_digest()
+
+    def read(self, size):
+        data = self.stream.read(size)
+        self.digest.update(data)
+        return data
+
+
+def read_recording_submission(path, sample_tokens):
+    try:
+        import ijson
+    except ImportError as error:
+        raise ValueError("Install ijson in the Perception Studio Python environment to open nuScenes predictions") from error
+
+    results = {}
+    sections = set()
+    meta = None
+    with path.open("rb") as stream:
+        source = SubmissionInput(stream)
+        if stream.peek(3).startswith(b"\xef\xbb\xbf"):
+            source.read(3)
+        try:
+            events = ijson.parse(source, use_float=True)
+            for prefix, event, value in events:
+                if prefix == "" and event == "map_key" and value in ("meta", "results"):
+                    first = next(events)
+                    if value in sections or first[1] != "start_map":
+                        raise ValueError(f"Expected one {value} object in {path.name}")
+                    sections.add(value)
+                    if value == "meta":
+                        meta = next(ijson.items(chain((first,), events), "meta"))
+                elif prefix == "results" and event == "map_key" and value in sample_tokens:
+                    first = next(events)
+                    if value in results or first[1] != "start_array":
+                        raise ValueError(f"Expected one prediction array for sample {value}")
+                    results[value] = next(ijson.items(chain((first,), events), first[0]))
+        except (ijson.JSONError, StopIteration) as error:
+            raise ValueError(f"Invalid nuScenes prediction JSON: {path.name}") from error
+
+    if sections != {"meta", "results"}:
+        raise ValueError(f"Expected meta and results objects in {path.name}")
+    if (meta.get("use_lidar") is not True or type(meta.get("use_camera")) is not bool
+            or meta.get("use_radar", False) is not False or meta.get("use_map", False) is not False):
+        raise ValueError("Choose nuScenes predictions that use LiDAR with optional camera input (no radar or map input)")
+    missing = sample_tokens - results.keys()
+    if missing:
+        raise ValueError(f"{path.name} is missing {len(missing)} recorded samples, including {min(missing)}")
+    mode = "fusion" if meta["use_camera"] else "lidar"
+    provenance = {"submission": {"format": "nuScenes detection JSON", "file": path.name,
+                                 "sha256": source.digest.hexdigest(), "meta": meta}}
+    return mode, {"results": results}, provenance
 
 
 def read_lcf3d_run(directory, release):
@@ -264,6 +321,11 @@ def build_report(args):
     if args.lcf3d_run:
         raw, provenance = read_lcf3d_run(args.lcf3d_run, release)
         sources.update(lidar="LCF3D LiDAR branch", fusion="LCF3D camera and LiDAR")
+    elif args.submission:
+        mode, submission, provenance = read_recording_submission(args.submission,
+                                                                 {row["sample_token"] for row in frames})
+        raw[mode] = submission
+        sources[mode] = args.submission.stem
     elif saved:
         sources["lidar"] = "Saved LiDAR detector results"
 
@@ -305,6 +367,7 @@ def main():
     parser.add_argument("--score", type=float, default=0.10, help="Minimum score for per-frame diagnostics")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--lcf3d-run", type=Path, help="Directory published by the original LCF3D runner")
+    source.add_argument("--submission", type=Path, help="Standard nuScenes detection JSON for LiDAR or camera and LiDAR")
     source.add_argument("--lidar-labels", type=Path, action="append", help="Saved Studio LiDAR prediction labels directory; repeat for disjoint scenes")
     args = parser.parse_args()
     try:

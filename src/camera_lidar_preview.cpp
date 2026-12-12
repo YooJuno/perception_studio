@@ -388,12 +388,16 @@ void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& f
 }
 
 void StartPreviewReport(CameraLidarPreview& state, const std::filesystem::path& reports_root,
-                        const std::filesystem::path& lcf3d_run = {})
+                        const std::filesystem::path& input = {})
 {
   if (report_job.Active()) return;
   if (!state.can_build_report) throw std::runtime_error("Open an imported nuScenes recording to prepare a report.");
   if (reports_root.empty()) throw std::runtime_error("The application reports folder is unavailable.");
-  report_job.Start(state.session->manifest, reports_root, lcf3d_run);
+  if (input.empty() || input.filename() == "provenance.json") {
+    report_job.Start(state.session->manifest, reports_root, input.parent_path());
+  } else {
+    report_job.StartSubmission(state.session->manifest, reports_root, input);
+  }
   state.results_error.clear();
 }
 
@@ -417,8 +421,11 @@ void ReadPickedResults(CameraLidarPreview& state, const std::filesystem::path& r
     state.results_error = picked->error;
   } else if (!picked->path.empty()) {
     try {
-      if (picked->path.filename() == "provenance.json") StartPreviewReport(state, reports_root, picked->path.parent_path());
-      else LoadPreviewReport(state, picked->path, false);
+      if (picked->path.filename() == "provenance.json" || IsNuScenesSubmission(picked->path)) {
+        StartPreviewReport(state, reports_root, picked->path);
+      } else {
+        LoadPreviewReport(state, picked->path, false);
+      }
     } catch (const std::exception& problem) {
       state.results_error = problem.what();
     }
@@ -454,7 +461,8 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     }
   }
   if (ImGui::BeginItemTooltip()) {
-    ImGui::TextUnformatted(can_build ? "Open report.json or LCF3D provenance.json." : "Open a comparison report JSON.");
+    ImGui::TextUnformatted(can_build ? "Open a Studio report, nuScenes prediction JSON, or LCF3D provenance.json."
+                                     : "Open a Studio comparison report JSON.");
     if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
     ImGui::EndTooltip();
   }
@@ -489,6 +497,8 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
         }
       }
       ImGui::EndCombo();
+    } else if (const auto* detector = SelectedDetector(state.results, effective_source)) {
+      ImGui::SetItemTooltip("%s", detector->name.c_str());
     }
 
     if (state.show_summary) return summary;
