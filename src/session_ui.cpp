@@ -495,6 +495,14 @@ std::optional<PreparedVisionInput> PreparedVisionRecording(const std::filesystem
                              active_frame + 1, active_session->frames.size()};
 }
 
+bool IsPreparedVisionSceneInput(const std::filesystem::path& input, const std::filesystem::path& scene)
+{
+  const auto match = MatchingPreparedVisionFrame(input);
+  if (!match || active_review_root.empty()) return false;
+  const auto labels = SessionLabelDirectory(match->frame, active_review_root) / "scene.json";
+  return labels.lexically_normal() == scene.lexically_normal();
+}
+
 bool PreparedVisionFrameRequestPending()
 {
   return pending_vision_frame.has_value();

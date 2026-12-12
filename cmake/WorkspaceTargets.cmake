@@ -47,7 +47,15 @@ class Backend {]=])
     Cancel();]=])
         perception_change(backend [=[          s.error=error;s.status="Reopen camera data after worker reset";s.source_generation=next_generation;++s.scene_revision;});]=]
           [=[          s.error=error;s.status="Reopen camera data after worker reset";s.source_generation=next_generation;++s.scene_revision;
+          if(s.workspace->contains("recording_input")) {
+            s.workspace=std::make_shared<Json>(Json::object());s.workspace_pixels.reset();
+            s.workspace_width=0;s.workspace_height=0;++s.workspace_revision;
+          }
           if(s.prepared_frame_pending)s.prepared_frame_finished=std::exchange(s.prepared_frame_pending,0);});]=])
+        perception_change(backend [=[        s.runs=std::make_shared<std::vector<RunView>>();s.source_generation=generation;++s.scene_revision;
+      });]=] [=[        s.runs=std::make_shared<std::vector<RunView>>();s.source_generation=generation;++s.scene_revision;
+        if(r.meta.contains("workspace"))ApplyWorkspace(s,r);
+      });]=])
         perception_change(backend [=[  void Calibration(const std::string&path) {]=] [=[  // Camera pixels and the scene are committed in one snapshot.
   void OpenPreparedFrame(perception::PreparedVisionFrameRequest request) {
     const auto generation=++generation_;
@@ -135,6 +143,10 @@ class Backend {]=])
         }
       }]=])
         perception_change(contents "int main(int argc,char**argv)" "int RunVisionWorkspace(int argc,char**argv)")
+        perception_change(contents [=[          } else backend.Workbench(scene_input.empty()?Json{{"action","scene_demo"}}:Json{{"action","scene_open"},{"path",scene_input}});]=]
+          [=[          } else if(scene_input.empty())backend.Workbench({{"action","scene_demo"}});
+          else backend.Workbench({{"action","scene_open"},{"path",scene_input},
+            {"recording_scene",perception::IsPreparedVisionSceneInput(std::filesystem::u8path(input),std::filesystem::u8path(scene_input))}});]=])
         perception_change(contents "Text(\"VISION STUDIO\");"
           "perception::DrawWorkspaceSwitch(perception::Workspace::Vision, s.busy || s.prepared_frame_pending);")
         perception_change(contents "s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};"

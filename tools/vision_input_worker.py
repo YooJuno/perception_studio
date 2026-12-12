@@ -89,6 +89,7 @@ def prepared_frame(engine, base_engine, request):
                     or any(type(identity.get(key)) is not type(report[key]) or identity[key] != report[key]
                            for key in fields)):
                 raise ValueError("The 3D labels do not match the selected recording frame")
+            staged_workbench.state["recording_input"] = opened["source"]["input_path"]
         response = {"source": opened["source"], "frame": frame, "workspace": staged_workbench.state,
                     "width": width, "height": height, "image_bytes": size}
         # Check the worker transport's JSON limit before replacing the active frame.
@@ -121,11 +122,22 @@ def main():
 
     class InputPreviewEngine(base_engine):
         def handle(self, request):
-            if request.get("op") == "frame" and request.get("view") in {"mapping_rgbd", "mapping_stereo"}:
+            op = request.get("op")
+            if op == "frame" and request.get("view") in {"mapping_rgbd", "mapping_stereo"}:
                 return mapping_input(self.source, request)
-            if request.get("op") == "prepared_frame":
+            if op == "prepared_frame":
                 return prepared_frame(self, base_engine, request)
-            return super().handle(request)
+            response = super().handle(request)
+            metadata = response[0]
+            if op == "workbench" and request.get("action") == "scene_open" and request.get("recording_scene") is True:
+                metadata["workspace"]["recording_input"] = getattr(self.source, "input_path", None)
+            if op in {"open", "demo"} and hasattr(self, "workbench"):
+                attached = self.workbench.state.get("recording_input")
+                if attached and attached != metadata["source"]["input_path"]:
+                    from studio_workbench import Workbench
+                    self.workbench = Workbench()
+                    metadata["workspace"] = self.workbench.state
+            return response
 
     studio_worker.Engine = InputPreviewEngine
     studio_worker.main()

@@ -57,6 +57,7 @@ std::optional<PreparedVisionFrameRequest> TakePreparedVisionFrameRequest();
 bool CompletePreparedVisionFrameRequest(std::uint64_t id, bool accepted);
 void CancelPreparedVisionFrameRequest();
 std::optional<PreparedVisionInput> PreparedVisionRecording(const std::filesystem::path& input);
+bool IsPreparedVisionSceneInput(const std::filesystem::path& input, const std::filesystem::path& scene);
 bool DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
     const std::optional<PreparedVisionScene>& scene, bool busy, float height);
 std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,

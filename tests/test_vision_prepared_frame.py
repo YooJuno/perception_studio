@@ -17,6 +17,25 @@ VISION = ROOT / "modules/vision"
 
 
 class VisionPreparedFrameTests(unittest.TestCase):
+    def worker_requests(self, requests, root):
+        payload = bytearray()
+        for request in requests:
+            encoded = json.dumps(request).encode()
+            payload.extend(struct.pack("<I", len(encoded)))
+            payload.extend(encoded)
+        worker = subprocess.run([sys.executable, "-B", ROOT / "tools/vision_input_worker.py", VISION / "python"],
+                                input=payload, capture_output=True, timeout=30,
+                                env={**os.environ, "VISION_STUDIO_STATE_DIR": str(root / "state")})
+        self.assertEqual(worker.returncode, 0, worker.stderr.decode())
+        stream = io.BytesIO(worker.stdout)
+        replies = []
+        for _ in requests:
+            metadata_size, = struct.unpack("<I", stream.read(4))
+            metadata = json.loads(stream.read(metadata_size))
+            replies.append((metadata, stream.read(metadata.get("image_bytes", 0))))
+        self.assertEqual(stream.read(), b"")
+        return replies
+
     def test_invalid_image_or_scene_preserves_the_previous_camera_and_scene(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -44,29 +63,13 @@ class VisionPreparedFrameTests(unittest.TestCase):
                 {"op": "prepared_frame", "path": str(second)},
                 {"op": "workbench", "action": "scene_export"},
             ]
-            payload = bytearray()
-            for request in requests:
-                encoded = json.dumps(request).encode()
-                payload.extend(struct.pack("<I", len(encoded)))
-                payload.extend(encoded)
-            worker = subprocess.run([sys.executable, "-B", ROOT / "tools/vision_input_worker.py", VISION / "python"],
-                                    input=payload, capture_output=True, timeout=30,
-                                    env={**os.environ, "VISION_STUDIO_STATE_DIR": str(root / "state")})
-            self.assertEqual(worker.returncode, 0, worker.stderr.decode())
-            stream = io.BytesIO(worker.stdout)
-            replies = []
-            for _ in requests:
-                metadata_size, = struct.unpack("<I", stream.read(4))
-                metadata = json.loads(stream.read(metadata_size))
-                replies.append((metadata, stream.read(metadata.get("image_bytes", 0))))
-            self.assertEqual(stream.read(), b"")
-
             (opened, rejected_image, rejected_scene, wrong_identity, missing_identity, invalid_identity,
-             unchanged, exported, cleared, rejected_export) = replies
+             unchanged, exported, cleared, rejected_export) = self.worker_requests(requests, root)
             self.assertEqual(opened[0]["source"]["input_path"], str(first.resolve()))
             self.assertEqual(opened[0]["frame"]["index"], 0)
             self.assertEqual(len(opened[1]), 8 * 12 * 4)
             self.assertEqual(opened[0]["workspace"]["kind"], "scene")
+            self.assertEqual(opened[0]["workspace"]["recording_input"], str(first.resolve()))
             self.assertFalse(rejected_image[0]["ok"])
             self.assertFalse(rejected_scene[0]["ok"])
             self.assertFalse(wrong_identity[0]["ok"])
@@ -80,3 +83,59 @@ class VisionPreparedFrameTests(unittest.TestCase):
             self.assertEqual(cleared[0]["workspace"]["kind"], "empty")
             self.assertNotEqual(cleared[1], opened[1])
             self.assertFalse(rejected_export[0]["ok"])
+
+    def test_recording_scene_clears_on_input_change_and_manual_scene_stays(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second = root / "first.png", root / "second.png"
+            self.assertTrue(cv2.imwrite(str(first), np.full((8, 12, 3), 47, np.uint8)))
+            self.assertTrue(cv2.imwrite(str(second), np.full((8, 12, 3), 132, np.uint8)))
+            scene = root / "scene.json"
+            fixture = json.loads((VISION / "config/demo_scene.json").read_text(encoding="utf-8"))
+            fixture["frame_id"] = "lidar_flu"
+            scene.write_text(json.dumps(fixture), encoding="utf-8")
+            open_first = {"op": "open", "path": str(first)}
+            open_second = {"op": "open", "path": str(second)}
+            manual_scene = {"op": "workbench", "action": "scene_open", "path": str(scene)}
+            recording_scene = {**manual_scene, "recording_scene": True}
+            export = {"op": "workbench", "action": "scene_export"}
+            steps = {
+                "open": open_first,
+                "bound_scene": recording_scene,
+                "failed_open": {"op": "open", "path": str(root / "missing" / "camera.png")},
+                "export_after_failure": export,
+                "same_source": open_first,
+                "export_after_same_source": export,
+                "changed_source": open_second,
+                "stale_export": export,
+                "rebound_scene": recording_scene,
+                "demo": {"op": "demo"},
+                "stale_export_after_demo": export,
+                "restore_camera": open_first,
+                "manual_scene": manual_scene,
+                "change_with_manual_scene": open_second,
+                "manual_export": export,
+            }
+            replies = self.worker_requests(list(steps.values()), root)
+            results = {step: metadata for step, (metadata, _) in zip(steps, replies)}
+            rejected = {"failed_open", "stale_export", "stale_export_after_demo"}
+            for step, result in results.items():
+                with self.subTest(step=step):
+                    self.assertEqual(result["ok"], step not in rejected, result.get("error", ""))
+
+            for step in ("bound_scene", "export_after_failure", "export_after_same_source"):
+                workspace = results[step]["workspace"]
+                self.assertEqual(workspace["kind"], "scene")
+                self.assertEqual(workspace["recording_input"], str(first.resolve()))
+                self.assertEqual(workspace["report"]["scene_id"], fixture["scene_id"])
+            self.assertEqual(results["rebound_scene"]["workspace"]["recording_input"], str(second.resolve()))
+            for step in ("changed_source", "demo"):
+                workspace = results[step]["workspace"]
+                self.assertEqual(workspace["kind"], "empty")
+                self.assertFalse(workspace.get("recording_input"))
+            self.assertEqual(results["changed_source"]["source"]["input_path"], str(second.resolve()))
+            for step in ("manual_scene", "manual_export"):
+                workspace = results[step]["workspace"]
+                self.assertEqual(workspace["kind"], "scene")
+                self.assertFalse(workspace.get("recording_input"))
+                self.assertEqual(workspace["report"]["scene_id"], fixture["scene_id"])
