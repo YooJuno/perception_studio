@@ -87,6 +87,7 @@ struct CameraLidarPreview {
   bool load_camera = true;
   bool overlay = true;
   bool show_missed = true;
+  bool show_summary = false;
   bool project_boxes = true;
 };
 
@@ -265,9 +266,11 @@ void ReadPickedResults(CameraLidarPreview& state)
   }
 }
 
-void DrawComparison(CameraLidarPreview& state)
+const FusionSummary* DrawComparison(CameraLidarPreview& state)
 {
   ReadPickedResults(state);
+  const auto* summary = state.report ? GetFusionSummary(*state.report) : nullptr;
+  if (!summary) state.show_summary = false;
   ImGui::BeginDisabled(results_picker.Active());
   if (ImGui::Button("Open results...")) {
     try {
@@ -282,6 +285,11 @@ void DrawComparison(CameraLidarPreview& state)
     ImGui::SetTooltip("%s", state.results_file.filename().u8string().c_str());
   }
   if (state.report) {
+    if (summary) {
+      const char* summary_label = state.show_summary ? "Back to preview" : "Report summary";
+      SameLineIfFits(summary_label);
+      if (ImGui::Button(summary_label)) state.show_summary = !state.show_summary;
+    }
     constexpr float comparison_width = 185.f;
     SameLineIfWidthFits(comparison_width);
     ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x, 1.f, comparison_width));
@@ -296,6 +304,7 @@ void DrawComparison(CameraLidarPreview& state)
       ImGui::EndCombo();
     }
 
+    if (state.show_summary) return summary;
     if (!state.results) {
       if (state.results_error.empty()) ImGui::TextWrapped("The loaded comparison has no entry for this frame.");
     } else if (const auto* detector = SelectedDetector(state.results, state.source)) {
@@ -329,6 +338,107 @@ void DrawComparison(CameraLidarPreview& state)
     }
   }
   if (!state.results_error.empty()) ImGui::TextWrapped("%s", state.results_error.c_str());
+  return nullptr;
+}
+
+void DrawSummaryTable(const char* id, const char* label, const std::vector<FusionSummaryRow>& rows,
+                      ComparisonSource source, bool both, bool changes)
+{
+  const bool detection = source != ComparisonSource::Dataset;
+  const int columns = (both ? 3 : detection ? 4 : 2) + (changes ? 2 : 0);
+  const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
+  if (!ImGui::BeginTable(id, columns, flags)) return;
+
+  ImGui::TableSetupColumn(label);
+  if (both) {
+    ImGui::TableSetupColumn("LiDAR only");
+    ImGui::TableSetupColumn("Camera + LiDAR");
+  } else if (detection) {
+    ImGui::TableSetupColumn("Matched");
+    ImGui::TableSetupColumn("False positives");
+    ImGui::TableSetupColumn("Missed");
+  } else {
+    ImGui::TableSetupColumn("Dataset boxes");
+  }
+  if (changes) {
+    ImGui::TableSetupColumn("Recovered");
+    ImGui::TableSetupColumn("Newly missed");
+  }
+  ImGui::TableHeadersRow();
+
+  const auto number = [](std::optional<std::size_t> count) {
+    ImGui::TableNextColumn();
+    if (count) ImGui::Text("%zu", *count);
+    else ImGui::TextDisabled("-");
+  };
+  const auto detector = [](const std::optional<FusionSummaryCounts>& count) {
+    ImGui::TableNextColumn();
+    if (count) ImGui::TextWrapped("%zu / %zu / %zu", count->matched, count->false_positives, count->missed);
+    else ImGui::TextDisabled("-");
+  };
+  for (const auto& row : rows) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextWrapped("%s", row.label.c_str());
+    if (both) {
+      detector(row.lidar);
+      detector(row.fusion);
+    } else if (detection) {
+      const auto& count = source == ComparisonSource::Fusion ? row.fusion : row.lidar;
+      number(count ? std::optional<std::size_t>(count->matched) : std::nullopt);
+      number(count ? std::optional<std::size_t>(count->false_positives) : std::nullopt);
+      number(count ? std::optional<std::size_t>(count->missed) : std::nullopt);
+    } else {
+      number(row.reference_boxes);
+    }
+    if (changes) {
+      number(row.changes ? std::optional<std::size_t>(row.changes->recovered) : std::nullopt);
+      number(row.changes ? std::optional<std::size_t>(row.changes->newly_missed) : std::nullopt);
+    }
+  }
+  ImGui::EndTable();
+}
+
+void DrawReportSummary(const CameraLidarPreview& state, const FusionSummary& summary)
+{
+  if (!state.results_error.empty()) ImGui::TextWrapped("%s", state.results_error.c_str());
+  if (!ImGui::BeginChild("##FusionReportSummary", ImVec2(0.f, 0.f), ImGuiChildFlags_Borders)) {
+    ImGui::EndChild();
+    return;
+  }
+
+  const auto& overall = summary.overall;
+  const auto active = state.source == ComparisonSource::Fusion && overall.fusion ? ComparisonSource::Fusion
+                    : overall.lidar ? ComparisonSource::Lidar
+                    : overall.fusion ? ComparisonSource::Fusion : ComparisonSource::Dataset;
+  const float width = ImGui::GetContentRegionAvail().x;
+  const bool both = overall.lidar && overall.fusion && width >= 510.f;
+  const bool changes = overall.changes && width >= 550.f;
+  ImGui::TextWrapped("%zu frame%s   %zu dataset box%s", summary.frames, summary.frames == 1 ? "" : "s",
+                     overall.reference_boxes, overall.reference_boxes == 1 ? "" : "es");
+  if (both) {
+    ImGui::TextWrapped("Matched / false positives / missed");
+    ImGui::TextWrapped("LiDAR only  %zu / %zu / %zu", overall.lidar->matched,
+                     overall.lidar->false_positives, overall.lidar->missed);
+    ImGui::TextWrapped("Camera + LiDAR  %zu / %zu / %zu", overall.fusion->matched,
+                     overall.fusion->false_positives, overall.fusion->missed);
+  } else if (active != ComparisonSource::Dataset) {
+    const auto& count = active == ComparisonSource::Fusion ? *overall.fusion : *overall.lidar;
+    ImGui::TextWrapped("%s   %zu matched   %zu false positive%s   %zu missed", SourceLabel(active),
+                     count.matched, count.false_positives, count.false_positives == 1 ? "" : "s", count.missed);
+  }
+  if (overall.changes) {
+    ImGui::TextWrapped("%zu recovered   %zu newly missed", overall.changes->recovered, overall.changes->newly_missed);
+    if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+      ImGui::TextUnformatted("Compared with LiDAR only on the same frames and dataset boxes.");
+      ImGui::EndTooltip();
+    }
+  }
+  ImGui::SeparatorText("Scenes");
+  DrawSummaryTable("##FusionSummaryScenes", "Scene", summary.by_scene, active, both, changes);
+  ImGui::SeparatorText("Object classes");
+  DrawSummaryTable("##FusionSummaryClasses", "Class", summary.by_class, active, both, changes);
+  ImGui::EndChild();
 }
 
 std::vector<ProjectedPoint> Project(const std::vector<KittiPoint>& scan, const SessionCameraGeometry& camera)
@@ -534,7 +644,11 @@ void DrawCameraLidarPreview()
     return;
   }
 
-  DrawComparison(state);
+  if (const auto* summary = DrawComparison(state)) {
+    DrawReportSummary(state, *summary);
+    ImGui::EndPopup();
+    return;
+  }
   if (std::exchange(state.load_camera, false)) LoadCamera(state);
   if (std::exchange(state.project_boxes, false)) RefreshBoxes(state);
   const auto& camera = state.frame.cameras[state.camera];

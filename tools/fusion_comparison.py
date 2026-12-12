@@ -1,7 +1,7 @@
 """Prepare and compare recorded nuScenes detections in the Camera + LiDAR viewer."""
 
 import argparse
-from collections import Counter
+from collections import Counter, defaultdict
 from hashlib import sha256 as sha256_digest
 import json
 import math
@@ -195,6 +195,46 @@ def compare(frame, detected, reference, score):
     return {"boxes": candidates, "missed_ids": list(remaining)}
 
 
+def summarize_group(rows, modes, category=None):
+    totals = {mode: Counter(matched=0, false_positives=0, missed=0) for mode in modes}
+    changes = Counter(recovered=0, newly_missed=0)
+    paired = "lidar" in totals and "fusion" in totals
+    references = 0
+    for row in rows:
+        labels = {box["id"] for box in row["dataset"] if category is None or box["class_name"] == category}
+        references += len(labels)
+        missing = {}
+        for mode, total in totals.items():
+            result = row[mode]
+            missed = labels.intersection(result["missed_ids"])
+            false = sum(box["false_positive"] for box in result["boxes"]
+                        if category is None or box["class_name"] == category)
+            total.update(matched=len(labels) - len(missed), false_positives=false, missed=len(missed))
+            missing[mode] = missed
+        if paired:
+            lidar, fusion = missing["lidar"], missing["fusion"]
+            changes.update(recovered=len(lidar - fusion), newly_missed=len(fusion - lidar))
+    summary = {"reference_boxes": references, "detection_counts": {mode: dict(total) for mode, total in totals.items()}}
+    if paired:
+        summary["paired_changes"] = dict(changes)
+    return summary
+
+
+def summarize_report(rows, modes):
+    scenes = defaultdict(list)
+    for row in rows.values():
+        scenes[row["scene"]].append(row)
+    summary = summarize_group(rows.values(), modes)
+    summary.update(frames=len(rows), frames_by_scene={scene: len(items) for scene, items in scenes.items()})
+    summary["by_scene"] = [{"label": scene, **summarize_group(items, modes)} for scene, items in scenes.items()]
+    classes = [{"label": category, **summarize_group(rows.values(), modes, category)} for category in CLASS_RANGE_M]
+    summary["by_class"] = sorted(
+        (row for row in classes if row["reference_boxes"] or
+         any(count["false_positives"] for count in row["detection_counts"].values())),
+        key=lambda row: (-row["reference_boxes"], row["label"]))
+    return summary
+
+
 def build_report(args):
     recording = args.recording.resolve(strict=True)
     manifest = recording / "frames.jsonl" if recording.is_dir() else recording
@@ -228,7 +268,6 @@ def build_report(args):
         sources["lidar"] = "Saved LiDAR detector results"
 
     rows = {}
-    totals = {key: Counter() for key in sources if key != "dataset"}
     for frame in frames:
         sample = frame["sample_token"]
         annotations = official_boxes(frame, labels.get(sample, ()))
@@ -239,17 +278,13 @@ def build_report(args):
             row[mode] = compare(frame, predictions(frame, submission, sources[mode]), annotations, args.score)
         if saved:
             row["lidar"] = compare(frame, saved_lidar_boxes(frame, saved), annotations, args.score)
-        for mode, total in totals.items():
-            false = sum(box["false_positive"] for box in row[mode]["boxes"])
-            total.update(matched=len(row[mode]["boxes"]) - false, false_positives=false, missed=len(row[mode]["missed_ids"]))
         rows[frame["frame"]] = row
 
+    modes = tuple(mode for mode in ("lidar", "fusion") if mode in sources)
     report = {"type": "CameraLidarDetectionComparison", "schema_version": 1, "dataset": "nuscenes",
               "release": release, "coordinates": "lidar_flu", "units": "meters", "match_distance_m": MATCH_DISTANCE_M,
               "score_threshold": args.score, "sources": sources, "provenance": provenance, "frames": rows,
-              "summary": {"frames": len(rows), "frames_by_scene": dict(Counter(frame["scene"] for frame in frames)),
-                          "reference_boxes": sum(len(row["dataset"]) for row in rows.values()),
-                          "detection_counts": {mode: dict(total) for mode, total in totals.items()}},
+              "summary": summarize_report(rows, modes),
               "match_policy": "Greedy same-class matching by descending prediction confidence with a strict 2 m horizontal "
                               "center distance. Both sides use class ranges. Reference boxes require LiDAR or radar returns. "
                               "Counts are per-frame diagnostics; the official evaluator applies additional ignore rules."}

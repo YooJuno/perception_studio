@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <limits>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -14,11 +15,99 @@ namespace perception {
 struct FusionReport {
   nlohmann::json data;
   double match_distance_m{};
+  std::optional<FusionSummary> summary;
 };
 
 namespace {
 using Json = nlohmann::json;
 constexpr std::uintmax_t max_report_bytes = 64 * 1024 * 1024;
+
+std::size_t ReadCount(const Json& object, const char* name)
+{
+  const auto& value = object.at(name);
+  if (!value.is_number_integer() || (!value.is_number_unsigned() && value.get<std::int64_t>() < 0) ||
+      value.get<std::uint64_t>() > std::numeric_limits<std::size_t>::max())
+    throw std::runtime_error("Invalid count in the detection summary.");
+  return value.get<std::size_t>();
+}
+
+std::optional<FusionSummaryCounts> ReadSummaryCounts(const Json& detections, const char* mode, std::size_t reference)
+{
+  const auto found = detections.find(mode);
+  if (found == detections.end()) return std::nullopt;
+  const FusionSummaryCounts counts{ReadCount(*found, "matched"), ReadCount(*found, "false_positives"),
+                                   ReadCount(*found, "missed")};
+  if (counts.matched > reference || counts.missed != reference - counts.matched)
+    throw std::runtime_error("Matched and missed counts do not agree with the dataset label count.");
+  return counts;
+}
+
+FusionSummaryRow ReadSummaryRow(const Json& row, std::string label)
+{
+  FusionSummaryRow result;
+  result.label = std::move(label);
+  result.reference_boxes = ReadCount(row, "reference_boxes");
+  const auto& counts = row.at("detection_counts");
+  if (!counts.is_object()) throw std::runtime_error("Expected detector counts in the detection summary.");
+  result.lidar = ReadSummaryCounts(counts, "lidar", result.reference_boxes);
+  result.fusion = ReadSummaryCounts(counts, "fusion", result.reference_boxes);
+  if (const auto changes = row.find("paired_changes"); changes != row.end()) {
+    const FusionSummaryChanges paired{ReadCount(*changes, "recovered"), ReadCount(*changes, "newly_missed")};
+    if (!result.lidar || !result.fusion || paired.recovered > result.lidar->missed ||
+        paired.recovered > result.fusion->matched || paired.newly_missed > result.fusion->missed ||
+        paired.newly_missed > result.lidar->matched ||
+        result.lidar->matched - paired.newly_missed != result.fusion->matched - paired.recovered)
+      throw std::runtime_error("The paired changes do not agree with the two detector counts.");
+    result.changes = paired;
+  }
+  return result;
+}
+
+std::vector<FusionSummaryRow> ReadSummaryRows(const Json& rows)
+{
+  if (!rows.is_array()) throw std::runtime_error("Expected a list of detection summary rows.");
+  std::set<std::string> labels;
+  std::vector<FusionSummaryRow> result;
+  result.reserve(rows.size());
+  for (const auto& row : rows) {
+    auto label = row.at("label").get<std::string>();
+    if (label.empty() || !labels.insert(label).second)
+      throw std::runtime_error("The detection summary has an empty or duplicate label.");
+    result.push_back(ReadSummaryRow(row, std::move(label)));
+  }
+  return result;
+}
+
+std::optional<FusionSummary> ReadSummary(const Json& report)
+{
+  const auto found = report.find("summary");
+  if (found == report.end() || !found->contains("by_scene") || !found->contains("by_class")) return std::nullopt;
+  const auto frames = ReadCount(*found, "frames");
+  const auto& captures = report.at("frames");
+  if (frames != captures.size()) throw std::runtime_error("The summary covers a different number of frames.");
+  const auto& sources = report.at("sources");
+  const bool has_lidar = !sources.value("lidar", "").empty();
+  const bool has_fusion = !sources.value("fusion", "").empty();
+  const auto covers = [](const Json& frame, const char* mode, bool expected) {
+    const auto found = frame.find(mode);
+    return expected ? found != frame.end() && found->is_object() : found == frame.end();
+  };
+  if (!std::all_of(captures.begin(), captures.end(), [&](const auto& frame) {
+        return covers(frame, "lidar", has_lidar) && covers(frame, "fusion", has_fusion);
+      }))
+    throw std::runtime_error("The summary detectors do not cover the same recorded frames.");
+
+  FusionSummary summary{frames, ReadSummaryRow(*found, "All frames"), ReadSummaryRows(found->at("by_scene")),
+                        ReadSummaryRows(found->at("by_class"))};
+  const auto matches_sources = [&](const FusionSummaryRow& row) {
+    return row.lidar.has_value() == has_lidar && row.fusion.has_value() == has_fusion &&
+           row.changes.has_value() == (has_lidar && has_fusion);
+  };
+  if (!matches_sources(summary.overall) || !std::all_of(summary.by_scene.begin(), summary.by_scene.end(), matches_sources) ||
+      !std::all_of(summary.by_class.begin(), summary.by_class.end(), matches_sources))
+    throw std::runtime_error("The detection summary does not match the available detectors.");
+  return summary;
+}
 
 std::vector<FusionBox> ReadBoxes(const Json& rows, bool predictions)
 {
@@ -102,7 +191,13 @@ std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path
   const auto sources = report.find("sources");
   if (sources == report.end() || !sources->is_object() || sources->value("dataset", "").empty())
     throw std::runtime_error("The comparison is missing a dataset label source.");
-  return std::make_shared<const FusionReport>(FusionReport{std::move(report), distance});
+  auto summary = ReadSummary(report);
+  return std::make_shared<const FusionReport>(FusionReport{std::move(report), distance, std::move(summary)});
+}
+
+const FusionSummary* GetFusionSummary(const FusionReport& report)
+{
+  return report.summary ? &*report.summary : nullptr;
 }
 
 std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame)
