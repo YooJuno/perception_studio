@@ -9,6 +9,7 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace perception {
@@ -229,5 +230,54 @@ std::optional<FusionResults> FindFusionResults(const FusionReport& report, const
   result.lidar = ReadDetection("lidar", sources, row, annotations);
   result.fusion = ReadDetection("fusion", sources, row, annotations);
   return result;
+}
+
+std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const FusionIssueFilter& filter)
+{
+  const auto matches = [&](const ReviewBox& box) {
+    return filter.class_name.empty() || box.label == filter.class_name;
+  };
+  const auto& detector = filter.detector == FusionDetector::Fusion ? results.fusion : results.lidar;
+  std::vector<FusionBox> issues;
+  if (filter.kind == FusionIssueKind::FalsePositive) {
+    if (!detector) return issues;
+    for (const auto& detection : detector->boxes) {
+      if (detection.false_positive && matches(detection.box)) issues.push_back(detection);
+    }
+    return issues;
+  }
+
+  if (filter.kind == FusionIssueKind::Missed) {
+    if (!detector) return issues;
+    for (const auto& box : detector->missed) {
+      if (matches(box)) issues.push_back({box, std::nullopt, false});
+    }
+    return issues;
+  }
+
+  if (!results.lidar || !results.fusion) return issues;
+  const bool recovered = filter.kind == FusionIssueKind::Recovered;
+  const auto& missed = recovered ? results.lidar->missed : results.fusion->missed;
+  const auto& still_missed = recovered ? results.fusion->missed : results.lidar->missed;
+  std::set<std::string_view> excluded;
+  for (const auto& box : still_missed) excluded.insert(box.id);
+  for (const auto& box : missed) {
+    if (matches(box) && excluded.find(box.id) == excluded.end()) issues.push_back({box, std::nullopt, false});
+  }
+  return issues;
+}
+
+std::vector<std::size_t> FindFusionIssueFrames(const FusionReport& report, const PreparedSession& session,
+                                              const FusionIssueFilter& filter)
+{
+  std::vector<std::size_t> frames;
+  const auto dataset = report.data.at("dataset").get<std::string>();
+  for (std::size_t index = 0; index < session.frames.size(); ++index) {
+    const auto& frame = session.frames[index];
+    if (frame.dataset != dataset || (!filter.scene.empty() && frame.scene != filter.scene)) continue;
+    const auto results = FindFusionResults(report, frame);
+    if (results && !FindFusionIssues(*results, filter).empty()) frames.push_back(index);
+  }
+  return frames;
 }
 }

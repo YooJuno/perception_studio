@@ -31,7 +31,8 @@ set(CMAKE_PROJECT_vision_studio_INCLUDE "${PERCEPTION_ROOT}/cmake/WorkspaceTarge
 add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
-add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp src/track_review.cpp)
+add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp
+  src/track_review.cpp src/fusion_results.cpp)
 target_include_directories(perception_review_core PUBLIC include)
 target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json PRIVATE ${OpenCV_LIBS})
 
@@ -45,7 +46,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
   src/map_pair.cpp src/mapping_review.cpp src/mapping_review_ui.cpp src/session_mapping.cpp src/session_motion.cpp
   src/static_map.cpp src/static_map_ui.cpp
-  src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/fusion_results.cpp src/session_review_bundle_ui.cpp
+  src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
   src/navsim_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
@@ -107,6 +108,10 @@ if(BUILD_TESTING)
   target_include_directories(perception_track_review_test PRIVATE src)
   target_link_libraries(perception_track_review_test PRIVATE perception_review_core)
   add_test(NAME perception_track_review COMMAND perception_track_review_test)
+  add_executable(perception_fusion_issues_test tests/check_fusion_issues.cpp)
+  target_include_directories(perception_fusion_issues_test PRIVATE src)
+  target_link_libraries(perception_fusion_issues_test PRIVATE perception_review_core)
+  add_test(NAME perception_fusion_issues COMMAND perception_fusion_issues_test)
   add_test(NAME perception_industrial COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_industrial.py"
     "$<TARGET_FILE:perception_studio>")
   add_test(NAME perception_data COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests -v)

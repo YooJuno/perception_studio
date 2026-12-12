@@ -48,8 +48,21 @@ struct FusionSummary {
   std::vector<FusionSummaryRow> by_scene, by_class;
 };
 
+enum class FusionIssueKind { Missed, FalsePositive, Recovered, NewlyMissed };
+enum class FusionDetector { Lidar, Fusion };
+
+struct FusionIssueFilter {
+  FusionIssueKind kind{};
+  FusionDetector detector{};
+  std::string scene;
+  std::string class_name;
+};
+
 struct FusionReport;
 std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path);
 std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame);
 const FusionSummary* GetFusionSummary(const FusionReport& report);
+std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const FusionIssueFilter& filter);
+std::vector<std::size_t> FindFusionIssueFrames(const FusionReport& report, const PreparedSession& session,
+                                              const FusionIssueFilter& filter);
 }
