@@ -692,7 +692,7 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 "$app" vision --object-clouds ./object-result
 ~~~
 
-도구는 공식 압축 파일과 기록에 사용한 스캔의 SHA-256을 확인한다. 별도로 저장한 `point-purity.json`에는 씬·클래스·트랙별 통계가 들어간다. 앱의 **Object clouds**에서 출처가 같은 보고서를 읽어 선택한 트랙의 순도와 차량 자체에서 온 점 수를 보여준다.
+도구는 공식 압축 파일과 기록에 사용한 스캔의 SHA-256을 확인한다. 별도로 저장한 `point-purity.json`에는 씬·클래스·트랙별 통계가 들어간다. **Object clouds**의 **Object** 목록에서 트랙 ID나 객체 클래스로 찾고, **Track scan**에서 관측을 고른다. 순도에 마우스를 올리면 가장 많이 섞인 공식 클래스와 해당 점 수를 볼 수 있다.
 
 ## LiDAR 오도메트리 정량 평가
 

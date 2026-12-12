@@ -53,8 +53,11 @@ float object_voxel = .03f, object_inset = .05f;
 nlohmann::json object_report;
 struct ObjectPurity {
   std::size_t evaluated{}, matching{}, ego{}, void_points{}, unknown{};
+  std::string top_other_class{};
+  std::size_t top_other_points{};
 };
 std::vector<std::optional<ObjectPurity>> object_purity;
+std::array<char, 120> object_search{};
 int object_index{}, observation_index{}, object_display = 1;
 std::array<std::vector<Vec3>, 2> object_points;
 std::future<std::array<std::vector<Vec3>, 2>> object_loading;
@@ -163,13 +166,23 @@ std::vector<std::optional<ObjectPurity>> ReadObjectPurity(const fs::path& file,
       const auto found = indices.find(ObjectIdentity(row));
       if (found == indices.end() || values[found->second]) return {};
       const auto selected = PurityCount(row, "selected_points");
-      const ObjectPurity purity{PurityCount(row, "evaluated_points"), PurityCount(row, "matching_points"),
+      ObjectPurity purity{PurityCount(row, "evaluated_points"), PurityCount(row, "matching_points"),
         PurityCount(row, "ego_points"), PurityCount(row, "void_points"), PurityCount(row, "unknown_points")};
       if (selected != tracks[found->second].at("measured_points") || purity.evaluated > selected ||
           purity.matching > purity.evaluated || purity.ego > purity.evaluated - purity.matching ||
           purity.void_points > selected - purity.evaluated ||
           purity.unknown != selected - purity.evaluated - purity.void_points) return {};
-      values[found->second] = purity;
+      if (const auto other = row.find("other_categories"); other != row.end() && other->is_object()) {
+        for (auto category = other->begin(); category != other->end(); ++category) {
+          const auto count = PurityCount(*other, category.key().c_str());
+          if (count > purity.evaluated - purity.matching) return {};
+          if (count > purity.top_other_points) {
+            purity.top_other_class = category.key();
+            purity.top_other_points = count;
+          }
+        }
+      }
+      values[found->second] = std::move(purity);
     }
     return values;
   } catch (const std::exception&) {
@@ -181,6 +194,7 @@ void ReadObjects()
 {
   object_report = {};
   object_purity.clear();
+  object_search.fill('\0');
   object_points = {};
   const auto path = filtered / "objects/index.json";
   if (!fs::is_regular_file(path)) return;
@@ -504,28 +518,71 @@ void DrawInput(const PreparedSession& session, bool busy)
   }
 }
 
+std::string ObjectName(const nlohmann::json& track)
+{
+  auto name = track.at("scene").get<std::string>() + " / " + track.at("profile").get<std::string>() +
+              " / " + track.at("track_id").get<std::string>();
+  if (const auto classes = track.find("class_names"); classes != track.end() && classes->is_array() && !classes->empty()) {
+    const char* separator = " · ";
+    for (const auto& category : *classes) {
+      if (!category.is_string()) continue;
+      name += separator;
+      name += category.get_ref<const std::string&>();
+      separator = ", ";
+    }
+  }
+  return name;
+}
+
+const char* ObjectObservationLabel(std::string_view status, std::string_view evidence)
+{
+  if (status == "measured") return "Measured scan";
+  if (status == "ego_vehicle") return "Ego vehicle crop skipped";
+  if (status == "empty") return "No returns inside crop";
+  if (status == "rejected") return "Rejected crop";
+  if (status == "unapproved") return "Crop awaits approval";
+  if (evidence == "predicted_gap") return "Predicted position without measured returns";
+  if (evidence == "interpolated") return "Interpolated position without measured returns";
+  return "No measured returns";
+}
+
 void DrawObjects()
 {
   ImGui::BeginDisabled(object_loading.valid());
   const auto& tracks = object_report.at("tracks");
-  const auto label = [](const auto& track) {
-    return track.at("scene").template get<std::string>() + " / " +
-           track.at("profile").template get<std::string>() + " / " + track.at("track_id").template get<std::string>();
-  };
-  if (ImGui::BeginCombo("Object", label(tracks.at(object_index)).c_str())) {
+  if (ImGui::BeginCombo("Object", ObjectName(tracks.at(object_index)).c_str())) {
+    if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::InputTextWithHint("##ObjectSearch", "Find a track or class", object_search.data(), object_search.size());
+    ImGuiTextFilter filter(object_search.data());
+    bool any = false;
     for (std::size_t i = 0; i < tracks.size(); ++i) {
-      if (ImGui::Selectable(label(tracks[i]).c_str(), object_index == static_cast<int>(i))) {
+      const auto name = ObjectName(tracks[i]);
+      if (!filter.PassFilter(name.c_str())) continue;
+      any = true;
+      if (ImGui::Selectable(name.c_str(), object_index == static_cast<int>(i))) {
         object_index = static_cast<int>(i);
         observation_index = 0;
         LoadObjectPoints();
       }
     }
+    if (!any) ImGui::TextDisabled("No matching tracks");
     ImGui::EndCombo();
   }
   const auto& track = tracks.at(object_index);
   const auto& observations = track.at("observations");
-  ImGui::SetNextItemWidth(220.f);
-  if (ImGui::SliderInt("Observation", &observation_index, 0, static_cast<int>(observations.size()) - 1)) LoadObjectPoints();
+  const auto count = static_cast<int>(observations.size());
+  if (count > 1) {
+    auto scan = observation_index + 1;
+    const auto format = "%d of " + std::to_string(count);
+    ImGui::SetNextItemWidth(220.f);
+    if (ImGui::SliderInt("Track scan", &scan, 1, count, format.c_str(), ImGuiSliderFlags_AlwaysClamp)) {
+      observation_index = scan - 1;
+      LoadObjectPoints();
+    }
+  } else {
+    ImGui::TextDisabled("1 track scan");
+  }
   ImGui::RadioButton("Single scan", &object_display, 0);
   ImGui::SameLine();
   ImGui::RadioButton("Accumulated", &object_display, 1);
@@ -544,19 +601,21 @@ void DrawObjects()
     } else ImGui::TextWrapped("Semantic purity unavailable (no labeled returns)");
     if (ImGui::BeginItemTooltip()) {
       ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.f);
-      ImGui::TextWrapped("nuScenes Panoptic class labels. %zu of %zu labeled crop returns matched the track category. "
-        "The denominator includes ego returns. %zu void and %zu unknown returns were excluded.",
-        purity.matching, purity.evaluated, purity.void_points, purity.unknown);
-      if (const auto without_ego = purity.evaluated - purity.ego)
+      ImGui::TextWrapped("nuScenes Panoptic labels · %zu of %zu labeled returns match their reported class",
+        purity.matching, purity.evaluated);
+      if (purity.top_other_points)
+        ImGui::TextWrapped("Most common other label %s · %zu returns", purity.top_other_class.c_str(), purity.top_other_points);
+      if (purity.void_points || purity.unknown)
+        ImGui::TextWrapped("%zu void and %zu unknown returns excluded", purity.void_points, purity.unknown);
+      if (const auto without_ego = purity.evaluated - purity.ego; purity.ego && without_ego)
         ImGui::Text("Purity excluding ego %.1f%% (%zu labeled returns)", 100. * purity.matching / without_ego, without_ego);
       ImGui::PopTextWrapPos();
       ImGui::EndTooltip();
     }
   }
-  const auto status = observation.at("status").get<std::string>();
-  ImGui::TextWrapped("Frame %s · %s · %s", observation.at("frame").get<std::string>().c_str(),
-    observation.at("evidence").get<std::string>().c_str(),
-    status == "ego_vehicle" ? "Ego vehicle crop skipped" : status.c_str());
+  ImGui::TextUnformatted(ObjectObservationLabel(observation.at("status").get_ref<const std::string&>(),
+    observation.at("evidence").get_ref<const std::string&>()));
+  ImGui::SetItemTooltip("LiDAR frame %s", observation.at("frame").get_ref<const std::string&>().c_str());
   if (observation.value("overlap_points", 0) > 0)
     ImGui::TextDisabled("%zu ambiguous overlapping returns excluded", observation.at("overlap_points").get<std::size_t>());
   if (const auto removed = observation.value("ground_points_removed", std::size_t{}))
