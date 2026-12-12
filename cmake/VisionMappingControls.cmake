@@ -223,7 +223,15 @@ function(perception_vision_mapping_controls source)
   std::size_t work_recorded_points{};
   std::string work_points_error;]=])
   perception_change(${source} [=[  if(!stale_map&&u.work_built!=s.workspace_revision) {]=]
-    [=[  if(!stale_map&&(u.work_built!=s.workspace_revision||
+    [=[  const bool sensor_local_scan=raw_prepared||(label_scene&&label_scene->coordinates=="lidar_flu");
+  const auto fit_view=[&] {
+    FitWorkbenchView(u);
+    if(u.work_recorded_points&&sensor_local_scan) {
+      u.work_camera.target={0.,0.,-1.};
+      u.work_camera.distance=std::min(u.work_camera.distance,65.f);
+    }
+  };
+  if(!stale_map&&(u.work_built!=s.workspace_revision||
       ((raw_prepared||kind=="scene"||u.work_recorded_points)&&u.work_point_source!=s.source_generation))) {]=])
   perception_change(${source} [=[    const auto& primitives=workspace.contains("primitives")?workspace.at("primitives"):empty;]=]
     [=[    const auto& primitives=!raw_prepared&&workspace.contains("primitives")?workspace.at("primitives"):empty;]=])
@@ -234,9 +242,8 @@ function(perception_vision_mapping_controls source)
       try {
         const auto points=perception::PreparedVisionLidarPoints(vision_input,label_scene);
         u.work_scene.points.reserve(u.work_scene.points.size()+points.size());
-        const bool local=raw_prepared||label_scene->coordinates=="lidar_flu";
         for(const auto& point:points) {
-          const float shade=local?std::clamp((point[2]+2.f)/5.f,0.f,1.f):.55f;
+          const float shade=sensor_local_scan?std::clamp((point[2]+2.f)/5.f,0.f,1.f):.55f;
           u.work_scene.points.push_back(V({point[0],point[1],point[2]},
             {.32f+.35f*shade,.51f+.25f*shade,.61f+.23f*shade,1.f}));
         }
@@ -247,11 +254,7 @@ function(perception_vision_mapping_controls source)
     }
     if((was_empty||u.work_fit_pending||u.work_recorded_points)&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {]=])
   perception_change(${source} [=[      FitWorkbenchView(u);
-      u.work_fit_pending=false;]=] [=[      FitWorkbenchView(u);
-      if(u.work_recorded_points&&(raw_prepared||Field(primitives,"frame_id")=="lidar_flu")) {
-        u.work_camera.target={0.,0.,-1.};
-        u.work_camera.distance=std::min(u.work_camera.distance,65.f);
-      }
+      u.work_fit_pending=false;]=] [=[      fit_view();
       u.work_fit_pending=false;]=])
   perception_change(${source} [=[    u.work_built=s.workspace_revision;
   }]=] [=[    u.work_built=s.workspace_revision;
@@ -300,9 +303,10 @@ function(perception_vision_mapping_controls source)
     ImGui::BeginDisabled(show_result_preview);
     if(toolbar_toggle("Top view",u.work_camera.top))u.work_camera.top=!u.work_camera.top;
     if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",u.work_camera.top?"Switch to perspective":"Look down at the map");
-    const char* fit=(kind=="scene"||raw_prepared)?(u.work_recorded_points?"Fit scan":"Fit scene"):"Fit map";
+    const char* fit=kind=="scene"||raw_prepared
+      ?(u.work_recorded_points?(sensor_local_scan?"Center scan":"Fit scan"):"Fit scene"):"Fit map";
     SameLineIfFits(fit);
-    if(ImGui::Button(fit,{0,toolbar_height}))FitWorkbenchView(u);
+    if(ImGui::Button(fit,{0,toolbar_height}))fit_view();
     ImGui::EndDisabled();
   }
   if(show_result_preview) {
