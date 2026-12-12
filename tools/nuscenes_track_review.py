@@ -45,7 +45,7 @@ def validate_run(recording, run, temporary):
     return report, frames, dataset
 
 
-def tracks_for_review(run, frames, report):
+def tracks_for_review(run, frames, report, *, strict=False):
     expected = {frame["frame"]: frame for frame in frames}
     calibrations = {}
     for row in metrics._read_rows(run / "scans.tsv", nusc.MANIFEST_COLUMNS):
@@ -57,6 +57,8 @@ def tracks_for_review(run, frames, report):
     for row in metrics._read_rows(run / "native/tracks.tsv", TRACK_COLUMNS):
         token = row["frame"]
         if token not in expected or row["profile"] != PROFILE:
+            if strict:
+                raise ValueError("Native track row belongs to a different sweep run or tracker profile")
             continue
         identity = row["id"]
         key = token, identity

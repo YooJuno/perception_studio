@@ -268,7 +268,38 @@ ObjectFit FitCloud(const Json& config, const std::filesystem::path& root, const 
 ObjectFit FitDepthObject(const Json& config, const std::filesystem::path& root, const DepthInput& depth,
                          const cv::Mat& mask)
 {
-  return FitCloud(config, root, DecodeDepth(depth, mask));
+  auto fit = FitCloud(config, root, DecodeDepth(depth, mask));
+  RecordObservation(fit.result, config, root, depth, mask);
+  return fit;
+}
+
+void RecordObservation(Result& result, const Json& config, const std::filesystem::path& root,
+                       const DepthInput& depth, const cv::Mat& mask)
+{
+  const auto observed = DecodeDepth(depth, mask);
+  const auto sampled = Downsample(observed, .001f);
+  Json points = Json::array();
+  const auto stride = std::max<std::size_t>(1, (sampled->size() + 199999) / 200000);
+  for (std::size_t i = 0; i < sampled->size(); i += stride) {
+    const auto& point = sampled->at(i);
+    points.push_back({point.x, point.y, point.z});
+  }
+  auto& observation = result.report["observation"];
+  observation = {{"frame", "camera"}, {"points_m", std::move(points)}, {"voxel_m", .001},
+                 {"stride", stride}, {"raw_points", observed->size()},
+                 {"depth", Asset(root, config.at("depth")).u8string()},
+                 {"model", Asset(root, config.at("model")).u8string()},
+                 {"model_scale_m", config.at("model_scale_m")},
+                 {"mask_source", config.contains("mask") ? "annotated_or_supplied" : "selected_automatic_mask"}};
+  if (config.contains("mask")) observation["mask"] = Asset(root, config.at("mask")).u8string();
+  observation["camera_matrix"] = config.at("camera_matrix");
+  observation["depth_scale_m"] = config.at("depth_scale_m");
+  // Keep a fixed surface sample in CAD coordinates so saved reports remain self-contained.
+  const auto cad = LoadPoints(Asset(root, config.at("model")),
+                              Positive(config.at("model_scale_m"), "model_scale_m"), true);
+  Json surface = Json::array();
+  for (const auto& point : *cad) surface.push_back({point.x, point.y, point.z});
+  observation["cad_points_m"] = std::move(surface);
 }
 
 ObjectFit ShowDepthPose(const Json& config, const std::filesystem::path& root, const DepthInput& depth,
@@ -282,6 +313,7 @@ ObjectFit ShowDepthPose(const Json& config, const std::filesystem::path& root, c
   pcl::transformPointCloud(*model, transformed, camera_from_object);
   Result result{{{"object", {{"model", model_path.filename().u8string()}, {"status", "external_pose"},
                               {"T_camera_object", WritePose(pose)}}}}, Preview(*observed), Preview(transformed)};
+  RecordObservation(result, config, root, depth, mask);
   return {pose, false, std::move(result)};
 }
 

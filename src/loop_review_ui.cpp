@@ -1,4 +1,5 @@
 #include "perception/loop_review.hpp"
+#include "perception/workspace.hpp"
 #include "loop_optimizer_ui.hpp"
 
 #include <imgui.h>
@@ -149,23 +150,45 @@ void DrawLoopReview()
   ImGui::SetNextWindowSize({std::min(860.f, display.x - 24), std::min(680.f, display.y - 24)}, ImGuiCond_Appearing);
   if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
   PollJobs();
+  const bool research = review && (review->kiss_matcher || review->map_closures);
+  if (review && review->kiss_matcher) {
+    const auto& stats = *review->kiss_matcher;
+    ImGui::Text("KISS-Matcher %s · %zu final inliers · %.1f ms", stats.version.c_str(), stats.final_inliers, stats.elapsed_ms);
+    ImGui::TextDisabled("Upstream returned %s · %zu rotation inliers", stats.upstream_valid ? "valid" : "invalid", stats.rotation_inliers);
+  } else if (review && review->map_closures) {
+    const auto& stats = *review->map_closures;
+    ImGui::Text("MapClosures %s · %zu scans · %zu local maps", stats.version.c_str(), stats.scans, stats.local_maps);
+  }
   if (!review || review->candidates.empty()) {
     if (report_job.valid()) ImGui::TextUnformatted("Reading loop review…");
-    else if (error.empty()) ImGui::TextUnformatted("No loop candidates in this report.");
+    else if (error.empty()) ImGui::TextUnformatted(review && review->kiss_matcher ? "No rigid alignment available." : "No loop candidates in this report.");
   } else {
     const auto& candidates = review->candidates;
-    ImGui::SetNextItemWidth(240);
-    ImGui::BeginDisabled(overlay_job.valid() || candidates.size() == 1);
-    ImGui::SliderInt("Candidate", &draft, 1, static_cast<int>(candidates.size()));
-    if (ImGui::IsItemDeactivatedAfterEdit() && selected != draft) {
-      selected = draft;
-      StartOverlay();
+    if (!research || candidates.size() > 1) {
+      ImGui::SetNextItemWidth(240);
+      ImGui::BeginDisabled(overlay_job.valid() || candidates.size() == 1);
+      ImGui::SliderInt("Candidate", &draft, 1, static_cast<int>(candidates.size()));
+      if (ImGui::IsItemDeactivatedAfterEdit() && selected != draft) {
+        selected = draft;
+        StartOverlay();
+      }
+      ImGui::EndDisabled();
     }
-    ImGui::EndDisabled();
     const auto& row = candidates.at(static_cast<std::size_t>(selected - 1));
-    ImGui::Text("Anchor %s    Query %s    Score %.3f", row.anchor.label.c_str(), row.query.label.c_str(), row.score);
+    ImGui::Text("Anchor %s    Query %s", row.anchor.label.c_str(), row.query.label.c_str());
+    if (row.score) {
+      ImGui::SameLine();
+      ImGui::Text("Score %.3f", *row.score);
+    }
+    if (row.inliers) {
+      ImGui::SameLine();
+      ImGui::Text("%zu inliers", *row.inliers);
+    }
     if (row.reference_status == LoopReference::Unavailable) {
       ImGui::TextDisabled("Reference pose unavailable");
+    } else if (row.reference_status == LoopReference::Measured) {
+      ImGui::Text("Reference distance %.2f m · Alignment error %.2f m / %.2f deg",
+                  *row.reference_distance_m, *row.translation_error_m, *row.rotation_error_deg);
     } else {
       const bool consistent = row.reference_status == LoopReference::Consistent;
       ImGui::TextColored(consistent ? ImVec4{.40f,.83f,.60f,1} : ImVec4{1,.57f,.40f,1},
@@ -186,6 +209,8 @@ void DrawLoopReview()
       if (ImGui::SmallButton("Fit")) FitOverlay();
       DrawOverlay();
     }
+  }
+  if (review && !review->candidates.empty() && !research) {
     auto& decision = review->decisions.at(static_cast<std::size_t>(selected - 1));
     ImGui::BeginDisabled(overlay_job.valid());
     if (ImGui::RadioButton("Unreviewed", decision == LoopDecision::Unreviewed)) {
@@ -207,7 +232,7 @@ void DrawLoopReview()
     const auto approved = std::count(review->decisions.begin(), review->decisions.end(), LoopDecision::Approved);
     ImGui::TextDisabled("%td approved", approved);
     ImGui::BeginDisabled(!changed);
-    if (ImGui::Button("Export revision")) {
+    if (PrimaryAction("Export revision")) {
       try {
         exported = ExportLoopDecisions(*review);
         changed = false;
@@ -217,14 +242,14 @@ void DrawLoopReview()
       }
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    SameLineIfFits(changed ? "Discard draft" : "Close");
   }
   ImGui::BeginDisabled(report_job.valid() || overlay_job.valid() || LoopOptimizerBusy());
   if (ImGui::Button(changed ? "Discard draft" : "Close")) ImGui::CloseCurrentPopup();
   ImGui::EndDisabled();
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   if (!exported.empty()) ImGui::TextWrapped("%s", exported.u8string().c_str());
-  if (review && !review->candidates.empty()) {
+  if (review && !review->candidates.empty() && !research) {
     const auto approved = std::count(review->decisions.begin(), review->decisions.end(), LoopDecision::Approved);
     const int selected_approved = review->decisions.at(static_cast<std::size_t>(selected - 1)) == LoopDecision::Approved
       ? selected : 0;

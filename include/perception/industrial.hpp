@@ -76,5 +76,7 @@ void OpenJob(const std::filesystem::path& file);
 void OpenDataset(const std::filesystem::path& folder, bool fit_first = false);
 void OpenAutomaticDataset(const std::filesystem::path& folder, std::string_view method);
 void ReleaseMaskPreview();
+void WaitForIndustrialTasks();
+void ReleaseStudyPreview();
 std::optional<int> RunCommand(const std::vector<std::string>& arguments);
 }

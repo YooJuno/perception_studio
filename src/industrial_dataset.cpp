@@ -357,7 +357,9 @@ namespace {
 Result ComparePoseInput(const Dataset& dataset, std::size_t index, int image, int model, Json config,
                         const Json& model_info, const DepthInput& depth, const cv::Mat& mask, const Json& truth)
 {
-  if (!FoundationPoseInstalled()) throw std::runtime_error("Install FoundationPose in 3D Machine Vision");
+  if (!FoundationPoseInstalled()) throw std::runtime_error(NvidiaFoundationPoseSelected() ?
+    "Configure the separate NVIDIA CUDA runtime with tools/industrial/python/foundationpose_nvidia.py" :
+    "Install FoundationPose ONNX CPU from 3D Machine Vision > Downloads");
   const bool annotated = config.contains("mask");
   const auto evaluate = [&](auto run) {
     const auto started = std::chrono::steady_clock::now();
@@ -515,7 +517,14 @@ Result ReviewBopPrediction(const Dataset& dataset, std::size_t index, int image,
                            const std::filesystem::path& file, std::size_t rank)
 {
   const auto& view = dataset.views.at(index);
-  if (!view.sensor.empty()) throw std::runtime_error("Use camera-frame predictions from a single-sensor BOP split");
+  if (!view.sensor.empty()) {
+    const auto metadata = ReadJson(std::filesystem::u8path(file.u8string() + ".meta.json"));
+    if (metadata.value("sensor", "") != view.sensor.substr(1) ||
+        metadata.value("dataset", "") != dataset.root.filename().u8string() ||
+        metadata.value("pose_frame", "") != "selected_sensor_camera") {
+      throw std::runtime_error("The pose CSV metadata must match the selected dataset and sensor camera");
+    }
+  }
   auto config = FrameConfig(view, image);
   const auto truth = ReadJson(Metadata(view, "scene_gt")).at(std::to_string(image)).at(instance);
   const int model = truth.at("obj_id").get<int>();

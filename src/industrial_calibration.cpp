@@ -104,6 +104,18 @@ Pose Average(const std::vector<Pose>& poses)
   return average;
 }
 
+Eigen::Vector3d RotationEnergy(const std::vector<Pose>& poses)
+{
+  Eigen::Matrix3d spread = Eigen::Matrix3d::Zero();
+  for (const auto& pose : poses) {
+    const Eigen::AngleAxisd motion(poses.front().linear().transpose() * pose.linear());
+    const Eigen::Vector3d axis = motion.angle() * motion.axis();
+    spread.noalias() += axis * axis.transpose();
+  }
+  return Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(spread, Eigen::EigenvaluesOnly)
+    .eigenvalues().reverse().cwiseMax(0.);
+}
+
 struct Error {
   unsigned count{};
   double position_sum{};
@@ -133,7 +145,7 @@ Calibration Calibrate(const Json& config, const std::filesystem::path& root)
   if (!inputs.is_array()) throw std::runtime_error("Calibration samples must be a list");
   std::vector<Sample> samples;
   std::vector<cv::Mat> robot_r, target_r, robot_t, target_t;
-  std::vector<Pose> train_poses;
+  std::vector<Pose> train_poses, train_targets;
   const double skew_ms = Positive(config.value("max_timestamp_skew_ms", Json(30.)), "max_timestamp_skew_ms");
   for (const auto& row : inputs) {
     if (const auto skew = CaptureSkewMilliseconds(row); skew && *skew > skew_ms) {
@@ -146,6 +158,7 @@ Calibration Calibrate(const Json& config, const std::filesystem::path& root)
     else TargetFromBoard(sample, config, row, root);
     if (!sample.held_out) {
       train_poses.push_back(sample.tool);
+      train_targets.push_back(sample.target);
       robot_r.emplace_back(AsCv(Eigen::Matrix3d(sample.tool.linear())));
       target_r.emplace_back(AsCv(Eigen::Matrix3d(sample.target.linear())));
       robot_t.emplace_back(AsCv(Eigen::Vector3d(sample.tool.translation())));
@@ -154,14 +167,14 @@ Calibration Calibrate(const Json& config, const std::filesystem::path& root)
     samples.push_back(std::move(sample));
   }
   if (train_poses.size() < 3) throw std::runtime_error("Hand-eye calibration needs at least three fitting poses");
-  Eigen::Matrix3d spread = Eigen::Matrix3d::Zero();
-  for (const auto& tool : train_poses) {
-    const Eigen::AngleAxisd motion(train_poses.front().linear().transpose() * tool.linear());
-    const Eigen::Vector3d axis = motion.angle() * motion.axis();
-    spread.noalias() += axis * axis.transpose();
-  }
-  if (Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d>(spread).eigenvalues()[1] < 1e-4) {
+  constexpr double min_second_axis_energy = 1e-4;
+  const Eigen::Vector3d robot_energy = RotationEnergy(train_poses);
+  const Eigen::Vector3d target_energy = RotationEnergy(train_targets);
+  if (robot_energy[1] < min_second_axis_energy) {
     throw std::runtime_error("Include rotations around at least two independent axes");
+  }
+  if (target_energy[1] < min_second_axis_energy) {
+    throw std::runtime_error("Hand-eye calibration needs camera-target rotations around at least two independent axes in the fitting captures");
   }
   cv::Mat rotation, translation;
   cv::calibrateHandEye(robot_r, robot_t, target_r, target_t, rotation, translation, solver);
@@ -194,8 +207,13 @@ Calibration Calibrate(const Json& config, const std::filesystem::path& root)
            metric.rotation_sum <= limit_rotation * limit_rotation * metric.count;
   };
   const bool accepted = within_limits(training) && within_limits(validation);
+  const Json fitting_motion{
+    {"samples", train_poses.size()}, {"second_axis_threshold_rad2", min_second_axis_energy},
+    {"robot_rotation_energy_rad2", {robot_energy[0], robot_energy[1], robot_energy[2]}},
+    {"target_rotation_energy_rad2", {target_energy[0], target_energy[1], target_energy[2]}}};
   Json report{{"mount", mount}, {"method", method}, {"accepted", accepted},
               {fixed ? "T_base_camera" : "T_tool_camera", WritePose(camera)},
+              {"validation_scope", validation.count ? "fit_and_held_out" : "fit_only"}, {"fitting_motion", fitting_motion},
               {"fit", training.Report()}, {"held_out", validation.Report()}, {"observations", std::move(observations)},
               {"max_timestamp_skew_ms", skew_ms},
               {"max_translation_rmse_m", limit_position}, {"max_rotation_rmse_deg", limit_rotation}};

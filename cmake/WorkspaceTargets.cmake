@@ -32,6 +32,10 @@ function(perception_workspace_target)
         perception_change(contents "int main(int argc,char**argv)" "int RunVisionWorkspace(int argc,char**argv)")
         perception_change(contents "Text(\"VISION STUDIO\");"
           "perception::DrawWorkspaceSwitch(perception::Workspace::Vision, s.busy);")
+        perception_change(contents "s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};"
+          "s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};\n  perception::ApplyWorkspaceControlStyle(s, perception::Workspace::Vision);")
+        perception_change(contents "  ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});\n  const bool clicked=ImGui::Button(label,size);\n  ImGui::PopStyleColor();\n  return clicked;"
+          "  return perception::PrimaryAction(label,size.x,size.y);")
         perception_change(contents "glfwCreateWindow(1540,920,\"Vision Studio\",nullptr,nullptr)"
           "perception::CreateWindow(1540,920)")
         perception_change(contents "glfwDestroyWindow(window);" "perception::ReleaseWorkspaceImages(); glfwDestroyWindow(window);")
@@ -65,11 +69,14 @@ function(perception_workspace_target)
 ]=])
         perception_change(contents "    const bool async_initial_bag=indexed_capture && !point_review && !inspect;" [=[
     auto prepared_scene = point_review ? std::nullopt : perception::PreparedLidarScene();
-    const bool async_initial_bag=!prepared_scene && indexed_capture && !point_review && !inspect;
+    auto prepared_frame = point_review ? std::nullopt : perception::PreparedLidarFrame();
+    const bool async_initial_bag=!prepared_scene && !prepared_frame && indexed_capture && !point_review && !inspect;
 ]=])
         perception_change(contents "    if (inspect && !input_selected && !state.bag_sources.empty()) {" [=[
     if (prepared_scene) {
       state.frames = std::move(prepared_scene->frames);
+    } else if (prepared_frame) {
+      state.frames.push_back(std::move(*prepared_frame));
     } else if (inspect && !input_selected && !state.bag_sources.empty()) {
 ]=])
         perception_change(contents "    state.input_fps_estimate = EstimateInputFps(state);\n    SyncPlaybackFpsToInput(state);\n    BuildFileGroups(state);\n    if (!state.frames.empty()) {" [=[
@@ -85,6 +92,8 @@ function(perception_workspace_target)
 ]=])
         perception_change(contents "      LoadFrameByIndex(state, 0, !inspect);"
           "      LoadFrameByIndex(state, prepared_scene ? prepared_scene->selected : 0, !inspect);")
+        perception_change(contents "      ui::ApplyThemeColors(ImGui::GetStyle());"
+          "      ui::ApplyThemeColors(ImGui::GetStyle());\n      perception::ApplyWorkspaceControlStyle(ImGui::GetStyle(), perception::Workspace::Lidar);")
         perception_change(contents "<< \" frames | first frame \" << state.base_frame.points.size()"
           "<< (prepared_scene ? \" frames | selected frame \" : \" frames | first frame \") << state.base_frame.points.size()")
         perception_change(contents "      if (state.input_fps_estimate) {"

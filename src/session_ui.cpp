@@ -2,6 +2,7 @@
 #include "perception/loop_review.hpp"
 #include "perception/session_quality.hpp"
 #include "boreas_examples_ui.hpp"
+#include "lidar_research_ui.hpp"
 #include "mapping_review_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "nuscenes_track_review_ui.hpp"
@@ -41,6 +42,8 @@ std::future<PreparedSession> loading;
 std::shared_ptr<const PreparedSession> pending_session;
 std::filesystem::path pending_review_root;
 int selected_frame = 1;
+std::string requested_frame;
+bool pending_lidar_frame{};
 bool show_dialog{};
 std::string error;
 
@@ -73,9 +76,12 @@ std::filesystem::path DrivingDatasets()
 #endif
 }
 
-void LoadSessionForDialog(std::filesystem::path path)
+void LoadSessionForDialog(std::filesystem::path path, std::string_view frame = {})
 {
   error.clear();
+  pick_input = PickInput::Session;
+  requested_frame.assign(frame);
+  pending_lidar_frame = !frame.empty();
   pending_session.reset();
   pending_review_root.clear();
   loading = std::async(std::launch::async, ReadPreparedSession, std::move(path));
@@ -135,7 +141,8 @@ void DrawDrivingExamples(bool available)
       pick_input = PickInput::Session;
       LoadSessionForDialog(*imported);
     }
-    if (ImGui::MenuItem("Import nuScenes folder…")) {
+    if (ImGui::MenuItem("Download nuScenes Mini...")) OpenNuScenesMiniDownload();
+    if (ImGui::MenuItem("Import nuScenes folder...")) {
       try {
         pick_input = PickInput::NuScenes;
         const auto local = datasets / "nuscenes-mini" / "raw";
@@ -160,7 +167,12 @@ void CheckFrame(const PreparedSession& session, std::size_t index, const std::fi
     throw std::runtime_error("The candidate labels folder could not be opened");
   }
   const auto& frame = session.frames[index];
-  if (workspace == Workspace::Vision || !frame.cameras.empty()) SessionInput(frame, Workspace::Vision, review_root);
+  if (workspace == Workspace::Vision) {
+    SessionInput(frame, workspace, review_root);
+  } else if (!review_root.empty()) {
+    const auto labels = SessionLabelDirectory(frame, review_root) / "scene.json";
+    if (std::filesystem::is_regular_file(labels)) ReadSessionLabelScene(labels, frame);
+  }
   SessionInput(frame, Workspace::Lidar);
 }
 
@@ -232,6 +244,7 @@ void PollFilePicker()
       }
     }
     if (loading.valid() && loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      const auto frame = std::exchange(requested_frame, {});
       auto new_session = loading.get();
       if (new_session.frames.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         throw std::runtime_error("The frame list is too large");
@@ -239,6 +252,12 @@ void PollFilePicker()
       pending_session = std::make_shared<PreparedSession>(std::move(new_session));
       pending_review_root = LocalSessionLabels(*pending_session);
       selected_frame = 1;
+      if (!frame.empty()) {
+        const auto found = std::find_if(pending_session->frames.begin(), pending_session->frames.end(),
+          [&frame](const SessionFrame& candidate) { return candidate.token == frame; });
+        if (found != pending_session->frames.end()) selected_frame = static_cast<int>(found - pending_session->frames.begin()) + 1;
+        else error = "The selected scan is missing from this recording";
+      }
     }
   } catch (const std::exception& problem) {
     if (pick_input == PickInput::LoopReport) {
@@ -327,9 +346,19 @@ std::optional<LidarSessionSource> PreparedLidarScene()
   return PrepareScene(*active_session, active_frame, active_scene_indices);
 }
 
+std::optional<FrameHandle> PreparedLidarFrame()
+{
+  if (!active_session || active_lidar_scene) return std::nullopt;
+  const auto& frame = active_session->frames.at(active_frame);
+  if (frame.dataset == "nuscenes" && frame.scan.extension() == ".bin") return MakeLidarFrame(frame);
+  return std::nullopt;
+}
+
 std::optional<std::string> PreparedLidarProfile()
 {
-  if (active_session && active_session->frames[active_frame].dataset == "kitti-raw") return "kitti";
+  if (!active_session) return std::nullopt;
+  const auto& dataset = active_session->frames.at(active_frame).dataset;
+  if (dataset == "kitti-raw" || dataset == "kitti-odometry") return "kitti";
   return std::nullopt;
 }
 
@@ -357,7 +386,7 @@ void DrawSessionMenu(bool busy)
 {
   const bool available = !busy && !picker.Active() && !loading.valid();
   DrawDrivingExamples(available);
-  if (ImGui::MenuItem("Open prepared session…", nullptr, false, available)) {
+  if (ImGui::MenuItem("Open prepared session...", nullptr, false, available)) {
     try {
       error.clear();
       pending_session.reset();
@@ -370,7 +399,7 @@ void DrawSessionMenu(bool busy)
       show_dialog = true;
     }
   }
-  if (ImGui::MenuItem("Open loop review…", nullptr, false, available)) {
+  if (ImGui::MenuItem("Open loop review...", nullptr, false, available)) {
     pick_input = PickInput::LoopReport;
     try {
       picker.OpenFile(active_session ? active_session->manifest.parent_path() : std::filesystem::current_path());
@@ -378,7 +407,7 @@ void DrawSessionMenu(bool busy)
       ShowLoopReviewError(problem.what());
     }
   }
-  if (ImGui::MenuItem("Inspect session quality…", nullptr, false, available && !SessionQualityBusy())) {
+  if (ImGui::MenuItem("Inspect session quality...", nullptr, false, available && !SessionQualityBusy())) {
     try {
       if (active_session) OpenSessionQuality(active_session);
       else {
@@ -390,29 +419,34 @@ void DrawSessionMenu(bool busy)
     }
   }
   if (!active_session) return;
-  if (CanDetectScene(*active_session, active_frame) && ImGui::MenuItem("Scene detection…", nullptr, false, available)) {
+  if (CanRunLidarResearch(active_session->frames.at(active_frame))) {
+    const auto directory = DrivingDatasets();
+    if (ImGui::MenuItem("Mapping research...", nullptr, false, available && !directory.empty()))
+      OpenLidarResearch(active_session, active_frame, directory.parent_path() / "mapping-research");
+  }
+  if (CanDetectScene(*active_session, active_frame) && ImGui::MenuItem("Scene detection...", nullptr, false, available)) {
     OpenPreparedSessionReview(SessionReview::SceneDetection);
   }
   if (ImGui::BeginMenu("Tracks", available && !TrackReviewBusy())) {
     try {
       const auto directory = active_session->manifest.parent_path();
       const auto defaults = DefaultTrackReviewFile(*active_session);
-      if (ImGui::MenuItem("Review tracks…", nullptr, false, !defaults.empty())) {
+      if (ImGui::MenuItem("Review tracks...", nullptr, false, !defaults.empty())) {
         OpenTrackReview(active_session, defaults);
       }
-      if (!DatasetTracklets().empty() && ImGui::MenuItem("Review dataset tracks…")) {
+      if (!DatasetTracklets().empty() && ImGui::MenuItem("Review dataset tracks...")) {
         OpenPreparedSessionReview(SessionReview::DatasetTracks);
       }
-      if (ImGui::MenuItem("Open tracklets or revision…")) {
+      if (ImGui::MenuItem("Open tracklets or revision...")) {
         pick_input = PickInput::Tracks;
         picker.OpenFile(directory);
       }
       const auto output = DrivingDatasets().parent_path();
       const auto& frame = active_session->frames.at(active_frame);
-      if (CanEvaluateTracking(frame) && ImGui::MenuItem("Tracking evaluation…", nullptr, false, !output.empty())) {
+      if (CanEvaluateTracking(frame) && ImGui::MenuItem("Tracking evaluation...", nullptr, false, !output.empty())) {
         OpenTrackingEvaluation(frame, output / "tracking-evaluations");
       }
-      if (CanCleanStaticScene(frame) && ImGui::MenuItem("Static background…", nullptr, false, !output.empty())) {
+      if (CanCleanStaticScene(frame) && ImGui::MenuItem("Static background...", nullptr, false, !output.empty())) {
         OpenStaticMap(frame.scene, defaults, "studio", output / "static-scenes");
       }
     } catch (const std::exception& problem) {
@@ -420,17 +454,17 @@ void DrawSessionMenu(bool busy)
     }
     ImGui::EndMenu();
   }
-  if (!active_review_root.empty() && ImGui::MenuItem("Review 3D labels…", nullptr, false, available)) {
+  if (!active_review_root.empty() && ImGui::MenuItem("Review 3D labels...", nullptr, false, available)) {
     OpenPreparedSessionReview(SessionReview::Labels);
   }
-  if (ImGui::MenuItem("Choose session frame…", nullptr, false, available)) {
+  if (ImGui::MenuItem("Choose session frame...", nullptr, false, available)) {
     pending_session.reset();
     pending_review_root = active_review_root;
     selected_frame = static_cast<int>(active_frame + 1);
     error.clear();
     show_dialog = true;
   }
-  if (ImGui::MenuItem("Open candidate labels folder…", nullptr, false, available)) {
+  if (ImGui::MenuItem("Open candidate labels folder...", nullptr, false, available)) {
     try {
       error.clear();
       pending_session.reset();
@@ -452,10 +486,10 @@ void DrawSessionMenu(bool busy)
   }
   if (ImGui::BeginMenu("Odometry", available)) {
     const auto output = DrivingDatasets().parent_path();
-    if (ImGui::MenuItem("Evaluate trajectories…", nullptr, false, !output.empty())) {
+    if (ImGui::MenuItem("Evaluate trajectories...", nullptr, false, !output.empty())) {
       OpenMappingEvaluator(active_session->frames.at(active_frame).scene, output / "odometry-evaluations");
     }
-    if (ImGui::MenuItem("Open report…")) {
+    if (ImGui::MenuItem("Open report...")) {
       pick_input = PickInput::MappingReport;
       try {
         picker.OpenFile(active_session->manifest.parent_path());
@@ -487,19 +521,20 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   }
   DrawLabelReview();
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
-  DrawNuScenesTrackReview();
+  DrawNuScenesTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "static-scenes");
   DrawReviewedSceneExport();
   DrawTrackReview();
+  DrawLidarResearch(busy || loading.valid());
   DrawLoopReview();
   if (const auto target = DrawMappingReview(active_session, busy, OpenSessionReviewFrame)) return target;
   if (const auto target = DrawTrackingEvaluation(active_session, busy, OpenSessionReviewFrame)) return target;
-  DrawStaticMap(active_session, busy, LoadSessionForDialog);
+  DrawStaticMap(active_session, busy || loading.valid(), LoadSessionForDialog);
   if (const auto target = DrawSessionQuality(busy, OpenQualityFrame)) return target;
   if (std::exchange(show_dialog, false)) ImGui::OpenPopup("Prepared session");
   if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
 
   std::optional<Workspace> open_workspace;
-  if (loading.valid()) ImGui::TextUnformatted("Opening frame list…");
+  if (loading.valid()) ImGui::TextUnformatted("Opening frame list...");
   const auto* session = pending_session ? pending_session.get() : active_session.get();
   if (session && !loading.valid()) {
     DrawPreparedScenes(*session);
@@ -508,7 +543,8 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     if (ImGui::SliderInt("Frame", &selected_frame, 1, static_cast<int>(session->frames.size()), frame_format.c_str())) error.clear();
     const auto index = static_cast<std::size_t>(selected_frame - 1);
     const auto& frame = session->frames.at(index);
-    const auto frame_workspace = frame.cameras.empty() ? Workspace::Lidar : current;
+    const auto frame_workspace = (pending_session && pending_lidar_frame) || frame.cameras.empty()
+      ? Workspace::Lidar : current;
     std::error_code label_status;
     if (!pending_review_root.empty() &&
         std::filesystem::is_regular_file(SessionLabelDirectory(frame, pending_review_root) / "scene.json", label_status)) {
@@ -516,8 +552,8 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     }
     ImGui::TextDisabled("Save any edits before opening a different frame.");
     ImGui::BeginDisabled(busy);
-    const bool open_frame = ImGui::Button(frame_workspace == current ? "Open frame" : "Open LiDAR frame");
-    ImGui::SameLine();
+    const bool open_frame = PrimaryAction(frame_workspace == current ? "Open frame" : "Open LiDAR frame");
+    SameLineIfFits("Open LiDAR scene");
     const bool open_scene = ImGui::Button("Open LiDAR scene");
     if (open_frame || open_scene) {
       try {

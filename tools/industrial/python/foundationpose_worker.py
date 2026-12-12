@@ -10,11 +10,11 @@ import time
 from pathlib import Path
 
 from foundationpose_assets import VERSION, provenance, verify_assets
+from foundationpose_inputs import load_inputs
 
 
 def register(config, directory, mask_png=b""):
     started = time.perf_counter()
-    import cv2
     import moderngl
     import numpy as np
     from spatialhub.models.foundationpose import FoundationPose
@@ -24,29 +24,12 @@ def register(config, directory, mask_png=b""):
         raise ValueError(f"Reinstall FoundationPose with SpatialHub {VERSION}")
     verify_assets(directory)
 
-    def read_image(key, flags):
-        image = cv2.imdecode(np.fromfile(config[key], dtype=np.uint8), flags)
-        if image is None:
-            raise ValueError(f"Cannot read the {key} image")
-        return image
-
-    rgb = cv2.cvtColor(read_image("color", cv2.IMREAD_COLOR), cv2.COLOR_BGR2RGB)
-    depth = read_image("depth", cv2.IMREAD_UNCHANGED).astype(np.float32)
-    depth *= config["depth_scale_m"]
-    depth[~np.isfinite(depth) | (depth <= 0)] = 0
-    candidate = (cv2.imdecode(np.frombuffer(mask_png, dtype=np.uint8), cv2.IMREAD_GRAYSCALE)
-                 if mask_png else read_image("mask", cv2.IMREAD_GRAYSCALE))
-    if candidate is None:
-        raise ValueError("Cannot decode the selected FoundationPose mask")
-    mask = candidate > 0
-    if rgb.shape[:2] != depth.shape or mask.shape != depth.shape:
-        raise ValueError("FoundationPose needs color, depth and mask registered on the same pixel grid")
+    rgb, depth, mask, camera, inputs = load_inputs(config, mask_png)
 
     # SpatialHub registers in its centered mesh frame. Compose the offset to recover the BOP CAD frame.
     mesh = load_mesh(config["model"])
     scale = config["model_scale_m"]
     _, offset = center_mesh(scale_mesh(mesh.copy(), model_unit=scale))
-    camera = np.asarray(config["camera_matrix"], dtype=np.float32)
     options = {"backend": "egl"} if platform.system() == "Linux" else {}
     context = moderngl.create_standalone_context(require=330, **options)
     try:
@@ -69,6 +52,7 @@ def register(config, directory, mask_png=b""):
             return {
                 "T_camera_object": pose.tolist(),
                 "backend": f"SpatialHub {VERSION} · ONNX Runtime CPU",
+                "inputs": inputs,
                 "provenance": {**provenance(), "runtime": "onnxruntime", "runtime_version": version("onnxruntime")},
                 "renderer": context.info["GL_RENDERER"],
                 "depth_inlier_score": float(result.scores[0]),
@@ -81,7 +65,7 @@ def register(config, directory, mask_png=b""):
         context.release()
 
 
-def main():
+def main(estimator=register):
     output = sys.stdout.buffer
     try:
         def read_exact(size):
@@ -99,7 +83,7 @@ def main():
             raise ValueError("Invalid FoundationPose mask size")
         mask_png = read_exact(mask_size)
         with contextlib.redirect_stdout(sys.stderr):
-            result = register(request, Path(sys.argv[1]), mask_png)
+            result = estimator(request, Path(sys.argv[1]), mask_png)
         payload = json.dumps(result, allow_nan=False).encode()
     except Exception as error:
         payload = json.dumps({"error": str(error)}).encode()

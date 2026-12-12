@@ -14,9 +14,70 @@ from industrial_handeye_data import prepare
 from mask_model_assets import MODEL_ASSETS, matches, model_provenance
 import foundationpose_assets
 import meta_sam21_assets
+import matching_assets
+import nerf_assets
+import fast_foundationstereo_assets
 from bop_published import fetch_published_bop
-from fetch_examples import Budget, cache_lock, json_file, write_file
+from fetch_examples import MAX_LIMIT, Budget, cache_lock, json_file, write_file
 from dataset_download import run_job
+
+
+def fetch_pose_baseline(cache, progress, cancel, max_bytes):
+    from benchmark_foundationpose import CASES
+    output = cache / "pose-baseline-14"
+    output.mkdir(parents=True, exist_ok=True)
+    splits = {"itodd": "val", "xyzibd": "val", "lmo": "test_all",
+              "tless": "test_primesense_all", "ycbv": "test_all"}
+    done = 0
+    selected = list(dict.fromkeys((name, scene, image) for name, scene, _, image, _, _ in CASES))
+    sources = []
+    for number, (name, scene, image) in enumerate(selected):
+        previous = done
+
+        def emit(event):
+            if progress:
+                received = previous + event.get("bytes_done", 0)
+                progress({**event, "dataset_id": "pose-baseline-14", "bytes_done": received,
+                          "bytes_remaining": max_bytes - received,
+                          "max_bytes": max_bytes, "message": f"Fixed cases {number + 1}/{len(selected)} · {name} {image}"})
+
+        result = fetch_bop(name, splits[name], [int(scene)], output / name, first=image, frames=1, objects=0,
+                           max_bytes=max_bytes - done, progress=emit, cancel=cancel)
+        done += result["downloaded_bytes"]
+        sources.append(result)
+        for case in CASES:
+            if (case[0], case[1], case[3]) != (name, scene, image):
+                continue
+            sensor, instance = case[2], case[4]
+            suffix = "" if sensor == "default" else f"_{sensor}"
+            relative = next(key for key in result["scenes"] if key.endswith("/" + scene))
+            path = output / name / relative
+            if not (path / f"mask_visib{suffix}" / f"{image:06}_{instance:06}.png").is_file():
+                raise ValueError(f"Fixed case is unavailable in the official archive: {case}")
+    manifest = {"complete": True, "dataset": "pose-baseline-14", "path": str(output), "cases": CASES,
+                "sources": sources, "downloaded_bytes": done}
+    json_file(output, "SOURCE.json", manifest, replace=True)
+    return manifest
+
+
+def fetch_xyz_multiview(cache, progress, cancel, max_bytes):
+    output = cache / "xyzibd-multiview" / "xyzibd"
+    done, sources = 0, []
+    for number in (0, 12, 25, 37):
+        previous = done
+        def emit(event):
+            if progress:
+                received = previous + event.get("bytes_done", 0)
+                progress({**event, "dataset_id": "xyzibd-multiview", "bytes_done": received,
+                          "bytes_remaining": max_bytes - received, "max_bytes": max_bytes,
+                          "message": f"XYZ-IBD calibrated capture {number}"})
+        result = fetch_bop("xyzibd", "val", [30], output, first=number, frames=1, objects=0,
+                           max_bytes=max_bytes - done, progress=emit, cancel=cancel)
+        done += result["downloaded_bytes"]; sources.append(result)
+    manifest = {"complete": True, "dataset": "xyzibd-multiview", "path": str(output.parent),
+                "captures": [0, 12, 25, 37], "scene": 30, "sources": sources, "downloaded_bytes": done}
+    json_file(output.parent, "SOURCE.json", manifest, replace=True)
+    return manifest
 
 
 def fetch_handeye(cache, progress, cancel, max_bytes):
@@ -36,6 +97,7 @@ def fetch_handeye(cache, progress, cancel, max_bytes):
         recordings = []
         archives = []
         for name, (file_id, sha256, methods) in source.items():
+            budget.emit(phase="downloading", message=f"Downloading USDA {name}")
             url = f"https://ndownloader.figshare.com/files/{file_id}"
             archive_name = f".source/{name}.zip"
             archive_path = output / archive_name
@@ -81,19 +143,22 @@ def fetch_handeye(cache, progress, cancel, max_bytes):
 def fetch_onnx_model(dataset, cache, progress, cancel, max_bytes):
     output = cache / dataset
     foundationpose = dataset == "foundationpose"
-    assets = foundationpose_assets.ASSETS if foundationpose else MODEL_ASSETS[dataset]
+    learned = dataset == matching_assets.MODEL_ID
+    assets = foundationpose_assets.ASSETS if foundationpose else matching_assets.ASSETS if learned else MODEL_ASSETS[dataset]
     cache.mkdir(parents=True, exist_ok=True)
     with cache_lock(cache):
         output.mkdir(parents=True, exist_ok=True)
         budget = Budget(output / "download-ledger.json", max_bytes, dataset_id=dataset,
                         progress=progress, cancel=cancel)
+        if learned:
+            matching_assets.download_assets(output, budget)
         for name, (url, digest) in assets.items():
             if matches(output / name, digest):
                 continue
             remote = open_remote(url, budget)
             budget.check(remote.size)
             if remote.size > (70_000_000 if foundationpose else 56_000_000):
-                raise ValueError("Unexpected ONNX artifact size")
+                raise ValueError("Unexpected model artifact size")
             data = bytearray()
             for offset in range(0, remote.size, 4_000_000):
                 for attempt in range(3):
@@ -110,10 +175,13 @@ def fetch_onnx_model(dataset, cache, progress, cancel, max_bytes):
             write_file(output, name, data, replace=True)
         result = {"complete": True, "dataset": dataset, "path": str(output), "artifacts": assets,
                   "downloaded_bytes": budget.bytes_done}
-        result["provenance"] = foundationpose_assets.provenance() if foundationpose else model_provenance(dataset)
+        result["provenance"] = foundationpose_assets.provenance() if foundationpose else matching_assets.provenance() if learned else model_provenance(dataset)
         if foundationpose:
             foundationpose_assets.install_runtime(output, budget)
             result.update(runtime=f"SpatialHub {foundationpose_assets.VERSION}", license=foundationpose_assets.LICENSE)
+        elif learned:
+            matching_assets.install_runtime(output, budget)
+            result["runtime"] = "SuperPoint + LightGlue / PyTorch CPU 2.6.0"
         budget.checkpoint()
         json_file(output, "SOURCE.json", result, replace=True)
     return result
@@ -135,13 +203,63 @@ def fetch_meta_sam21(cache, progress, cancel, max_bytes):
     return result
 
 
+def fetch_research_model(assets, runtime, cache, progress, cancel, max_bytes, *, allowed_bytes=MAX_LIMIT):
+    if type(max_bytes) is not int or not 0 < max_bytes <= allowed_bytes:
+        raise ValueError(f"Byte budget must be an integer in 1..{allowed_bytes}")
+    dataset = assets.MODEL_ID
+    cache.mkdir(parents=True, exist_ok=True)
+    output = cache / dataset
+    with cache_lock(cache):
+        output.mkdir(parents=True, exist_ok=True)
+        budget = Budget(output / "download-ledger.json", min(max_bytes, MAX_LIMIT), dataset_id=dataset, progress=progress, cancel=cancel)
+        # MapAnything's single pinned checkpoint exceeds the shared archive reader's cap.
+        budget.limit = max_bytes
+        assets.download_assets(output, budget)
+        assets.install_runtime(output, budget)
+        result = {"complete": True, "dataset": dataset, "path": str(output), "downloaded_bytes": budget.bytes_done,
+                  "runtime": runtime, "provenance": assets.provenance()}
+        budget.checkpoint(); json_file(output, "SOURCE.json", result, replace=True)
+    return result
+
+
+def fetch_eth3d_stereo(cache, progress, cancel, max_bytes):
+    import eth3d_stereo_data
+    dataset = eth3d_stereo_data.DATASET_ID
+    cache.mkdir(parents=True, exist_ok=True)
+    output = cache / dataset
+    with cache_lock(cache):
+        output.mkdir(parents=True, exist_ok=True)
+        budget = Budget(output / "download-ledger.json", max_bytes, dataset_id=dataset, progress=progress, cancel=cancel)
+        eth3d_stereo_data.download_assets(output, budget)
+        result = {"complete": True, "dataset": dataset, "path": str(output), "downloaded_bytes": budget.bytes_done,
+                  "provenance": eth3d_stereo_data.provenance()}
+        budget.checkpoint()
+        json_file(output, "SOURCE.json", result, replace=True)
+    return result
+
+
 def fetch(dataset, *, cache, progress, cancel, max_bytes):
+    if dataset == "pose-baseline-14":
+        return fetch_pose_baseline(cache, progress, cancel, max_bytes)
+    if dataset == "xyzibd-multiview":
+        return fetch_xyz_multiview(cache, progress, cancel, max_bytes)
     if dataset == "bop-ycbv-poses":
         return fetch_published_bop(cache, progress, cancel, max_bytes)
-    if dataset in MODEL_ASSETS or dataset == "foundationpose":
+    if dataset in MODEL_ASSETS or dataset in ("foundationpose", matching_assets.MODEL_ID):
         return fetch_onnx_model(dataset, cache, progress, cancel, max_bytes)
     if dataset == meta_sam21_assets.MODEL_ID:
         return fetch_meta_sam21(cache, progress, cancel, max_bytes)
+    if dataset == nerf_assets.MODEL_ID:
+        return fetch_research_model(nerf_assets, "NeRF-pytorch / PyTorch CPU 2.6.0", cache, progress, cancel, max_bytes)
+    if dataset == fast_foundationstereo_assets.MODEL_ID:
+        return fetch_research_model(fast_foundationstereo_assets, "NVIDIA Fast-FoundationStereo / PyTorch CPU 2.6.0",
+                                    cache, progress, cancel, max_bytes)
+    if dataset == "eth3d-stereo-training":
+        return fetch_eth3d_stereo(cache, progress, cancel, max_bytes)
+    if dataset == "mapanything-apache":
+        import mapanything_assets
+        return fetch_research_model(mapanything_assets, "Original MapAnything / PyTorch CPU",
+                                    cache, progress, cancel, max_bytes, allowed_bytes=6_000_000_000)
     if dataset == "usda-handeye":
         return fetch_handeye(cache, progress, cancel, max_bytes)
     presets = {

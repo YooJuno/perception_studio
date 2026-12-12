@@ -1,6 +1,8 @@
 #include "nuscenes_track_review_ui.hpp"
 #include "session_review_bundle_ui.hpp"
+#include "static_map_ui.hpp"
 #include "track_review.hpp"
+#include "perception/workspace.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/training_job.hpp>
@@ -33,7 +35,8 @@ struct Dialog {
   Json baseline, comparison;
   Job task = Job::None;
   std::string error;
-  bool show{}, ready{};
+  ImVec2 viewport_size{};
+  bool show{}, ready{}, center_after_layout{};
 };
 
 Dialog dialog;
@@ -135,7 +138,7 @@ void MetricRow(const char* label, const char* key, bool percentage)
   ImGui::TextUnformatted(label);
   for (const auto* result : {&dialog.baseline, dialog.comparison.is_null() ? nullptr : &dialog.comparison.at("revised")}) {
     ImGui::TableNextColumn();
-    if (!result || result->at(key).is_null()) ImGui::TextUnformatted("–");
+    if (!result || result->at(key).is_null()) ImGui::TextUnformatted("-");
     else if (percentage) ImGui::Text("%.2f%%", result->at(key).get<double>() * 100.);
     else ImGui::Text("%zu", result->at(key).get<std::size_t>());
   }
@@ -174,14 +177,14 @@ std::optional<TrackSwitchFocus> DrawCases()
     ImGui::PushID(index++);
     ImGui::TableNextColumn();
     const auto& focus = item.focus;
-    const auto label = std::to_string(focus.previous_frame + 1) + " → " + std::to_string(focus.current_frame + 1);
+    const auto label = std::to_string(focus.previous_frame + 1) + " -> " + std::to_string(focus.current_frame + 1);
     if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) {
       selected = focus;
     }
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(item.label.c_str());
     ImGui::TableNextColumn();
-    ImGui::Text("%s → %s", focus.previous_id.c_str(), focus.current_id.c_str());
+    ImGui::Text("%s -> %s", focus.previous_id.c_str(), focus.current_id.c_str());
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(item.id_changed && item.reacquired ? "ID switch after gap" : item.id_changed ? "ID switch" : "Reacquired");
     ImGui::PopID();
@@ -201,11 +204,13 @@ void OpenNuScenesTrackReview(std::shared_ptr<const PreparedSession> session, std
   dialog.show = true;
 }
 
-void DrawNuScenesTrackReview()
+void DrawNuScenesTrackReview(const fs::path& static_runs)
 {
   if (!dialog.session) return;
+  const bool opening = std::exchange(dialog.show, false);
+  const bool was_ready = dialog.ready;
   try {
-    if (std::exchange(dialog.show, false)) {
+    if (opening) {
       ImGui::OpenPopup(Title);
       if (!dialog.ready && dialog.task == Job::None) Start(Job::Prepare);
       else if (dialog.ready) LoadComparison();
@@ -214,37 +219,53 @@ void DrawNuScenesTrackReview()
   } catch (const std::exception& error) {
     dialog.error = error.what();
   }
+  if (!ImGui::IsPopupOpen(Title)) return;
   const auto* viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowSize({std::min(690.f, viewport->Size.x - 24.f), 0.f}, ImGuiCond_Appearing);
+  const float available_width = std::max(1.f, viewport->WorkSize.x - 24.f);
+  const float available_height = std::max(1.f, viewport->WorkSize.y - 24.f);
+  const bool viewport_changed = dialog.viewport_size.x != viewport->WorkSize.x ||
+                                dialog.viewport_size.y != viewport->WorkSize.y;
+  dialog.viewport_size = viewport->WorkSize;
+  // Auto-size uses the previous frame's content size, so center again after drawing the loaded results.
+  const bool center = std::exchange(dialog.center_after_layout, false) || opening || viewport_changed;
+  if (!was_ready && dialog.ready) dialog.center_after_layout = true;
+  if (center) ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
+  ImGui::SetNextWindowSizeConstraints({std::min(460.f, available_width), 0.f},
+                                      {std::min(690.f, available_width), available_height});
   if (!ImGui::BeginPopupModal(Title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
   ImGui::TextUnformatted(Scene().c_str());
   const bool busy = dialog.task != Job::None || TrackReviewBusy();
   try {
     if (dialog.task != Job::None) ImGui::TextDisabled("%s", dialog.task == Job::Prepare ?
-        "Opening full-rate tracking results…" : "Scoring the saved track revision…");
+        "Opening full-rate tracking results..." : "Scoring the saved track revision...");
     if (dialog.ready) {
       ImGui::TextDisabled("%zu tracks on camera keyframes", dialog.tracks);
+      ImGui::Spacing();
       ImGui::BeginDisabled(busy);
-      const bool open = ImGui::Button("Open tracks");
+      const bool open = PrimaryAction("Open tracks");
+      SameLineIfFits("Static background...");
+      ImGui::BeginDisabled(static_runs.empty());
+      const bool static_background = ImGui::Button("Static background...");
+      ImGui::EndDisabled();
       bool compare = false;
       bool export_tracks = false;
       if (!dialog.revision.empty()) {
         if (!dialog.baseline.is_null()) {
-          ImGui::SameLine();
           compare = ImGui::Button("Compare saved revision");
+          SameLineIfFits("Export approved track boxes...");
         }
-        ImGui::SameLine();
-        export_tracks = ImGui::Button("Export approved track boxes…");
+        export_tracks = ImGui::Button("Export approved track boxes...");
       }
       ImGui::EndDisabled();
       DrawMetrics();
       ImGui::BeginDisabled(busy);
       const auto focus = DrawCases();
       ImGui::EndDisabled();
-      if (open || focus || export_tracks) {
+      if (open || focus || export_tracks || static_background) {
         if (open) OpenRunTrackReview(dialog.session, Tracklets(), Revisions(), dialog.frame, ReturnToReport);
         else if (focus) OpenTrackSwitchReview(dialog.session, Tracklets(), Revisions(), *focus, ReturnToReport);
-        else OpenReviewedSceneExport(dialog.session, dialog.run / "labels", Scene(), dialog.revision);
+        else if (export_tracks) OpenReviewedSceneExport(dialog.session, dialog.run / "labels", Scene(), dialog.revision);
+        else OpenStaticMap(Scene(), dialog.revision.empty() ? Tracklets() : dialog.revision, "studio", static_runs);
         ImGui::CloseCurrentPopup();
       } else if (compare) {
         Start(Job::Compare);

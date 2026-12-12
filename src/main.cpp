@@ -3,6 +3,7 @@
 #include "perception/loop_review.hpp"
 #include "perception/mapping_review.hpp"
 #include "static_map.hpp"
+#include "static_map_ui.hpp"
 #include "perception/session.hpp"
 #include "perception/session_quality.hpp"
 #include "loop_maps.hpp"
@@ -154,12 +155,15 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio vision --navsim-review DIRECTORY\n"
                 << "       perception_studio vision --trajectory-review DIRECTORY|REPORT.json\n"
                 << "       perception_studio --industrial-job FILE [--output REPORT]\n"
+                << "       perception_studio --industrial-export REPORT --output DIRECTORY\n"
                 << "       perception_studio --bop FOLDER [--view N --image ID --instance N] [--output REPORT]\n"
                 << "       perception_studio --bop FOLDER --image ID --segmentation depth|efficient-sam|sam2.1-tiny|sam2.1-meta-tiny [--compare | --candidate N --model N]\n"
                 << "       perception_studio --bop FOLDER --image ID --pose-csv FILE [--view N --instance N --rank N]\n"
-                << "       perception_studio --bop FOLDER --image ID --foundationpose [--view N --instance N]\n"
+                << "       perception_studio --bop FOLDER --image ID --foundationpose [--view N --instance N] [--foundationpose-backend onnx-cpu|nvidia-cuda]\n"
                 << "       perception_studio --bop FOLDER --image ID --foundationpose --segmentation METHOD --model N (--candidate N | --target-pixel X,Y) [--view N --instance N]\n"
                 << "       perception_studio --bop FOLDER --image ID --segmentation sam2.1-tiny|sam2.1-meta-tiny --prompt-pixel X,Y [--model N] [--foundationpose --instance N]\n"
+                << "       perception_studio vision --object-clouds RESULT\n"
+                << "       perception_studio vision --mini-download\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;
     }
@@ -188,6 +192,20 @@ int Run(std::vector<std::string> args)
     }
     perception::OpenNuScenesImport(source, true, release, scenes);
     args.erase(args.begin() + 1, args.begin() + end);
+  }
+  if (args.size() > 1 && args[1] == "--object-clouds") {
+    if (args.size() < 3) throw std::runtime_error("--object-clouds needs a static background result folder");
+    perception::OpenStaticResult(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (args.size() > 1 && args[1] == "--loop-review") {
+    if (args.size() < 3) throw std::runtime_error("--loop-review needs a saved loop or scan alignment report");
+    perception::OpenLoopReview(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (args.size() > 1 && args[1] == "--mini-download") {
+    perception::OpenNuScenesMiniDownload();
+    args.erase(args.begin() + 1);
   }
   if (args.size() > 1 && args[1] == "--industrial-open") {
     if (args.size() < 3) throw std::runtime_error("--industrial-open needs a job file or BOP dataset directory");
@@ -220,8 +238,10 @@ int Run(std::vector<std::string> args)
   }
   if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--inspect-loop") {
     if (args.size() != 3) throw std::runtime_error("--inspect-loop needs a loop review JSON report");
-    const auto candidates = perception::ReadLoopReview(std::filesystem::u8path(args[2]));
-    std::cout << "Loop candidates: " << candidates.size() << '\n';
+    const auto review = perception::ReadLoopDecisions(std::filesystem::u8path(args[2]));
+    const auto& candidates = review.candidates;
+    std::cout << (review.kiss_matcher ? "KISS-Matcher alignments: " : review.map_closures ? "MapClosures candidates: " : "Loop candidates: ")
+              << candidates.size() << '\n';
     if (!candidates.empty()) {
       const auto& first = candidates.front();
       const auto scan = perception::BuildLoopOverlay(first);
@@ -229,6 +249,9 @@ int Run(std::vector<std::string> args)
                 << "Query " << first.query.label << " | " << scan.query.points.size() << " points\n"
                 << "Query in anchor coordinates: " << scan.query.origin.x << ' ' << scan.query.origin.y << ' '
                 << scan.query.origin.z << " m\n";
+      if (first.reference_status == perception::LoopReference::Measured) {
+        std::cout << "Alignment error: " << *first.translation_error_m << " m / " << *first.rotation_error_deg << " deg\n";
+      }
     }
     return 0;
   }

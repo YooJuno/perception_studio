@@ -37,12 +37,27 @@ InputFormat ScanFormat(const SessionFrame& frame)
   const auto extension = frame.scan.extension().u8string();
   if (extension == ".pcd") return InputFormat::Pcd;
   if (extension == ".npy") return InputFormat::Numpy;
-  if (extension == ".bin" && (frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1")) {
+  if (extension == ".bin" && (frame.dataset == "kitti-raw" || frame.dataset == "kitti-odometry" ||
+                              frame.dataset == "boreas-objects-v1")) {
     return InputFormat::KittiXyzi;
   }
   if (extension == ".bin" && frame.dataset == "nuscenes") return InputFormat::NuScenesXyzir;
   throw std::runtime_error("Unsupported scan format for frame " + frame.token);
 }
+}
+
+FrameHandle MakeLidarFrame(const SessionFrame& frame)
+{
+  if (!std::filesystem::is_regular_file(frame.scan)) {
+    throw std::runtime_error("LiDAR scan is missing: " + frame.scan.u8string());
+  }
+  FrameHandle input;
+  input.path = frame.scan;
+  input.format = ScanFormat(frame);
+  input.scan_timestamp_ns = frame.timestamp_ns;
+  input.bag_timestamp_ns = frame.timestamp_ns.value_or(0);
+  input.label = frame.token;
+  return input;
 }
 
 std::vector<FrameHandle> MakeLidarFrames(const std::vector<const SessionFrame*>& frames,
@@ -59,16 +74,7 @@ std::vector<FrameHandle> MakeLidarFrames(const std::vector<const SessionFrame*>&
       throw std::runtime_error("A LiDAR sequence requires ordered scan timestamps in one clock domain");
     }
     previous = frame.timestamp_ns;
-    if (!std::filesystem::is_regular_file(frame.scan)) {
-      throw std::runtime_error("LiDAR scan is missing: " + frame.scan.u8string());
-    }
-    FrameHandle input;
-    input.path = frame.scan;
-    input.format = ScanFormat(frame);
-    input.scan_timestamp_ns = frame.timestamp_ns;
-    input.bag_timestamp_ns = *frame.timestamp_ns;
-    input.label = frame.token;
-    inputs.push_back(std::move(input));
+    inputs.push_back(MakeLidarFrame(frame));
   }
   return inputs;
 }

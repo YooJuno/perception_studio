@@ -4,21 +4,32 @@
 #include <opencv2/imgcodecs.hpp>
 
 #include <chrono>
+#include <atomic>
 
 namespace perception::industrial {
 namespace {
+std::atomic<bool> nvidia_backend{false};
 std::filesystem::path ModelDirectory()
 {
   const auto cache = IndustrialCache();
-  return cache.empty() ? cache : cache / "foundationpose";
+  return cache.empty() ? cache : cache / (nvidia_backend ? "foundationpose-nvidia" : "foundationpose");
 }
 
 }
+
+void SetFoundationPoseBackend(std::string_view backend)
+{
+  if (backend != "onnx-cpu" && backend != "nvidia-cuda") throw std::runtime_error("Select onnx-cpu or nvidia-cuda");
+  nvidia_backend = backend == "nvidia-cuda";
+}
+
+bool NvidiaFoundationPoseSelected() { return nvidia_backend; }
 
 bool FoundationPoseInstalled()
 {
   const auto directory = ModelDirectory();
   std::error_code error;
+  if (nvidia_backend) return !directory.empty() && std::filesystem::is_regular_file(directory / "RUNTIME.json", error);
   return !directory.empty() && std::filesystem::is_regular_file(directory / "SOURCE.json", error) &&
     std::filesystem::is_regular_file(ModelRuntimePython(directory), error) &&
     std::filesystem::file_size(directory / "refine_net.onnx", error) == 68'170'193 &&
@@ -28,16 +39,21 @@ bool FoundationPoseInstalled()
 namespace {
 Json RunFoundationPose(Json config, const cv::Mat& mask)
 {
-  if (!FoundationPoseInstalled()) throw std::runtime_error("Install FoundationPose in 3D Machine Vision");
+  if (!FoundationPoseInstalled()) throw std::runtime_error(nvidia_backend ?
+    "Configure NVIDIA FoundationPose with tools/industrial/python/foundationpose_nvidia.py first" :
+    "Install FoundationPose from 3D Machine Vision > Downloads");
   const auto directory = ModelDirectory();
-  const auto worker = std::filesystem::u8path(PERCEPTION_INDUSTRIAL_TOOLS) / "python/foundationpose_worker.py";
+  const auto worker = std::filesystem::u8path(PERCEPTION_INDUSTRIAL_TOOLS) /
+    (nvidia_backend ? "python/foundationpose_nvidia.py" : "python/foundationpose_worker.py");
   std::vector<unsigned char> mask_png;
   if (!cv::imencode(".png", mask, mask_png) || mask_png.size() > 16'000'000) {
     throw std::runtime_error("Cannot encode the selected FoundationPose mask");
   }
   config["mask_png_bytes"] = mask_png.size();
   studio::runtime::ModelProcess process;
-  process.Open(ModelRuntimePython(directory), {"-B", "-u", worker, directory}, directory / "worker.log");
+  const auto python = nvidia_backend ? std::filesystem::u8path(ReadJson(directory / "RUNTIME.json").at("python").get<std::string>()) :
+                                      ModelRuntimePython(directory);
+  process.Open(python, {"-B", "-u", worker, directory}, directory / "worker.log");
 #ifndef _WIN32
   process.SetDeadline(std::chrono::seconds(240));
 #endif
@@ -57,6 +73,7 @@ ObjectFit EstimateFoundationPose(const Json& config, const std::filesystem::path
   Json inputs;
   for (const auto* key : {"camera_matrix", "depth_scale_m", "model_scale_m"}) inputs[key] = config.at(key);
   for (const auto* key : {"color", "depth", "model"}) inputs[key] = Asset(root, config.at(key)).u8string();
+  inputs["mask_source"] = config.contains("mask") ? "annotated_or_supplied" : "selected_automatic_mask";
   // Pass the exact same decoded mask to the estimator and the point-cloud preview.
   auto inference = RunFoundationPose(std::move(inputs), mask);
   const auto pose = ReadPose(inference.at("T_camera_object"), "FoundationPose pose");

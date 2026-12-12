@@ -37,10 +37,11 @@ target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json:
 
 add_executable(perception_studio MACOSX_BUNDLE
   src/main.cpp src/boreas_examples_ui.cpp src/industrial.cpp src/industrial_bop_results.cpp src/industrial_calibration.cpp src/industrial_cli.cpp
-  src/industrial_consistency.cpp src/industrial_consistency_ui.cpp src/industrial_dataset.cpp
+  src/industrial_consistency.cpp src/industrial_consistency_ui.cpp src/industrial_fusion.cpp src/industrial_dataset.cpp
   src/industrial_foundationpose.cpp src/industrial_mask_model.cpp
+  src/industrial_study.cpp src/industrial_study_ui.cpp
   src/industrial_mask_preview.cpp src/industrial_pose.cpp src/industrial_segmentation.cpp src/industrial_ui.cpp
-  src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp
+  src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp src/lidar_research_ui.cpp
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
   src/map_pair.cpp src/mapping_review.cpp src/mapping_review_ui.cpp src/session_mapping.cpp src/session_motion.cpp
   src/static_map.cpp src/static_map_ui.cpp

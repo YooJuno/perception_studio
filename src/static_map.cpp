@@ -71,11 +71,36 @@ bool CanCleanStaticScene(const SessionFrame& frame)
     (frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1" || frame.dataset == "nuscenes");
 }
 
+bool StaticMotionSettings::Valid() const
+{
+  return std::isfinite(stationary_m_s) && std::isfinite(moving_m_s) && std::isfinite(padding_m) &&
+         stationary_m_s >= 0. && moving_m_s > stationary_m_s && padding_m >= 0.;
+}
+
+fs::path NuScenesSweepDetectionRun(const fs::path& tracklets)
+{
+  const auto review = tracklets.parent_path();
+  if (tracklets.filename() != "tracklets.jsonl" || review.filename() != "track-review") return {};
+  const auto run = review.parent_path();
+  for (const auto* file : {"summary.json", "scans.tsv", "native/tracks.tsv", "native/tracking-timings.tsv"}) {
+    std::error_code status;
+    if (!fs::is_regular_file(run / file, status)) return {};
+  }
+  return run;
+}
+
 fs::path StartStaticScene(lidar_viewer::TrainingJob& job, const PreparedSession& session, std::string_view scene,
-                          const fs::path& tracks, std::string_view profile, bool approved_only, const fs::path& runs)
+                          const fs::path& tracks, std::string_view profile, bool approved_only, const fs::path& runs,
+                          const StaticMotionSettings& motion, bool accumulate_objects, float object_voxel, float object_inset)
 {
   if (job.Running() || runs.empty() || profile.empty() || !fs::is_regular_file(tracks)) {
     throw std::runtime_error("Choose a track file, tracker profile and output folder");
+  }
+  if (!motion.Valid()) throw std::runtime_error("Set increasing nonnegative speeds and nonnegative box padding");
+  fs::path sweep_run;
+  if (motion.use_nuscenes_sweeps) {
+    sweep_run = NuScenesSweepDetectionRun(tracks);
+    if (sweep_run.empty() || approved_only) throw std::runtime_error("Choose the unedited tracklets.jsonl from a nuScenes detection run");
   }
   fs::create_directories(runs);
   std::size_t index = 1;
@@ -85,8 +110,15 @@ fs::path StartStaticScene(lidar_viewer::TrainingJob& job, const PreparedSession&
   std::vector<std::string> args{Python().u8string(), "-u",
     (fs::u8path(PERCEPTION_TOOLS) / "static_scene.py").u8string(), session.manifest.u8string(),
     fs::absolute(tracks).u8string(), "--scene=" + std::string(scene), "--profile=" + std::string(profile),
+    "--stationary-speed", std::to_string(motion.stationary_m_s), "--moving-speed", std::to_string(motion.moving_m_s),
+    "--padding-m", std::to_string(motion.padding_m),
     "--output", filtered.u8string()};
   if (approved_only) args.emplace_back("--approved-only");
+  if (!sweep_run.empty()) args.insert(args.end(), {"--nuscenes-sweep-motion", fs::absolute(sweep_run).u8string()});
+  if (accumulate_objects) {
+    args.insert(args.end(), {"--object-voxel", std::to_string(object_voxel),
+                            "--object-inset", std::to_string(object_inset)});
+  }
   job.StartCommand(args, run / "worker.log");
   return filtered;
 }
@@ -101,12 +133,39 @@ StaticSceneSummary ReadStaticSceneSummary(const fs::path& filtered)
   }
   StaticSceneSummary summary{Count(report, "frames"), Count(report, "posed_frames"), Count(report, "changed_scans"),
     Count(report, "removed_points"), report.contains("stationary_observations") ? Count(report, "stationary_observations") : 0,
-    fs::u8path(report.at("source_recording").get<std::string>())};
+    fs::u8path(report.at("source_recording").get<std::string>()),
+    report.contains("missing_geometry_or_pose") ? Count(report, "missing_geometry_or_pose") : 0};
+  if (report.contains("motion_estimation")) {
+    const auto& motion = report.at("motion_estimation");
+    if (motion.value("source", "") == "nuscenes_confirmed_measured_sweeps") {
+      summary.motion_support_sweeps = Count(motion, "support_sweeps");
+    }
+  }
   if (summary.original.empty() || summary.frames == 0 || summary.posed_frames > summary.frames ||
       summary.changed_scans > summary.frames || summary.changed_scans > summary.removed_points) {
     throw std::runtime_error("Invalid static scene frame counts");
   }
   return summary;
+}
+
+fs::path StartStaticAnnotationAudit(lidar_viewer::TrainingJob& job, const fs::path& filtered,
+                                  const fs::path& dataset, const std::string& release)
+{
+  if (job.Running() || !fs::is_directory(dataset)) throw std::runtime_error("Choose the original nuScenes dataset folder");
+  const auto root = filtered / "annotation-audit";
+  fs::create_directories(root);
+  for (unsigned index = 1; index < 100000; ++index) {
+    const auto run = root / ("run-" + std::to_string(index));
+    if (!fs::create_directory(run)) continue;
+    const auto output = run / "result";
+    std::vector<std::string> args{Python().u8string(), "-u",
+      (fs::u8path(PERCEPTION_TOOLS) / "static_map_annotation_audit.py").u8string(),
+      fs::absolute(dataset).u8string(), fs::absolute(filtered).u8string(), "--output", output.u8string()};
+    if (!release.empty()) args.insert(args.end(), {"--version", release});
+    job.StartCommand(args, run / "worker.log");
+    return output / "report.json";
+  }
+  throw std::runtime_error("Choose a new static background result folder");
 }
 
 MapPair CompareStaticMaps(const fs::path& filtered, float voxel, mapping::Progress& progress)

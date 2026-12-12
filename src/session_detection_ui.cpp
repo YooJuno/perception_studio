@@ -2,6 +2,7 @@
 #include "session_labels.hpp"
 #include "nuscenes_track_review_ui.hpp"
 #include "session_review_bundle_ui.hpp"
+#include "perception/workspace.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/config.hpp>
@@ -230,33 +231,36 @@ void DrawRun(const DetectionRun& run)
   const auto model = std::find_if(std::begin(models), std::end(models), [&](const auto& item) {
     return run.model == item.id;
   });
-  ImGui::Text("%s  |  Score %.2f", model == std::end(models) ? run.model.c_str() : model->name, run.score);
-  ImGui::TextDisabled("%zu %s processed  |  %zu camera keyframes", run.scans,
-                      run.sweeps ? "LiDAR scans" : "LiDAR keyframes", run.keyframes);
+  ImGui::TextWrapped("%s · Score %.2f", model == std::end(models) ? run.model.c_str() : model->name, run.score);
+  ImGui::TextWrapped("%zu %s processed · %zu camera keyframes", run.scans,
+                     run.sweeps ? "LiDAR scans" : "LiDAR keyframes", run.keyframes);
   if (run.scored) {
     ImGui::TextDisabled("Local comparison with official annotations");
     if (run.precision) ImGui::Text("Precision %.1f%%", *run.precision * 100.);
     if (run.recall) {
-      if (run.precision) ImGui::SameLine(0.f, 20.f);
+      if (run.precision) SameLineIfFits("Recall 100.0%");
       ImGui::Text("Recall %.1f%%", *run.recall * 100.);
     }
     if (run.idf1) {
-      if (run.precision || run.recall) ImGui::SameLine(0.f, 20.f);
+      if (run.precision || run.recall) SameLineIfFits("IDF1 100.0%");
       ImGui::Text("IDF1 %.1f%%", *run.idf1 * 100.);
     }
   } else ImGui::TextDisabled("Official annotations are unavailable for this release.");
-  if (ImGui::Button("Review current frame")) ReviewFrame(dialog.frame, run);
-  ImGui::SameLine();
+  ImGui::Spacing();
+  if (PrimaryAction("Review current frame")) ReviewFrame(dialog.frame, run);
+  if (run.sweeps) {
+    SameLineIfFits("Review tracks…");
+    if (ImGui::Button("Review tracks…")) {
+      OpenNuScenesTrackReview(dialog.session, dialog.frame, run.directory);
+      ImGui::CloseCurrentPopup();
+    }
+  }
   if (ImGui::Button("Export reviewed frames…")) {
     OpenReviewedSceneExport(dialog.session, run.directory / "labels", Scene());
     ImGui::CloseCurrentPopup();
   }
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Copy result folder")) ImGui::SetClipboardText(run.directory.u8string().c_str());
-  if (run.sweeps && ImGui::Button("Review tracks…")) {
-    OpenNuScenesTrackReview(dialog.session, dialog.frame, run.directory);
-    ImGui::CloseCurrentPopup();
-  }
+  SameLineIfFits("Copy result folder");
+  if (ImGui::Button("Copy result folder")) ImGui::SetClipboardText(run.directory.u8string().c_str());
   if (run.cases.empty()) return;
   ImGui::Spacing();
   if (ImGui::BeginTable("Frames with detection errors", 3,
@@ -319,15 +323,19 @@ void DrawSceneDetection(const fs::path& cache)
     }
   }
   const auto* viewport = ImGui::GetMainViewport();
-  const auto width = std::min(495.f, viewport->Size.x - 24.f);
+  const float available_width = std::max(1.f, viewport->WorkSize.x - 24.f);
+  const float available_height = std::max(1.f, viewport->WorkSize.y - 24.f);
   ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
-  ImGui::SetNextWindowSizeConstraints({width, 0.f}, {std::min(570.f, viewport->Size.x - 24.f), viewport->Size.y - 24.f});
+  ImGui::SetNextWindowSizeConstraints({std::min(495.f, available_width), 0.f},
+                                      {std::min(570.f, available_width), available_height});
   if (!ImGui::BeginPopupModal("Scene detection", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
   try {
     PollDetection();
     ImGui::TextUnformatted(Scene().c_str());
     ImGui::BeginDisabled(dialog.running);
-    ImGui::SetNextItemWidth(245.f);
+    const float label_width = ImGui::CalcTextSize("Minimum score").x + ImGui::GetStyle().ItemInnerSpacing.x;
+    const float input_width = std::clamp(ImGui::GetContentRegionAvail().x - label_width, 1.f, 245.f);
+    ImGui::SetNextItemWidth(input_width);
     if (ImGui::BeginCombo("Model", models[dialog.model].name)) {
       for (std::size_t index = 0; index < std::size(models); ++index) {
         const bool installed = Installed(index);
@@ -337,9 +345,9 @@ void DrawSceneDetection(const fs::path& cache)
       ImGui::EndCombo();
     }
     if (!Installed(dialog.model)) ImGui::TextWrapped("Install a model from LiDAR's Objects panel to start detection.");
-    ImGui::SetNextItemWidth(245.f);
+    ImGui::SetNextItemWidth(input_width);
     ImGui::SliderFloat("Minimum score", &dialog.score, .10f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-    ImGui::Checkbox("Run tracking at the full LiDAR sweep rate", &dialog.sweeps);
+    ImGui::Checkbox("Track at full LiDAR rate", &dialog.sweeps);
     ImGui::EndDisabled();
     if (dialog.running) {
       ImGui::BeginDisabled(dialog.cancelled);
@@ -349,12 +357,12 @@ void DrawSceneDetection(const fs::path& cache)
                          "Starting the native detector…" : dialog.progress.c_str());
     } else {
       ImGui::BeginDisabled(!Installed(dialog.model) || cache.empty());
-      if (ImGui::Button("Run detection")) {
+      if (PrimaryAction("Run detection")) {
         try { StartDetection(directory); }
         catch (const std::exception& error) { dialog.error = error.what(); }
       }
       ImGui::EndDisabled();
-      ImGui::SameLine();
+      SameLineIfFits("Close");
       if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
       if (dialog.cancelled) ImGui::TextDisabled("%s", dialog.progress.c_str());
     }

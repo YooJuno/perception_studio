@@ -101,6 +101,10 @@ def check_automatic_mask(executable, root):
     compare = command + ["--segmentation", "depth", "--model", "1", "--instance", "0", "--foundationpose"]
     missed = subprocess.run(compare + ["--target-pixel", "0,0"], capture_output=True, text=True, check=True)
     comparison = json.loads(missed.stdout)
+    failed_case = root / "failed-pose-report.json"
+    failed_case.write_text(json.dumps(comparison), encoding="utf-8")
+    reopened = json.loads(subprocess.check_output([executable, "--industrial-job", str(failed_case)], text=True))
+    assert reopened == comparison, reopened
     assert "candidate" not in comparison["dataset"] and comparison["mask_iou"] == 0
     for method in (comparison, comparison["pose_comparison"]["pcl"]):
         assert method["object"]["status"] == "no_target_candidate", method
@@ -126,6 +130,34 @@ def check_automatic_mask(executable, root):
     report = json.loads(replay.stdout)
     assert report["prediction"]["count"] == 2 and report["prediction"]["score"] == .9, report
     assert report["reference"]["translation_error_m"] < 1e-9, report
+
+    # Multi-sensor BOP CSVs need an explicit matching camera sidecar.
+    for stem in ("scene_camera", "scene_gt", "scene_gt_info"):
+        source = scene / f"{stem}.json"
+        if source.is_file(): (scene / f"{stem}_photoneo.json").write_bytes(source.read_bytes())
+    for stream in ("depth", "mask_visib"):
+        target = scene / f"{stream}_photoneo"
+        target.mkdir()
+        for source in (scene / stream).iterdir():
+            (target / source.name).write_bytes(source.read_bytes())
+    catalog = json.loads(subprocess.check_output([executable, "--bop", dataset], text=True))
+    sensor_view = next(view["view"] for view in catalog if view["sensor"] == "photoneo")
+    sensor_command = command + ["--view", str(sensor_view), "--pose-csv", str(predictions)]
+    refused = subprocess.run(sensor_command, text=True, capture_output=True)
+    assert refused.returncode and ".meta.json" in refused.stderr, refused
+    sidecar = Path(str(predictions) + ".meta.json")
+    sidecar.write_text(json.dumps({"dataset": dataset.name, "sensor": "realsense", "pose_frame": "selected_sensor_camera"}))
+    refused = subprocess.run(sensor_command, text=True, capture_output=True)
+    assert refused.returncode and "match the selected" in refused.stderr, refused
+    sidecar.write_text(json.dumps({"dataset": dataset.name, "sensor": "photoneo", "pose_frame": "selected_sensor_camera"}))
+    sensor_report = json.loads(subprocess.check_output(sensor_command, text=True))
+    assert sensor_report["reference"]["translation_error_m"] < 1e-9, sensor_report
+    for path in scene.glob("*_photoneo*"):
+        if path.is_dir():
+            for child in path.iterdir(): child.unlink()
+            path.rmdir()
+        else:
+            path.unlink()
 
     (scene / "scene_gt.json").unlink()
     (masks / "000007_000000.png").unlink()
@@ -165,6 +197,10 @@ def check_foundationpose_guidance(executable, root, camera, object_pose, capture
         np.testing.assert_allclose(report["T_base_tcp_goal"], base_camera @ object_pose @ tool_offset, atol=1e-12)
         assert report["object"]["T_camera_object"] == object_pose.tolist()
     assert report["guidance"]["capture_timestamp_skew_ms"] == 30
+    for calibration in (fixed, wrist):
+        misaligned = json.loads(run(calibration, {**instance, "robot_timestamp_ns": time + 30_000_001}).stdout)
+        assert misaligned["guidance"]["status"] == "capture_time_mismatch", misaligned
+        assert "T_base_object" not in misaligned and "T_base_tcp_goal" not in misaligned
 
     for obj, status in (({"T_object_tcp": tool_offset.tolist()}, "missing_tool_pose_at_capture"),
                         ({**instance, "robot_timestamp_ns": time + 30_000_001}, "capture_time_mismatch"),
@@ -253,6 +289,52 @@ def check_pose_consistency(executable, root):
     chain = compare(first, second, chained)
     assert chain["status"] == "inconsistent" and not chain["agreement_group"], chain
 
+    # Complementary measured surfaces must fuse using camera trajectories, preserving
+    # the robot frame rather than independently snapping every view onto the CAD pose.
+    surface = np.array([[0, 0, 0], [.02, 0, 0], [0, .02, 0], [.02, .02, 0]])
+    anchor = json.loads((root / first).read_text())
+    base_object = np.asarray(anchor["T_base_object"])
+    offset = pose((0, 0, 0), (.1, 0, 0))
+    for index, filename in enumerate((first, second)):
+        report_file = root / filename
+        report = json.loads(report_file.read_text())
+        base_camera = np.asarray(report["T_base_camera_at_capture"])
+        report["T_base_object"] = base_object.tolist()
+        report["object"]["T_camera_object"] = (np.linalg.inv(base_camera) @ base_object).tolist()
+        report["T_base_tcp_goal"] = (base_object @ offset).tolist()
+        report["guidance"] = {"T_object_tcp": offset.tolist()}
+        transform = np.linalg.inv(base_camera) @ base_object
+        selected = surface[index * 2:index * 2 + 2]
+        camera_points = selected @ transform[:3, :3].T + transform[:3, 3]
+        report["observation"] = {"frame": "camera", "model": "/fixed/part.ply", "model_scale_m": 1.,
+                                 "points_m": camera_points.tolist(), "cad_points_m": surface.tolist()}
+        report_file.write_text(json.dumps(report))
+        restored = json.loads(subprocess.check_output([executable, "--industrial-job", report_file], text=True))
+        assert restored == report
+    compare(first, second, flipped)
+    job = root / "consistency-job.json"
+    completed = json.loads(subprocess.check_output([executable, "--industrial-job", job], text=True))
+    fusion = completed["fusion"]
+    assert fusion["status"] == "ready" and fusion["used_views"] == 2 and fusion["points"] == 4, fusion
+    np.testing.assert_allclose([fusion["best_single_view_coverage"], fusion["cad_sample_coverage"], fusion["coverage_gain"]],
+                               [.5, 1., .5], atol=1e-12)
+    assert fusion["residual"]["cad_sample_rmse_m"] < 1e-6, fusion
+    assert completed["pose_consistency"]["pairs"][0]["tcp_position_difference_m"] < 1e-12, completed
+    expected = surface @ base_object[:3, :3].T + base_object[:3, 3]
+    for point in fusion["points_m"]:
+        assert np.linalg.norm(expected - point, axis=1).min() < 1e-6, fusion
+    saved = root / "saved-fusion.json"
+    saved.write_text(json.dumps(completed))
+    replay = json.loads(subprocess.check_output([executable, "--industrial-job", saved], text=True))
+    assert replay == completed
+    unavailable = json.loads((root / second).read_text())
+    del unavailable["observation"]
+    (root / second).write_text(json.dumps(unavailable))
+    compare(first, second)
+    limited = json.loads(subprocess.check_output([executable, "--industrial-job", job], text=True))
+    assert limited["fusion"]["status"] == "insufficient_observations", limited
+    assert limited["fusion"]["used_views"] == 1 and "points_m" not in limited["fusion"], limited
+
 
 def main(executable):
     camera = pose((.12, -.18, .23), (.054, -.022, .08))
@@ -285,6 +367,12 @@ def main(executable):
             report = json.loads(run(calibration).stdout)
             result = report["calibration"]
             assert result["accepted"] and result["held_out"]["samples"] == 2, result
+            assert result["validation_scope"] == "fit_and_held_out", result
+            motion = result["fitting_motion"]
+            assert motion["samples"] == 6, motion
+            for energy in (motion["robot_rotation_energy_rad2"], motion["target_rotation_energy_rad2"]):
+                assert energy[0] >= energy[1] >= energy[2] >= 0, motion
+                assert energy[1] >= motion["second_axis_threshold_rad2"], motion
             np.testing.assert_allclose(result["T_base_camera" if fixed else "T_tool_camera"], camera, atol=1e-6)
             assert report["object"]["accepted"], report["object"]
             expected = (camera if fixed else capture @ camera) @ object_pose
@@ -293,6 +381,22 @@ def main(executable):
             if not fixed:
                 deferred = {key: value for key, value in instance.items() if key != "T_base_tool_at_capture"}
                 assert "T_base_object" not in json.loads(run(calibration, deferred).stdout)
+
+            fitting = [row for row in calibration["samples"] if not row["held_out"]]
+            fit_only = json.loads(run({**calibration, "samples": fitting}, obj=None).stdout)["calibration"]
+            assert fit_only["accepted"] and fit_only["validation_scope"] == "fit_only", fit_only
+            assert fit_only["held_out"] == {"samples": 0} and fit_only["fitting_motion"] == motion, fit_only
+            for axis_step in (0., .16):
+                degenerate = []
+                for i, row in enumerate(calibration["samples"]):
+                    if row["held_out"]:
+                        degenerate.append(row)
+                        continue
+                    translation = np.asarray(row["T_camera_target"])[:3, 3]
+                    single_axis = pose((0., 0., i * axis_step), translation).tolist()
+                    degenerate.append({**row, "T_camera_target": single_axis})
+                invalid = run({**calibration, "samples": degenerate}, obj=None, check=False)
+                assert invalid.returncode and "camera-target rotations around at least two independent axes" in invalid.stderr, invalid.stderr
         sample = calibration["samples"][0]
         sample.update(camera_timestamp_ns=100_000_000, robot_timestamp_ns=0)
         invalid = run(calibration, obj=None, check=False)

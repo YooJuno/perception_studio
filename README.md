@@ -1,6 +1,6 @@
 # Perception Studio
 
-카메라와 LiDAR의 데이터 준비, 인식, 매핑을 한 앱에서 수행하는 자율주행 인식 연구 도구.
+공개 데이터셋으로 카메라·LiDAR 인식, 매핑, 산업용 3D 비전을 연구하는 도구. 현재 범위는 저장된 데이터셋의 재생·분석·학습 입력 준비이며, 실제 로봇 연결이나 실기 검증을 요구하지 않는다.
 
 [다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
 
@@ -13,7 +13,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 ## 이어서 개발하기
 
-**주행 연구의 다음 구현은 nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교.** 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 로봇 3D 비전의 첫 작업은 [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision)에 정리했다.
+**nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교를 구현했다.** 공식 객체 박스로 이동 객체 점 제거율과 정지 객체 점 보존율을 확인할 수 있다. 검수 수정본과 점 단위 참조를 사용하면 더 넓은 범위에서 품질을 비교할 수 있다. 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 카메라 모델용 CUDA 환경 준비는 같은 컴퓨터에서 병행할 수 있다.
 
 ### 모티프드라이브 공고와 프로젝트 범위
 
@@ -50,6 +50,8 @@ nvidia-smi
 - **C++ CUDA와 학습 환경.** C++ 지면 분리·클러스터링 가속을 사용할 때는 `nvcc`에 맞춰 `-DLIDAR_VIEWER_ENABLE_CUDA=ON`과 GPU의 `LIDAR_VIEWER_CUDA_ARCHITECTURES`를 지정한다. PyTorch 학습은 모델별 별도 환경에서 원저자 Python·PyTorch·CUDA 확장 버전을 맞추고 `torch.cuda.is_available()`과 짧은 공식 추론을 먼저 확인한다. NAVSIM은 [기존 별도 환경](#navsim-v2-평가)을 재현한다. [PyTorch CUDA 설치](https://pytorch.org/get-started/locally/)
 
 ### nuScenes 두 씬 기준선 재현
+
+앱의 **Driving examples → Download nuScenes Mini…**에서 공식 Mini 아카이브를 내려받고 압축을 푼다. 다운로드 진행과 취소를 지원하며, 다시 실행하면 서버의 파일 버전을 확인해 중단 지점부터 이어받는다. 완료 후 씬 선택에서 scene-0103, scene-0916을 가져온다. 다운로드와 원본 센서는 Linux의 ~/.local/share/perception-studio/datasets/nuscenes-mini에 보관한다. [공식 Mini 다운로드 안내](https://www.nuscenes.org/tutorials/nuscenes_tutorial.html)
 
 공식 nuScenes Mini 압축을 `$HOME/Datasets/nuScenes`에 푼다. 같은 최상위 디렉터리에 `v1.0-mini`, `samples`, `sweeps`가 있어야 한다. 아래 명령은 앱이 검색하는 Linux 캐시에 세션과 실행 결과를 만들고, 원본 데이터는 지정한 경로에 둔다. [nuScenes 다운로드](https://www.nuscenes.org/download)
 
@@ -104,16 +106,18 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 3D Vision & Robot Guidance 직무를 참고해 RGB-D 촬영에서 객체 분할, CAD 기반 6D 자세 추정, 로봇 기준 작업 목표 계산까지 재현하는 연구. 여러 시점의 관측을 합쳤을 때 부품 자세와 작업 목표의 오차가 줄어드는지도 검증한다. [잡코리아 공고](https://www.jobkorea.co.kr/Recruit/GI_Read/50465220) · [동일 직무 상세](https://www.wanted.co.kr/wd/366079)
 
-| 작업 | 현재 `main` | 이어갈 구현과 검증 |
+| 작업 | 현재 구현 | 데이터셋 기반 확장 |
 | --- | --- | --- |
-| 3D 객체 인식 | RGB-D 깊이·SAM 2.1 분할, PCL 정합, FoundationPose ONNX CPU, BOP 기준 자세 비교 | NVIDIA 원본 FoundationPose의 CUDA 기준선. 대칭 부품과 가림이 있는 장면에서 마스크 IoU, 대칭 고려 자세 오차, 처리 시간과 실패 건수 비교 |
-| 다중 시점 정합·복원 | Vision의 RGB-D 매핑과 LiDAR SLAM, Machine Vision의 동일 부품 자세 일관성 검사 | 카메라 궤적과 깊이를 이용해 여러 시점의 부품 점군을 누적. 가림 구간의 관측 범위와 정합 잔차를 측정하고, 이후 원본 Gaussian Splatting·NeRF의 표면 정확도 비교 |
-| 센서 보정 | 고정·손목 장착 Hand–eye, 보정에 쓰지 않은 촬영의 잔차와 타임스탬프 차이 검사 | RGB-D·로봇 시각 보정부터 검증. 해당 센서 로그가 있는 경우 카메라·깊이·LiDAR 외부 파라미터와 재투영 오차 점검 |
-| 로봇 가이던스 | 로봇 베이스 기준 부품 자세와 TCP 목표 계산. 기준 TCP가 있는 기록의 위치·회전 오차 확인 | PhoCaL에서 시점에 따른 자세와 TCP 목표 변화를 재현. 실기 검증은 기준 TCP와 결과를 기록한 로봇 로그를 확보한 뒤 진행 |
+| 3D 객체 인식 | 원본/ONNX SAM 2.1, PCL·FoundationPose CPU, 고정 BOP 14개 비교, 전체 CAD 꼭짓점의 대칭 고려 MSSD·MSPD와 ADD·ADI | 별도 CUDA 환경의 NVIDIA 원본 FoundationPose를 같은 RGB-D·마스크·CAD 입력으로 실행·비교 |
+| 다중 시점 정합·복원 | RGB-D·LiDAR SLAM, 관측 점군 누적·CAD 관측률, 강건 ICP·bundle adjustment·TSDF 메쉬, 소형 NeRF RGB/RGB-D와 Gaussian Splatting CPU 학습·저장 모델 렌더, 분리 촬영 평가와 동일 픽셀 비교 | 다양한 공개 촬영과 원본 CUDA 3DGS 결과를 같은 카메라에서 비교 |
+| 센서 보정 | 고정·손목 장착 Hand–eye, SIFT/ORB·원본 SuperPoint/LightGlue 기반 RGB-D 센서 보정, 영상·깊이 held-out 검사와 기준 자세 채점 | 서로 다른 촬영에서 보정이 일반화되는 조건과 저질감·반사·깊이 불일치 실패 원인 비교 |
+| 로봇 가이던스 | 저장 자세로 TCP 목표 계산, XYZ-IBD 같은 촬영의 단일 센서·센서 제외·전체 센서 합의 자세와 가상 TCP 오차 비교 | PhoCaL 등 공개 데이터셋에서 여러 촬영·부품으로 평가 범위 확대 |
+
+**Dataset lab**에서 공개 촬영의 정합·센서 보정·표면 복원과 소형 CPU 모델 학습을 실행한다. 저장 모델을 재렌더하고 별도 평가 촬영에서 RGB·공통 픽셀 깊이·유효 깊이 비율을 확인한다. NeRF 밀도 메쉬도 TSDF와 같은 평가 촬영에서 비교한다. 원본 3DGS용 입력과 평가 카메라를 내보내고 외부 환경의 번호순 RGB 렌더를 가져올 수 있다. 벤치마크 비교에서 개별 자세로 이동하고 결과를 한 폴더로 내보낸다. [데이터셋 기술 실험 사용법과 범위](docs/DATASET_LAB.md)
 
 **CUDA 컴퓨터에서 첫 작업**
 
-1. 공통 빌드 후 **3D Machine Vision → Download examples**에서 BOP 예제를 준비한다. ITODD의 대칭 부품과 XYZ-IBD의 센서별 빈 피킹 장면부터 확인하고, 기존 14개 고정 사례로 PCL·ONNX CPU 기준선을 재현한다. 보정 검증에는 USDA DS1·DS8, 시점 간 자세 비교에는 PhoCaL을 사용한다. [앱과 기준선 실행법](#3d-machine-vision) · [PhoCaL 원본 데이터](https://www.campar.in.tum.de/public_datasets/2022_cvpr_wang/)
+1. 공통 빌드 후 **3D Machine Vision → Downloads…**에서 BOP 예제를 준비한다. ITODD의 대칭 부품과 XYZ-IBD의 센서별 빈 피킹 장면부터 확인하고, 기존 14개 고정 사례로 PCL·ONNX CPU 기준선을 재현한다. 보정 검증에는 USDA DS1·DS8, 시점 간 자세 비교에는 PhoCaL을 사용한다. [앱과 기준선 실행법](#3d-machine-vision) · [PhoCaL 원본 데이터](https://www.campar.in.tum.de/public_datasets/2022_cvpr_wang/)
 2. NVIDIA 원본을 별도 환경의 고정 리비전으로 실행한다. 같은 깊이·마스크·카메라 보정·CAD를 입력하고 BOP CSV 변환만 추가해 **Open pose CSV…**에서 결과를 확인한다. 기준 마스크와 앱에서 고른 자동 마스크는 각각 동일한 입력으로 비교한다. [FoundationPose 원본 실행법](https://github.com/NVlabs/FoundationPose)
 3. 고정 사례를 재실행할 수 있도록 입력 프레임, 마스크 출처, 코드·가중치 버전과 GPU 환경을 저장한다. 프레임별 자세 오차, 추론 시간, 실패 사유를 남기고 같은 CAD 자세가 앱에서 열리면 CUDA 기준선 완료.
 
@@ -130,6 +134,8 @@ cmake --build build --target perception_studio perception_track_review_test --pa
 ctest --test-dir build -R '^(perception_(version|session|review_bundle|track_review|industrial|data)|vision_runtime|lidar_runtime)$' --output-on-failure
 ```
 
+빌드한 앱은 이 저장소의 `tools/`와 configure에서 지정한 Python 환경을 사용한다. Dataset lab의 NeRF·Gaussian CPU와 SuperPoint·LightGlue 환경은 앱의 **Downloads…**에서 준비한다.
+
 macOS에서 GLFW, GLEW, nlohmann-json, PCL, OpenCV, Assimp, Boost, Eigen, Ceres, TBB, libarchive, SQLite와 OpenSSL을 설치한다. CMake가 keg-only 패키지를 찾지 못하면 아래 경로를 configure에 추가한다.
 
 ```sh
@@ -141,7 +147,7 @@ macOS에서는 `open "build/Perception Studio.app"`으로 실행한다. Ubuntu·
 
 ## 3D Machine Vision
 
-상단 작업 공간 메뉴의 **3D Machine Vision…**에서 **Local examples** 또는 **Open BOP dataset…**을 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Download examples**에서 BOP 깊이·영상·마스크·CAD와 USDA 로봇 보정 예제를 받을 수 있다. 다운로드를 다시 실행하면 이미 검증한 파일을 재사용한다.
+상단 작업 공간 메뉴의 **3D Machine Vision…**에서 **Local examples** 또는 **Open… → BOP dataset folder…**를 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Downloads…**에서 BOP·USDA 예제와 분석 모델을 한곳에서 준비한다. 다운로드를 다시 실행하면 검증한 파일을 재사용한다. 작업 화면은 스크롤할 수 있고 상태와 닫기 버튼은 아래에 유지한다.
 
 | 데이터셋 | 비교할 장면 |
 | --- | --- |
@@ -155,11 +161,11 @@ macOS에서는 `open "build/Perception Studio.app"`으로 실행한다. Ubuntu·
 
 [BOP 데이터와 원본 라이선스](https://bop.felk.cvut.cz/datasets/) · [XYZ-IBD](https://xyz-ibd.github.io/XYZ-IBD/)
 
-**Annotated fit**은 BOP visible mask로, **Automatic segmentation**은 원본 RGB-D에서 만든 후보 마스크로 CAD 자세를 계산한다. 깊이 기반 분할, EfficientSAM-Ti, SAM 2.1 Tiny를 선택할 수 있다. **Download examples → SAM 2.1 Tiny (Meta PyTorch)**에서 Meta가 공개한 고정 리비전의 소스 ZIP과 Tiny 체크포인트를 받는다. 소스와 체크포인트는 약 212 MB이며 모델 전용 PyTorch CPU 환경도 설치한다. 다운로드 메뉴에서 양자화된 ONNX 모델도 선택할 수 있다. [Meta SAM 2 코드](https://github.com/facebookresearch/sam2/tree/2b90b9f5ceec907a1c18123530e92e794ad901a4) · [Meta Tiny 체크포인트](https://huggingface.co/facebook/sam2.1-hiera-tiny/tree/de431c4043854a71d8101e17995dfe596bf101a5) · [EfficientSAM](https://github.com/yformer/EfficientSAM)
+**Annotated fit**은 BOP visible mask로, **Automatic segmentation**은 원본 RGB-D에서 만든 후보 마스크로 CAD 자세를 계산한다. 깊이 기반 분할, EfficientSAM-Ti, SAM 2.1 Tiny를 선택할 수 있다. **Downloads… → SAM 2.1 Tiny (Meta PyTorch)**에서 Meta가 공개한 고정 리비전의 소스 ZIP과 Tiny 체크포인트를 받는다. 소스와 체크포인트는 약 212 MB이며 모델 전용 PyTorch CPU 환경도 설치한다. 다운로드 메뉴에서 양자화된 ONNX 모델도 선택할 수 있다. [Meta SAM 2 코드](https://github.com/facebookresearch/sam2/tree/2b90b9f5ceec907a1c18123530e92e794ad901a4) · [Meta Tiny 체크포인트](https://huggingface.co/facebook/sam2.1-hiera-tiny/tree/de431c4043854a71d8101e17995dfe596bf101a5) · [EfficientSAM](https://github.com/yformer/EfficientSAM)
 
 **Fit candidate**는 자동 마스크와 선택한 CAD로 자세를 구한다. **Compare with reference**는 같은 물체의 두 마스크에 FPFH·RANSAC·ICP를 각각 실행한다. 비교 결과에 마스크 IoU, 위치·회전 오차와 대칭을 고려한 오차를 저장한다. 비교 대상 자동 후보는 분할이 끝난 뒤 기준 마스크와의 IoU로 대응시킨다.
 
-**Annotated fit → Install FoundationPose**에서 연구용 모델과 전용 Python 환경을 받는다. **Compare FoundationPose**는 같은 BOP 프레임의 깊이, visible mask, CAD로 기존 PCL 정합과 FoundationPose 자세를 비교한다. FoundationPose는 깊이에 정합된 컬러 또는 단색 영상도 사용한다. 표에는 객체 대칭을 고려한 위치·회전 오차와 실행 시간이 표시되고, 기준은 20 mm 및 15° 이하다. 측정 점군 위에서 두 CAD 자세를 바꿔 볼 수 있다. 모델은 [SpatialHub ONNX 가중치](https://huggingface.co/SpatialHub/foundationpose)를 다운로드하며 [NVIDIA의 비상업 연구·평가 라이선스](https://github.com/NVlabs/FoundationPose/blob/main/LICENSE)를 따른다. macOS Apple Silicon에서 ONNX Runtime CPU와 OpenGL로 검증했다.
+**Downloads… → FoundationPose ONNX CPU**에서 연구용 모델과 전용 Python 환경을 받는다. **Compare poses**는 같은 BOP 프레임의 깊이, visible mask, CAD로 기존 PCL 정합과 FoundationPose 자세를 비교한다. FoundationPose는 깊이에 정합된 컬러 또는 단색 영상도 사용한다. 표에는 객체 대칭을 고려한 위치·회전 오차와 실행 시간이 표시되고, 기준은 20 mm 및 15° 이하다. 측정 점군 위에서 두 CAD 자세를 바꿔 볼 수 있다. 모델은 [SpatialHub ONNX 가중치](https://huggingface.co/SpatialHub/foundationpose)를 다운로드하며 [NVIDIA의 비상업 연구·평가 라이선스](https://github.com/NVlabs/FoundationPose/blob/main/LICENSE)를 따른다. macOS Apple Silicon에서 ONNX Runtime CPU와 OpenGL로 검증했다.
 
 **Automatic segmentation → Compare poses**에서는 화면에서 고른 자동 마스크 한 개와 CAD를 두 방식에 공통으로 넣는다. 측정 점군 위의 오버레이, 두 자세의 차이, 처리 시간을 확인할 수 있다. BOP 형식의 카메라 보정·RGB-D·CAD가 있으면 주석이 없는 프레임도 열 수 있다. CLI에서는 마스크 번호 또는 영상 좌표 `--target-pixel X,Y`로 후보를 고른다. `--instance`를 함께 지정하면 선택한 후보의 IoU와 자세 오차를 BOP 주석으로 채점한다.
 
@@ -169,6 +175,8 @@ YCB-Video에서는 **Published YCB-V results**에서 연구팀이 제출한 3PTv
 
 **Open calibration / pose job…**은 `schema_version`이 `1`, `units`가 `"meters"`인 JSON을 연다. `calibration.mount`는 손목 장착 `eye_in_hand` 또는 고정 장착 `eye_to_hand`로 지정한다. Hand–eye를 구하려면 `samples`에 각 프레임의 `T_base_tool`, `T_camera_target`를 넣는다. 보드 사진이나 코너를 입력하는 경우 보드 규격과 카메라 내부 파라미터도 지정한다. `held_out: true` 샘플은 보정 결과의 검증에만 사용한다. 기존 보정값을 쓰려면 `samples` 자리에 손목 장착의 `T_tool_camera` 또는 고정 장착의 `T_base_camera`를 넣는다.
 
+Hand–eye를 풀기 전에 피팅 촬영의 로봇과 카메라 타깃이 각각 두 독립 축으로 충분히 회전했는지 확인한다. 보고서에는 두 입력의 축별 회전량을 `fitting_motion`에 저장한다. 추정 오차 기준만 확인한 작업은 **Fit only**, 별도로 남긴 촬영을 평가한 작업은 **Held-out** 오차와 함께 표시한다.
+
 `object`에는 CAD `model`과 `model_scale_m`, 정합된 `depth`·`mask`·`camera_matrix`·`depth_scale_m`을 넣는다. PCL 정합은 `point_cloud`도 받을 수 있다. `pose_method`를 `foundationpose`로 지정하면 정합된 `color` 영상도 필요하다. `mask` 대신 `automatic_mask`에 `method`와 `candidate`를 지정해 마스크를 생성할 수 있다. SAM 2.1의 `method`는 Meta PyTorch의 `sam2.1-meta-tiny` 또는 ONNX의 `sam2.1-tiny`다. `point`에 깊이 영상과 정합된 `[x, y]` 픽셀을 넣는다.
 
 FoundationPose 결과 화면의 **Apply robot setup…**에서 `calibration`과 필요한 `object` 좌표 정보가 담긴 같은 형식의 JSON을 열면 현재 자세를 재사용한다. 저장한 FoundationPose 리포트는 새 작업의 `pose_report` 경로로 지정해 재사용할 수 있다. 원본 CAD·깊이 영상·마스크 입력을 함께 지정하고 `restore_preview`를 `true`로 설정하면 점군 미리보기도 복원한다. 손목 카메라는 `object.T_base_tool_at_capture`가 필요하다. `camera_timestamp_ns`와 `robot_timestamp_ns`를 함께 넣으면 두 시각의 차이를 확인한다. 기본 허용 범위는 30 ms이며 `calibration.max_timestamp_skew_ms`로 지정한다. 필요하면 `object.min_depth_inlier_score`에 깊이 일치율 하한을 추가할 수 있다.
@@ -177,7 +185,11 @@ FoundationPose 결과 화면의 **Apply robot setup…**에서 `calibration`과 
 
 기준 TCP가 있는 기록은 `object.tcp_validation`에 `T_base_tcp_reference`, `max_position_error_m`, `max_rotation_error_deg`를 넣어 비교한다. 허용 오차를 넘으면 `T_base_tcp_candidate`로 표시한다. FoundationPose의 깊이 일치율은 회전 정확도를 직접 측정하지 않는다.
 
-**3D Machine Vision → View consistency**는 움직이지 않은 같은 부품을 같은 로봇 베이스에서 찍은 FoundationPose 리포트를 비교한다. 각 촬영에 Hand–eye를 적용해 리포트를 저장한 뒤 **Add pose report…**로 불러온다. 각 시점 쌍의 위치·회전 차이를 확인하고, 과반의 시점이 서로 모두 일치하는 경우 앱에 그 그룹을 표시한다. 기본 비교 범위는 20 mm·15°이며 화면에서 조절할 수 있다. 일치는 시점 간 재현성 지표다. 작업 JSON에서는 `pose_consistency.reports`에 파일 경로 배열을 넣고 `max_position_difference_m`·`max_rotation_difference_deg`를 선택적으로 지정한다. 리포트의 `recording.capture_id`, `recording.robot_base`, `recording.object_instance`를 지정하면 같은 촬영의 재등록과 서로 다른 기준점·부품의 혼입을 검사한다.
+**3D Machine Vision → Multi-view fusion**은 움직이지 않은 같은 부품의 FoundationPose 리포트를 비교한다. 각 촬영에 Hand–eye를 적용해 저장한 뒤 **Add pose report… → Compare and fuse**로 실행한다. 기본 비교 범위는 20 mm·15°다. 과반의 시점이 서로 모두 일치하면 해당 그룹의 깊이 점군을 촬영 당시 카메라 궤적으로 로봇 베이스 좌표계에 누적한다. 시점마다 CAD에 점군을 다시 맞추지 않는다. 새 RGB-D 결과에는 선택한 마스크의 관측점과 고정 CAD 표면 표본을 저장한다. 과거 리포트에 관측점이 없으면 자세 비교는 유지하고 누적에서 제외한 사유를 표시한다.
+
+같은 BOP 촬영의 세 센서 이상이 있고 저장 보고서가 같은 CAD 기준 TCP를 지정하면 **Score virtual TCP…**에서 원본 데이터셋 폴더를 선택한다. 주석 자세에 동일한 CAD 기준 오프셋을 적용한 위치와 각도를 기준으로 단일 센서, 해당 센서 제외, 전체 센서의 TCP 오차를 확인한다. [평가 범위와 사용법](docs/DATASET_LAB.md#가상-tcp-평가)
+
+화면에서 voxel과 CAD 허용 거리를 조절하고, 단일 시점의 최대 CAD 표본 관측률과 누적 관측률, CAD 표본까지의 전체 RMSE·inlier 비율을 비교한다. 관측하지 않은 표면을 채우지 않으며 이 지표는 실제 표면 정확도나 로봇 실기 오차가 아니다. 같은 `T_object_tcp`의 유효한 목표가 있는 촬영은 TCP 위치·회전 변동도 표시한다. 저장한 누적 보고서는 원본 깊이 파일 없이 **Open…**으로 다시 열 수 있다. 작업 JSON의 `pose_consistency`에는 `reports` 경로 배열, 선택적으로 `max_position_difference_m`, `max_rotation_difference_deg`, `fusion: {"voxel_m": 0.001, "correspondence_m": 0.005}`를 넣는다. `fusion.enabled: false`면 자세만 비교한다. `recording.capture_id`, `robot_base`, `object_instance`로 중복 촬영과 기준점·부품 혼입을 검사한다. 카메라·로봇 시각이 제공되면 고정·손목 카메라 모두 기본 30 ms 한계를 적용한다.
 
 ```sh
 app="$PWD/build/Perception Studio.app/Contents/MacOS/Perception Studio"
@@ -194,7 +206,23 @@ app="$PWD/build/Perception Studio.app/Contents/MacOS/Perception Studio"
 "$app" --industrial-job /path/to/robot-job.json --output robot-report.json
 ```
 
-앱에서 ITODD·XYZ-IBD·T-LESS·LM-O·YCB-Video 예제를 받은 뒤, `python3 tools/industrial/python/benchmark_foundationpose.py "$app" "$dataset_cache" ./pose-evaluation`으로 고정된 14개 프레임의 비교를 재현할 수 있다. `dataset_cache`는 각 예제 디렉터리의 상위 폴더다. `--segmentation sam2.1-tiny`를 붙이면 BOP의 CAD 투영 박스 중심을 클릭 좌표로 사용해 기존 마스크 후보를 선택한다. `--point-prompt`도 붙이면 같은 좌표에서 마스크를 새로 만들어 두 방식에 전달한다. 후보를 찾지 못한 프레임도 전체 집계에 포함한다.
+**Downloads… → Fixed 14 pose cases**는 비교에 필요한 ITODD·XYZ-IBD·T-LESS·LM-O·YCB-Video 프레임과 마스크를 공식 BOP 아카이브에서 받는다. Linux의 `dataset_cache`는 `~/.local/share/perception-studio/datasets/industrial/pose-baseline-14`다. `python3 tools/industrial/python/benchmark_foundationpose.py "$app" "$dataset_cache" ./pose-evaluation`으로 PCL·ONNX CPU를 같은 14개 입력으로 비교한다. `--segmentation sam2.1-tiny`를 붙이면 CAD 투영 박스 중심으로 자동 마스크 후보를 고르고, `--point-prompt`까지 붙이면 해당 좌표에서 마스크를 생성한다. 후보·데이터 누락과 추론 실패도 전체 집계에 포함한다. 결과에는 마스크 IoU, 대칭 고려 자세 오차, 시간, 실패 사유와 입력·마스크 해시, 실행 파일 해시, 코드·가중치·런타임 버전을 남긴다. 주석 마스크 자체를 사용할 때 IoU 1.0은 분할 성능 측정값이 아니다.
+
+NVIDIA 원본은 ONNX와 다른 Python/CUDA 환경에서 준비한다. [원본 설치법](https://github.com/NVlabs/FoundationPose/tree/a1b694b83e633c2cb6115b9063d940a687759392)을 따라 리비전 `a1b694b83e633c2cb6115b9063d940a687759392`, 공식 refiner·scorer 가중치와 CUDA 확장을 설치한 뒤 아래 명령으로 등록한다. 등록할 때 CUDA 초기화·원본 import·코드 리비전·가중치 해시를 검사하고, 매 추론에서 다시 확인한다. 이 PC에는 CUDA 장치가 없어 NVIDIA 추론은 실행하지 않았다. PhoCaL을 포함한 후속 작업도 공개 데이터셋 범위로 진행한다.
+
+```sh
+.venv/bin/python tools/industrial/python/foundationpose_nvidia.py \
+  --repository /path/to/FoundationPose --python /path/to/cuda-env/bin/python \
+  --cache "$HOME/.local/share/perception-studio/datasets/industrial"
+python3 tools/industrial/python/benchmark_foundationpose.py "$app" "$dataset_cache" \
+  ./pose-evaluation-cuda --backend nvidia-cuda
+```
+
+앱의 **Pose backend**에서 CPU/CUDA를 선택하거나 CLI에 `--foundationpose-backend nvidia-cuda`를 추가한다. 두 실행기는 크기 변경 없이 동일한 RGB·깊이·선택 마스크·내부 보정·CAD를 받는다. 벤치마크는 데이터셋·센서별 BOP CSV와 `.csv.meta.json`을 만든다. **Open pose CSV…**로 같은 프레임을 열어 CAD 자세를 다시 확인할 수 있다. XYZ-IBD는 CSV의 센서 메타데이터가 선택한 카메라와 일치해야 한다.
+
+이번 Linux CPU 실행에서는 같은 주석 마스크를 사용한 14개 사례 모두 PCL·ONNX 추론을 완료했다. 20 mm·15° 기준 통과는 PCL 0/14, FoundationPose 13/14였다. FoundationPose의 대칭 고려 위치·회전 오차 중앙값은 2.89 mm·1.78°다. 소수의 고정 사례에 대한 로컬 비교이며 공식 BOP 전체 평가 점수는 아니다. USDA DS1·DS8의 네 카메라 중 세 카메라가 보정 기준을 통과했고, DS8 Senz3D는 held-out 위치 RMSE 132.15 mm로 제외됐다.
+
+XYZ-IBD scene 30, image 12의 동일한 부품(instance 2)을 Photoneo·RealSense·XYZ에서 관측한 점군도 비교했다. BOP 카메라 외부 보정으로 세 CPU 추정 결과를 같은 데이터셋 월드 좌표계에 놓았을 때 자세 차이는 최대 6.61 mm·1.48°였다. CAD 표본 관측률은 단일 시점 최대 81.30%에서 누적 95.56%로 늘었고, 1 mm voxel로 18,182점을 저장했다. 전체 CAD 표본 잔차 RMSE는 6.98 mm, 5 mm 안의 inlier RMSE는 1.59 mm다. 데이터셋 보정을 이용한 검증이며 실제 로봇 Hand–eye·TCP 정확도를 측정한 결과가 아니다. 로컬 작업·리포트는 `datasets/industrial/xyzibd-multiview-check`에 저장했다.
 
 [USDA 로봇 보정 원본](https://catalog.data.gov/dataset/data-from-solving-the-robot-world-hand-eyes-calibration-problem-with-iterative-methods)의 DS1 또는 DS8 폴더는 `tools/industrial_handeye_data.py DATASET --camera N --output JOB.json`으로 준비한다. DS1은 Sony 카메라 한 대, DS8은 JAI 두 대와 Senz3D의 촬영 기록을 제공한다. 보드가 완전히 보이는 프레임을 짝지으며 카메라별로 결과를 검증한다.
 
@@ -532,6 +560,10 @@ KITTI Raw, nuScenes, Boreas Objects 세션에서 **LiDAR → Tracks → Static b
 
 **Original**과 **Filtered**는 같은 스캔 시각의 기준 자세와 같은 복셀 크기로 만든 지도다. **Open filtered session**에서 필터링한 녹화를 열어 다른 매핑 알고리즘을 실행할 수 있다. Boreas 71.9초 주행에서 348스캔을 같은 자세로 누적했고, 346스캔에서 2,202,060점을 제외했다. 공개 차량·보행자 박스로 움직임을 분류할 수 있었던 192스캔에서 이동 박스 내부 점의 80.75%가 제거됐고, 정지 박스 내부 점의 99.80%가 남았다.
 
+**Motion filter**에서 정지·이동 판정 속도와 제거 박스 여유를 조절한다. 기본 설정은 0.30 m/s·1.00 m/s·0 m이며, 실제 값은 결과 보고서에 저장한다. 새 필터 결과 폴더를 옮겨도 원본 데이터와 연결해 앱에서 스캔·지도·주석 평가를 열 수 있다. 별도로 실행하는 검출기의 `scans.tsv`는 생성 위치의 절대 경로를 저장한다.
+
+nuScenes 검출 결과의 **Review tracks... → Static background...**에서 트랙을 불러오거나 검출 실행 폴더의 `track-review/tracklets.jsonl`을 직접 고를 수 있다. 원본 트랙은 **Motion filter → Use measured nuScenes sweeps for motion**을 지원한다. 확인된 실측 스윕에서 속도를 계산하고 선택한 키프레임의 박스만 필터링한다. 저장한 수정본을 불러오면 검수 상태를 기존 방식으로 처리한다. 실측 스윕을 쓴 결과에는 지원 스윕 수와 입력을 식별할 수 있는 해시를 저장한다.
+
 ```sh
 "$python" tools/session_runs.py tracks "$prepared" "$run/tracks.tsv" \
   --align-scan-time --output tracklets.jsonl
@@ -540,7 +572,50 @@ KITTI Raw, nuScenes, Boreas Objects 세션에서 **LiDAR → Tracks → Static b
 "$app" lidar --session /tmp/static-drive --session-scene
 ```
 
-`motion.jsonl`에서 관측마다 추정 속도와 상태를 확인한다. 출력 세션에는 같은 프레임 ID, 영상, 보정과 시각이 유지되므로 원본과 지도 결과를 비교할 수 있다.
+`motion.jsonl`에서 관측마다 추정 속도와 상태를 확인한다. 현재 스캔 자세와 LiDAR 박스 중심으로 월드 좌표를 계산한다. 둘 중 하나가 없는 관측은 제외하고 결과 화면에 개수를 표시한다. 출력 세션의 프레임 ID, 영상, 보정과 시각으로 원본과 지도 결과를 비교할 수 있다.
+
+### 검수 트랙의 객체 점군 누적
+
+**Tracks → Static background…**에서 저장한 ReviewedTracklets JSON과 프로필을 선택하고 **Accumulate reviewed objects**를 켠다. **Object voxel (m)**와 **Box inset (m)**를 정한 뒤 **Create filtered recording**을 누른다. 결과의 **Object clouds**에서 객체와 관측을 고르고 **Single scan / Accumulated**를 전환한다. **Maps**에서는 같은 자세와 복셀을 적용한 원본·동적 점 제거 지도를 비교한다. **Open saved result…**에서 이전 결과의 summary.json을 다시 연다.
+
+nuScenes 결과의 **Annotation check → Evaluate official boxes**에서 같은 스캔의 원본과 필터 결과를 공식 객체 박스에 대조한다. 가져오기 정보에서 데이터셋을 찾거나 **Choose nuScenes folder…**로 원본을 선택한다. 움직임 속성이 있는 박스의 제거율, 정차·주차·정지 속성이 있는 박스의 보존율, 전체 점 중 두 평가 집단의 비율을 표시한다. 겹치는 박스, 속성을 판단할 수 없는 박스, 박스 밖의 점은 분모에서 제외한다. **Object-level results**는 단독 박스 안에 측정점이 있는 객체마다 같은 비중을 주며, 제거된 점이 없는 이동 객체 수도 보여준다. `annotation-audit/run-N/result/`에 보고서, 촬영별 `frames.csv`, 객체·움직임 속성별 `instances.csv`를 저장한다. 표의 스캔 번호를 선택하면 해당 필터 스캔으로 이동한다.
+
+**Browse saved audit...**에서 같은 원본 스캔과 공식 주석으로 평가한 `report.json`을 열면 현재 A와 저장 B의 이동점 제거율·정지점 보존율·참조 밖 제거점 수를 나란히 확인한다. 두 보고서에 같은 방식의 객체별 집계가 있으면 평균도 표시한다.
+
+**Missed moving objects**는 점이 전부 남거나 일부 남은 이동 객체를 구분해 남은 점이 많은 순으로 각각 최대 10개를 보여준다. 객체마다 점이 가장 많이 남은 스캔을 골라 **Original**과 **Filtered**로 같은 프레임을 연다. 스캔 뷰어는 nuScenes 원본과 필터 결과를 모두 점당 5필드 형식으로 읽는다. 이전 보고서는 공식 박스 평가를 다시 실행하면 이 목록이 생긴다.
+
+### 원저자 Mapping 연구
+
+준비된 녹화를 연 뒤 **Mapping research...**에서 알고리즘을 선택한다. **Download original runtime**은 고정한 공식 휠과 SHA-256을 확인한다. Linux x86-64와 Python 3.12를 사용한다. 결과는 원본 보고서와 함께 저장되며 **Open loop review...**에서 다시 열 수 있다.
+
+- **KISS-Matcher**는 ICRA 2025 원저자의 v1.0.2 배포본을 쓰고 두 스캔을 0.3 m 기본 설정으로 정합한다. 뷰어는 원본 알고리즘의 유효 여부와 inlier 수, 데이터셋 기준 자세 오차를 각각 표시한다. [공식 배포본](https://pypi.org/project/kiss-matcher/1.0.2/) · [고정 소스](https://github.com/MIT-SPARK/KISS-Matcher/tree/e3440b63340af7414ebd0fdde04e40f02ff4e7d2)
+- **MapClosures**는 IJRR 2026 원저자의 v2.2.0, 내부 KISS-ICP와 기본 재방문 설정을 사용한다. `kitti-odometry` 기록에는 원본 KITTI 스캔 전처리를 적용한다. KITTI 07 전체를 실행해 6개 지역 지도와 1건의 재방문 후보를 얻었다. 공식 기록 자세는 재방문 추정 뒤 오차를 계산하는 데 쓴다. [논문](https://www.ipb.uni-bonn.de/pdfs/gupta2026ijrr.pdf) · [공식 릴리스](https://github.com/PRBonn/MapClosures/releases/tag/v2.2.0)
+
+```bash
+python tools/lidar_research_workflow.py prepare --method kiss-matcher --cache ./research-models
+python tools/lidar_research_workflow.py run --method kiss-matcher --cache ./research-models \
+  --recording /path/to/prepared/frames.jsonl --scene SCENE \
+  --anchor-frame ANCHOR_TOKEN --query-frame QUERY_TOKEN --output alignment
+./build/perception_studio lidar --loop-review alignment/report.json
+```
+
+검수 전 Mini 기준선에서 scene-0103의 이동 박스 점 제거율은 26.52%, 정지 박스 점 보존율은 100.00%, 참조 박스 적용 비율은 5.64%였다. scene-0916은 각각 47.81%, 99.75%, 7.92%였다. 이 비율의 범위는 공식 박스와 움직임 속성이 적용된 점이다. 박스 밖 제거점 133,564개와 139,895개는 정확도를 판단할 참조가 없어 보고서에 별도 개수로 남긴다.
+
+같은 트랙에서 이동 기준을 0.65 m/s로 바꾸면 scene-0103의 이동 박스 점 제거율은 31.60%, 객체별 평균은 20.89%로 올랐다. scene-0916은 기존과 동일했다. 박스 여유를 0.10 m로 바꾼 경우 추가 제거점 중 공식 박스 밖의 비율은 두 씬에서 각각 97.24%와 92.15%였다.
+
+
+각 실측 반사점을 박스 중심과 회전으로 객체 좌표계에 옮긴다. 예측·보간 구간과 반려한 박스는 이력으로 남기고 점군에는 추가하지 않는다. **Approved detections only**를 켜면 승인한 실측 박스만 사용한다. 같은 스캔의 두 대상 박스에 걸친 점은 양쪽 객체에서 제외한다. Box inset은 박스 경계의 혼입을 줄이는 기하학적 여유다. 박스 안에 들어온 지면·다른 물체까지 의미적으로 구분하는 필터는 별도로 평가해야 한다.
+
+결과의 objects/index.json에는 씬·트랙·원본 ID, 정수 나노초·클럭, 관측/예측/보간·검수 상태, 실제 사용한 박스·pose, 스캔 SHA-256과 원본 점 인덱스, 복셀·inset 설정이 남는다. objects/tracks.json과 objects/source-frames.jsonl은 실행에 사용한 입력 사본이다. 모델 실행 요약이 원본 tracklets 옆에서 확인되면 함께 저장한다. 단일 관측과 누적 PCD는 동일한 객체 좌표계의 XYZI 점군이다.
+
+~~~sh
+"$python" tools/static_scene.py "$prepared" tracks.json --scene scene-0103 \
+  --profile studio --object-voxel 0.03 --object-inset 0.05 --output ./object-result
+"$app" lidar --compare-static-maps ./object-result --voxel 0.4
+"$app" vision --object-clouds ./object-result
+~~~
+
+nuScenes의 공식 3D 박스는 점 단위 객체 분할 정답과 범위가 다르다. 점 단위 참조가 없는 실행의 point_purity_reference는 비어 있다. 사람의 검수가 없는 기준선은 관측 상태를 unreviewed로 유지해 저장한다.
 
 ## LiDAR 오도메트리 정량 평가
 

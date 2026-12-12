@@ -1,9 +1,11 @@
 #include "industrial_mask_preview.hpp"
 #include "industrial_consistency.hpp"
+#include "industrial_study.hpp"
 #include "dataset_download.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
+#include <perception/workspace.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -16,7 +18,9 @@
 
 namespace perception::industrial {
 namespace {
-enum class Pick {Job, Dataset, Export, Predictions, Guidance, PoseReport, ConsistencyExport};
+enum class Pick {Job, Dataset, Export, Predictions, Guidance, PoseReport, ConsistencyExport, Renders, OriginalGsRenders, StudyExport,
+                  Benchmark, BenchmarkReference, ModelInputs, NerfSurfaceInputs, OriginalGsInputs, RenderReference, GuidanceDataset,
+                  StereoStudy};
 constexpr const char* kTitle = "3D Machine Vision";
 constexpr const char* kPublishedPoses[]{"3PTv2", "CIPE-6D++", "FoundationPose-SRTP", "WAPR-v2.1"};
 constexpr ImU32 kScan = IM_COL32(90, 215, 241, 180);
@@ -26,6 +30,12 @@ constexpr Example kExamples[] = {
   {"ITODD", "itodd", false}, {"XYZ-IBD", "xyzibd", false}, {"YCB-Video", "ycbv", false},
   {"T-LESS", "tless", false}, {"LM-O", "lmo", false}, {"IPD", "ipd", false},
   {"ITODD-MV", "itoddmv", false},
+  {"Fixed poses · ITODD", "pose-baseline-14/itodd", false},
+  {"Fixed poses · XYZ-IBD", "pose-baseline-14/xyzibd", false},
+  {"XYZ-IBD · four calibrated captures", "xyzibd-multiview/xyzibd", false},
+  {"Fixed poses · T-LESS", "pose-baseline-14/tless", false},
+  {"Fixed poses · LM-O", "pose-baseline-14/lmo", false},
+  {"Fixed poses · YCB-Video", "pose-baseline-14/ycbv", false},
   {"USDA DS1 · Sony", "usda-handeye/ds1-camera0.json", true},
   {"USDA DS8 · JAI 1", "usda-handeye/ds8-camera0.json", true},
   {"USDA DS8 · JAI 2", "usda-handeye/ds8-camera1.json", true},
@@ -38,7 +48,7 @@ lidar_viewer::FileDialog picker;
 Pick selection{};
 std::future<Dataset> loading_dataset;
 std::future<Result> running;
-std::future<Json> checking_consistency;
+std::future<Result> checking_consistency;
 std::future<SegmentedFrame> segmenting;
 std::optional<SegmentedFrame> segmented;
 std::vector<int> cad_models;
@@ -50,16 +60,37 @@ bool applying_guidance{};
 int candidate_index{}, model_index{};
 std::optional<Dataset> dataset;
 std::optional<Result> result;
-std::optional<Json> consistency_result;
+std::optional<Result> study_result;
+std::optional<Result> consistency_result;
 std::vector<std::filesystem::path> consistency_paths;
 double consistency_position_mm = 1000 * kDefaultViewPositionM;
 double consistency_rotation_deg = kDefaultViewRotationDeg;
+double fusion_voxel_mm = 1., fusion_tolerance_mm = 5.;
 bool reviewing_consistency{};
+bool reviewing_study{};
+int study_operation{}, study_max_frames = 6;
+int study_feature_method{};
+int study_render_grid{};
+int study_nerf_steps = 500;
+int study_gaussian_steps = 200;
+int study_nerf_signal{};
+float study_density_m_inv = 100.f;
+int study_surface_resolution = 64;
+int study_stereo_frame = 1;
+bool study_part = true;
+bool study_extrinsics_known{};
+bool study_single_sensor{};
+std::string study_evaluation_sensor;
+double study_voxel_mm = 2.;
+double study_tsdf_check_voxel_mm = 2.;
 std::vector<Instance> instances;
 std::filesystem::path opened, pose_file;
+std::filesystem::path gs_render_directory;
 int pose_rank = 1;
 std::string error, saved;
 bool open_window{}, fit_first_frame{};
+bool opening_job{};
+std::optional<std::filesystem::path> opening_benchmark_case;
 int view_index{}, image_index{}, instance_index{}, projection{};
 ImVec2 pan{};
 float zoom = 1, yaw = -.35f, pitch = .45f;
@@ -89,6 +120,7 @@ void ResetPreview()
 
 void SelectImage()
 {
+  study_extrinsics_known = false;
   ResetPreview();
   instance_index = 0;
   candidate_index = 0;
@@ -97,7 +129,11 @@ void SelectImage()
   instances.clear();
   try {
     const auto& view = dataset->views.at(view_index);
-    instances = BopInstances(view, view.images.at(image_index));
+    const auto image = view.images.at(image_index);
+    instances = BopInstances(view, image);
+    const auto camera = ReadJson(view.scene / ("scene_camera" + view.sensor + ".json")).at(std::to_string(image));
+    study_extrinsics_known = (camera.contains("R_w2c") || camera.contains("cam_R_w2c")) &&
+                             (camera.contains("t_w2c") || camera.contains("cam_t_w2c"));
     if (instances.empty()) automatic = true;
   } catch (const std::exception& problem) {
     error = problem.what();
@@ -189,8 +225,9 @@ bool Busy()
          checking_consistency.valid() || download_status.active;
 }
 
-void OpenConsistencyResult(Json report)
+void OpenConsistencyResult(Result completed)
 {
+  const auto& report = completed.report;
   const auto& comparison = report.at("pose_consistency");
   consistency_paths.clear();
   for (const auto& view : comparison.at("views")) {
@@ -198,8 +235,17 @@ void OpenConsistencyResult(Json report)
   }
   consistency_position_mm = comparison.at("max_position_difference_m").get<double>() * 1000;
   consistency_rotation_deg = comparison.at("max_rotation_difference_deg").get<double>();
-  consistency_result = std::move(report);
+  if (report.contains("fusion")) {
+    fusion_voxel_mm = report.at("fusion").at("voxel_m").get<double>() * 1000;
+    fusion_tolerance_mm = report.at("fusion").at("correspondence_m").get<double>() * 1000;
+  }
+  consistency_result = std::move(completed);
   reviewing_consistency = true;
+  show_baseline_pose = false;
+  pan = {};
+  zoom = 1;
+  error.clear();
+  saved.clear();
 }
 
 void Poll()
@@ -220,6 +266,21 @@ void Poll()
             saved = "YCB-Video research predictions are ready";
           } else if (download_status.dataset_id == "foundationpose") {
             saved = "FoundationPose is ready";
+          } else if (download_status.dataset_id == "lightglue-superpoint") {
+            study_feature_method = 2;
+            saved = "SuperPoint + LightGlue is ready for dataset studies";
+          } else if (download_status.dataset_id == "nerf-pytorch-cpu") {
+            saved = "NeRF-pytorch CPU training runtime is ready";
+          } else if (download_status.dataset_id == "fast-foundationstereo") {
+            saved = "Fast-FoundationStereo is ready in Dataset lab";
+          } else if (download_status.dataset_id == "eth3d-stereo-training") {
+            saved = "ETH3D stereo data is ready in Dataset lab";
+          } else if (download_status.dataset_id == "mapanything-apache") {
+            saved = "MapAnything is ready in Dataset lab";
+          } else if (download_status.dataset_id == "pose-baseline-14") {
+            OpenDataset(download_status.result_path / "itodd");
+          } else if (download_status.dataset_id == "xyzibd-multiview") {
+            OpenDataset(download_status.result_path / "xyzibd");
           } else if (download_status.dataset_id == "usda-handeye") {
             OpenJob(download_status.result_path / "ds1-camera0.json");
           } else {
@@ -243,11 +304,61 @@ void Poll()
           pose_file = picked->path;
           pose_rank = 1;
           ResetPreview();
+        } else if (selection == Pick::Benchmark || selection == Pick::BenchmarkReference) {
+          const bool compare = selection == Pick::BenchmarkReference;
+          const auto metrics = compare ? study_result->report.at("dataset_study").at("metrics") : Json::object();
+          const auto source = compare ? std::filesystem::u8path(metrics.at("benchmark_summary").get<std::string>()) : picked->path;
+          const auto checksum = metrics.value("benchmark_sha256", "");
+          const auto reference = compare ? picked->path : std::filesystem::path{};
+          error.clear();
+          saved.clear();
+          reviewing_study = true;
+          reviewing_consistency = false;
+          running = std::async(std::launch::async, AnalyzePerceptionBenchmark, source, reference, checksum);
         } else if (selection == Pick::Guidance) {
           error.clear();
           saved.clear();
           applying_guidance = true;
           running = std::async(std::launch::async, ApplyFoundationPoseGuidance, *result, picked->path);
+        } else if (selection == Pick::GuidanceDataset) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, EvaluateStudyGuidance, consistency_paths, picked->path,
+                               consistency_position_mm * .001, consistency_rotation_deg);
+        } else if (selection == Pick::Renders) {
+          error.clear();
+          saved.clear();
+          running = std::async(std::launch::async, EvaluateStudyRenders, study_result->report, picked->path, study_render_grid == 1);
+        } else if (selection == Pick::StereoStudy) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, RunFastFoundationStereo, picked->path, study_stereo_frame);
+        } else if (selection == Pick::OriginalGsRenders) {
+          error.clear(); saved.clear();
+          const auto& inputs = study_result->report.at("dataset_study").at("inputs");
+          const auto manifest = std::filesystem::u8path(inputs.at("export_manifest").get<std::string>());
+          std::error_code status;
+          if (std::filesystem::is_regular_file(manifest, status)) {
+            running = std::async(std::launch::async, ImportStudy3dgsRenders, study_result->report, picked->path, std::filesystem::path{});
+          } else {
+            gs_render_directory = picked->path;
+            selection = Pick::OriginalGsInputs;
+            picker.OpenFile(InitialFolder());
+            saved = "Select the original neural-manifest.json";
+          }
+        } else if (selection == Pick::OriginalGsInputs) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, ImportStudy3dgsRenders, study_result->report,
+                               std::exchange(gs_render_directory, {}), picked->path);
+        } else if (selection == Pick::ModelInputs) {
+          error.clear(); saved.clear();
+          const auto& operation = study_result->report.at("dataset_study").at("operation").get_ref<const std::string&>();
+          const auto replay = IsGaussianCpuStudy(operation) ? RenderStudyGaussianCpu : RenderStudyNerf;
+          running = std::async(std::launch::async, replay, study_result->report, picked->path);
+        } else if (selection == Pick::NerfSurfaceInputs) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, EvaluateStudyNerfSurface, study_result->report, picked->path);
+        } else if (selection == Pick::RenderReference) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, CompareStudyRenders, study_result->report, picked->path);
         } else if (selection == Pick::PoseReport) {
           if (std::find(consistency_paths.begin(), consistency_paths.end(), picked->path) == consistency_paths.end()) {
             consistency_paths.push_back(picked->path);
@@ -255,6 +366,10 @@ void Poll()
             error.clear();
             saved.clear();
           }
+        } else if (selection == Pick::StudyExport) {
+          error.clear();
+          saved.clear();
+          running = std::async(std::launch::async, ExportDatasetStudy, study_result->report, picked->path);
         } else {
           const bool consistency = selection == Pick::ConsistencyExport;
           const std::string base = consistency ? "pose-consistency" : "industrial-report";
@@ -262,7 +377,7 @@ void Poll()
           for (unsigned copy = 1; std::filesystem::exists(file); ++copy) {
             file = picked->path / (base + "-" + std::to_string(copy) + ".json");
           }
-          SaveReport(file, consistency ? *consistency_result : result->report);
+          SaveReport(file, consistency ? consistency_result->report : result->report);
           saved = file.u8string();
         }
       }
@@ -289,9 +404,34 @@ void Poll()
     }
     if (running.valid() && running.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       auto completed = running.get();
+      opening_job = false;
       applying_guidance = false;
+      if (opening_benchmark_case) {
+        opened = *opening_benchmark_case;
+        opening_benchmark_case.reset();
+        reviewing_study = false;
+        reviewing_consistency = false;
+        dataset.reset();
+        segmented.reset();
+        ResetPreview();
+      }
       if (completed.report.contains("pose_consistency")) {
-        OpenConsistencyResult(std::move(completed.report));
+        OpenConsistencyResult(std::move(completed));
+        return;
+      }
+      if (completed.report.contains("dataset_study")) {
+        study_result = std::move(completed);
+        if (study_result->report.at("dataset_study").value("operation", "") == "nerf_surface") {
+          const auto& metrics = study_result->report.at("dataset_study").at("metrics");
+          study_density_m_inv = metrics.at("density_threshold_m_inv").get<float>();
+          study_surface_resolution = metrics.value("surface_resolution", 64);
+        }
+        if (study_result->report.at("dataset_study").value("result_bundle", false))
+          saved = "Result bundle: " + study_result->report.at("dataset_study").at("output").get<std::string>();
+        reviewing_study = true;
+        reviewing_consistency = false;
+        pan = {};
+        zoom = 1;
         return;
       }
       result = std::move(completed);
@@ -304,8 +444,14 @@ void Poll()
       }
     }
   } catch (const std::exception& problem) {
+    opening_job = false;
+    opening_benchmark_case.reset();
     applying_guidance = false;
-    error = problem.what();
+    const std::string message = problem.what();
+    if (message.rfind("Dataset study cancelled", 0) == 0) {
+      error.clear();
+      saved = "Study canceled";
+    } else error = message;
   }
 }
 
@@ -313,7 +459,8 @@ void PickPath(Pick type)
 {
   selection = type;
   try {
-    if (type == Pick::Export || type == Pick::ConsistencyExport || type == Pick::Dataset) picker.OpenDirectory(InitialFolder());
+    if (type == Pick::Export || type == Pick::ConsistencyExport || type == Pick::StudyExport || type == Pick::Dataset ||
+        type == Pick::Renders || type == Pick::OriginalGsRenders || type == Pick::GuidanceDataset) picker.OpenDirectory(InitialFolder());
     else if (type == Pick::PoseReport && !consistency_paths.empty()) picker.OpenFile(consistency_paths.back().parent_path());
     else picker.OpenFile(InitialFolder());
   } catch (const std::exception& problem) {
@@ -343,8 +490,11 @@ void StartDownload(const char* id)
       studio::DatasetDownloadOptions{}, cache);
     error.clear();
     const std::string_view key(id);
-  const std::uint64_t limit = key == "sam2.1-meta-tiny" ? 250'000'000 : key == "foundationpose" ? 200'000'000 :
+    std::uint64_t limit = key == "nerf-pytorch-cpu" ? 2'000'000 : key == "lightglue-superpoint" ? 120'000'000 : key == "sam2.1-meta-tiny" ? 250'000'000 : key == "foundationpose" ? 200'000'000 :
       (key == "efficient-sam" || key == "sam2.1-tiny" ? 95'000'000 : 1'900'000'000);
+    if (key == "fast-foundationstereo") limit = 130'000'000;
+    if (key == "eth3d-stereo-training") limit = 35'000'000;
+    if (key == "mapanything-apache") limit = 6'000'000'000;
     awaiting_download = downloader->Start(id, cache, limit);
     download_status = downloader->Get();
     if (!awaiting_download) error = download_status.error;
@@ -374,12 +524,11 @@ void DrawReferenceOptions(bool comparing)
   } else {
     if (ImGui::Button("Fit CAD")) StartFit();
     ImGui::SameLine();
-    if (FoundationPoseInstalled()) {
-      if (ImGui::Button("Compare FoundationPose")) StartFit(true);
-    } else {
-      if (ImGui::Button("Install FoundationPose")) StartDownload("foundationpose");
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Research weights · 132 MB + Python runtime");
-    }
+    ImGui::BeginDisabled(!FoundationPoseInstalled());
+    if (ImGui::Button("Compare poses")) StartFit(true);
+    ImGui::EndDisabled();
+    if (!FoundationPoseInstalled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Prepare the selected pose model from Downloads");
   }
 }
 
@@ -469,11 +618,11 @@ void DrawAutomaticOptions()
       ImGui::SameLine();
       if (ImGui::Button("Fit candidate")) StartCandidateFit();
       ImGui::SameLine();
-      if (FoundationPoseInstalled()) {
-        if (ImGui::Button("Compare poses")) StartCandidateFit(true);
-      } else if (ImGui::Button("Install FoundationPose")) {
-        StartDownload("foundationpose");
-      }
+      ImGui::BeginDisabled(!FoundationPoseInstalled());
+      if (ImGui::Button("Compare poses")) StartCandidateFit(true);
+      ImGui::EndDisabled();
+      if (!FoundationPoseInstalled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Prepare the selected pose model from Downloads");
     }
   }
   if (point_mask_mode) {
@@ -515,7 +664,7 @@ void ComparePublishedPoses(const std::filesystem::path& directory)
 
 void DrawPredictionOptions()
 {
-  if (instances.empty() || !dataset->views.at(view_index).sensor.empty()) return;
+  if (instances.empty()) return;
   if (ImGui::Button("Open pose CSV…")) PickPath(Pick::Predictions);
   if (dataset->root.filename() == "ycbv") {
     ImGui::SameLine();
@@ -595,20 +744,21 @@ void DrawDataset()
   ImGui::EndDisabled();
 }
 
-void DrawClouds()
+void DrawClouds(const Result& preview, const char* observed_label = "Measured", const char* model_label = "Aligned CAD")
 {
-  if (result->observed.empty()) return;
-  if (!result->baseline_model.empty() && !result->aligned_model.empty()) {
+  if (preview.observed.empty()) return;
+  if (!preview.baseline_model.empty() && !preview.aligned_model.empty()) {
     if (ImGui::RadioButton("FoundationPose", !show_baseline_pose)) show_baseline_pose = false;
     ImGui::SameLine();
     if (ImGui::RadioButton("PCL CAD fit", show_baseline_pose)) show_baseline_pose = true;
-  } else if (!result->baseline_model.empty()) {
+  } else if (!preview.baseline_model.empty()) {
     ImGui::TextUnformatted("PCL CAD fit");
-  } else if (result->report.contains("pose_comparison")) {
+  } else if (preview.report.contains("pose_comparison")) {
     ImGui::TextUnformatted("FoundationPose");
   }
-  const auto& cad = show_baseline_pose || result->aligned_model.empty() ? result->baseline_model : result->aligned_model;
-  const auto& report = result->report;
+  const auto& cad = (show_baseline_pose && !preview.baseline_model.empty()) || preview.aligned_model.empty() ?
+                    preview.baseline_model : preview.aligned_model;
+  const auto& report = preview.report;
   std::optional<Pose> tcp;
   const bool unconfirmed_tcp = report.contains("T_base_tcp_candidate");
   const auto* tcp_key = unconfirmed_tcp ? "T_base_tcp_candidate" : "T_base_tcp_goal";
@@ -617,12 +767,14 @@ void DrawClouds()
     tcp = base_camera.inverse() * ReadPose(report.at(tcp_key), tcp_key);
   }
   ImGui::PushStyleColor(ImGuiCol_Text, kScan);
-  ImGui::Checkbox("Measured", &show_scan);
+  ImGui::Checkbox(observed_label, &show_scan);
   ImGui::PopStyleColor();
-  ImGui::SameLine();
-  ImGui::PushStyleColor(ImGuiCol_Text, kCad);
-  ImGui::Checkbox("Aligned CAD", &show_cad);
-  ImGui::PopStyleColor();
+  if (!cad.empty()) {
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, kCad);
+    ImGui::Checkbox(model_label, &show_cad);
+    ImGui::PopStyleColor();
+  }
   ImGui::SameLine();
   ImGui::SetNextItemWidth(130);
   const char* views[] = {"3D", "Front XY", "Top XZ", "Side YZ"};
@@ -636,7 +788,8 @@ void DrawClouds()
   }
 
   const auto origin = ImGui::GetCursorScreenPos();
-  const float width = ImGui::GetContentRegionAvail().x, height = std::clamp(width * .42f, 250.f, 455.f);
+  const float width = ImGui::GetContentRegionAvail().x;
+  const float height = std::clamp(std::min(width * .42f, ImGui::GetContentRegionAvail().y - 100.f), 200.f, 455.f);
   ImGui::InvisibleButton("Cloud match", {width, height},
                          ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
   const auto& mouse = ImGui::GetIO();
@@ -663,17 +816,16 @@ void DrawClouds()
     if (projection == 3) return {p.z, p.y};
     return {p.x, p.y};
   };
-  auto min = project(result->observed.front()), max = min;
+  ImVec2 min{}, max{};
+  bool have_bounds{};
   const auto include = [&](const Vec3& point) {
     const auto p = project(point);
+    if (!have_bounds) { min = max = p; have_bounds = true; return; }
     min.x = std::min(min.x, p.x); min.y = std::min(min.y, p.y);
     max.x = std::max(max.x, p.x); max.y = std::max(max.y, p.y);
   };
-  if (show_scan || !show_cad) std::for_each(result->observed.begin(), result->observed.end(), include);
-  if (show_cad) {
-    std::for_each(result->aligned_model.begin(), result->aligned_model.end(), include);
-    std::for_each(result->baseline_model.begin(), result->baseline_model.end(), include);
-  }
+  if (show_scan || !show_cad) std::for_each(preview.observed.begin(), preview.observed.end(), include);
+  if (show_cad) std::for_each(cad.begin(), cad.end(), include);
   Vec3 tcp_axes[4];
   if (tcp) {
     const auto length = std::clamp(.18f * std::max(max.x - min.x, max.y - min.y), .005f, .06f);
@@ -704,7 +856,7 @@ void DrawClouds()
     }
   };
   if (show_cad) plot(cad, kCad);
-  if (show_scan) plot(result->observed, kScan);
+  if (show_scan) plot(preview.observed, kScan);
   if (tcp) {
     const auto at = pixel(tcp_axes[0]);
     constexpr ImU32 colors[]{IM_COL32(255, 100, 105, 255), IM_COL32(96, 224, 133, 255), IM_COL32(111, 159, 255, 255)};
@@ -805,7 +957,8 @@ void DrawFoundationPoseComparison(const Json& report)
     if (!error.empty() && ImGui::IsItemHovered()) ImGui::SetTooltip("%s", error.c_str());
   };
   row("PCL CAD fit", baseline);
-  row("FoundationPose (CPU)", report);
+  const auto backend = report.value("inference", Json::object()).value("backend", "");
+  row(backend.rfind("NVIDIA ", 0) == 0 ? "FoundationPose (CUDA)" : "FoundationPose (CPU)", report);
   ImGui::EndTable();
 }
 
@@ -827,22 +980,29 @@ void DrawResult()
   if (report.contains("calibration")) {
     const auto& calibration = report.at("calibration");
     const auto& fit = calibration.at("fit");
+    const auto& held_out = calibration.at("held_out");
+    const bool has_held_out = held_out.at("samples").get<int>() > 0;
     if (calibration.value("method", "") == "provided") {
       ImGui::TextUnformatted(calibration.at("accepted").get<bool>() ? "Hand-eye · Provided transform" :
                                                                     "Hand-eye · Rejected transform");
     } else {
+      const auto label = calibration.at("accepted").get<bool>() ?
+        (has_held_out ? "Accepted" : "Fit only") : "Outside limits";
       ImGui::Text("Hand-eye   %s   |   %d poses   |   %.2f mm / %.2f° RMS",
-                  calibration.at("accepted").get<bool>() ? "Accepted" : "Outside limits",
-                  fit.at("samples").get<int>(), fit.at("translation_rmse_m").get<double>() * 1000,
+                  label, fit.at("samples").get<int>(), fit.at("translation_rmse_m").get<double>() * 1000,
                   fit.at("rotation_rmse_deg").get<double>());
+      if (ImGui::IsItemHovered() && calibration.contains("fitting_motion")) {
+        const auto& motion = calibration.at("fitting_motion");
+        ImGui::SetTooltip("Fitting rotation energy along the second axis (rad²)\nRobot %.4g  ·  Target %.4g  ·  Minimum %.4g",
+          motion.at("robot_rotation_energy_rad2").at(1).get<double>(),
+          motion.at("target_rotation_energy_rad2").at(1).get<double>(),
+          motion.at("second_axis_threshold_rad2").get<double>());
+      }
     }
-    const auto& held_out = calibration.at("held_out");
-    if (held_out.at("samples").get<int>() > 0) {
+    if (has_held_out) {
       ImGui::Text("Held-out   %d poses   |   %.2f mm / %.2f° RMS", held_out.at("samples").get<int>(),
                   held_out.at("translation_rmse_m").get<double>() * 1000, held_out.at("rotation_rmse_deg").get<double>());
     }
-    DrawMatrix(calibration, "T_tool_camera");
-    DrawMatrix(calibration, "T_base_camera");
     if (!calibration.at("observations").empty() && ImGui::TreeNode("Per-capture error")) {
       const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY;
       if (ImGui::BeginTable("Calibration captures", 5, flags, {0, 245})) {
@@ -905,6 +1065,8 @@ void DrawResult()
       ImGui::Text("FoundationPose · %.1f%% depth inliers", 100 * report.at("inference").at("depth_inlier_score").get<double>());
     } else if (object.contains("error")) {
       ImGui::TextWrapped("%s", object.at("error").get_ref<const std::string&>().c_str());
+    } else if (object.value("status", "") == "no_target_candidate") {
+      ImGui::TextDisabled("No automatic mask covers the selected image point");
     } else if (object.value("status", "") != "external_pose") {
       ImGui::TextUnformatted("CAD fit   No initial match");
     }
@@ -916,7 +1078,6 @@ void DrawResult()
                   record.at(symmetry ? "symmetry_translation_error_m" : "translation_error_m").get<double>() * 1000,
                   record.at(symmetry ? "symmetry_rotation_error_deg" : "rotation_error_deg").get<double>());
     }
-    DrawMatrix(object, "T_camera_object");
     if (report.contains("guidance")) {
       const auto& guidance = report.at("guidance");
       const auto status = guidance.at("status").get<std::string>();
@@ -935,11 +1096,18 @@ void DrawResult()
                     check.at("rotation_error_deg").get<double>(), check.at("max_rotation_error_deg").get<double>());
       }
     }
-    DrawMatrix(report, "T_base_camera_at_capture");
-    DrawMatrix(report, "T_base_object");
-    DrawMatrix(report, "T_base_tcp_goal");
-    DrawMatrix(report, "T_base_tcp_candidate");
-    DrawClouds();
+    DrawClouds(*result);
+  }
+  if ((report.contains("object") || report.contains("calibration")) && ImGui::TreeNode("Transforms")) {
+    if (report.contains("calibration")) {
+      DrawMatrix(report.at("calibration"), "T_tool_camera");
+      if (!report.contains("T_base_camera_at_capture")) DrawMatrix(report.at("calibration"), "T_base_camera");
+    }
+    if (report.contains("object")) DrawMatrix(report.at("object"), "T_camera_object");
+    for (const auto* key : {"T_base_camera_at_capture", "T_base_object", "T_base_tcp_goal", "T_base_tcp_candidate"}) {
+      DrawMatrix(report, key);
+    }
+    ImGui::TreePop();
   }
 }
 }
@@ -947,17 +1115,30 @@ void DrawResult()
 void OpenJob(const std::filesystem::path& file)
 {
   reviewing_consistency = false;
+  reviewing_study = false;
   opened = file;
   dataset.reset();
   segmented.reset();
   ResetPreview();
   open_window = true;
+  opening_job = true;
   running = std::async(std::launch::async, RunJob, file);
+}
+
+void OpenStudyBenchmarkCase(const Json& row)
+{
+  if (Busy()) return;
+  error.clear();
+  saved.clear();
+  opening_benchmark_case = std::filesystem::u8path(row.at("report").get<std::string>());
+  opening_job = true;
+  running = std::async(std::launch::async, ReadStudyBenchmarkCase, row);
 }
 
 void OpenDataset(const std::filesystem::path& folder, bool fit_first)
 {
   reviewing_consistency = false;
+  study_result.reset();
   opened = folder;
   dataset.reset();
   pose_file.clear();
@@ -983,21 +1164,96 @@ void OpenAutomaticDataset(const std::filesystem::path& folder, std::string_view 
 
 void DrawMenu(bool busy)
 {
-  if (ImGui::MenuItem("3D Machine Vision…", nullptr, false, !busy)) open_window = true;
+  if (ImGui::MenuItem("3D Machine Vision...", nullptr, false, !busy)) open_window = true;
+}
+
+void WaitForIndustrialTasks()
+{
+  CancelDatasetStudy();
+  const auto wait = [](auto& task) {
+    if (!task.valid()) return;
+    while (task.wait_for(std::chrono::milliseconds(50)) == std::future_status::timeout) CancelDatasetStudy();
+    task.wait();
+  };
+  wait(loading_dataset);
+  wait(segmenting);
+  wait(checking_consistency);
+  wait(running);
 }
 
 namespace {
-void DrawPoseJobs()
+void ContinueActionRow(float widget_width)
+{
+  const float right_edge = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + widget_width <= right_edge)
+    ImGui::SameLine();
+}
+
+bool RowAction(const char* label)
+{
+  SameLineIfFits(label);
+  return ImGui::Button(label);
+}
+
+void DrawRecentStudies()
+{
+  if (ImGui::BeginPopup("Industrial results")) {
+    const auto studies = RecentDatasetStudies();
+    if (!studies.empty()) {
+      ImGui::TextDisabled("Latest study per tool");
+      for (const auto& entry : studies) {
+        try {
+          const auto& file = entry.file;
+          auto operation = entry.operation;
+          if (operation == "registration") operation = "Registration";
+          else if (operation == "tsdf") operation = "TSDF surface";
+          else if (operation == "tsdf_holdout") operation = "TSDF held-out depth";
+          else if (operation == "calibration") operation = "Sensor calibration";
+          else if (operation == "export_neural") operation = "Neural export";
+          else if (operation == "evaluate_render") operation = "Render evaluation";
+          else if (operation == "analyze_perception") operation = "Perception review";
+          else if (operation == "evaluate_guidance") operation = "Virtual TCP evaluation";
+          else if (operation == "bundle_adjustment") operation = "Bundle adjustment";
+          else if (operation == "train_nerf") operation = "NeRF CPU training";
+          else if (operation == "render_nerf") operation = "Saved NeRF render";
+          else if (operation == "compare_renders") operation = "Render comparison";
+          else if (operation == "compare_surface_depth") operation = "Surface depth comparison";
+          else if (operation == "nerf_surface") operation = "NeRF density surface";
+          else if (operation == "nerf_surface_holdout") operation = "NeRF surface held-out depth";
+          else if (operation == "prepare_3dgs_holdout") operation = "3DGS held-out cameras";
+          else if (operation == "evaluate_3dgs_holdout") operation = "3DGS render evaluation";
+          else if (IsGaussianCpuStudy(operation)) operation = "Gaussian Splatting CPU";
+          else if (operation == "render_baseline") operation = "Depth render baseline";
+          else if (operation == "fast_foundationstereo") operation = "Fast-FoundationStereo";
+          else if (operation == "mapanything_reconstruction") operation = "MapAnything reconstruction";
+          const auto label = operation + " / " + file.parent_path().filename().u8string();
+          if (ImGui::Selectable(label.c_str())) OpenJob(file);
+        } catch (const std::exception&) { }
+      }
+    }
+    if (studies.empty()) ImGui::TextDisabled("No saved studies yet");
+    ImGui::EndPopup();
+  }
+}
+
+void DrawSources()
 {
   ImGui::BeginDisabled(Busy());
-  if (ImGui::Button("Open calibration / pose job…")) PickPath(Pick::Job);
-  ImGui::SameLine();
-  if (ImGui::Button("Open BOP dataset…")) PickPath(Pick::Dataset);
   const auto examples = IndustrialCache();
+  if (PrimaryAction("Open…")) ImGui::OpenPopup("Industrial open");
   if (!examples.empty()) {
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(155);
-    if (ImGui::BeginCombo("##IndustrialExamples", "Local examples")) {
+    if (RowAction("Downloads…")) ImGui::OpenPopup("Industrial downloads");
+    if (RowAction("Local examples")) ImGui::OpenPopup("Industrial examples");
+    if (RowAction("Recent results")) ImGui::OpenPopup("Industrial results");
+  }
+  if (ImGui::BeginPopup("Industrial open")) {
+    if (ImGui::MenuItem("Job or saved report…")) PickPath(Pick::Job);
+    if (ImGui::MenuItem("BOP dataset folder…")) PickPath(Pick::Dataset);
+    if (ImGui::MenuItem("Perception benchmark summary…")) PickPath(Pick::Benchmark);
+    ImGui::EndPopup();
+  }
+  if (!examples.empty()) {
+    if (ImGui::BeginPopup("Industrial examples")) {
       bool available = false;
       for (const auto& item : kExamples) {
         const auto path = examples / item.path;
@@ -1012,25 +1268,35 @@ void DrawPoseJobs()
         }
       }
       if (!available) ImGui::TextDisabled("No local examples");
-      ImGui::EndCombo();
+      ImGui::EndPopup();
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Download examples")) ImGui::OpenPopup("Industrial downloads");
+    DrawRecentStudies();
     if (ImGui::BeginPopup("Industrial downloads")) {
+      ImGui::TextDisabled("Datasets");
+      if (ImGui::MenuItem("Fixed 14 pose cases")) StartDownload("pose-baseline-14");
+      if (ImGui::MenuItem("XYZ-IBD · four calibrated captures")) StartDownload("xyzibd-multiview");
       for (const auto& item : kExamples) {
-        if (!item.calibration && ImGui::MenuItem(item.title)) StartDownload(item.path);
+        if (!item.calibration && std::string_view(item.path).find('/') == std::string_view::npos &&
+            ImGui::MenuItem(item.title)) StartDownload(item.path);
       }
       ImGui::Separator();
       if (ImGui::MenuItem("USDA robot calibration")) StartDownload("usda-handeye");
+      if (ImGui::MenuItem("ETH3D stereo training data · 29 MB")) StartDownload("eth3d-stereo-training");
+      ImGui::Separator();
+      ImGui::TextDisabled("Models");
       if (ImGui::MenuItem("EfficientSAM-Ti   ·   41 MB")) StartDownload("efficient-sam");
       const char* meta = MaskModelInstalled(MaskMethod::MetaSam21) ? "Verify SAM 2.1 Tiny (Meta PyTorch)" :
                                                                   "SAM 2.1 Tiny (Meta PyTorch)";
       if (ImGui::MenuItem(meta)) StartDownload("sam2.1-meta-tiny");
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("Meta source and checkpoint · 212 MB + Python runtime");
       if (ImGui::MenuItem("SAM 2.1 Tiny (ONNX)   ·   62 MB")) StartDownload("sam2.1-tiny");
-      if (ImGui::MenuItem(FoundationPoseInstalled() ? "Verify FoundationPose" : "FoundationPose   ·   132 MB + runtime")) {
+      if (ImGui::MenuItem("FoundationPose ONNX CPU   ·   132 MB + runtime")) {
         StartDownload("foundationpose");
       }
+      if (ImGui::MenuItem("SuperPoint + LightGlue CPU   ·   59 MB + runtime")) StartDownload("lightglue-superpoint");
+      if (ImGui::MenuItem("NeRF and Gaussian CPU runtime")) StartDownload("nerf-pytorch-cpu");
+      if (ImGui::MenuItem("Fast-FoundationStereo   ·   109 MB + runtime")) StartDownload("fast-foundationstereo");
+      if (ImGui::MenuItem("MapAnything Apache   ·   4.9 GB + runtime")) StartDownload("mapanything-apache");
       ImGui::EndPopup();
     }
   }
@@ -1045,13 +1311,38 @@ void DrawPoseJobs()
   } else if (download_status.cancelled) {
     ImGui::TextDisabled("Download cancelled. Existing verified files are kept.");
   }
-  if (dataset) DrawDataset();
+}
+
+void DrawPoseJobs()
+{
+  if (dataset) {
+    ImGui::BeginDisabled(Busy());
+    int backend = NvidiaFoundationPoseSelected() ? 1 : 0;
+    ImGui::SetNextItemWidth(220);
+    if (ImGui::Combo("Pose backend", &backend, "FoundationPose · ONNX CPU\0FoundationPose · NVIDIA CUDA\0")) {
+      SetFoundationPoseBackend(backend ? "nvidia-cuda" : "onnx-cpu");
+      ResetPreview();
+    }
+    if (!FoundationPoseInstalled()) {
+      ImGui::SameLine();
+      ImGui::TextDisabled(backend ? "Separate CUDA runtime required" : "Get model from Downloads");
+      if (backend && ImGui::IsItemHovered()) ImGui::SetTooltip(
+        "Configure tools/industrial/python/foundationpose_nvidia.py with the original source and a separate CUDA Python.");
+    }
+    ImGui::EndDisabled();
+    DrawDataset();
+  }
   if (loading_dataset.valid()) ImGui::TextUnformatted("Indexing dataset…");
   if (segmenting.valid()) ImGui::TextUnformatted(point_mask_mode ? "Preparing point masks…" : "Segmenting depth frame…");
   if (running.valid()) {
     ImGui::TextUnformatted(applying_guidance ? "Calculating robot coordinates…" :
                            comparing_foundationpose ? "Comparing PCL CAD fit and FoundationPose…" :
                                                        "Aligning CAD or processing job…");
+  }
+  if (!dataset && !result && !loading_dataset.valid() && !running.valid()) {
+    ImGui::Spacing();
+    ImGui::TextUnformatted("Open a job or choose an example to begin");
+    ImGui::TextDisabled("1. Select a frame and part   2. Fit or compare poses   3. Apply robot setup and save");
   }
   if (result) {
     ImGui::Separator();
@@ -1069,29 +1360,436 @@ void DrawPoseJobs()
   }
 }
 
+
+void DrawStereoStudyInputs()
+{
+  ImGui::SetNextItemOpen(true, ImGuiCond_Once);
+  if (!ImGui::CollapsingHeader("Stereo depth · Fast-FoundationStereo")) return;
+  std::error_code status;
+  const bool eth3d_installed = std::filesystem::is_regular_file(IndustrialCache() / "eth3d-stereo-training/SOURCE.json", status);
+  if (!StudyResearchInstalled("fast-foundationstereo")) {
+    if (PrimaryAction("Download Fast-FoundationStereo")) StartDownload("fast-foundationstereo");
+    if (!eth3d_installed && RowAction("Download ETH3D data (29 MB)")) StartDownload("eth3d-stereo-training");
+    return;
+  }
+  if (eth3d_installed) {
+    if (PrimaryAction("Evaluate ETH3D sample")) {
+      error.clear(); saved.clear();
+      running = std::async(std::launch::async, RunFastFoundationStereoEth3d);
+    }
+  } else if (PrimaryAction("Download ETH3D data (29 MB)")) {
+    StartDownload("eth3d-stereo-training");
+  }
+  if (RowAction("Run author demo")) {
+    error.clear(); saved.clear();
+    running = std::async(std::launch::async, RunFastFoundationStereo, std::filesystem::path{}, 1);
+  }
+  if (ImGui::Button("Run stereo.json…")) PickPath(Pick::StereoStudy);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open a calibrated stereo.json file and run the selected frame.");
+  constexpr float frame_width = 100.f;
+  const auto& style = ImGui::GetStyle();
+  const float frame_total_width = frame_width + style.ItemInnerSpacing.x + ImGui::CalcTextSize("Frame").x;
+  ContinueActionRow(frame_total_width);
+  ImGui::SetNextItemWidth(frame_width);
+  if (ImGui::InputInt("Frame", &study_stereo_frame)) study_stereo_frame = std::max(1, study_stereo_frame);
+  if (ImGui::IsItemHovered()) ImGui::SetTooltip("One-based frame in the selected stereo.json file.");
+}
+
+void DrawDatasetLab()
+{
+  ImGui::TextWrapped("Dataset geometry, reconstruction and sensor calibration. All inputs come from saved datasets.");
+  ImGui::BeginDisabled(Busy());
+  DrawStereoStudyInputs();
+  if (dataset) {
+    const bool have_report = study_result.has_value() && !opening_job;
+    static std::string inputs_for_run;
+    if (have_report) {
+      const auto run = study_result->report.at("dataset_study").at("output").get<std::string>();
+      if (run != inputs_for_run) {
+        ImGui::SetNextItemOpen(false);
+        inputs_for_run = run;
+      }
+    }
+    const bool show_inputs = !have_report || ImGui::TreeNode("Study inputs");
+    if (show_inputs) {
+      ImGui::TextDisabled("%s", dataset->root.filename().u8string().c_str());
+      ImGui::SetNextItemWidth(230);
+      if (ImGui::BeginCombo("View", ViewName(dataset->views.at(view_index)).c_str())) {
+        for (std::size_t i = 0; i < dataset->views.size(); ++i) {
+          if (ImGui::Selectable(ViewName(dataset->views[i]).c_str(), i == static_cast<std::size_t>(view_index))) {
+            view_index = static_cast<int>(i);
+            image_index = 0;
+            SelectImage();
+          }
+        }
+        ImGui::EndCombo();
+      }
+      const auto& source_view = dataset->views.at(view_index);
+      const auto& images = source_view.images;
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(170);
+      const auto frame = std::to_string(images.at(image_index));
+      if (ImGui::SliderInt("Capture", &image_index, 0, static_cast<int>(images.size() - 1), frame.c_str(),
+                          ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp)) SelectImage();
+      ImGui::SetNextItemWidth(300);
+      ImGui::Combo("Study", &study_operation,
+        "Robust multi-view registration\0TSDF surface reconstruction\0RGB-D sensor calibration\0NeRF / Gaussian Splatting export\0Multi-view bundle adjustment\0MapAnything reconstruction\0");
+      const bool neural_export = study_operation == 3;
+      const bool mapanything = study_operation == 5;
+      const int max_views = mapanything ? 8 : study_operation == 4 ? 12 : 24;
+      std::vector<std::string> evaluation_sensors;
+      if (neural_export) {
+        for (const auto& view : dataset->views)
+          if (view.scene == source_view.scene && view.sensor != source_view.sensor)
+            evaluation_sensors.push_back(view.sensor.empty() ? "default" : view.sensor.substr(1));
+        if (std::find(evaluation_sensors.begin(), evaluation_sensors.end(), study_evaluation_sensor) == evaluation_sensors.end())
+          study_evaluation_sensor.clear();
+      }
+      const bool matching = study_operation == 2 || study_operation == 4;
+      if (matching) {
+        ImGui::SetNextItemWidth(240);
+        ImGui::Combo("Image features", &study_feature_method, "SIFT\0ORB\0SuperPoint + LightGlue (CPU)\0");
+      }
+      const bool matcher_missing = matching && study_feature_method == 2 && !StudyMatcherInstalled();
+      if (matcher_missing) {
+        ImGui::TextWrapped("Get the learned feature model before running this study.");
+        if (ImGui::Button("Download feature model")) StartDownload("lightglue-superpoint");
+      }
+      const bool mapanything_missing = mapanything && !StudyResearchInstalled("mapanything-apache");
+      if (mapanything_missing) {
+        if (PrimaryAction("Download MapAnything")) StartDownload("mapanything-apache");
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("4.9 GB of model files plus Python runtime");
+      }
+      if (!mapanything && !instances.empty()) {
+        ImGui::Checkbox("Selected part (annotation mask)", &study_part);
+        if (study_part) {
+          ImGui::SameLine();
+          ImGui::SetNextItemWidth(280);
+          if (ImGui::BeginCombo("##Study instance", InstanceName(instances.at(instance_index)).c_str())) {
+            for (std::size_t i = 0; i < instances.size(); ++i) {
+              if (ImGui::Selectable(InstanceName(instances[i]).c_str(), i == static_cast<std::size_t>(instance_index)))
+                instance_index = static_cast<int>(i);
+            }
+            ImGui::EndCombo();
+          }
+        }
+      }
+      if (ImGui::TreeNode("Study settings")) {
+        if (study_operation != 2 && study_operation != 4 && !mapanything) {
+          ImGui::SetNextItemWidth(100);
+          ImGui::InputDouble("Voxel (mm)", &study_voxel_mm, 0., 0., "%.2f");
+        }
+        ImGui::SetNextItemWidth(100);
+        ImGui::InputInt("Maximum views", &study_max_frames);
+        study_max_frames = std::clamp(study_max_frames, 2, max_views);
+        if (study_operation != 2) {
+          if (!evaluation_sensors.empty()) {
+            ImGui::SetNextItemWidth(240);
+            if (ImGui::BeginCombo("Evaluation sensor", study_evaluation_sensor.empty() ? "Capture split only" : study_evaluation_sensor.c_str())) {
+              if (ImGui::Selectable("Capture split only", study_evaluation_sensor.empty())) study_evaluation_sensor.clear();
+              for (const auto& sensor : evaluation_sensors)
+                if (ImGui::Selectable(sensor.c_str(), study_evaluation_sensor == sensor)) study_evaluation_sensor = sensor;
+              ImGui::EndCombo();
+            }
+          }
+          const bool sensor_holdout = neural_export && !study_evaluation_sensor.empty();
+          ImGui::Checkbox(sensor_holdout ? "Fit selected sensor only" : "Selected sensor only", &study_single_sensor);
+          if (ImGui::IsItemHovered()) ImGui::SetTooltip(sensor_holdout ? "Fit the current View sensor and evaluate the separate sensor above." :
+            "Use the current View sensor across captures.");
+        }
+        ImGui::TextDisabled("%s", mapanything ? "Uses 2–8 images of the full scene with dataset camera priors." :
+          "Uses calibrated views of the same scene. Dataset poses remain the input reference.");
+        ImGui::TreePop();
+      }
+      if (!study_extrinsics_known) ImGui::TextWrapped("This study needs dataset camera extrinsics. The XYZ-IBD examples include calibrated poses.");
+      ImGui::BeginDisabled(!study_extrinsics_known || matcher_missing || mapanything_missing);
+      if (PrimaryAction(mapanything ? "Run MapAnything" : "Run study")) {
+        constexpr const char* operations[]{"registration", "tsdf", "calibration", "export_neural", "bundle_adjustment",
+                                           "mapanything_reconstruction"};
+        constexpr const char* feature_methods[]{"sift", "orb", "lightglue"};
+        const bool sensor_holdout = neural_export && !study_evaluation_sensor.empty();
+        Json options{{"operation", operations[study_operation]}, {"voxel_m", study_voxel_mm * .001},
+                     {"max_frames", std::clamp(study_max_frames, 2, max_views)}, {"feature_method", feature_methods[study_feature_method]},
+                     {"selected_sensor_only", study_operation != 2 && study_single_sensor && !sensor_holdout}};
+        if (sensor_holdout) {
+          options["neural_evaluation_sensor"] = study_evaluation_sensor;
+          if (study_single_sensor)
+            options["neural_fit_sensors"] = {source_view.sensor.empty() ? "default" : source_view.sensor.substr(1)};
+        }
+        const auto source = *dataset;
+        const auto view = static_cast<std::size_t>(view_index);
+        const auto image = images.at(image_index);
+        const std::optional<int> instance = !mapanything && study_part && !instances.empty() ?
+          std::optional<int>(instances.at(instance_index).id) : std::nullopt;
+        study_result.reset();
+        error.clear();
+        saved.clear();
+        running = std::async(std::launch::async, RunBopStudy, source, view, image, instance, options);
+      }
+      ImGui::EndDisabled();
+    }
+    if (show_inputs && have_report) ImGui::TreePop();
+  } else if (!study_result) {
+    ImGui::TextDisabled("Choose a calibrated BOP dataset from Open or Local examples.");
+  }
+  ImGui::EndDisabled();
+  if (loading_dataset.valid()) ImGui::TextDisabled("Indexing dataset...");
+  if (study_result && !opening_job) {
+    DrawDatasetStudyReport(study_result->report);
+    const auto operation = study_result->report.at("dataset_study").at("operation").get<std::string>();
+    const bool training_prior = operation == "render_baseline" || operation == "train_nerf" ||
+                                operation == "render_nerf" || operation == "export_neural";
+    const bool surface_evaluation = operation == "tsdf_holdout" || operation == "nerf_surface_holdout";
+    if (IsGaussianCpuStudy(operation)) {
+      if (ImGui::TreeNode("Gaussian centers")) {
+        DrawClouds(*study_result, "Fitted centers", "Initial centers");
+        ImGui::TreePop();
+      }
+    } else if (training_prior || operation == "calibration" || operation == "bundle_adjustment" || surface_evaluation) {
+      if (ImGui::TreeNode(training_prior ? "Training depth prior" : surface_evaluation ? "3D surface preview" : "3D observations")) {
+        DrawClouds(*study_result, training_prior ? "Training points" : operation == "tsdf_holdout" ? "Fused surface" :
+          operation == "nerf_surface_holdout" ? "Learned density surface" : operation == "bundle_adjustment" ? "Optimized landmarks" : "Matched depth",
+          operation == "tsdf_holdout" ? "Fitting depth" : "Initial");
+        ImGui::TreePop();
+      }
+    } else {
+      const char* label = operation == "registration" ? "Optimized" : operation == "nerf_surface" ? "Learned density surface" :
+        operation == "fast_foundationstereo" ? "Predicted stereo points" :
+        operation == "mapanything_reconstruction" ? "Reconstructed points" : "Result";
+      DrawClouds(*study_result, label,
+                 operation == "tsdf" || operation == "mapanything_reconstruction" ? "Measured depth" : "Initial");
+    }
+    ImGui::BeginDisabled(Busy());
+    if (operation == "export_neural") {
+      ImGui::SetNextItemWidth(210);
+      ImGui::Combo("Render grid", &study_render_grid, "Dataset / Nerfstudio\0Centered COLMAP / 3DGS\0");
+      if (ImGui::Button("Render depth baseline")) {
+        error.clear();
+        running = std::async(std::launch::async, RenderStudyBaseline, study_result->report, study_render_grid == 1);
+      }
+      ImGui::SameLine();
+      if (ImGui::Button("Evaluate rendered views...")) PickPath(Pick::Renders);
+      if (ImGui::TreeNode("TSDF held-out depth")) {
+        ImGui::TextWrapped("Fuse the fitting captures, then score the mesh against depth in the held-out captures.");
+        ImGui::SetNextItemWidth(105);
+        ImGui::InputDouble("Voxel (mm)", &study_tsdf_check_voxel_mm, .5, 1., "%.2f");
+        study_tsdf_check_voxel_mm = std::clamp(study_tsdf_check_voxel_mm, .5, 50.);
+        if (ImGui::Button("Fuse and evaluate")) {
+          error.clear();
+          saved.clear();
+          running = std::async(std::launch::async, EvaluateStudyTsdf, study_result->report, study_tsdf_check_voxel_mm * .001);
+        }
+        ImGui::TreePop();
+      }
+      if (ImGui::TreeNode("NeRF CPU training")) {
+        ImGui::TextWrapped("Train a small NeRF-pytorch network on the training captures, then render the held-out views. Select one part and prepare a fresh neural export.");
+        ImGui::SetNextItemWidth(110);
+        ImGui::InputInt("Training steps", &study_nerf_steps);
+        study_nerf_steps = std::clamp(study_nerf_steps, 100, 3000);
+        ImGui::SetNextItemWidth(220);
+        ImGui::Combo("Training signal", &study_nerf_signal, "RGB only\0RGB + training depth\0");
+        if (study_nerf_signal) ImGui::TextWrapped("Fit measured training depth and ignore background hidden behind nearer observations. Evaluation depth stays outside fitting.");
+        if (!StudyNerfInstalled()) {
+          if (ImGui::Button("Download training runtime")) StartDownload("nerf-pytorch-cpu");
+        } else if (ImGui::Button("Train NeRF on CPU")) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, TrainStudyNerf, study_result->report, study_nerf_steps, study_nerf_signal != 0);
+        }
+        ImGui::TreePop();
+      }
+      if (ImGui::TreeNode("Gaussian Splatting")) {
+        ImGui::TextWrapped("Fit a compact Gaussian model to the training captures and render the held-out views.");
+        ImGui::SetNextItemWidth(130);
+        ImGui::InputInt("Training steps##gaussian", &study_gaussian_steps, 25, 100);
+        study_gaussian_steps = std::clamp(study_gaussian_steps, 10, 1000);
+        if (!StudyNerfInstalled()) {
+          if (ImGui::Button("Download CPU model environment")) StartDownload("nerf-pytorch-cpu");
+        } else if (ImGui::Button("Train small Gaussian model")) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, TrainStudyGaussianCpu, study_result->report, study_gaussian_steps);
+        }
+        ImGui::Separator();
+        ImGui::TextDisabled("Original 3DGS in a separate CUDA environment");
+        if (ImGui::Button("Prepare original held-out cameras")) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, PrepareStudy3dgsHoldout, study_result->report);
+        }
+        ImGui::TreePop();
+      }
+    }
+    ImGui::EndDisabled();
+  }
+}
+
+void DrawStudyProgressRow(const Json& progress)
+{
+  const auto& style = ImGui::GetStyle();
+  const float available = ImGui::GetContentRegionAvail().x;
+  const float button_width = ImGui::CalcTextSize("Cancel study").x + 2 * style.FramePadding.x;
+  const float bar_width = std::min(120.f, std::max(40.f, available * .18f));
+  const float message_width = std::max(1.f, available - button_width - bar_width - 2 * style.ItemSpacing.x);
+  const auto origin = ImGui::GetCursorScreenPos();
+  const auto& message = progress.at("message").get_ref<const std::string&>();
+  ImGui::Dummy({message_width, ImGui::GetFrameHeight()});
+  if (ImGui::IsItemHovered() && ImGui::CalcTextSize(message.c_str()).x > message_width)
+    ImGui::SetTooltip("%s", message.c_str());
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->PushClipRect(origin, {origin.x + message_width, origin.y + ImGui::GetFrameHeight()}, true);
+  draw->AddText({origin.x, origin.y + style.FramePadding.y}, ImGui::GetColorU32(ImGuiCol_Text), message.c_str());
+  draw->PopClipRect();
+  ImGui::SameLine();
+  if (progress.contains("fraction") && !progress.at("fraction").is_null())
+    ImGui::ProgressBar(progress.at("fraction").get<float>(), {bar_width, 0});
+  else ImGui::Dummy({bar_width, ImGui::GetFrameHeight()});
+  ImGui::SameLine();
+  if (ImGui::Button("Cancel study", {button_width, 0})) CancelDatasetStudy();
+}
+
+void DrawStudyActions()
+{
+  const auto& study = study_result->report.at("dataset_study");
+  const auto& operation = study.at("operation").get_ref<const std::string&>();
+  const auto& metrics = study.at("metrics");
+  const bool gaussian_model = IsGaussianCpuStudy(operation);
+  const bool nerf_model = operation == "train_nerf" || operation == "render_nerf" || operation == "nerf_surface";
+  ImGui::BeginDisabled(Busy());
+  if ((gaussian_model || nerf_model) && metrics.contains("checkpoint_file")) {
+    const bool runtime = StudyNerfInstalled();
+    const bool has_grid = metrics.contains("grid_sha256") && metrics.contains("surface_resolution");
+    if (ImGui::Button("Saved model...")) ImGui::OpenPopup("Saved model actions");
+    if (ImGui::BeginPopup("Saved model actions")) {
+      if (!runtime && ImGui::Selectable("Download CPU model runtime")) StartDownload("nerf-pytorch-cpu");
+      if (metrics.contains("checkpoint_transforms_sha256")) {
+        const auto& inputs = study.at("inputs");
+        std::error_code status;
+        const bool available = std::filesystem::is_regular_file(
+          std::filesystem::u8path(inputs.at("export_manifest").get<std::string>()), status);
+        ImGui::BeginDisabled(!runtime);
+        const char* render_action = gaussian_model ? "Re-render saved Gaussian model" : "Re-render saved NeRF";
+        if (ImGui::Selectable(available ? render_action : "Locate inputs and re-render...")) {
+          error.clear(); saved.clear();
+          const auto replay = gaussian_model ? RenderStudyGaussianCpu : RenderStudyNerf;
+          if (available) running = std::async(std::launch::async, replay, study_result->report, std::filesystem::path{});
+          else PickPath(Pick::ModelInputs);
+        }
+        if (available && ImGui::Selectable("Choose input export…")) PickPath(Pick::ModelInputs);
+        ImGui::EndDisabled();
+        if (nerf_model) ImGui::Separator();
+      }
+      if (nerf_model) {
+        ImGui::TextUnformatted("Learned density surface");
+        ImGui::SetNextItemWidth(110);
+        ImGui::InputFloat("Density (1/m)", &study_density_m_inv, 10.f, 100.f, "%.1f");
+        study_density_m_inv = std::clamp(study_density_m_inv, .01f, 100000.f);
+        ImGui::SetNextItemWidth(110);
+        ImGui::InputInt("Grid resolution", &study_surface_resolution, 16, 16);
+        study_surface_resolution = std::clamp(study_surface_resolution, 16, 96);
+        const bool reuse_grid = has_grid && metrics.at("surface_resolution").get<int>() == study_surface_resolution;
+        if (reuse_grid) ImGui::TextDisabled("Reuse saved density samples. No model runtime needed.");
+        ImGui::BeginDisabled(!runtime && !reuse_grid);
+        if (ImGui::Selectable("Extract density surface")) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, ExtractStudyNerfSurface, study_result->report,
+                               static_cast<double>(study_density_m_inv), study_surface_resolution);
+        }
+        ImGui::EndDisabled();
+      }
+      ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+  }
+  if (operation == "analyze_perception") {
+    if (ImGui::Button("Compare with benchmark...")) PickPath(Pick::BenchmarkReference);
+    ImGui::SameLine();
+  }
+  if (operation == "prepare_3dgs_holdout") {
+    if (ImGui::Button("Import numbered renders…")) PickPath(Pick::OriginalGsRenders);
+    ImGui::SameLine();
+  }
+  if (operation == "nerf_surface") {
+    const auto& metrics = study_result->report.at("dataset_study").at("metrics");
+    const bool mesh = metrics.value("status", "") == "ready";
+    if (mesh && metrics.contains("mesh_validation")) {
+      std::error_code status;
+      const auto manifest = std::filesystem::u8path(metrics.at("mesh_validation").at("export_manifest").get<std::string>());
+      const bool available = std::filesystem::is_regular_file(manifest, status);
+      if (ImGui::Button(available ? "Evaluate held-out depth" : "Locate evaluation inputs…")) {
+        error.clear(); saved.clear();
+        if (available) running = std::async(std::launch::async, EvaluateStudyNerfSurface, study_result->report, std::filesystem::path{});
+        else PickPath(Pick::NerfSurfaceInputs);
+      }
+      ImGui::SameLine();
+    }
+  }
+  const bool paired_surface = operation == "tsdf_holdout" || operation == "nerf_surface_holdout";
+  if (paired_surface || operation == "train_nerf" || operation == "render_nerf" || operation == "render_baseline" ||
+      operation == "evaluate_render" || operation == "evaluate_3dgs_holdout" || gaussian_model) {
+    if (ImGui::Button(paired_surface ? "Compare surface depth…" : "Compare with saved render...")) ImGui::OpenPopup("Compare saved renders");
+    if (ImGui::BeginPopup("Compare saved renders")) {
+      static std::vector<DatasetRenderEntry> comparable;
+      if (ImGui::IsWindowAppearing()) {
+        try { comparable = ComparableStudyRenders(study_result->report); }
+        catch (const std::exception& problem) { error = problem.what(); comparable.clear(); }
+      }
+      ImGui::TextDisabled("Current result is A");
+      if (comparable.empty()) ImGui::TextDisabled("No recent candidates");
+      std::optional<bool> group;
+      for (const auto& entry : comparable) {
+        if (!group || *group != entry.same_export) {
+          if (group) ImGui::Separator();
+          group = entry.same_export;
+          ImGui::TextDisabled("%s", entry.same_export ? "Same export" : "Other fitting exports");
+          if (!entry.same_export && ImGui::IsItemHovered()) ImGui::SetTooltip("Held-out inputs and camera calibration are verified when selected.");
+        }
+        if (ImGui::Selectable(entry.label.c_str())) {
+          error.clear(); saved.clear();
+          running = std::async(std::launch::async, CompareStudyRenders, study_result->report, entry.file);
+        }
+        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", entry.file.u8string().c_str());
+      }
+      ImGui::Separator();
+      if (ImGui::Selectable("Browse saved reports...")) PickPath(Pick::RenderReference);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", paired_surface ?
+        "Other exports can be compared when the held-out depth, masks and cameras match." :
+        "Other exports can be compared when the held-out views and pixel grid match.");
+      ImGui::EndPopup();
+    }
+    ImGui::SameLine();
+  }
+  if (ImGui::Button("Export results...")) PickPath(Pick::StudyExport);
+  ImGui::EndDisabled();
+}
+
 void DrawConsistencyPage()
 {
-  ImGui::TextWrapped("Use saved FoundationPose reports of one stationary part in the same robot base.");
+  ImGui::TextWrapped("Compare saved poses of one stationary part and fuse its observed depth in the same robot base.");
   ImGui::BeginDisabled(Busy());
-  if (ImGui::Button("Add pose report…")) PickPath(Pick::PoseReport);
-  if (!consistency_paths.empty()) {
+  if (!consistency_result) {
+    if (ImGui::Button("Add pose report…")) PickPath(Pick::PoseReport);
+    if (!consistency_paths.empty()) {
+      ImGui::SameLine();
+      if (ImGui::Button("Clear reports")) {
+        consistency_paths.clear();
+        consistency_result.reset();
+        error.clear();
+        saved.clear();
+      }
+    }
+    ImGui::SetNextItemWidth(95);
+    bool changed = ImGui::InputDouble("Position limit (mm)", &consistency_position_mm, 0., 0., "%.2f");
     ImGui::SameLine();
-    if (ImGui::Button("Clear reports")) {
-      consistency_paths.clear();
+    ImGui::SetNextItemWidth(95);
+    changed |= ImGui::InputDouble("Rotation limit (deg)", &consistency_rotation_deg, 0., 0., "%.2f");
+    ImGui::SetNextItemWidth(95);
+    changed |= ImGui::InputDouble("Fusion voxel (mm)", &fusion_voxel_mm, 0., 0., "%.2f");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(95);
+    changed |= ImGui::InputDouble("CAD tolerance (mm)", &fusion_tolerance_mm, 0., 0., "%.2f");
+    if (changed) {
       consistency_result.reset();
       error.clear();
       saved.clear();
     }
-  }
-  ImGui::SetNextItemWidth(95);
-  bool changed = ImGui::InputDouble("Position limit (mm)", &consistency_position_mm, 0., 0., "%.2f");
-  ImGui::SameLine();
-  ImGui::SetNextItemWidth(95);
-  changed |= ImGui::InputDouble("Rotation limit (deg)", &consistency_rotation_deg, 0., 0., "%.2f");
-  if (changed) {
-    consistency_result.reset();
-    error.clear();
-    saved.clear();
   }
   if (!consistency_result) {
     for (std::size_t i = 0; i < consistency_paths.size(); ++i) {
@@ -1107,55 +1805,99 @@ void DrawConsistencyPage()
       }
     }
     ImGui::BeginDisabled(consistency_paths.size() < 2);
-    if (ImGui::Button("Compare poses")) {
+    if (ImGui::Button("Compare and fuse")) {
       error.clear();
       saved.clear();
-      checking_consistency = std::async(std::launch::async, CheckPoseConsistency, consistency_paths,
-                                       consistency_position_mm * .001, consistency_rotation_deg);
+      checking_consistency = std::async(std::launch::async, PoseConsistencyResult, consistency_paths,
+        consistency_position_mm * .001, consistency_rotation_deg, true, fusion_voxel_mm * .001, fusion_tolerance_mm * .001);
     }
     ImGui::EndDisabled();
   } else {
-    if (ImGui::Button("Edit reports")) consistency_result.reset();
+    if (ImGui::Button("Edit reports / settings")) consistency_result.reset();
     else {
       ImGui::SameLine();
       if (ImGui::Button("Save report…")) PickPath(Pick::ConsistencyExport);
+      ImGui::TextDisabled("Limits %.1f mm / %.1f deg · Voxel %.2f mm · CAD tolerance %.2f mm",
+        consistency_position_mm, consistency_rotation_deg, fusion_voxel_mm, fusion_tolerance_mm);
     }
   }
+  if (consistency_paths.size() >= 3) {
+    if (ImGui::Button("Score virtual TCP…")) PickPath(Pick::GuidanceDataset);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select the source BOP dataset for these reports. Uses their shared object-to-TCP transform.");
+  }
   ImGui::EndDisabled();
-  if (checking_consistency.valid()) ImGui::TextUnformatted("Comparing robot-base poses…");
-  if (consistency_result) DrawPoseConsistency(*consistency_result);
+  if (checking_consistency.valid()) ImGui::TextUnformatted("Comparing poses and accumulating observed points…");
+  if (consistency_result) {
+    DrawPoseConsistency(consistency_result->report);
+    DrawClouds(*consistency_result);
+  }
 }
 }
 
 void DrawWindow()
 {
   Poll();
+  const auto progress = DatasetStudyProgress();
+  if (progress) { reviewing_study = true; reviewing_consistency = false; }
   if (std::exchange(open_window, false)) ImGui::OpenPopup(kTitle);
   const auto display = ImGui::GetIO().DisplaySize;
-  ImGui::SetNextWindowSize({std::min(850.f, display.x - 32), std::min(758.f, display.y - 32)}, ImGuiCond_Appearing);
+  static ImVec2 last_dialog_viewport{};
+  if (display.x != last_dialog_viewport.x || display.y != last_dialog_viewport.y)
+    ImGui::SetNextWindowPos({display.x * .5f, display.y * .5f}, ImGuiCond_Always, {.5f, .5f});
+  const ImVec2 available{std::max(1.f, display.x - 32), std::max(1.f, display.y - 32)};
+  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, available);
+  ImGui::SetNextWindowSize({std::min(1000.f, available.x), std::min(820.f, available.y)}, ImGuiCond_Appearing);
   ImGui::SetNextWindowBgAlpha(1.f);
   if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
+  last_dialog_viewport = display;
   ImGui::BeginDisabled(Busy());
-  if (ImGui::RadioButton("Calibration and pose", !reviewing_consistency)) {
+  if (ImGui::RadioButton("Calibration and pose", !reviewing_consistency && !reviewing_study)) {
     reviewing_consistency = false;
+    reviewing_study = false;
     error.clear();
     saved.clear();
   }
-  ImGui::SameLine();
-  if (ImGui::RadioButton("View consistency", reviewing_consistency)) {
+  const float radio_spacing = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
+  ContinueActionRow(radio_spacing + ImGui::CalcTextSize("Multi-view fusion").x);
+  if (ImGui::RadioButton("Multi-view fusion", reviewing_consistency)) {
     reviewing_consistency = true;
+    reviewing_study = false;
+    error.clear();
+    saved.clear();
+  }
+  ContinueActionRow(radio_spacing + ImGui::CalcTextSize("Dataset lab").x);
+  if (ImGui::RadioButton("Dataset lab", reviewing_study)) {
+    reviewing_study = true;
+    reviewing_consistency = false;
     error.clear();
     saved.clear();
   }
   ImGui::EndDisabled();
   ImGui::Separator();
-  if (reviewing_consistency) DrawConsistencyPage();
+  ImGui::BeginChild("Industrial workspace", {0, -ImGui::GetFrameHeightWithSpacing() * (progress ? 3 : 2)}, false);
+  if (!reviewing_consistency) DrawSources();
+  if (reviewing_study) DrawDatasetLab();
+  else if (reviewing_consistency) DrawConsistencyPage();
   else DrawPoseJobs();
-  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  if (!saved.empty()) ImGui::TextWrapped("%s", saved.c_str());
+  ImGui::EndChild();
+  ImGui::Separator();
+  if (progress) DrawStudyProgressRow(*progress);
+  if (!error.empty()) {
+    const auto line = error.substr(0, std::min<std::size_t>(error.find('\n'), 105));
+    ImGui::TextColored({1.f, .65f, .42f, 1.f}, "%s%s", line.c_str(), line.size() < error.size() ? "…" : "");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", error.c_str());
+  } else if (!saved.empty()) {
+    const auto line = saved.substr(0, 105);
+    ImGui::TextDisabled("%s%s", line.c_str(), line.size() < saved.size() ? "…" : "");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", saved.c_str());
+  }
   ImGui::BeginDisabled(Busy());
   if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
   ImGui::EndDisabled();
+  if (reviewing_study && study_result && !opening_job) {
+    ImGui::SameLine();
+    DrawStudyActions();
+  }
   ImGui::EndPopup();
 }
 }

@@ -1,6 +1,7 @@
 #include "perception/industrial.hpp"
 #include "industrial_consistency.hpp"
 #include "industrial_segmentation.hpp"
+#include "industrial_study.hpp"
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -295,17 +296,17 @@ void AddGuidance(Json& report, const Calibration& calibration, const Pose& camer
   if (!pose_accepted) return;
 
   Pose base_camera = calibration.camera;
+  if (const auto skew = CaptureSkewMilliseconds(object)) {
+    const auto limit = calibration.report.at("max_timestamp_skew_ms").get<double>();
+    guidance["capture_timestamp_skew_ms"] = *skew;
+    if (*skew > limit) {
+      guidance["status"] = "capture_time_mismatch";
+      return;
+    }
+  }
   if (!calibration.fixed_camera) {
     guidance["status"] = "missing_tool_pose_at_capture";
     if (!object.contains("T_base_tool_at_capture")) return;
-    if (const auto skew = CaptureSkewMilliseconds(object)) {
-      const auto limit = calibration.report.at("max_timestamp_skew_ms").get<double>();
-      guidance["capture_timestamp_skew_ms"] = *skew;
-      if (*skew > limit) {
-        guidance["status"] = "capture_time_mismatch";
-        return;
-      }
-    }
     base_camera = ReadPose(object.at("T_base_tool_at_capture"), "T_base_tool_at_capture") * calibration.camera;
   }
   report["T_base_camera_at_capture"] = WritePose(base_camera);
@@ -313,7 +314,9 @@ void AddGuidance(Json& report, const Calibration& calibration, const Pose& camer
   report["T_base_object"] = WritePose(base_object);
   guidance["status"] = "object_pose_ready";
   if (object.contains("T_object_tcp")) {
-    const Pose tcp = base_object * ReadPose(object.at("T_object_tcp"), "T_object_tcp");
+    const auto object_tcp = ReadPose(object.at("T_object_tcp"), "T_object_tcp");
+    guidance["T_object_tcp"] = WritePose(object_tcp);
+    const Pose tcp = base_object * object_tcp;
     const bool accepted = TcpReferenceMatches(guidance, object, tcp);
     report[accepted ? "T_base_tcp_goal" : "T_base_tcp_candidate"] = WritePose(tcp);
     guidance["status"] = accepted ? "tcp_goal_ready" : "tcp_reference_mismatch";
@@ -348,6 +351,7 @@ Result ApplyGuidance(Result result, const Json& config, const std::filesystem::p
     auto preview = FitJobObject(object, root, &pose).result;
     result.observed = std::move(preview.observed);
     result.aligned_model = std::move(preview.aligned_model);
+    if (preview.report.contains("observation")) report["observation"] = std::move(preview.report["observation"]);
   }
   return result;
 }
@@ -359,19 +363,34 @@ Result RunJob(const std::filesystem::path& file)
   CheckJob(config);
   const auto absolute_file = std::filesystem::absolute(file);
   const auto root = absolute_file.parent_path();
+  if (config.contains("pose_comparison") && config.contains("dataset")) {
+    if (config.contains("observation") && config.at("object").contains("T_camera_object")) return RestoreObservedPose(config);
+    return {config, {}, {}};
+  }
+  if (config.contains("dataset_study")) {
+    if (config.at("dataset_study").contains("metrics")) return ReadDatasetStudy(config, root);
+    return RunDatasetStudy(absolute_file);
+  }
+  if (config.contains("observation") && config.contains("object") &&
+      config.at("object").contains("T_camera_object") && !config.contains("pose_report")) {
+    return RestoreObservedPose(config);
+  }
   if (config.contains("pose_consistency")) {
     if (config.contains("pose_report") || config.contains("object") || config.contains("calibration")) {
       throw std::runtime_error("Open a separate job to compare saved pose reports");
     }
     const auto& options = config.at("pose_consistency");
+    if (options.contains("views")) return RestorePoseConsistency(config);
     const auto& entries = options.at("reports");
     if (!entries.is_array()) throw std::runtime_error("Pose consistency needs an array of report paths");
     std::vector<std::filesystem::path> paths;
     for (const auto& entry : entries) paths.push_back(Asset(root, entry));
-    auto report = CheckPoseConsistency(paths, options.value("max_position_difference_m", kDefaultViewPositionM),
-                                      options.value("max_rotation_difference_deg", kDefaultViewRotationDeg));
-    report["job"] = absolute_file.u8string();
-    return {std::move(report), {}, {}};
+    const auto fusion = options.value("fusion", Json::object());
+    auto result = PoseConsistencyResult(paths, options.value("max_position_difference_m", kDefaultViewPositionM),
+      options.value("max_rotation_difference_deg", kDefaultViewRotationDeg), fusion.value("enabled", true),
+      fusion.value("voxel_m", .001), fusion.value("correspondence_m", .005));
+    result.report["job"] = absolute_file.u8string();
+    return result;
   }
   if (config.contains("pose_report")) {
     return ApplyGuidance({ReadJson(Asset(root, config.at("pose_report"))), {}, {}}, config, absolute_file);

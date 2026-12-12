@@ -3,6 +3,7 @@
 import os
 import subprocess
 import sys
+from runtime_environment import prepare_runtime
 
 from mask_model_assets import artifact_sources, matches
 
@@ -65,9 +66,8 @@ def install_runtime(output, budget):
     )
     if executable.is_file() and run([executable, "-c", probe], "Checking FoundationPose runtime") == 0:
         return
-    if run([sys.executable, "-m", "venv", runtime], "Preparing FoundationPose runtime"):
-        raise RuntimeError(f"Could not create the FoundationPose runtime. See {worker}")
-    if run([executable, "-m", "pip", "--disable-pip-version-check", "install", f"spatialhub[cpu,render]=={VERSION}"],
+    installer = prepare_runtime(runtime, lambda command: run(command, "Preparing FoundationPose runtime"))
+    if run([*installer, "--disable-pip-version-check", "install", f"spatialhub[cpu,render]=={VERSION}"],
            "Installing FoundationPose CPU runtime from PyPI"):
         raise RuntimeError(f"Could not install the FoundationPose runtime. See {worker}")
     if run([executable, "-c", probe], "Checking FoundationPose runtime"):

@@ -6,6 +6,8 @@
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <algorithm>
+#include <cstdint>
 #include <exception>
 #include <utility>
 
@@ -16,6 +18,12 @@ struct WindowPosition { int x, y, width, height; bool maximized; };
 std::optional<WindowPosition> last_window;
 std::optional<Workspace> next_workspace;
 std::string switch_error;
+
+ImVec4 Color(std::uint32_t rgb)
+{
+  return {static_cast<float>((rgb >> 16) & 255) / 255.f, static_cast<float>((rgb >> 8) & 255) / 255.f,
+          static_cast<float>(rgb & 255) / 255.f, 1.f};
+}
 
 void SwitchTo(Workspace workspace)
 {
@@ -28,6 +36,57 @@ void SwitchTo(Workspace workspace)
   next_workspace = workspace;
   glfwSetWindowShouldClose(window, GLFW_TRUE);
 }
+}
+
+void ApplyWorkspaceControlStyle(ImGuiStyle& style, Workspace workspace)
+{
+  const auto& background = style.Colors[ImGuiCol_WindowBg];
+  const bool light = .2126f * background.x + .7152f * background.y + .0722f * background.z > .55f;
+  if (workspace == Workspace::Vision) {
+    style.FramePadding.x = std::max(11.f, style.FramePadding.x);
+    style.FramePadding.y = std::max(8.f, style.FramePadding.y);
+    style.ItemInnerSpacing.x = std::max(6.f, style.ItemInnerSpacing.x);
+  }
+  style.FrameBorderSize = 1.f;
+  style.DisabledAlpha = .62f;
+  auto* colors = style.Colors;
+  colors[ImGuiCol_Text] = Color(light ? 0x172635 : 0xEFF5FB);
+  colors[ImGuiCol_TextDisabled] = Color(light ? 0x546779 : 0xA7B8CA);
+  colors[ImGuiCol_PopupBg] = Color(light ? 0xF2F6F9 : 0x192633);
+  colors[ImGuiCol_Border] = Color(light ? 0x8298AA : 0x56718A);
+  colors[ImGuiCol_Button] = Color(light ? 0xDCE8F1 : 0x2B3F52);
+  colors[ImGuiCol_ButtonHovered] = Color(light ? 0xC6DDEA : 0x3B5870);
+  colors[ImGuiCol_ButtonActive] = Color(light ? 0xA9CCDE : 0x225B78);
+  colors[ImGuiCol_FrameBg] = Color(light ? 0xEDF3F7 : 0x1D2F40);
+  colors[ImGuiCol_FrameBgHovered] = Color(light ? 0xDDEBF2 : 0x304B62);
+  colors[ImGuiCol_FrameBgActive] = Color(light ? 0xCFDFEB : 0x35536C);
+  colors[ImGuiCol_Header] = Color(light ? 0xCFDFEB : 0x2F4B61);
+  colors[ImGuiCol_HeaderHovered] = Color(light ? 0xBBD8E8 : 0x3B5D77);
+  colors[ImGuiCol_HeaderActive] = Color(light ? 0xA7CFDF : 0x275B76);
+  colors[ImGuiCol_CheckMark] = Color(light ? 0x146281 : 0x65CCE8);
+  colors[ImGuiCol_SliderGrab] = colors[ImGuiCol_CheckMark];
+  colors[ImGuiCol_SliderGrabActive] = Color(light ? 0x0C4A65 : 0x9DE9FB);
+  colors[ImGuiCol_NavHighlight] = Color(light ? 0x135876 : 0x8DE5FA);
+  colors[ImGuiCol_PlotHistogram] = Color(light ? 0x91CEDD : 0x176A86);
+}
+
+bool PrimaryAction(const char* label, float width, float height)
+{
+  ImGui::PushStyleColor(ImGuiCol_Button, Color(0x0B607D));
+  ImGui::PushStyleColor(ImGuiCol_ButtonHovered, Color(0x156E8D));
+  ImGui::PushStyleColor(ImGuiCol_ButtonActive, Color(0x084B65));
+  ImGui::PushStyleColor(ImGuiCol_Text, Color(0xFFFFFF));
+  const bool pressed = ImGui::Button(label, {width, std::max({ImGui::GetFrameHeight(), height, 28.f})});
+  ImGui::PopStyleColor(4);
+  return pressed;
+}
+
+void SameLineIfFits(const char* next_label)
+{
+  const auto& style = ImGui::GetStyle();
+  const auto width = ImGui::CalcTextSize(next_label, nullptr, true).x + 2.f * style.FramePadding.x;
+  const auto right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + width <= right) ImGui::SameLine();
 }
 
 GLFWwindow* CreateWindow(int width, int height)
@@ -47,6 +106,8 @@ GLFWwindow* CreateWindow(int width, int height)
 
 void ReleaseWorkspaceImages()
 {
+  industrial::WaitForIndustrialTasks();
+  industrial::ReleaseStudyPreview();
   industrial::ReleaseMaskPreview();
   ReleaseLabelReviewImages();
   ReleaseNavsimReviewImages();
@@ -94,7 +155,7 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
     ImGui::Text("Open the %s workspace?", next_name);
     ImGui::TextDisabled("Save results you want to keep before switching.");
     ImGui::BeginDisabled(busy);
-    if (ImGui::Button("Open")) {
+    if (PrimaryAction("Open")) {
       try {
         WorkspaceSessionInput(next);
         SwitchTo(next);

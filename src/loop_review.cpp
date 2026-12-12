@@ -94,6 +94,96 @@ std::vector<LoopCandidate> ParseCandidates(const Json& document)
   }
   return result;
 }
+
+void ReadKissMatcher(const Json& document, LoopReviewDocument& review)
+{
+  const auto& algorithm = document.at("algorithm");
+  if (document.value("schema_version", 0) != 1 || !document.value("dataset_only", false) ||
+      document.value("units", "") != "meters" || algorithm.at("name") != "KISS-Matcher") {
+    throw std::runtime_error("Expected a dataset KISS-Matcher alignment in metres");
+  }
+  const auto& stats = document.at("registration");
+  if (!stats.at("rotation_inliers").is_number_unsigned() || !stats.at("final_inliers").is_number_unsigned()) {
+    throw std::runtime_error("Invalid KISS-Matcher inlier counts");
+  }
+  review.kiss_matcher = KissMatcherStatistics{algorithm.at("version").get<std::string>(),
+    stats.at("rotation_inliers").get<std::size_t>(), stats.at("final_inliers").get<std::size_t>(),
+    Metric(stats.at("elapsed_ms")), stats.at("upstream_valid").get<bool>()};
+  const auto& pose = document.at("T_anchor_lidar_from_query_lidar");
+  if (document.at("status") == "unavailable" && pose.is_null()) return;
+  if (document.at("status") != "estimated" || !review.kiss_matcher->upstream_valid) {
+    throw std::runtime_error("Invalid KISS-Matcher alignment status");
+  }
+  std::map<std::filesystem::path, PreparedSession> sessions;
+  LoopCandidate candidate{ResolveEndpoint(document.at("anchor"), sessions), ResolveEndpoint(document.at("query"), sessions),
+    ReadRelativePose(pose), std::nullopt, LoopReference::Unavailable, std::nullopt, std::nullopt, std::nullopt};
+  const auto& evidence = document.at("reference_check");
+  if (evidence.at("status") == "measured") {
+    candidate.reference_status = LoopReference::Measured;
+    candidate.reference_distance_m = Metric(evidence.at("reference_distance_m"));
+    candidate.translation_error_m = Metric(evidence.at("translation_error_m"));
+    candidate.rotation_error_deg = Metric(evidence.at("rotation_error_deg"));
+  } else if (evidence.at("status") != "unavailable") {
+    throw std::runtime_error("Invalid KISS-Matcher reference check");
+  }
+  review.candidates.push_back(std::move(candidate));
+}
+
+void ReadMapClosures(const Json& document, LoopReviewDocument& review)
+{
+  const auto& algorithm = document.at("algorithm");
+  if (document.value("schema_version", 0) != 1 || !document.value("dataset_only", false) ||
+      document.value("units", "") != "meters" || algorithm.at("name") != "MapClosures") {
+    throw std::runtime_error("Expected a dataset MapClosures report in metres");
+  }
+  const auto& maps = document.at("local_maps");
+  const auto& candidates = document.at("candidates");
+  if (!maps.is_array() || !candidates.is_array() || maps.size() != document.at("total_local_maps") ||
+      candidates.size() != document.at("total_candidates") ||
+      document.at("status") != (candidates.empty() ? "no_candidates" : "candidates")) {
+    throw std::runtime_error("The MapClosures map and candidate counts differ from the report");
+  }
+  review.map_closures = MapClosuresStatistics{algorithm.at("version").get<std::string>(),
+    document.at("total_input_scans").get<std::size_t>(), maps.size()};
+  if (candidates.empty()) return;
+
+  const auto parent = std::filesystem::canonical(review.source.parent_path());
+  std::map<std::size_t, FrameHandle> endpoints;
+  for (const auto& map : maps) {
+    const auto id = map.at("map_id").get<std::size_t>();
+    auto file = std::filesystem::u8path(map.at("cloud_file").get<std::string>());
+    if (file.is_absolute() || file.extension() != ".pcd") throw std::runtime_error("Expected a relative MapClosures PCD path");
+    file = std::filesystem::canonical(parent / file);
+    const auto relative = file.lexically_relative(parent);
+    if (relative.empty() || *relative.begin() == ".." || !std::filesystem::is_regular_file(file)) {
+      throw std::runtime_error("A MapClosures cloud is outside its saved result folder");
+    }
+    if (!endpoints.emplace(id, FrameHandle{file, InputFormat::Pcd, 0, 0, "Map " + std::to_string(id)}).second) {
+      throw std::runtime_error("Repeated MapClosures local map ID");
+    }
+  }
+  for (const auto& closure : candidates) {
+    const auto anchor = closure.at("anchor_map_id").get<std::size_t>();
+    const auto query = closure.at("query_map_id").get<std::size_t>();
+    if (anchor == query || !endpoints.count(anchor) || !endpoints.count(query) ||
+        !closure.at("number_of_inliers").is_number_unsigned()) {
+      throw std::runtime_error("A MapClosures candidate does not identify two saved local maps and an inlier count");
+    }
+    LoopCandidate row{endpoints.at(anchor), endpoints.at(query),
+      ReadRelativePose(closure.at("T_anchor_lidar_from_query_lidar")), std::nullopt, LoopReference::Unavailable,
+      std::nullopt, std::nullopt, std::nullopt, closure.at("number_of_inliers").get<std::size_t>()};
+    const auto& evidence = closure.at("reference_check");
+    if (evidence.at("status") == "measured") {
+      row.reference_status = LoopReference::Measured;
+      row.reference_distance_m = Metric(evidence.at("reference_distance_m"));
+      row.translation_error_m = Metric(evidence.at("translation_error_m"));
+      row.rotation_error_deg = Metric(evidence.at("rotation_error_deg"));
+    } else if (evidence.at("status") != "unavailable") {
+      throw std::runtime_error("Invalid MapClosures reference check");
+    }
+    review.candidates.push_back(std::move(row));
+  }
+}
 }
 
 LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
@@ -118,6 +208,12 @@ LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
       else if (entry == "unreviewed") review.decisions.push_back(LoopDecision::Unreviewed);
       else throw std::runtime_error("Invalid loop decision");
     }
+  } else if (document.value("type", "") == "KissMatcherAlignment") {
+    review.source = std::filesystem::absolute(path);
+    ReadKissMatcher(document, review);
+  } else if (document.value("type", "") == "MapClosuresResearch") {
+    review.source = std::filesystem::absolute(path);
+    ReadMapClosures(document, review);
   } else {
     review.source = std::filesystem::absolute(path);
     review.candidates = ParseCandidates(document);
@@ -134,6 +230,7 @@ std::vector<LoopCandidate> ReadLoopReview(const std::filesystem::path& path)
 
 std::filesystem::path ExportLoopDecisions(const LoopReviewDocument& review)
 {
+  if (review.kiss_matcher || review.map_closures) throw std::runtime_error("This research report has no loop review decisions");
   Json decisions = Json::array();
   Json accepted = Json::array();
   const auto& source_candidates = review.original.at("candidates");

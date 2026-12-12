@@ -7,6 +7,7 @@
 #include <vector>
 
 struct GLFWwindow;
+struct ImGuiStyle;
 
 namespace perception {
 enum class Workspace { Vision, Lidar };
@@ -15,6 +16,9 @@ struct PreparedSession;
 GLFWwindow* CreateWindow(int width, int height);
 void ReleaseGraphics();
 void ReleaseWorkspaceImages();
+void ApplyWorkspaceControlStyle(ImGuiStyle& style, Workspace workspace);
+bool PrimaryAction(const char* label, float width = 0.f, float height = 0.f);
+void SameLineIfFits(const char* next_label);
 void DrawWorkspaceSwitch(Workspace current, bool busy);
 std::optional<Workspace> TakeNextWorkspace();
 void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace workspace,

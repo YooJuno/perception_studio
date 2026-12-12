@@ -53,6 +53,8 @@ Result FitBopCandidate(const Dataset& dataset, std::size_t view, int image, int 
 Result CompareBop(const Dataset& dataset, std::size_t view, int image, int instance,
                   const SegmentedFrame& frame);
 bool FoundationPoseInstalled();
+void SetFoundationPoseBackend(std::string_view backend);
+bool NvidiaFoundationPoseSelected();
 ObjectFit EstimateFoundationPose(const Json& config, const std::filesystem::path& root, const DepthInput& depth,
                                 const cv::Mat& mask);
 Result CompareFoundationPose(const Dataset& dataset, std::size_t view, int image, int instance);
@@ -71,6 +73,8 @@ struct BopPrediction {
 std::vector<BopPrediction> BopPredictions(const std::filesystem::path& file, int scene, int image, int object);
 ObjectFit ShowDepthPose(const Json& config, const std::filesystem::path& root, const DepthInput& depth,
                         const cv::Mat& mask, const Pose& pose);
+void RecordObservation(Result& result, const Json& config, const std::filesystem::path& root,
+                       const DepthInput& depth, const cv::Mat& mask);
 Result ReviewBopPrediction(const Dataset& dataset, std::size_t view, int image, int instance,
                            const std::filesystem::path& file, std::size_t rank);
 

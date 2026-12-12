@@ -9,20 +9,33 @@
 #include <vector>
 
 namespace perception {
-enum class LoopReference {Consistent, Inconsistent, Unavailable};
+enum class LoopReference {Consistent, Inconsistent, Measured, Unavailable};
 enum class LoopDecision {Unreviewed, Approved, Rejected};
 
 struct LoopCandidate {
   FrameHandle anchor;
   FrameHandle query;
   lidar_viewer::mapping::Pose anchor_from_query;
-  double score;
+  std::optional<double> score;
   LoopReference reference_status;
   std::optional<double> reference_distance_m, translation_error_m, rotation_error_deg;
+  std::optional<std::size_t> inliers;
 };
 
 struct LoopOverlay {
   lidar_viewer::mapping::ScanOverlay anchor, query;
+};
+
+struct KissMatcherStatistics {
+  std::string version;
+  std::size_t rotation_inliers{}, final_inliers{};
+  double elapsed_ms{};
+  bool upstream_valid{};
+};
+
+struct MapClosuresStatistics {
+  std::string version;
+  std::size_t scans{}, local_maps{};
 };
 
 struct LoopReviewDocument {
@@ -31,6 +44,8 @@ struct LoopReviewDocument {
   nlohmann::json original;
   std::vector<LoopCandidate> candidates;
   std::vector<LoopDecision> decisions;
+  std::optional<KissMatcherStatistics> kiss_matcher;
+  std::optional<MapClosuresStatistics> map_closures;
 };
 
 std::vector<LoopCandidate> ReadLoopReview(const std::filesystem::path& path);

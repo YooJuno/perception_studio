@@ -28,6 +28,20 @@ def run_session_check(executable):
         opened = subprocess.run([*command, "2", "--inspect"], capture_output=True, text=True)
         if opened.returncode or "frame 2.bin" not in opened.stdout or "first frame 2 points" not in opened.stdout:
             raise RuntimeError(opened.stderr or opened.stdout or "LiDAR session did not open the second scan")
+        # A numbered filtered nuScenes scan has no format hint in the filename.
+        scan = directory / "00000002.bin"
+        scan.write_bytes(struct.pack("<5f", 10, 2, 0, .5, 7) * 4)
+        nuscenes = {**frames[1], "lidar": scan.name, "dataset": "nuscenes",
+                    "cameras": [{"camera_id": "CAM_FRONT", "image": "offline.png"}]}
+        manifest.write_text("".join(json.dumps(frame) + "\n" for frame in (frames[0], nuscenes)))
+        opened = subprocess.run([*command, "2", "--inspect"], capture_output=True, text=True)
+        if opened.returncode or "00000002.bin" not in opened.stdout or "first frame 4 points" not in opened.stdout:
+            raise RuntimeError(opened.stderr or opened.stdout or "LiDAR session did not read the four nuScenes XYZIR points")
+        no_image = subprocess.run([executable, "vision", *command[2:], "2", "--runtime-check"],
+                                  capture_output=True, text=True)
+        if no_image.returncode == 0 or "No camera image" not in no_image.stderr:
+            raise RuntimeError("The Vision workspace accepted a frame with a missing camera image")
+        manifest.write_text("".join(json.dumps(frame) + "\n" for frame in frames))
         missing = subprocess.run([*command, "3", "--inspect"], capture_output=True, text=True)
         if missing.returncode == 0 or "outside the frame list" not in missing.stderr:
             raise RuntimeError("The app accepted a frame beyond the end of the recording")
@@ -90,6 +104,17 @@ def run_session_check(executable):
                                      capture_output=True, text=True)
         if opened_loop.returncode or "Query in anchor coordinates: 3 0 0 m" not in opened_loop.stdout:
             raise RuntimeError(opened_loop.stderr or opened_loop.stdout or "The loop transform was not applied")
+        kiss = {**loop["candidates"][0], "type": "KissMatcherAlignment", "schema_version": 1, "dataset_only": True,
+                "units": "meters", "status": "estimated", "algorithm": {"name": "KISS-Matcher", "version": "1.0.2"},
+                "registration": {"rotation_inliers": 9, "final_inliers": 7, "elapsed_ms": 4.1, "upstream_valid": True},
+                "reference_check": {"status": "measured", "reference_distance_m": 2.,
+                                    "translation_error_m": 1., "rotation_error_deg": 0.}}
+        kiss.pop("score")
+        loop_file.write_text(json.dumps(kiss))
+        estimate = subprocess.run([executable, "lidar", "--inspect-loop", str(loop_file)], capture_output=True, text=True)
+        if (estimate.returncode or "KISS-Matcher alignments: 1" not in estimate.stdout or
+                "Alignment error: 1 m / 0 deg" not in estimate.stdout):
+            raise RuntimeError(estimate.stderr or estimate.stdout or "KISS-Matcher did not retain separate reference evidence")
 
 
 def run_loop_map_check(executable):

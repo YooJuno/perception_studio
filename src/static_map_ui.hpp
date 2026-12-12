@@ -4,8 +4,9 @@
 #include <memory>
 
 namespace perception {
+void OpenStaticResult(const std::filesystem::path& folder);
 void OpenStaticMap(std::string scene, std::filesystem::path tracks, std::string_view profile,
                    std::filesystem::path runs);
 void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool busy,
-                   void (*open_recording)(std::filesystem::path));
+                   void (*open_recording)(std::filesystem::path, std::string_view));
 }

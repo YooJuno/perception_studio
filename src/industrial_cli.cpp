@@ -1,4 +1,5 @@
 #include "industrial_segmentation.hpp"
+#include "industrial_study.hpp"
 
 #include <charconv>
 #include <iostream>
@@ -36,7 +37,8 @@ std::optional<int> RunCommand(const std::vector<std::string>& args)
   if (args.size() < 2) return std::nullopt;
   const bool job = args[1] == "--industrial-job";
   const bool bop = args[1] == "--bop";
-  if (!job && !bop) return std::nullopt;
+  const bool exporting = args[1] == "--industrial-export";
+  if (!job && !bop && !exporting) return std::nullopt;
   if (args.size() < 3) throw std::runtime_error("Provide an industrial job file or a BOP dataset folder");
   const auto path = std::filesystem::u8path(args[2]);
   int view = 0;
@@ -59,6 +61,7 @@ std::optional<int> RunCommand(const std::vector<std::string>& args)
     if (i >= args.size()) throw std::runtime_error("Missing value for " + flag);
     const auto& value = args[i++];
     if (flag == "--output") destination = std::filesystem::u8path(value);
+    else if (flag == "--foundationpose-backend") SetFoundationPoseBackend(value);
     else if (bop && flag == "--view") view = Number(value);
     else if (bop && flag == "--image") image = Number(value);
     else if (bop && flag == "--instance") instance = Number(value);
@@ -71,7 +74,13 @@ std::optional<int> RunCommand(const std::vector<std::string>& args)
     else if (bop && flag == "--rank") rank = Number(value);
     else throw std::runtime_error("Unknown industrial option " + flag);
   }
-  if (job) {
+  if (exporting) {
+    if (destination.empty() || !std::filesystem::is_directory(destination))
+      throw std::runtime_error("Use --industrial-export REPORT --output EXISTING_DIRECTORY");
+    const auto report = ReadDatasetStudy(ReadJson(path), std::filesystem::absolute(path).parent_path());
+    const auto completed = ExportDatasetStudy(report.report, destination);
+    Output({{"report", (std::filesystem::u8path(completed.report.at("dataset_study").at("output").get<std::string>()) / "report.json").u8string()}}, {});
+  } else if (job) {
     Output(RunJob(path).report, destination);
   } else {
     const auto dataset = OpenBop(path);

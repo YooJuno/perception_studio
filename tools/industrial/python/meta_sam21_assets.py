@@ -1,11 +1,10 @@
 """Verified Meta SAM 2.1 source, checkpoint and Python runtime."""
 
-import hashlib
 import os
-import ssl
 import subprocess
 import sys
-from urllib.request import Request, urlopen
+from runtime_environment import prepare_runtime
+from artifact_download import download_verified
 
 from mask_model_assets import artifact_sources, matches
 
@@ -51,43 +50,7 @@ def verify_assets(directory):
 
 
 def download_assets(output, budget):
-    import certifi
-
-    context = ssl.create_default_context(cafile=certifi.where())
-    for name, (url, expected_digest) in ASSETS.items():
-        destination = output / name
-        budget.checkpoint()
-        if matches(destination, expected_digest):
-            continue
-        size = SIZES[name]
-        budget.check(size)
-        received = 0
-        digest = hashlib.sha256()
-        partial = destination.with_suffix(destination.suffix + ".part")
-        try:
-            request = Request(url, headers={"Accept-Encoding": "identity", "User-Agent": "PerceptionStudio/1"})
-            with urlopen(request, context=context, timeout=30) as response, partial.open("wb") as file:
-                length = response.headers.get("Content-Length")
-                if response.status != 200 or (length and int(length) != size):
-                    raise ValueError(f"Unexpected response for {name}")
-                while received < size:
-                    budget.checkpoint()
-                    chunk = response.read(min(1_048_576, size - received))
-                    if not chunk:
-                        break
-                    received += len(chunk)
-                    file.write(chunk)
-                    digest.update(chunk)
-                    budget.emit(phase="downloading", current_file=name, pending_received=received,
-                                message=f"Downloading {name}")
-            if received != size or digest.hexdigest() != expected_digest:
-                raise ValueError(f"{name} does not match the official artifact")
-            budget.checkpoint()
-            partial.replace(destination)
-        finally:
-            if received:
-                budget.record(url, 0, size, received, {"kind": "model_artifact", "file": name})
-            partial.unlink(missing_ok=True)
+    download_verified(output, budget, ASSETS, SIZES)
 
 
 def install_runtime(output, budget):
@@ -122,9 +85,9 @@ def install_runtime(output, budget):
     check = [executable, "-I", "-c", probe, source_path(output), CONFIG, output / CHECKPOINT]
     if executable.is_file() and run(check, "Checking Meta SAM 2.1 runtime"):
         return
-    if not run([sys.executable, "-m", "venv", output / "runtime"], "Preparing the SAM 2.1 Python runtime"):
-        raise RuntimeError(f"Could not create the Meta SAM 2.1 environment. See {log_path}")
-    pip = [executable, "-I", "-m", "pip", "--disable-pip-version-check", "install"]
+    pip = prepare_runtime(output / "runtime", lambda command:
+        0 if run(command, "Preparing the SAM 2.1 Python runtime") else 1)
+    pip += ["--disable-pip-version-check", "install"]
     torch_index = [] if sys.platform == "darwin" else ["--index-url", "https://download.pytorch.org/whl/cpu"]
     if not run(pip + torch_index + [f"torch=={TORCH}", f"torchvision=={TORCHVISION}"], "Installing PyTorch CPU"):
         raise RuntimeError(f"Could not install PyTorch CPU for Meta SAM 2.1. See {log_path}")

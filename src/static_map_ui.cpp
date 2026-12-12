@@ -1,13 +1,18 @@
 #include "static_map_ui.hpp"
 #include "static_map.hpp"
 #include "mapping_canvas.hpp"
+#include "perception/workspace.hpp"
 
 #include <lidar_viewer/file_dialog.hpp>
+#include <lidar_viewer/data_io.hpp>
+#include <nlohmann/json.hpp>
+#include <fstream>
 #include <lidar_viewer/training_job.hpp>
 
 #include <algorithm>
 #include <chrono>
 #include <future>
+#include <map>
 #include <utility>
 
 namespace perception {
@@ -16,8 +21,11 @@ namespace fs = std::filesystem;
 namespace mapping = lidar_viewer::mapping;
 namespace canvas = lidar_viewer::mapping_ui;
 constexpr auto kTitle = "Static background";
+enum class PickInput { Tracks, Result, AnnotationDataset, AnnotationComparison };
 lidar_viewer::FileDialog picker;
 lidar_viewer::TrainingJob filtering;
+lidar_viewer::TrainingJob auditing;
+PickInput picking{};
 std::future<MapPair> rebuilding;
 std::shared_ptr<mapping::Progress> progress;
 std::optional<StaticSceneSummary> summary;
@@ -25,9 +33,25 @@ std::optional<MapPair> result;
 fs::path tracklets, runs, filtered;
 std::string scene, error;
 std::array<char, 120> profile{};
-bool approved_only{}, show{};
+bool approved_only{}, show{}, accumulate_objects{}, can_audit{};
+StaticMotionSettings motion;
+fs::path annotation_dataset, audit_file, pending_audit;
+std::string annotation_release;
+nlohmann::json annotation_audit;
+struct AnnotationComparison {
+  fs::path file;
+  nlohmann::json totals, instances, filter_settings;
+};
+std::optional<AnnotationComparison> annotation_comparison;
+int annotation_table{};
+float object_voxel = .03f, object_inset = .05f;
+nlohmann::json object_report;
+int object_index{}, observation_index{}, object_display = 1;
+std::array<std::vector<Vec3>, 2> object_points;
+std::future<std::array<std::vector<Vec3>, 2>> object_loading;
+canvas::MapView object_view;
 float voxel = .4f;
-int selected = 1, inspected{};
+int selected = 1, inspected{}, result_page{};
 canvas::MapView view;
 
 void FitBoth()
@@ -51,13 +75,250 @@ void Build()
   }
 }
 
+fs::path ObjectFile(const std::string& relative)
+{
+  const auto path = fs::u8path(relative);
+  if (path.is_absolute() || path.empty()) throw std::runtime_error("Invalid object cloud path");
+  for (const auto& part : path) if (part == "..") throw std::runtime_error("Invalid object cloud path");
+  return filtered / path;
+}
+
+void LoadObjectPoints()
+{
+  const auto& track = object_report.at("tracks").at(object_index);
+  const auto& row = track.at("observations").at(observation_index);
+  const auto accumulated = ObjectFile(track.at("cloud").get<std::string>());
+  const auto single = row.value("points", 0) > 0 ? ObjectFile(row.at("cloud").get<std::string>()) : fs::path{};
+  const bool has_points = track.at("points").get<std::size_t>() > 0;
+  object_points = {};
+  object_loading = std::async(std::launch::async, [accumulated, single, has_points] {
+    std::array<std::vector<Vec3>, 2> points;
+    const std::array<fs::path, 2> paths{single, has_points ? accumulated : fs::path{}};
+    for (std::size_t i = 0; i < paths.size(); ++i) {
+      if (paths[i].empty()) continue;
+      const auto frame = LoadFramePoints(FrameHandle{paths[i], InputFormat::Pcd});
+      for (const auto& point : frame.points) points[i].push_back({point.x, point.y, point.z});
+    }
+    return points;
+  });
+}
+
+void ReadObjects()
+{
+  object_report = {};
+  object_points = {};
+  const auto path = filtered / "objects/index.json";
+  if (!fs::is_regular_file(path)) return;
+  if (fs::file_size(path) > 32 * 1024 * 1024) throw std::runtime_error("Object cloud index is too large");
+  std::ifstream stream(path);
+  auto report = nlohmann::json::parse(stream);
+  if (report.value("type", "") != "ObjectClouds" || report.value("schema_version", 0) != 1 ||
+      !report.at("tracks").is_array() || report.at("tracks").empty()) {
+    throw std::runtime_error("Choose a reviewed object cloud result");
+  }
+  for (const auto& track : report.at("tracks")) {
+    if (!track.at("observations").is_array() || track.at("observations").empty())
+      throw std::runtime_error("An object cloud track has no observations");
+  }
+  object_report = std::move(report);
+  object_index = observation_index = 0;
+  const auto& tracks = object_report.at("tracks");
+  for (std::size_t i = 1; i < tracks.size(); ++i)
+    if (tracks[i].at("points").get<std::size_t>() > tracks[object_index].at("points").get<std::size_t>())
+      object_index = static_cast<int>(i);
+  const auto& rows = tracks[object_index].at("observations");
+  for (std::size_t i = 0; i < rows.size(); ++i) {
+    if (rows[i].at("points").get<std::size_t>() == 0) continue;
+    observation_index = static_cast<int>(i);
+    break;
+  }
+  LoadObjectPoints();
+}
+
+nlohmann::json LoadAnnotationAudit(const fs::path& file)
+{
+  std::ifstream input(file);
+  if (!input || fs::file_size(file) > 32 * 1024 * 1024) throw std::runtime_error("Cannot open the saved annotation evaluation");
+  auto report = nlohmann::json::parse(input);
+  if (report.value("type", "") != "StaticMapAnnotationAudit" || report.value("schema_version", 0) != 1 ||
+      !report.at("frames").is_array() || !report.at("summary").is_object()) {
+    throw std::runtime_error("Invalid nuScenes annotation evaluation");
+  }
+  return report;
+}
+
+void ReadAnnotationAudit(const fs::path& file)
+{
+  auto report = LoadAnnotationAudit(file);
+  audit_file = file;
+  annotation_audit = std::move(report);
+  annotation_comparison.reset();
+  annotation_table = 0;
+}
+
+bool IsAuditDigest(const nlohmann::json& value)
+{
+  if (!value.is_string()) return false;
+  const auto& digest = value.get_ref<const std::string&>();
+  return digest.size() == 64 && digest.find_first_not_of("0123456789abcdef") == std::string::npos;
+}
+
+void ReadAnnotationComparison(const fs::path& file)
+{
+  auto saved = LoadAnnotationAudit(file);
+  const auto& current = annotation_audit;
+  if (!current.value("dataset_only", false) || !saved.value("dataset_only", false) ||
+      current.at("dataset_version") != saved.at("dataset_version") || current.at("scene") != saved.at("scene")) {
+    throw std::runtime_error("Choose an audit from the same nuScenes release and scene selection");
+  }
+  const auto& reference = current.at("reference");
+  const auto& other = saved.at("reference");
+  const auto& tables = reference.at("tables_sha256");
+  if (!tables.is_object() || tables.empty() || !std::all_of(tables.begin(), tables.end(), IsAuditDigest)) {
+    throw std::runtime_error("The current audit has no verified annotation table hashes");
+  }
+  for (const auto* key : {"kind", "tables_sha256", "moving_attributes", "stationary_attributes"}) {
+    if (reference.at(key) != other.at(key)) throw std::runtime_error("The saved audit uses different annotation tables or motion attributes");
+  }
+
+  const auto& frames = current.at("frames");
+  const auto& saved_frames = saved.at("frames");
+  if (frames.empty() || frames.size() != saved_frames.size()) throw std::runtime_error("The saved audit covers different source scans");
+  std::map<std::string, const nlohmann::json*> source_scans;
+  for (const auto& row : frames) {
+    const auto& token = row.at("frame").get_ref<const std::string&>();
+    if (token.empty() || !source_scans.emplace(token, &row).second || !IsAuditDigest(row.at("source_scan_sha256"))) {
+      throw std::runtime_error("The current audit needs unique source scan tokens and verified scan hashes");
+    }
+  }
+  constexpr std::array reference_counts{"source_points", "moving_box_points", "stationary_box_points",
+                                        "unknown_box_points", "overlapping_boxes_points", "outside_boxes_points"};
+  for (const auto& row : saved_frames) {
+    const auto token = row.at("frame").get<std::string>();
+    const auto match = source_scans.find(token);
+    if (match == source_scans.end()) throw std::runtime_error("The saved audit has missing, repeated or different source scans");
+    const auto& source = *match->second;
+    for (const auto* key : {"scene", "sample_token", "timestamp_ns", "timestamp_domain", "source_scan_sha256", "reference_boxes"}) {
+      if (source.at(key) != row.at(key)) throw std::runtime_error("The saved audit differs in source scan identity or annotations");
+    }
+    for (const auto* key : reference_counts) {
+      if (source.at(key) != row.at(key)) throw std::runtime_error("The saved audit differs in source reference point counts");
+    }
+    source_scans.erase(match);
+  }
+
+  auto& totals = saved.at("summary");
+  const auto& current_totals = current.at("summary");
+  for (const auto* key : reference_counts) {
+    if (totals.at(key) != current_totals.at(key)) throw std::runtime_error("The saved audit differs in source reference point totals");
+  }
+  for (const auto* group : {"moving_box", "stationary_box", "unknown_box", "overlapping_boxes", "outside_boxes"}) {
+    const auto& count = totals.at(std::string("removed_") + group + "_points");
+    const auto& limit = totals.at(std::string(group) + "_points");
+    if (!count.is_number_unsigned() || count > limit) throw std::runtime_error("Invalid saved annotation removal totals");
+  }
+  for (const auto* key : {"moving_box_removal_rate", "stationary_box_retention_rate", "reference_coverage"}) {
+    const auto& rate = totals.at(key);
+    if (!rate.is_null() && (!rate.is_number() || rate < 0 || rate > 1)) throw std::runtime_error("Invalid saved annotation rate");
+  }
+  nlohmann::json instances;
+  if (current.contains("instance_summary") && saved.contains("instance_summary")) {
+    const auto& a = current.at("instance_summary");
+    const auto& b = saved.at("instance_summary");
+    const auto comparable = [&](const char* state, const char* metric) {
+      const auto& first = a.at(state);
+      const auto& second = b.at(state);
+      const auto& mean = second.at(metric);
+      return first.at("reference_instances") == second.at("reference_instances") &&
+             first.at("measured_instances") == second.at("measured_instances") &&
+             (mean.is_null() || (mean.is_number() && mean >= 0 && mean <= 1));
+    };
+    if (a.at("policy") == b.at("policy") && comparable("moving", "mean_instance_removal_rate") &&
+        comparable("stationary", "mean_instance_retention_rate")) {
+      instances = b;
+    }
+  }
+  auto settings = saved.value("inputs", nlohmann::json::object()).value("filter_settings", nlohmann::json::object());
+  annotation_comparison = AnnotationComparison{file, std::move(totals), std::move(instances), std::move(settings)};
+}
+
+void ReadAnnotationContext()
+{
+  annotation_audit = {};
+  annotation_comparison.reset();
+  audit_file.clear();
+  annotation_dataset.clear();
+  annotation_release.clear();
+  can_audit = false;
+  std::ifstream frames(filtered / "frames.jsonl");
+  std::string first;
+  if (!std::getline(frames, first)) return;
+  can_audit = nlohmann::json::parse(first).value("dataset", "") == "nuscenes";
+  if (!can_audit) return;
+  std::ifstream import(summary->original.parent_path() / "import.json");
+  if (import) {
+    const auto record = nlohmann::json::parse(import, nullptr, false);
+    if (record.is_object() && record.value("type", "") == "NuScenesImport") {
+      const auto& source = record.at("source");
+      annotation_dataset = fs::u8path(source.value("dataset", ""));
+      annotation_release = source.value("release", "");
+    }
+  }
+  const auto folder = filtered / "annotation-audit";
+  std::error_code status;
+  fs::path latest_file;
+  fs::file_time_type latest{};
+  for (const auto& run : fs::directory_iterator(folder, status)) {
+    const auto file = run.path() / "result/report.json";
+    std::error_code stamp_error;
+    const auto stamp = fs::last_write_time(file, stamp_error);
+    if (!stamp_error && (latest_file.empty() || stamp > latest)) {
+      latest_file = file;
+      latest = stamp;
+    }
+  }
+  if (!latest_file.empty()) {
+    try { ReadAnnotationAudit(latest_file); }
+    catch (const std::exception& problem) { error = problem.what(); }
+  }
+}
+
+void AuditAnnotations(const fs::path& dataset)
+{
+  pending_audit = StartStaticAnnotationAudit(auditing, filtered, dataset, annotation_release);
+  error.clear();
+}
+
 void Poll()
 {
+  if (object_loading.valid() && object_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    object_points = object_loading.get();
+    std::vector<Vec3> bounds = object_points[1];
+    bounds.insert(bounds.end(), object_points[0].begin(), object_points[0].end());
+    object_view.Fit(bounds);
+  }
   if (auto picked = picker.Poll()) {
     if (!picked->error.empty()) throw std::runtime_error(picked->error);
     if (!picked->path.empty()) {
-      tracklets = std::move(picked->path);
-      approved_only = false;
+      if (picking == PickInput::AnnotationDataset) {
+        annotation_dataset = std::move(picked->path);
+        AuditAnnotations(annotation_dataset);
+      } else if (picking == PickInput::AnnotationComparison) {
+        ReadAnnotationComparison(picked->path);
+      } else if (picking == PickInput::Result) {
+        filtered = picked->path.parent_path();
+        summary = ReadStaticSceneSummary(filtered);
+        result.reset();
+        ReadObjects();
+        ReadAnnotationContext();
+        result_page = 0;
+        if (summary->posed_frames >= 2) Build();
+      } else {
+        tracklets = std::move(picked->path);
+        accumulate_objects = tracklets.extension() == ".json";
+        approved_only = false;
+        motion.use_nuscenes_sweeps = false;
+      }
       error.clear();
     }
   }
@@ -70,7 +331,20 @@ void Poll()
         throw std::runtime_error(log.empty() ? "Could not create the filtered recording" : log);
       }
       summary = ReadStaticSceneSummary(filtered);
+      ReadObjects();
+      ReadAnnotationContext();
       if (summary->posed_frames >= 2) Build();
+    }
+  }
+  if (auditing.Running()) {
+    const bool cancelled = auditing.Stopping();
+    auditing.Poll();
+    if (!auditing.Running() && !cancelled) {
+      if (auditing.ExitCode().value_or(1) != 0) {
+        const auto log = auditing.LogTail(1200);
+        throw std::runtime_error(log.empty() ? "The annotation evaluation failed" : log);
+      }
+      ReadAnnotationAudit(pending_audit);
     }
   }
   if (rebuilding.valid() && rebuilding.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -86,9 +360,15 @@ void Poll()
 
 void DrawInput(const PreparedSession& session, bool busy)
 {
+  ImGui::BeginDisabled(busy || filtering.Running() || rebuilding.valid() || object_loading.valid() || picker.Active());
+  if (ImGui::Button("Open saved result...")) {
+    picking = PickInput::Result;
+    picker.OpenFile(runs);
+  }
+  ImGui::EndDisabled();
   ImGui::TextUnformatted(scene.c_str());
   ImGui::BeginDisabled(busy || filtering.Running() || picker.Active());
-  const bool choose = ImGui::Button("Track file…");
+  const bool choose = ImGui::Button("Track file...");
   if (!tracklets.empty()) {
     ImGui::SameLine();
     ImGui::TextUnformatted(tracklets.filename().u8string().c_str());
@@ -96,22 +376,354 @@ void DrawInput(const PreparedSession& session, bool busy)
   }
   ImGui::SetNextItemWidth(125.f);
   ImGui::InputText("Tracker profile", profile.data(), profile.size());
-  if (tracklets.extension() == ".json") ImGui::Checkbox("Approved detections only", &approved_only);
+  if (tracklets.extension() == ".json") {
+    ImGui::Checkbox("Approved detections only", &approved_only);
+    ImGui::Checkbox("Accumulate reviewed objects", &accumulate_objects);
+    if (accumulate_objects) {
+      ImGui::SetNextItemWidth(125.f);
+      ImGui::SliderFloat("Object voxel (m)", &object_voxel, .01f, .5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetNextItemWidth(125.f);
+      ImGui::SliderFloat("Box inset (m)", &object_inset, 0.f, .5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+    }
+  }
   ImGui::SetNextItemWidth(125.f);
   ImGui::SliderFloat("Map voxel (m)", &voxel, .2f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-  ImGui::BeginDisabled(tracklets.empty() || profile.front() == '\0');
-  const bool run = ImGui::Button("Create filtered recording");
+  if (ImGui::TreeNode("Motion filter")) {
+    ImGui::SetNextItemWidth(160.f);
+    ImGui::InputDouble("Stationary speed (m/s)", &motion.stationary_m_s, .05, 0., "%.3f");
+    ImGui::SetNextItemWidth(160.f);
+    ImGui::InputDouble("Moving speed (m/s)", &motion.moving_m_s, .05, 0., "%.3f");
+    ImGui::SetNextItemWidth(160.f);
+    ImGui::InputDouble("Box padding (m)", &motion.padding_m, .05, 0., "%.3f");
+    const bool nu_scenes = std::any_of(session.frames.begin(), session.frames.end(), [](const SessionFrame& frame) {
+      return frame.scene == scene && frame.dataset == "nuscenes";
+    });
+    if (nu_scenes && !NuScenesSweepDetectionRun(tracklets).empty()) {
+      ImGui::Checkbox("Use measured nuScenes sweeps for motion", &motion.use_nuscenes_sweeps);
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Estimate speed with confirmed measured sweeps. The result keeps the selected keyframes.");
+    }
+    ImGui::TreePop();
+  }
+  const bool valid_motion = motion.Valid();
+  if (!valid_motion) ImGui::TextWrapped("Set increasing nonnegative speeds and nonnegative box padding.");
+  ImGui::BeginDisabled(tracklets.empty() || profile.front() == '\0' || !valid_motion);
+  const bool run = PrimaryAction("Create filtered recording");
   ImGui::EndDisabled();
   ImGui::EndDisabled();
-  if (choose) picker.OpenFile(tracklets.empty() ? session.manifest.parent_path() : tracklets.parent_path());
+  if (choose) {
+    picking = PickInput::Tracks;
+    picker.OpenFile(tracklets.empty() ? session.manifest.parent_path() : tracklets.parent_path());
+  }
   if (run) {
     error.clear();
-    filtered = StartStaticScene(filtering, session, scene, tracklets, profile.data(), approved_only, runs);
+    filtered = StartStaticScene(filtering, session, scene, tracklets, profile.data(), approved_only, runs,
+                               motion, accumulate_objects, object_voxel, object_inset);
   }
 }
 
-void DrawResult()
+void DrawObjects()
 {
+  ImGui::BeginDisabled(object_loading.valid());
+  const auto& tracks = object_report.at("tracks");
+  const auto label = [](const auto& track) {
+    return track.at("scene").template get<std::string>() + " / " +
+           track.at("profile").template get<std::string>() + " / " + track.at("track_id").template get<std::string>();
+  };
+  if (ImGui::BeginCombo("Object", label(tracks.at(object_index)).c_str())) {
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+      if (ImGui::Selectable(label(tracks[i]).c_str(), object_index == static_cast<int>(i))) {
+        object_index = static_cast<int>(i);
+        observation_index = 0;
+        LoadObjectPoints();
+      }
+    }
+    ImGui::EndCombo();
+  }
+  const auto& track = tracks.at(object_index);
+  const auto& observations = track.at("observations");
+  ImGui::SetNextItemWidth(220.f);
+  if (ImGui::SliderInt("Observation", &observation_index, 0, static_cast<int>(observations.size()) - 1)) LoadObjectPoints();
+  ImGui::RadioButton("Single scan", &object_display, 0);
+  ImGui::SameLine();
+  ImGui::RadioButton("Accumulated", &object_display, 1);
+  ImGui::SameLine();
+  if (ImGui::Checkbox("Top view", &object_view.top)) object_view.Fit(object_points[1]);
+  ImGui::EndDisabled();
+  const auto& observation = observations.at(observation_index);
+  ImGui::Text("%zu measured returns from %zu scans · %zu accumulated voxels",
+    track.at("measured_points").get<std::size_t>(), track.at("measured_scans").get<std::size_t>(),
+    track.at("points").get<std::size_t>());
+  ImGui::TextWrapped("Frame %s · %s · %s", observation.at("frame").get<std::string>().c_str(),
+    observation.at("evidence").get<std::string>().c_str(), observation.at("status").get<std::string>().c_str());
+  if (observation.value("overlap_points", 0) > 0)
+    ImGui::TextDisabled("%zu ambiguous overlapping returns excluded", observation.at("overlap_points").get<std::size_t>());
+  ImGui::TextDisabled("Object coordinates in metres · geometric box crops");
+  if (object_loading.valid()) ImGui::TextDisabled("Reading object clouds...");
+  const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
+  canvas::DrawMap(object_view, geometry, geometry, {}, object_points[object_display], false, 0, 0, inspected, 1.f);
+  if (ImGui::SmallButton("Copy accumulated PCD path"))
+    ImGui::SetClipboardText(ObjectFile(track.at("cloud").get<std::string>()).u8string().c_str());
+}
+
+struct AnnotationScanTarget {
+  std::string_view frame;
+  bool original{};
+};
+
+AnnotationScanTarget DrawMissedMovingObjects(const nlohmann::json& missed, float height, bool busy)
+{
+  AnnotationScanTarget target;
+  const auto& cases = missed.at("cases");
+  if (!ImGui::BeginTable("Moving objects with retained points", 4,
+        ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, {0, height})) return target;
+  ImGui::TableSetupColumn("Object", ImGuiTableColumnFlags_WidthStretch);
+  ImGui::TableSetupColumn("Left across scans");
+  ImGui::TableSetupColumn("Left in selected scan");
+  const auto& style = ImGui::GetStyle();
+  const auto action_width = ImGui::CalcTextSize("Original").x + ImGui::CalcTextSize("Filtered").x +
+                            4.f * style.FramePadding.x + style.ItemSpacing.x;
+  ImGui::TableSetupColumn("Open scan", ImGuiTableColumnFlags_WidthFixed, action_width);
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableHeadersRow();
+  for (const auto& row : cases) {
+    const auto& instance = row.at("instance_token").get_ref<const std::string&>();
+    const auto& scan = row.at("scan");
+    const auto& frame = scan.at("frame").get_ref<const std::string&>();
+    const auto status = row.value("status", "") == "untouched" ? "Untouched" : "Partially removed";
+    ImGui::PushID(instance.c_str());
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0);
+    ImGui::Text("%s · %s", row.at("category").get_ref<const std::string&>().c_str(), status);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s · %s", row.at("scene").get_ref<const std::string&>().c_str(), instance.c_str());
+    ImGui::TableSetColumnIndex(1);
+    ImGui::Text("%zu / %zu", row.at("retained_points").get<std::size_t>(), row.at("reference_points").get<std::size_t>());
+    ImGui::TableSetColumnIndex(2);
+    ImGui::Text("%zu / %zu", scan.at("retained_points").get<std::size_t>(), scan.at("reference_points").get<std::size_t>());
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Scan %s", frame.c_str());
+    ImGui::TableSetColumnIndex(3);
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button("Original")) target = {frame, true};
+    SameLineIfFits("Filtered");
+    if (ImGui::Button("Filtered")) target = {frame, false};
+    ImGui::EndDisabled();
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+  return target;
+}
+
+bool DrawAnnotationAudit(bool busy, void (*open_recording)(fs::path, std::string_view))
+{
+  ImGui::TextWrapped("Score points inside exactly one official moving or stationary nuScenes object box.");
+  ImGui::BeginDisabled(auditing.Running() || progress || picker.Active());
+  const bool source_available = !annotation_dataset.empty() && fs::is_directory(annotation_dataset);
+  const char* choose_folder = source_available ? "Choose dataset folder..." : "Choose nuScenes folder...";
+  if (source_available) {
+    if (PrimaryAction("Evaluate official boxes")) AuditAnnotations(annotation_dataset);
+    SameLineIfFits(choose_folder);
+  }
+  if (ImGui::Button(choose_folder)) {
+    picking = PickInput::AnnotationDataset;
+    picker.OpenDirectory(source_available ? annotation_dataset : summary->original.parent_path());
+  }
+  ImGui::EndDisabled();
+  if (auditing.Running()) {
+    ImGui::TextDisabled("%s", auditing.Stopping() ? "Canceling evaluation..." : "Checking scan points against official boxes...");
+    ImGui::SameLine();
+    ImGui::BeginDisabled(auditing.Stopping());
+    if (ImGui::Button("Cancel evaluation")) auditing.Cancel();
+    ImGui::EndDisabled();
+  }
+  if (annotation_audit.is_null()) return false;
+
+  const auto rate = [](const nlohmann::json& row, const char* key) {
+    const auto& value = row.at(key);
+    if (value.is_number()) ImGui::Text("%.2f%%", value.get<double>() * 100.);
+    else ImGui::TextDisabled("—");
+  };
+  const auto& totals = annotation_audit.at("summary");
+  const auto& scene_value = annotation_audit.at("scene");
+  const auto scene_name = scene_value.is_string() ? scene_value.get<std::string>() : "Selected scenes";
+  ImGui::Text("%s · %s · %zu evaluated scans", scene_name.c_str(),
+    annotation_audit.at("dataset_version").get_ref<const std::string&>().c_str(), totals.at("frames").get<std::size_t>());
+  ImGui::BeginDisabled(busy || auditing.Running() || progress || picker.Active());
+  if (ImGui::Button("Browse saved audit...")) {
+    picking = PickInput::AnnotationComparison;
+    picker.OpenFile(annotation_comparison ? annotation_comparison->file.parent_path() : audit_file.parent_path());
+  }
+  ImGui::EndDisabled();
+  if (annotation_comparison) {
+    SameLineIfFits("Clear comparison");
+    if (ImGui::Button("Clear comparison")) annotation_comparison.reset();
+  }
+  const bool compare_instances = annotation_comparison && !annotation_comparison->instances.is_null();
+  if (annotation_comparison) {
+    const auto& comparison = *annotation_comparison;
+    if (ImGui::BeginTable("Matched annotation audits", 3, ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("Metric");
+      ImGui::TableSetupColumn("A · Current");
+      ImGui::TableSetupColumn("B · Saved");
+      ImGui::TableHeadersRow();
+      const auto compare_rate = [&](const char* label, const char* key, const nlohmann::json& a, const nlohmann::json& b) {
+        ImGui::TableNextRow();
+        ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted(label);
+        ImGui::TableSetColumnIndex(1); rate(a, key);
+        ImGui::TableSetColumnIndex(2); rate(b, key);
+      };
+      compare_rate("Moving box removal", "moving_box_removal_rate", totals, comparison.totals);
+      compare_rate("Stationary box retention", "stationary_box_retention_rate", totals, comparison.totals);
+      compare_rate("Scored point coverage", "reference_coverage", totals, comparison.totals);
+      const auto unscored = [](const nlohmann::json& counts) {
+        return counts.at("removed_unknown_box_points").get<std::size_t>() +
+          counts.at("removed_overlapping_boxes_points").get<std::size_t>() +
+          counts.at("removed_outside_boxes_points").get<std::size_t>();
+      };
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0); ImGui::TextUnformatted("Unscored removals");
+      ImGui::TableSetColumnIndex(1); ImGui::Text("%zu", unscored(totals));
+      ImGui::TableSetColumnIndex(2); ImGui::Text("%zu", unscored(comparison.totals));
+      if (compare_instances) {
+        const auto& current_instances = annotation_audit.at("instance_summary");
+        compare_rate("Mean moving removal per object", "mean_instance_removal_rate", current_instances.at("moving"), comparison.instances.at("moving"));
+        compare_rate("Mean stationary retention per object", "mean_instance_retention_rate", current_instances.at("stationary"), comparison.instances.at("stationary"));
+      }
+      ImGui::EndTable();
+    }
+    ImGui::TextDisabled("Paired on %zu source scans and the same annotations", totals.at("frames").get<std::size_t>());
+    if (ImGui::IsItemHovered()) {
+      ImGui::BeginTooltip();
+      const auto show_filter = [](const char* label, const nlohmann::json& settings) {
+        if (settings.contains("moving_speed_m_s") && settings.at("moving_speed_m_s").is_number() &&
+            settings.contains("padding_m") && settings.at("padding_m").is_number()) {
+          const auto source = settings.value("motion_source", "") == "nuscenes_confirmed_measured_sweeps" ? "measured sweeps" : "keyframes";
+          ImGui::Text("%s · %.2f m/s moving threshold · %.2f m box padding · %s", label,
+            settings.at("moving_speed_m_s").get<double>(), settings.at("padding_m").get<double>(), source);
+        }
+      };
+      show_filter("A", annotation_audit.value("inputs", nlohmann::json::object()).value("filter_settings", nlohmann::json::object()));
+      show_filter("B", comparison.filter_settings);
+      ImGui::TextUnformatted(comparison.file.u8string().c_str());
+      ImGui::EndTooltip();
+    }
+  } else if (ImGui::BeginTable("Annotation totals", 3, ImGuiTableFlags_SizingStretchSame)) {
+    ImGui::TableSetupColumn("Moving box removal");
+    ImGui::TableSetupColumn("Stationary box retention");
+    ImGui::TableSetupColumn("Point coverage by scored boxes");
+    ImGui::TableHeadersRow();
+    ImGui::TableNextRow();
+    ImGui::TableSetColumnIndex(0); rate(totals, "moving_box_removal_rate");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zu of %zu points removed", totals.at("removed_moving_box_points").get<std::size_t>(), totals.at("moving_box_points").get<std::size_t>());
+    ImGui::TableSetColumnIndex(1); rate(totals, "stationary_box_retention_rate");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zu of %zu points removed", totals.at("removed_stationary_box_points").get<std::size_t>(), totals.at("stationary_box_points").get<std::size_t>());
+    ImGui::TableSetColumnIndex(2); rate(totals, "reference_coverage");
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zu source points. Removed without a scored box: %zu.",
+      totals.at("source_points").get<std::size_t>(), totals.at("removed_unknown_box_points").get<std::size_t>() +
+      totals.at("removed_overlapping_boxes_points").get<std::size_t>() + totals.at("removed_outside_boxes_points").get<std::size_t>());
+    ImGui::EndTable();
+  }
+  const bool show_objects = annotation_audit.contains("instance_summary") && ImGui::TreeNode("Object-level results");
+  if (show_objects) {
+    const auto& instances = annotation_audit.at("instance_summary");
+    const auto& moving = instances.at("moving");
+    const auto& stationary = instances.at("stationary");
+    if (compare_instances) {
+      ImGui::Text("A · Moving objects untouched %zu / %zu", moving.at("zero_removal_instances").get<std::size_t>(),
+        moving.at("measured_instances").get<std::size_t>());
+    } else if (ImGui::BeginTable("Annotation instances", 3, ImGuiTableFlags_SizingStretchSame)) {
+      ImGui::TableSetupColumn("Mean moving removal");
+      ImGui::TableSetupColumn("Mean stationary retention");
+      ImGui::TableSetupColumn("Moving objects untouched");
+      ImGui::TableHeadersRow();
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0); rate(moving, "mean_instance_removal_rate");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zu of %zu moving objects scored · %zu fully removed",
+        moving.at("measured_instances").get<std::size_t>(), moving.at("reference_instances").get<std::size_t>(),
+        moving.at("full_removal_instances").get<std::size_t>());
+      ImGui::TableSetColumnIndex(1); rate(stationary, "mean_instance_retention_rate");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%zu of %zu stationary objects scored",
+        stationary.at("measured_instances").get<std::size_t>(), stationary.at("reference_instances").get<std::size_t>());
+      ImGui::TableSetColumnIndex(2);
+      ImGui::Text("%zu / %zu", moving.at("zero_removal_instances").get<std::size_t>(),
+        moving.at("measured_instances").get<std::size_t>());
+      ImGui::EndTable();
+    }
+    ImGui::TextDisabled("Each object contributes equally within its annotated motion state.");
+    if (ImGui::SmallButton("Copy object CSV path"))
+      ImGui::SetClipboardText((audit_file.parent_path() / "instances.csv").u8string().c_str());
+    ImGui::TreePop();
+  }
+  const auto instances = annotation_audit.find("instance_summary");
+  const nlohmann::json* missed = nullptr;
+  if (instances != annotation_audit.end() && instances->contains("missed_moving")) {
+    const auto& index = instances->at("missed_moving");
+    if (!index.at("cases").empty()) missed = &index;
+  }
+  if (missed) {
+    ImGui::RadioButton("Scans", &annotation_table, 0);
+    ImGui::SameLine();
+    ImGui::RadioButton("Missed moving objects", &annotation_table, 1);
+    if (annotation_table == 1) {
+      ImGui::TextDisabled("%zu untouched · %zu partially removed · showing up to %zu per group by points left",
+        missed->at("untouched_instances").get<std::size_t>(), missed->at("partial_instances").get<std::size_t>(),
+        missed->at("limit_per_status").get<std::size_t>());
+    }
+  }
+  AnnotationScanTarget target;
+  const bool scan_busy = busy || auditing.Running() || progress;
+  const float available = ImGui::GetContentRegionAvail().y - ImGui::GetFrameHeightWithSpacing() * (error.empty() ? 2.5f : 3.5f);
+  const float scan_table_height = std::clamp(available, 80.f, show_objects ? 170.f : 235.f);
+  if (missed && annotation_table == 1) {
+    target = DrawMissedMovingObjects(*missed, scan_table_height, scan_busy);
+  } else if (ImGui::BeginTable("Annotation results per scan", 5,
+        ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, {0, scan_table_height})) {
+    for (const auto* title : {"Scan", "Moving removal", "Stationary retention", "Reference coverage", "Removed"})
+      ImGui::TableSetupColumn(title);
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableHeadersRow();
+    std::size_t index = 0;
+    for (const auto& row : annotation_audit.at("frames")) {
+      const auto& token = row.at("frame").get_ref<const std::string&>();
+      ImGui::TableNextRow();
+      ImGui::TableSetColumnIndex(0);
+      ImGui::BeginDisabled(scan_busy);
+      if (ImGui::Selectable(std::to_string(++index).c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) target = {token, false};
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Open filtered scan %s", token.c_str());
+      ImGui::EndDisabled();
+      ImGui::TableSetColumnIndex(1); rate(row, "moving_box_removal_rate");
+      ImGui::TableSetColumnIndex(2); rate(row, "stationary_box_retention_rate");
+      ImGui::TableSetColumnIndex(3); rate(row, "reference_coverage");
+      ImGui::TableSetColumnIndex(4); ImGui::Text("%zu", row.at("removed_points").get<std::size_t>());
+    }
+    ImGui::EndTable();
+  }
+  if (annotation_table == 0 && ImGui::SmallButton("Copy scan CSV path"))
+    ImGui::SetClipboardText((audit_file.parent_path() / "frames.csv").u8string().c_str());
+  if (target.frame.empty()) return false;
+  open_recording(target.original ? summary->original : filtered, target.frame);
+  return true;
+}
+
+bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
+{
+  if (!object_report.is_null() || can_audit) {
+    ImGui::BeginDisabled(auditing.Running());
+    ImGui::RadioButton("Maps", &result_page, 0);
+    if (!object_report.is_null()) {
+      ImGui::SameLine();
+      ImGui::RadioButton("Object clouds", &result_page, 1);
+    }
+    if (can_audit) {
+      ImGui::SameLine();
+      ImGui::RadioButton("Annotation check", &result_page, 2);
+    }
+    ImGui::EndDisabled();
+    if (result_page == 1) {
+      DrawObjects();
+      return false;
+    }
+    if (result_page == 2) return DrawAnnotationAudit(busy, open_recording);
+  }
+  if (!result) return false;
   ImGui::RadioButton("Original", &selected, 0);
   ImGui::SameLine();
   ImGui::RadioButton("Filtered", &selected, 1);
@@ -132,7 +744,24 @@ void DrawResult()
     const auto path = result->directory / (selected == 0 ? "original.pcd" : "filtered.pcd");
     ImGui::SetClipboardText(path.u8string().c_str());
   }
+  return false;
 }
+}
+
+void OpenStaticResult(const fs::path& folder)
+{
+  if (filtering.Running() || auditing.Running() || rebuilding.valid() || object_loading.valid())
+    throw std::runtime_error("Wait for the current static background job");
+  filtered = fs::absolute(folder);
+  if (filtered.filename() == "summary.json") filtered = filtered.parent_path();
+  summary = ReadStaticSceneSummary(filtered);
+  error.clear();
+  result.reset();
+  ReadObjects();
+  ReadAnnotationContext();
+  result_page = object_report.is_null() ? 0 : 1;
+  if (summary->posed_frames >= 2) Build();
+  show = true;
 }
 
 void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view selected_profile, fs::path location)
@@ -143,6 +772,14 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
   filtered.clear();
   error.clear();
   approved_only = false;
+  motion = {};
+  accumulate_objects = tracklets.extension() == ".json";
+  object_report = {};
+  annotation_audit = {};
+  annotation_comparison.reset();
+  can_audit = false;
+  object_points = {};
+  result_page = 0;
   profile.fill('\0');
   std::copy_n(selected_profile.begin(), std::min(selected_profile.size(), profile.size() - 1), profile.begin());
   summary.reset();
@@ -152,7 +789,8 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
   show = true;
 }
 
-void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool busy, void (*open_recording)(fs::path))
+void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool busy,
+                   void (*open_recording)(fs::path, std::string_view))
 {
   if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
   const auto display = ImGui::GetIO().DisplaySize;
@@ -162,20 +800,24 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
     Poll();
     if (!summary && session) DrawInput(*session, busy);
     if (filtering.Running()) {
-      ImGui::TextDisabled("%s", filtering.Stopping() ? "Cancelling…" : "Filtering moving-object points…");
+      ImGui::TextDisabled("%s", filtering.Stopping() ? "Canceling..." : "Filtering moving-object points...");
       ImGui::BeginDisabled(filtering.Stopping());
       if (ImGui::Button("Cancel")) filtering.Cancel();
       ImGui::EndDisabled();
     }
     if (summary) {
       ImGui::Text("%zu points removed across %zu / %zu scans", summary->removed_points, summary->changed_scans, summary->frames);
+      if (summary->motion_support_sweeps)
+        ImGui::TextDisabled("Motion estimated with %zu measured sweeps", summary->motion_support_sweeps);
+      if (summary->missing_geometry_or_pose)
+        ImGui::TextDisabled("%zu observations skipped because the scan pose or LiDAR box is missing", summary->missing_geometry_or_pose);
       if (summary->posed_frames != summary->frames) ImGui::TextDisabled("%zu scans have a reference pose", summary->posed_frames);
-      if (!filtering.Running() && !progress) {
+      if (!filtering.Running() && !auditing.Running() && !progress) {
         ImGui::BeginDisabled(busy);
-        const bool open = ImGui::Button("Open filtered session");
+        const bool open = PrimaryAction("Open filtered session");
         ImGui::EndDisabled();
         if (open) {
-          open_recording(filtered);
+          open_recording(filtered, {});
           ImGui::CloseCurrentPopup();
         }
       }
@@ -189,12 +831,12 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
       if (ImGui::Button("Cancel map build")) progress->cancel.store(true);
       ImGui::EndDisabled();
     }
-    if (result) DrawResult();
+    if ((result || !object_report.is_null() || can_audit) && DrawResult(busy, open_recording)) ImGui::CloseCurrentPopup();
   } catch (const std::exception& problem) {
     error = problem.what();
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::BeginDisabled(filtering.Running() || progress);
+  ImGui::BeginDisabled(filtering.Running() || auditing.Running() || progress || object_loading.valid());
   if (ImGui::Button("Close")) {
     picker.Cancel();
     ImGui::CloseCurrentPopup();

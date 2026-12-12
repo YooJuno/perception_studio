@@ -12,11 +12,12 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import venv
 
 if __package__:
+    from .industrial.python.runtime_environment import prepare_runtime
     from .tracking_review_data import CLASSES, geometry, native_tracks, review_report, reviewed_tracks, score_inputs, write_tracklets
 else:
+    from industrial.python.runtime_environment import prepare_runtime
     from tracking_review_data import CLASSES, geometry, native_tracks, review_report, reviewed_tracks, score_inputs, write_tracklets
 
 DATASET = "boreas-objects-v1"
@@ -42,8 +43,8 @@ def scoring_python(directory):
         with TemporaryDirectory(prefix=".trackeval-", dir=directory.parent) as temporary:
             staged = Path(temporary) / "runtime"
             print("Installing the TrackEval runtime…", flush=True)
-            venv.EnvBuilder(with_pip=True).create(staged)
-            subprocess.run([str(interpreter(staged)), "-m", "pip", "--disable-pip-version-check", "install", "--no-input",
+            installer = prepare_runtime(staged, lambda command: subprocess.run(command).returncode)
+            subprocess.run([*installer, "--disable-pip-version-check", "install", "--no-input",
                             f"trackeval=={TRACK_EVAL}", f"shapely=={SHAPELY}"], check=True)
             try:
                 staged.rename(directory)

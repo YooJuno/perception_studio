@@ -21,7 +21,7 @@ from benchmark_perception import DEFAULT_TRACKING, DETECTORS, run_backend
 from nuscenes_benchmark_metrics import CANDIDATE_MIN, evaluate_objects
 
 
-def read_scene(recording, scene):
+def read_scene(recording, scene, *, required_tables=None):
     manifest = recording / "frames.jsonl"
     source = json.loads((recording / "import.json").read_text(encoding="utf-8"))
     if source.get("type") != "NuScenesImport":
@@ -31,12 +31,18 @@ def read_scene(recording, scene):
     if release not in RELEASES:
         raise ValueError(f"Unsupported nuScenes release: {release}")
     root = Path(source["dataset"]).resolve(strict=True)
+    verified = set()
     for name, size, mtime in source["tables"]:
         if not re.fullmatch(r"[a-z_]+", name):
             raise ValueError("Invalid metadata table in the import")
+        if required_tables is not None and name not in required_tables:
+            continue
         status = (root / release / f"{name}.json").stat()
         if (status.st_size, status.st_mtime_ns) != (size, mtime):
             raise ValueError("The source metadata changed. Import the dataset again before detecting.")
+        verified.add(name)
+    if required_tables is not None and verified != set(required_tables):
+        raise ValueError("The import does not identify every required scan and pose table")
 
     frames = []
     with manifest.open(encoding="utf-8") as stream:

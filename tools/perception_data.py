@@ -227,17 +227,23 @@ def nusc_frames(root, version, scenes, cap):
             }
 
 
-def write_recording(output, records):
+def write_recording(output, records, *, detector_path_base=None):
+    """Write session paths as supplied and optionally expand detector scan paths against their final folder."""
+    if detector_path_base is not None:
+        detector_path_base = detector_path_base.resolve()
     with (output / "frames.jsonl").open("x") as frames, (output / "scans.tsv").open("x", newline="") as manifest:
         writer = csv.writer(manifest, delimiter="\t", lineterminator="\n")
         writer.writerow(nusc.MANIFEST_COLUMNS)
         total = 0
         for record in records:
             matrix = rigid_transform(record["detector_from_lidar"])
-            if matrix[2, 3] <= 0 or any(ch in record["cloud"] for ch in "\r\n\t"):
+            cloud = record["cloud"]
+            if detector_path_base is not None:
+                cloud = str(detector_path_base / cloud)
+            if matrix[2, 3] <= 0 or any(ch in cloud for ch in "\r\n\t"):
                 raise ValueError("The detector needs a positive mount height and a single-line scan path")
             writer.writerow((record["scene"], record["frame"], record["timestamp_ns"], 1,
-                             record["cloud"], *matrix[:3, :3].flat, *matrix[:3, 3]))
+                             cloud, *matrix[:3, :3].flat, *matrix[:3, 3]))
             frames.write(json.dumps(record, allow_nan=False, separators=(",", ":")) + "\n")
             total += 1
         if not total:

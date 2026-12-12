@@ -13,6 +13,7 @@ struct CapturePose {
   Pose camera_object;
   Pose base_object;
   std::string capture_id;
+  std::optional<Pose> tcp, object_tcp;
 };
 
 std::string CaptureId(const Json& report, const Json& recording)
@@ -99,7 +100,16 @@ Json CheckPoseConsistency(const std::vector<std::filesystem::path>& reports, dou
       if (!stored.matrix().isApprox(base_object.matrix(), 1e-5)) {
         throw std::runtime_error("Stored object pose does not match the camera and robot transforms");
       }
-      const CapturePose capture{views.size(), base_camera, camera_object, base_object, CaptureId(report, recording)};
+      CapturePose capture{views.size(), base_camera, camera_object, base_object, CaptureId(report, recording), {}, {}};
+      if (report.contains("T_base_tcp_goal") && report.contains("guidance") &&
+          report.at("guidance").contains("T_object_tcp")) {
+        capture.tcp = ReadPose(report.at("T_base_tcp_goal"), "T_base_tcp_goal");
+        capture.object_tcp = ReadPose(report.at("guidance").at("T_object_tcp"), "T_object_tcp");
+        const Pose expected = base_object * *capture.object_tcp;
+        if (!capture.tcp->matrix().isApprox(expected.matrix(), 1e-5)) {
+          throw std::runtime_error("Stored TCP does not match the object and task transforms");
+        }
+      }
       if (std::any_of(captures.begin(), captures.end(), [&](const auto& saved) { return SameCapture(capture, saved); })) {
         throw std::runtime_error("Duplicate capture");
       }
@@ -124,6 +134,10 @@ Json CheckPoseConsistency(const std::vector<std::filesystem::path>& reports, dou
       row["status"] = "ready";
       row["depth_inlier_score"] = score;
       row["T_base_object"] = WritePose(base_object);
+      if (capture.tcp) row["T_base_tcp_goal"] = WritePose(*capture.tcp);
+      if (report.contains("guidance") && report.at("guidance").contains("capture_timestamp_skew_ms")) {
+        row["capture_timestamp_skew_ms"] = report.at("guidance").at("capture_timestamp_skew_ms");
+      }
       const auto& inference = report.at("inference");
       if (inference.contains("backend")) row["backend"] = inference.at("backend");
       if (inference.contains("provenance")) row["provenance"] = inference.at("provenance");
@@ -146,8 +160,13 @@ Json CheckPoseConsistency(const std::vector<std::filesystem::path>& reports, dou
         neighbors[i].push_back(j);
         neighbors[j].push_back(i);
       }
-      pairs.push_back({{"first_view", first.view}, {"second_view", second.view}, {"agrees", agrees},
-                       {"position_difference_m", position}, {"rotation_difference_deg", rotation}});
+      Json pair{{"first_view", first.view}, {"second_view", second.view}, {"agrees", agrees},
+                {"position_difference_m", position}, {"rotation_difference_deg", rotation}};
+      if (first.tcp && second.tcp && first.object_tcp->matrix().isApprox(second.object_tcp->matrix(), 1e-8)) {
+        pair["tcp_position_difference_m"] = (first.tcp->translation() - second.tcp->translation()).norm();
+        pair["tcp_rotation_difference_deg"] = PoseRotationDifferenceDegrees(*first.tcp, *second.tcp);
+      }
+      pairs.push_back(std::move(pair));
     }
   }
   for (std::size_t i = 0; i < captures.size(); ++i) views[captures[i].view]["agreeing_views"] = neighbors[i].size();

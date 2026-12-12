@@ -1,6 +1,7 @@
 """Prepare scans with observed moving-object boxes removed."""
 
 import argparse
+from bisect import bisect_left, bisect_right
 from collections import Counter, defaultdict
 import json
 from pathlib import Path
@@ -24,26 +25,29 @@ def motion_for_track(observations, stationary_speed, moving_speed):
     if not observed:
         return
     stamps = [row["timestamp_ns"] for row in observed]
+    if any(not isinstance(stamp, (int, np.integer)) for stamp in stamps):
+        raise ValueError("Observed track stamps must be integer nanoseconds")
+    stamps = [int(stamp) for stamp in stamps]
     if sorted(set(stamps)) != stamps:
         raise ValueError("Observed track stamps must be unique and chronological")
-    times = np.array([(stamp - stamps[0]) / 1e9 for stamp in stamps])
     positions = np.asarray([row["center_world_m"] for row in observed], dtype=float)
-    if positions.shape != (len(times), 3) or not np.isfinite(positions).all():
+    if positions.shape != (len(stamps), 3) or not np.isfinite(positions).all():
         raise ValueError("Observed track positions must contain finite XYZ coordinates")
-    ends = np.flatnonzero(np.diff(times) > 1.) + 1
-    boundaries = np.r_[0, ends, len(times)]
+    breaks = [index for index in range(1, len(stamps)) if stamps[index] - stamps[index - 1] > 1_000_000_000]
+    boundaries = [0, *breaks, len(stamps)]
     for start, stop in zip(boundaries, boundaries[1:]):
         for index in range(start, stop):
-            left, right = np.searchsorted(times, (times[index] - 1.5, times[index] + 1.5))
-            first, last = max(start, left), min(stop, right)
-            time_window = times[first:last]
+            first = bisect_left(stamps, stamps[index] - 1_500_000_000, start, stop)
+            last = bisect_right(stamps, stamps[index] + 1_500_000_000, start, stop)
             state, speed = "unknown", None
-            if len(time_window) >= 5 and time_window[-1] - time_window[0] >= 1.:
+            if last - first >= 5 and stamps[last - 1] - stamps[first] >= 1_000_000_000:
+                time_window = np.asarray([stamp - stamps[first] for stamp in stamps[first:last]], dtype=np.int64)
                 a, b = np.triu_indices(len(time_window), 1)
-                spans = time_window[b] - time_window[a]
-                valid = (spans >= .5) & (spans <= 1.5)
+                spans_ns = time_window[b] - time_window[a]
+                valid = (spans_ns >= 500_000_000) & (spans_ns <= 1_500_000_000)
                 if valid.sum() >= 3:
-                    velocities = (positions[first + b[valid]] - positions[first + a[valid]]) / spans[valid, None]
+                    spans_s = spans_ns[valid, None] / 1e9
+                    velocities = (positions[first + b[valid]] - positions[first + a[valid]]) / spans_s
                     speed = float(np.linalg.norm(np.median(velocities, axis=0)))
                     median_magnitude = float(np.median(np.linalg.norm(velocities, axis=1)))
                     if median_magnitude <= stationary_speed:
@@ -54,7 +58,7 @@ def motion_for_track(observations, stationary_speed, moving_speed):
 
 
 def moving_boxes(track_path, frames, poses, annotations, stats, stationary_speed, moving_speed, *,
-                 scene=None, profile=None, approved_only=False):
+                 scene=None, profile=None, approved_only=False, sweep_histories=None):
     revision = track_path.suffix.lower() == ".json"
     if revision:
         document = json.loads(track_path.read_text(encoding="utf-8"))
@@ -99,18 +103,27 @@ def moving_boxes(track_path, frames, poses, annotations, stats, stationary_speed
             if evidence != "observed":
                 stats[f"{evidence}_observations"] += 1
                 continue
-            box = row.get("box_lidar")
-            if revision or "center_world_m" not in row:
-                pose = poses.get(key)
-                if pose is None or box is None:
-                    stats["missing_geometry_or_pose"] += 1
-                    continue
-                center = np.asarray(box["center_m"], dtype=float)
-                row = {**row, "center_world_m": (pose[:3, :3] @ center + pose[:3, 3]).tolist()}
-            elif track.get("pose_alignment") != "scan_time":
+            if not revision and "center_world_m" in row and track.get("pose_alignment") != "scan_time":
                 raise ValueError("Export tracklets with tracks --align-scan-time before separating moving objects")
-            observations.append(row)
-        for observation, state, speed in motion_for_track(observations, stationary_speed, moving_speed):
+            box = row.get("box_lidar")
+            pose = poses.get(key)
+            if pose is None or box is None:
+                stats["missing_geometry_or_pose"] += 1
+                continue
+            center = np.asarray(box["center_m"], dtype=float)
+            if center.shape != (3,) or not np.isfinite(center).all():
+                raise ValueError("Track boxes must have finite LiDAR-frame XYZ centers")
+            # An exported world center may use an older scan pose.
+            world_center = pose[:3, :3] @ center + pose[:3, 3]
+            observations.append({**row, "center_world_m": world_center.tolist()})
+        if sweep_histories is None:
+            decisions = motion_for_track(observations, stationary_speed, moving_speed)
+        else:
+            history = sweep_histories[track["track_id"]]
+            states = {row["frame"]: (state, speed) for row, state, speed in
+                      motion_for_track(history, stationary_speed, moving_speed)}
+            decisions = ((row, *states[row["frame"]]) for row in observations)
+        for observation, state, speed in decisions:
             key = track["scene"], observation["frame"]
             box = observation.get("box_lidar")
             stats[f"{state}_observations"] += 1
@@ -154,7 +167,7 @@ def points_inside_boxes(xyz, boxes, padding):
     return inside
 
 
-def cleaned_frames(frames, boxes, stage, output, padding, stats, with_detector):
+def cleaned_frames(frames, boxes, stage, padding, stats, with_detector):
     for ordinal, frame in enumerate(frames.values(), 1):
         candidates = boxes.get((frame["scene"], frame["frame"]), ())
         if not candidates:
@@ -183,19 +196,36 @@ def cleaned_frames(frames, boxes, stage, output, padding, stats, with_detector):
             packed.tofile(stage / cloud)
         stats["changed_scans"] += 1
         stats["removed_points"] += count
-        cleaned = {**frame, "lidar": str(output / lidar)}
+        cleaned = {**frame, "lidar": lidar.as_posix()}
         if with_detector:
-            cleaned["cloud"] = str(output / cloud)
+            cleaned["cloud"] = cloud.as_posix()
         else:
             cleaned.pop("cloud", None)
         yield cleaned
 
 
 def generate(recording, tracklets, output, stationary_speed, moving_speed, padding, *,
-             scene=None, profile=None, approved_only=False):
+             scene=None, profile=None, approved_only=False, object_voxel=None, object_inset=.05,
+             sweep_motion_run=None):
     manifest = recording / "frames.jsonl" if recording.is_dir() else recording
+    manifest_bytes = manifest.read_bytes()
+    sweep_histories = None
+    if sweep_motion_run is not None:
+        if tracklets.suffix.lower() != ".jsonl" or approved_only or object_voxel is not None:
+            raise ValueError("Full-rate motion needs unedited detector tracklets.jsonl without review-only options")
+        if __package__:
+            from .nuscenes_sweep_motion import load_sweep_motion
+        else:
+            from nuscenes_sweep_motion import load_sweep_motion
+        tracklets_bytes = tracklets.read_bytes()
+        sweep_histories, motion_estimation = load_sweep_motion(
+            manifest, manifest_bytes, tracklets_bytes, sweep_motion_run, scene, profile)
+        scene, profile = motion_estimation["scene"], motion_estimation["profile"]
     frames = {}
-    for frame in records(manifest):
+    for line in manifest_bytes.decode("utf-8").splitlines():
+        if not line.strip():
+            continue
+        frame = json.loads(line)
         if scene is not None and frame["scene"] != scene:
             continue
         key = frame["scene"], frame["frame"]
@@ -227,12 +257,19 @@ def generate(recording, tracklets, output, stationary_speed, moving_speed, paddi
         (stage / "scans").mkdir(parents=True)
         if with_detector:
             (stage / "detector-input").mkdir()
+        selected_tracks = tracklets
+        if object_voxel is not None:
+            selected_tracks = stage / "tracks-input.json"
+            selected_tracks.write_bytes(tracklets.read_bytes())
+        if sweep_histories is not None:
+            selected_tracks = Path(directory) / "tracklets-input.jsonl"
+            selected_tracks.write_bytes(tracklets_bytes)
         with (stage / "motion.jsonl").open("w", encoding="utf-8") as annotations:
-            boxes = moving_boxes(tracklets, frames, poses, annotations, stats, stationary_speed, moving_speed,
-                                 scene=scene, profile=profile, approved_only=approved_only)
-        cleaned = cleaned_frames(frames, boxes, stage, output, padding, stats, with_detector)
+            boxes = moving_boxes(selected_tracks, frames, poses, annotations, stats, stationary_speed, moving_speed,
+                                 scene=scene, profile=profile, approved_only=approved_only, sweep_histories=sweep_histories)
+        cleaned = cleaned_frames(frames, boxes, stage, padding, stats, with_detector)
         if with_detector:
-            write_recording(stage, cleaned)
+            write_recording(stage, cleaned, detector_path_base=output)
         else:
             with (stage / "frames.jsonl").open("w", encoding="utf-8") as capture:
                 for frame in cleaned:
@@ -247,6 +284,20 @@ def generate(recording, tracklets, output, stationary_speed, moving_speed, paddi
                    "source_recording": str(manifest.resolve()), "tracklets": str(tracklets.resolve()),
                    "scene": scene, "profile": profile, "approved_only": approved_only,
                    "stationary_speed_m_s": stationary_speed, "moving_speed_m_s": moving_speed, "padding_m": padding}
+        if sweep_histories is not None:
+            summary["motion_estimation"] = motion_estimation
+        if object_voxel is not None:
+            if __package__:
+                from .object_clouds import accumulate
+            else:
+                from object_clouds import accumulate
+            summary.update(accumulate(frames, poses, selected_tracks, stage, manifest=manifest,
+                                      source_revision=tracklets, scene=scene, profile=profile,
+                                      approved_only=approved_only, voxel=object_voxel, inset=object_inset))
+            (stage / "objects/source-frames.jsonl").write_bytes(manifest_bytes)
+            selected_tracks.unlink()
+            if manifest.read_bytes() != manifest_bytes:
+                raise ValueError("Recording changed while accumulating objects")
         (stage / "summary.json").write_text(json.dumps(summary, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         stage.rename(output)
     return summary
@@ -263,6 +314,9 @@ def main():
     parser.add_argument("--scene")
     parser.add_argument("--profile")
     parser.add_argument("--approved-only", action="store_true", help="Remove points only for approved detections")
+    parser.add_argument("--object-voxel", type=float, help="Also accumulate reviewed objects at this voxel size in metres")
+    parser.add_argument("--object-inset", type=float, default=.05, help="Trim box boundaries before cropping object returns")
+    parser.add_argument("--nuscenes-sweep-motion", type=Path, help="Use confirmed measured sweeps from this full-rate nuScenes detector result for motion")
     args = parser.parse_args()
 
     def cancelled(signum, _):
@@ -275,7 +329,9 @@ def main():
             raise ValueError("Set increasing nonnegative speeds and a nonnegative box padding")
         report = generate(args.recording, args.tracklets, args.output,
                           args.stationary_speed, args.moving_speed, args.padding_m,
-                          scene=args.scene, profile=args.profile, approved_only=args.approved_only)
+                          scene=args.scene, profile=args.profile, approved_only=args.approved_only,
+                          object_voxel=args.object_voxel, object_inset=args.object_inset,
+                          sweep_motion_run=args.nuscenes_sweep_motion)
         print(json.dumps(report))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Static scene: {error}\n")

@@ -1,6 +1,7 @@
 #include "tracking_evaluation.hpp"
 #include "track_review.hpp"
 #include "static_map_ui.hpp"
+#include "perception/workspace.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
@@ -198,13 +199,17 @@ bool DrawSwitches(const TrackingEvaluation& result, const std::shared_ptr<const 
     return false;
   }
   ImGui::Text("%s · %s ID changes", ProfileName(filter.profile), filter.category.c_str());
+  const float review_width = ImGui::CalcTextSize("Review IDs").x + ImGui::GetStyle().FramePadding.x * 2.f;
+  const float table_width = std::max(ImGui::GetContentRegionAvail().x, ImGui::GetFontSize() * 33.f);
   if (!ImGui::BeginTable("Tracking ID events", 5,
-      ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY, {0, 220})) return false;
+      ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_ScrollY | ImGuiTableFlags_ScrollX |
+      ImGuiTableFlags_SizingStretchProp, {0, 220}, table_width)) return false;
+  ImGui::TableSetupColumn("Review", ImGuiTableColumnFlags_WidthFixed, review_width);
   ImGui::TableSetupColumn("Previous scan");
   ImGui::TableSetupColumn("Changed at scan");
   ImGui::TableSetupColumn("Track ID");
   ImGui::TableSetupColumn("3D IoU");
-  ImGui::TableSetupColumn("Review");
+  ImGui::TableSetupScrollFreeze(1, 1);
   ImGui::TableHeadersRow();
   bool opened{};
   for (std::size_t i = 0; i < result.switches.size(); ++i) {
@@ -212,21 +217,21 @@ bool DrawSwitches(const TrackingEvaluation& result, const std::shared_ptr<const 
     if (row.profile != filter.profile || row.category != filter.category) continue;
     ImGui::PushID(static_cast<int>(i));
     ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::BeginDisabled(busy || TrackReviewBusy() || job.Running());
+    const bool review_ids = ImGui::Button("Review IDs");
+    ImGui::EndDisabled();
     ImGui::BeginDisabled(busy);
     ImGui::TableNextColumn();
-    const bool before = ImGui::SmallButton((std::to_string(row.previous + 1) + "##previous").c_str());
+    const bool before = ImGui::Button((std::to_string(row.previous + 1) + "##previous").c_str());
     ImGui::TableNextColumn();
-    const bool after = ImGui::SmallButton((std::to_string(row.current + 1) + "##current").c_str());
+    const bool after = ImGui::Button((std::to_string(row.current + 1) + "##current").c_str());
     ImGui::EndDisabled();
     ImGui::TableNextColumn();
     ImGui::Text("%s → %s", row.previous_id.c_str(), row.current_id.c_str());
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Boreas object %s", row.reference_id.c_str());
     ImGui::TableNextColumn();
     ImGui::Text("%.2f", row.overlap);
-    ImGui::TableNextColumn();
-    ImGui::BeginDisabled(busy || TrackReviewBusy() || job.Running());
-    const bool review_ids = ImGui::SmallButton("Review IDs");
-    ImGui::EndDisabled();
     if (before || after || review_ids) {
       try {
         if (review_ids) {
@@ -273,32 +278,22 @@ std::optional<Workspace> DrawTrackingEvaluation(const std::shared_ptr<const Prep
                                                  void (*open_frame)(std::size_t, Workspace))
 {
   if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
-  const auto viewport = ImGui::GetMainViewport()->Size;
-  ImGui::SetNextWindowSize({std::min(850.f, viewport.x - 24.f), std::min(550.f, viewport.y - 24.f)},
+  const auto viewport = ImGui::GetMainViewport()->WorkSize;
+  const ImVec2 available(std::max(1.f, viewport.x - 24.f), std::max(1.f, viewport.y - 24.f));
+  ImGui::SetNextWindowSize({std::min(850.f, available.x), std::min(550.f, available.y)},
                            ImGuiCond_Appearing);
+  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, available);
   if (!ImGui::BeginPopupModal(kTitle)) return std::nullopt;
   bool opened{};
   try {
     if (session) Poll(session);
     if (report && session) {
-      if (comparison) {
-        if (ImGui::Button(show_comparison ? "Original results" : "Revision comparison")) {
-          show_comparison = !show_comparison;
-        }
-      }
-      if (comparison && show_comparison) DrawComparison(*report, *comparison);
-      else {
-        DrawMetrics(*report);
-        opened = DrawSwitches(*report, session, busy || job.Running(), open_frame);
-      }
-      if (ImGui::SmallButton("Copy report path")) ImGui::SetClipboardText(report_path.u8string().c_str());
       const auto latest = LatestTrackReviewFile(TrackRevisions());
       if (!latest.empty()) {
-        ImGui::SameLine();
         ImGui::BeginDisabled(busy || job.Running());
-        const bool score = ImGui::SmallButton("Compare saved revision");
-        ImGui::SameLine();
-        const bool static_map = ImGui::SmallButton("Static map…");
+        const bool score = PrimaryAction("Compare saved revision");
+        SameLineIfFits("Static map…");
+        const bool static_map = ImGui::Button("Static map…");
         ImGui::EndDisabled();
         if (score) {
           error.clear();
@@ -313,12 +308,25 @@ std::optional<Workspace> DrawTrackingEvaluation(const std::shared_ptr<const Prep
           OpenStaticMap(scene, latest, report->metrics.at(selected).profile, data.parent_path() / "static-scenes");
           ImGui::CloseCurrentPopup();
         }
+        SameLineIfFits("Copy report path");
+      }
+      if (ImGui::Button("Copy report path")) ImGui::SetClipboardText(report_path.u8string().c_str());
+      if (comparison) {
+        const auto* toggle = show_comparison ? "Original results" : "Revision comparison";
+        SameLineIfFits(toggle);
+        if (ImGui::Button(toggle)) show_comparison = !show_comparison;
+      }
+      ImGui::Spacing();
+      if (comparison && show_comparison) DrawComparison(*report, *comparison);
+      else {
+        DrawMetrics(*report);
+        opened = DrawSwitches(*report, session, busy || job.Running(), open_frame);
       }
     } else if (session) {
       ImGui::TextUnformatted(scene.c_str());
       ImGui::BeginDisabled(busy || picker.Active() || job.Running());
-      const bool run = ImGui::Button("Evaluate CenterPoint tiny");
-      ImGui::SameLine();
+      const bool run = PrimaryAction("Evaluate CenterPoint tiny");
+      SameLineIfFits("Open report…");
       const bool open = ImGui::Button("Open report…");
       ImGui::EndDisabled();
       if (run) {
