@@ -2,7 +2,53 @@
 function(perception_vision_mapping_controls source)
   perception_change(${source} [=[  bool work_fit_pending{true},work_show_preview{};]=]
     [=[  bool work_fit_pending{true},work_show_preview{},work_show_input{};
+  bool work_was_building{},work_follow_build{};
   int work_input_index{};]=])
+  perception_change(${source} [=[#include <fstream>]=] [=[#include <fstream>
+#include <functional>]=])
+  perception_change(${source} [=[void DrawSceneViewport(Renderer& renderer,const Scene& scene,Camera& camera,ImVec2 area,float minimum_distance) {]=]
+    [=[void DrawSceneViewport(Renderer& renderer,const Scene& scene,Camera& camera,ImVec2 area,float minimum_distance,
+                       const std::function<void(bool)>& update_camera={}) {]=])
+  perception_change(${source} [=[  const auto& input=ImGui::GetIO();
+  if(ImGui::IsItemActive()) {
+    const bool left=ImGui::IsMouseDragging(ImGuiMouseButton_Left,0.f);]=]
+    [=[  const auto& input=ImGui::GetIO();
+  bool moved=false;
+  if(ImGui::IsItemActive()) {
+    const bool left=ImGui::IsMouseDragging(ImGuiMouseButton_Left,0.f);]=])
+  perception_change(${source} [=[    if(pan) {
+      PanCamera(camera,input.MouseDelta.x,input.MouseDelta.y,area.y);]=]
+    [=[    moved=(pan||left)&&(input.MouseDelta.x!=0.f||input.MouseDelta.y!=0.f);
+    if(pan) {
+      PanCamera(camera,input.MouseDelta.x,input.MouseDelta.y,area.y);]=])
+  perception_change(${source} [=[  if(ImGui::IsItemHovered()&&input.MouseWheel!=0)
+    camera.distance=std::clamp(camera.distance*std::pow(.9f,input.MouseWheel),minimum_distance,2000.f);
+  if(!ImGui::IsItemVisible())return;]=]
+    [=[  if(ImGui::IsItemHovered()&&input.MouseWheel!=0) {
+    camera.distance=std::clamp(camera.distance*std::pow(.9f,input.MouseWheel),minimum_distance,2000.f);
+    moved=true;
+  }
+  if(update_camera)update_camera(moved);
+  if(!ImGui::IsItemVisible())return;]=])
+  perception_change(${source} [=[void FitWorkbenchView(Ui& u) {]=] [=[void FitWorkbenchView(Ui& u,ImVec2 area) {]=])
+  perception_change(${source} [=[  u.work_camera.distance=float(std::max({hi.x-lo.x,hi.y-lo.y,hi.z-lo.z,1.})*1.4);]=]
+    [=[  if(area.x<=0.f||area.y<=0.f) {
+    u.work_camera.distance=float(std::max({hi.x-lo.x,hi.y-lo.y,hi.z-lo.z,1.})*1.4);
+    return;
+  }
+  const auto [forward,right,up]=CameraBasis(u.work_camera);
+  const auto dot=[](Vec3 a,Vec3 b){return a.x*b.x+a.y*b.y+a.z*b.z;};
+  const double aspect=double(area.x)/area.y;
+  const double half_height=.88*(u.work_camera.top?TopViewHalfHeightScale:std::tan(CameraHalfFov));
+  double distance=1.;
+  // Fit the projected bounds using the renderer's perspective or top-view camera.
+  for(const double x:{lo.x,hi.x})for(const double y:{lo.y,hi.y})for(const double z:{lo.z,hi.z}) {
+    const auto offset=Sub({x,y,z},u.work_camera.target);
+    const double depth=dot(forward,offset);
+    const double span=std::max(std::abs(dot(right,offset))/aspect,std::abs(dot(up,offset)));
+    distance=std::max({distance,.15-depth,span/half_height-(u.work_camera.top?0.:depth)});
+  }
+  u.work_camera.distance=float(distance);]=])
   perception_change(${source} [=[          u.vo_first=0;u.map_first=0;u.map_last=-1;u.work_show_preview=false;u.perception_scene=false;]=]
     [=[          u.vo_first=0;u.map_first=0;u.map_last=-1;u.work_show_preview=false;u.work_show_input=false;u.perception_scene=false;]=])
   perception_change(${source} [=[      const bool has_timeline=s.source.value("count",0)>1&&((u.page==0&&!IsSurround(s))||]=] [=[      if(u.page!=7&&u.work_show_input) {
@@ -29,6 +75,13 @@ function(perception_vision_mapping_controls source)
     };
     clamp_last();
     if(ImGui::CollapsingHeader("Frame range",ImGuiTreeNodeFlags_SpanLabelWidth)) {]=] [=[  const float toolbar_height=std::max(28.f,ImGui::GetFrameHeight());
+  const bool building_map=s.busy&&s.operation=="mapping";
+  const bool finishing_build=!building_map&&u.work_was_building;
+  if(building_map&&!u.work_was_building) {
+    u.work_follow_build=true;
+    u.work_fit_pending=true;
+  }
+  u.work_was_building=building_map;
   const auto vision_input=std::filesystem::u8path(active_path);
   const auto prepared=perception::PreparedVisionRecording(vision_input);
   const bool raw_prepared=!can_map&&saved_kind=="empty"&&prepared.has_value();
@@ -131,10 +184,13 @@ function(perception_vision_mapping_controls source)
   perception_change(${source} [=[    ImGui::Text("Frames %d to %d",first,last);
     ImGui::Text("%d / %d processed",report.value("processed_frames",0),last-first+1);
     ImGui::Text("%d poses   %d points",report.value("accepted_poses",0),report.value("cloud_points",0));]=]
-    [=[    ImGui::Text("%d / %d frames processed",report.value("processed_frames",0),last-first+1);
+    [=[    const int processed=report.value("processed_frames",0);
+    const int tracked=report.value("accepted_poses",0);
+    ImGui::Text("%d / %d frames processed",processed,last-first+1);
+    if(tracked<processed)ImGui::TextDisabled("%d / %d poses tracked",tracked,processed);
     ImGui::Text("%d points",report.value("cloud_points",0));]=])
   perception_change(${source} [=[  if(has_session&&report.value("processed_frames",0)>0) {]=]
-    [=[  if(has_session&&report.value("processed_frames",0)>0&&!(s.busy&&s.operation=="mapping")) {]=])
+    [=[  if(has_session&&report.value("processed_frames",0)>0&&!building_map) {]=])
   perception_change(${source} [=[    if(ImGui::CollapsingHeader("Export location",ImGuiTreeNodeFlags_SpanLabelWidth)) {
       ImGui::SetNextItemWidth(-1);
       ImGui::InputTextWithHint("##MapExportPath","Default: .cache/exports",u.export_folder,sizeof(u.export_folder));
@@ -228,8 +284,8 @@ function(perception_vision_mapping_controls source)
   std::string work_points_error;]=])
   perception_change(${source} [=[  if(!stale_map&&u.work_built!=s.workspace_revision) {]=]
     [=[  const bool sensor_local_scan=raw_prepared||(label_scene&&label_scene->coordinates=="lidar_flu");
-  const auto fit_view=[&] {
-    FitWorkbenchView(u);
+  const auto fit_view=[&](ImVec2 area) {
+    FitWorkbenchView(u,has_session?area:ImVec2{});
     if(u.work_recorded_points&&sensor_local_scan) {
       u.work_camera.target={0.,0.,-1.};
       u.work_camera.distance=std::min(u.work_camera.distance,65.f);
@@ -256,10 +312,10 @@ function(perception_vision_mapping_controls source)
         u.work_points_error=error.what();
       }
     }
-    if((was_empty||u.work_fit_pending||u.work_recorded_points)&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {]=])
+    if(!u.work_scene.lines.empty()||!u.work_scene.points.empty()) {]=])
   perception_change(${source} [=[      FitWorkbenchView(u);
-      u.work_fit_pending=false;]=] [=[      fit_view();
-      u.work_fit_pending=false;]=])
+      u.work_fit_pending=false;]=] [=[      u.work_fit_pending|=was_empty||u.work_recorded_points||
+        (has_session&&u.work_follow_build&&(building_map||finishing_build));]=])
   perception_change(${source} [=[    u.work_built=s.workspace_revision;
   }]=] [=[    u.work_built=s.workspace_revision;
   }
@@ -288,7 +344,7 @@ function(perception_vision_mapping_controls source)
   if(!stale_map&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {
     if(ImGui::Button(u.work_camera.top?"Perspective":"Top view"))u.work_camera.top=!u.work_camera.top;
     ImGui::SameLine();
-    if(ImGui::Button("Fit map"))FitWorkbenchView(u);]=] [=[  const bool mapping_waiting=s.busy&&s.operation=="mapping"&&s.completed==0;
+    if(ImGui::Button("Fit map"))FitWorkbenchView(u);]=] [=[  const bool mapping_waiting=building_map&&s.completed==0;
   const bool has_result_preview=!mapping_waiting&&u.work_image.handle&&kind!="empty"&&
     (!has_session||report.value("processed_frames",0)>0);
   const bool grid_preview=has_grid&&Field(workspace,"preview_kind")!="frame";
@@ -306,12 +362,18 @@ function(perception_vision_mapping_controls source)
   if(has_map) {
     if(can_toggle_result)SameLineIfFits("Top view");
     ImGui::BeginDisabled(show_result_preview);
-    if(toolbar_toggle("Top view",u.work_camera.top))u.work_camera.top=!u.work_camera.top;
+    if(toolbar_toggle("Top view",u.work_camera.top)) {
+      u.work_camera.top=!u.work_camera.top;
+      if(has_session&&building_map&&u.work_follow_build)u.work_fit_pending=true;
+    }
     if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",u.work_camera.top?"Switch to perspective":"Look down at the map");
     const char* fit=kind=="scene"||raw_prepared
       ?(u.work_recorded_points?(sensor_local_scan?"Center scan":"Fit scan"):"Fit scene"):"Fit map";
     SameLineIfFits(fit);
-    if(ImGui::Button(fit,{0,toolbar_height}))fit_view();
+    if(ImGui::Button(fit,{0,toolbar_height})) {
+      u.work_fit_pending=true;
+      if(building_map)u.work_follow_build=false;
+    }
     ImGui::EndDisabled();
   }
   if(show_result_preview) {
@@ -326,5 +388,22 @@ function(perception_vision_mapping_controls source)
     return;
   }
   if(has_map) {]=])
+  perception_change(${source} [=[    DrawSceneViewport(renderer,u.work_scene,u.work_camera,area,.3f);
+    SceneViewportHelp(u.work_camera);]=] [=[    DrawSceneViewport(renderer,u.work_scene,u.work_camera,area,.3f,[&](bool moved) {
+      if(moved&&(building_map||finishing_build)) {
+        u.work_follow_build=false;
+        u.work_fit_pending=false;
+      }
+      if(u.work_fit_pending) {
+        fit_view(area);
+        u.work_fit_pending=false;
+      }
+    });
+    if(building_map) {
+      const int previewed=report.value("processed_frames",0);
+      const int tracked=report.value("accepted_poses",0);
+      ImGui::TextDisabled("Preview through frame %d",report.value("first_frame",0)+previewed);
+      if(tracked<previewed&&ImGui::IsItemHovered())ImGui::SetTooltip("%d / %d poses tracked",tracked,previewed);
+    } else SceneViewportHelp(u.work_camera);]=])
   set(${source} "${${source}}" PARENT_SCOPE)
 endfunction()

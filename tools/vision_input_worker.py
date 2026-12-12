@@ -78,6 +78,7 @@ def live_mapping_preview(workbench):
               "last_pose": accepted[-1] if accepted else None, "cloud_points": cloud_size,
               "cloud_voxel_size_m": session.cloud.voxel_size_m, "landmark_count": len(session.landmarks),
               "grid_status": None}
+    report.pop("preview_frame", None)
     return {"kind": "rgbd_mapping", "preview_kind": "live_mapping", "report": report,
             "primitives": {"frame_id": session.frame_id, "units": "meters",
                            "boxes": [], "lines": lines, "points": points}}

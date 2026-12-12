@@ -166,6 +166,7 @@ class VisionPreparedFrameTests(unittest.TestCase):
             self.assertEqual(live, legacy)
             self.assertEqual(pixels, b"")
             self.assertEqual((preview["kind"], preview["preview_kind"]), ("rgbd_mapping", "live_mapping"))
+            self.assertNotIn("preview_frame", preview["report"])
             report, primitives = preview["report"], preview["primitives"]
             self.assertEqual((report["processed_frames"], report["next_frame"], report["accepted_poses"]), (2, 2, 2))
             self.assertIsNone(report["grid_status"])
