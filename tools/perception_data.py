@@ -251,6 +251,22 @@ def write_recording(output, records, *, detector_path_base=None):
     return total
 
 
+def ego_center_at_lidar_time(frame):
+    if (frame.get("ego_timestamp_ns") != frame["timestamp_ns"] or "world_from_ego" not in frame
+            or "world_from_lidar" not in frame):
+        raise ValueError(f"Ego exclusion needs an ego and LiDAR pose at scan time: {frame['frame']}")
+    lidar_from_ego = np.linalg.solve(rigid_transform(frame["world_from_lidar"]),
+                                     rigid_transform(frame["world_from_ego"]))
+    return lidar_from_ego[:3, 3]
+
+
+def vehicle_box_contains_ego_xy(category, ego_center_lidar, center, orientation, dimensions):
+    if ego_center_lidar is None or category not in ("car", "bus", "truck"):
+        return False
+    ego_in_box = orientation.T @ (ego_center_lidar - center)
+    return np.all(np.abs(ego_in_box[:2]) <= .5 * np.asarray(dimensions[:2], dtype=float))
+
+
 def teacher_scene(frame, detections, model, ego_center_lidar=None):
     raw_from_detector = np.linalg.inv(rigid_transform(frame["detector_from_lidar"]))
     boxes = []
@@ -265,10 +281,8 @@ def teacher_scene(frame, detections, model, ego_center_lidar=None):
         orientation = raw_from_detector[:3, :3] @ rotation
         dimensions = [float(row[key]) for key in ("length", "width", "height")]
         category = DETECTOR_CLASSES[label]
-        if ego_center_lidar is not None and category in ("car", "bus", "truck"):
-            ego_in_box = orientation.T @ (ego_center_lidar - center)
-            if np.all(np.abs(ego_in_box[:2]) <= .5 * np.asarray(dimensions[:2])):
-                continue
+        if vehicle_box_contains_ego_xy(category, ego_center_lidar, center, orientation, dimensions):
+            continue
         boxes.append({
             "id": f"teacher-{index}", "class_name": category,
             "center": center.tolist(),
@@ -398,12 +412,7 @@ def project(recording, run, output, model, tolerance_ns, min_score, previews,
     ego_centers = {}
     if exclude_ego_vehicles:
         for frame in records:
-            if (frame.get("ego_timestamp_ns") != frame["timestamp_ns"] or "world_from_ego" not in frame
-                    or "world_from_lidar" not in frame):
-                raise ValueError(f"Ego exclusion needs an ego and LiDAR pose at scan time: {frame['frame']}")
-            lidar_from_ego = np.linalg.solve(rigid_transform(frame["world_from_lidar"]),
-                                             rigid_transform(frame["world_from_ego"]))
-            ego_centers[frame["scene"], frame["frame"]] = lidar_from_ego[:3, 3]
+            ego_centers[frame["scene"], frame["frame"]] = ego_center_at_lidar_time(frame)
     for frame in records:
         scene_id, token = frame["scene"], frame["frame"]
         if not re.fullmatch(r"[A-Za-z0-9_-]+", scene_id) or not re.fullmatch(r"[0-9a-f]+", token):

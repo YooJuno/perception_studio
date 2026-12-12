@@ -8,10 +8,10 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from .perception_data import rotation_xyzw
+    from .perception_data import ego_center_at_lidar_time, rotation_xyzw, vehicle_box_contains_ego_xy
     from .static_scene import points_inside_boxes
 else:
-    from perception_data import rotation_xyzw
+    from perception_data import ego_center_at_lidar_time, rotation_xyzw, vehicle_box_contains_ego_xy
     from static_scene import points_inside_boxes
 
 MAX_OBJECT_VOXELS = 500_000
@@ -47,6 +47,17 @@ def voxel_points(points, voxel):
     return keys, sums, counts
 
 
+def synchronized_ego_center(frame):
+    domain = frame["timestamp_domain"]
+    if (not domain or frame.get("ego_timestamp_domain", domain) != domain or
+            type(frame["timestamp_ns"]) is not int or type(frame.get("ego_timestamp_ns")) is not int):
+        return None
+    try:
+        return ego_center_at_lidar_time(frame)
+    except (TypeError, ValueError, np.linalg.LinAlgError):
+        return None
+
+
 def accumulate(frames, poses, revision_path, output, *, manifest, source_revision,
                scene, profile, approved_only, voxel, inset):
     if not np.isfinite([voxel, inset]).all() or not .01 <= voxel <= .5 or not 0 <= inset <= .5:
@@ -64,6 +75,7 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
     folder = output / "objects"
     folder.mkdir()
     scheduled = defaultdict(list)
+    ego_centers = {}
     tracks = []
     profiles = set()
     identities = set()
@@ -122,6 +134,13 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
                 raise ValueError("The box inset leaves no interior for an object")
             saved["box_lidar"] = box
             saved["world_from_lidar"] = poses[key].tolist()
+            if frame["dataset"] == "nuscenes" and info["source"] == "detector" and decision == "unreviewed":
+                if key not in ego_centers:
+                    ego_centers[key] = synchronized_ego_center(frame)
+                if vehicle_box_contains_ego_xy(row["class_name"], ego_centers[key], np.asarray(box["center_m"], dtype=float),
+                                               rotation_xyzw(box["orientation_xyzw"]), box["size_m"]):
+                    saved["status"] = "ego_vehicle"
+                    continue
             scheduled[key].append((info, saved, target, box))
         tracks.append(info)
     if not tracks or (profile is None and len(profiles) > 1):
@@ -181,18 +200,24 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
         measured = [row for row in info["observations"] if row["points"]]
         info["measured_scans"] = len(measured)
         info["unmeasured_observations"] = sum(row["evidence"] != "observed" for row in info["observations"])
+        info["ego_vehicle_observations"] = sum(row["status"] == "ego_vehicle" for row in info["observations"])
     revision_copy = folder / "tracks.json"
     revision_copy.write_bytes(revision_path.read_bytes())
     source = document.get("source_tracklets")
     detector = Path(source).parent.parent / "summary.json" if source else None
     model = json.loads(detector.read_text(encoding="utf-8")) if detector and detector.is_file() else None
+    ego_observations = sum(row["ego_vehicle_observations"] for row in tracks)
     report = {"type": "ObjectClouds", "schema_version": 1, "frame_id": "object", "units": "meters",
               "source_recording": str(manifest.resolve()), "source_manifest_sha256": digest(manifest),
               "source_revision": str(source_revision.resolve()), "track_revision": "objects/tracks.json",
               "track_revision_sha256": digest(revision_copy), "revision": document.get("version"),
               "model_provenance": model, "voxel_m": voxel, "box_inset_m": inset,
               "approved_only": approved_only, "overlap_policy": "exclude_ambiguous_returns",
+              "ego_vehicle_policy": "Skip unreviewed, observed nuScenes detector car, bus and truck boxes that contain "
+                                    "the scan-time ego origin in rotated LiDAR XY with synchronized poses.",
+              "ego_vehicle_observations": ego_observations,
               "point_purity_reference": None, "tracks": tracks}
     write_json(folder / "index.json", report)
     return {"object_tracks": len(tracks), "object_points": sum(row["points"] for row in tracks),
+            "object_ego_vehicle_observations": ego_observations,
             "object_clouds": "objects/index.json"}

@@ -669,6 +669,8 @@ python tools/lidar_research_workflow.py run --method kiss-matcher --cache ./rese
 
 각 실측 반사점을 박스 중심과 회전으로 객체 좌표계에 옮긴다. 예측·보간 구간과 반려한 박스는 이력으로 남기고 점군에는 추가하지 않는다. **Approved detections only**를 켜면 승인한 실측 박스만 사용한다. 같은 스캔의 두 대상 박스에 걸친 점은 양쪽 객체에서 제외한다. Box inset은 박스 경계의 혼입을 줄이는 기하학적 여유다. 박스 안에 들어온 지면·다른 물체까지 의미적으로 구분하는 필터는 별도로 평가해야 한다.
 
+nuScenes에서 자동 검출된 미검수 `car`, `bus`, `truck` 박스가 스캔 시각의 자차 원점을 수평면에서 포함하면 객체 누적에서 제외한다. `ego_vehicle` 상태와 제외 건수를 결과에 남기며, 수동 승인 및 공식 주석은 기존대로 처리한다. 같은 시각의 차량 자세가 있는 프레임에서만 이 판정을 적용한다.
+
 결과의 objects/index.json에는 씬·트랙·원본 ID, 정수 나노초·클럭, 관측/예측/보간·검수 상태, 실제 사용한 박스·pose, 스캔 SHA-256과 원본 점 인덱스, 복셀·inset 설정이 남는다. objects/tracks.json과 objects/source-frames.jsonl은 실행에 사용한 입력 사본이다. 모델 실행 요약이 원본 tracklets 옆에서 확인되면 함께 저장한다. 단일 관측과 누적 PCD는 동일한 객체 좌표계의 XYZI 점군이다.
 
 ~~~sh

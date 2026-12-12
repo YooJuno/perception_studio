@@ -49,6 +49,52 @@ def read_pcd(path):
 
 
 class ObjectCloudTests(unittest.TestCase):
+    def test_self_vehicle_crop_is_excluded_before_overlap_for_unreviewed_detections_only(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest, revision = fixture(root)
+            data = json.loads(revision.read_text())
+            detector = data["tracks"][0]
+            observations = detector["observations"]
+            frames = [json.loads(line) for line in manifest.read_text().splitlines()]
+            observations[0]["box_lidar"]["orientation_xyzw"] = Rotation.from_euler("z", 90, degrees=True).as_quat().tolist()
+            for index in (0, 1, 2, 5):
+                pose = np.array(frames[index]["world_from_lidar"])
+                ego = np.eye(4)
+                ego[:3, 3] = np.array(observations[index]["box_lidar"]["center_m"]) + [0., 1.4 if index == 0 else 0., 5.]
+                frames[index]["world_from_ego"] = (pose @ ego).tolist()
+            frames[5]["world_from_ego"][0][0] = 0.0  # Invalid optional ego metadata leaves its crop eligible.
+            manifest.write_text("".join(json.dumps(row) + "\n" for row in frames))
+            accepted = dict(observations[0], state="accepted")
+            ground_truth = dict(observations[2], state="unreviewed")
+            observations[2]["state"] = "rejected"
+            for index in (0, 3, 5):
+                observations[index]["state"] = "unreviewed"
+            data["tracks"] = [detector,
+                              dict(scene="scene", profile="studio", track_id="accepted", observations=[accepted]),
+                              dict(scene="scene", profile="studio", track_id="manual", source="ground_truth",
+                                   observations=[ground_truth])]
+            revision.write_text(json.dumps(data))
+            output = root / "result"
+            metadata = generate(manifest, revision, output, .3, 1., 0., scene="scene", profile="studio", object_voxel=.03)
+            index = json.loads((output / metadata["object_clouds"]).read_text())
+            detector, accepted, ground_truth = index["tracks"]
+            skipped = detector["observations"][0]
+            self.assertEqual((skipped["status"], skipped["points"]), ("ego_vehicle", 0))
+            self.assertNotIn("source_point_indices", skipped)
+            self.assertEqual(index["ego_vehicle_observations"], 1)
+            self.assertEqual(detector["ego_vehicle_observations"], 1)
+            for track, frame in ((accepted, 0), (ground_truth, 0), (detector, 1), (detector, 3), (detector, 5)):
+                self.assertEqual(track["observations"][frame]["status"], "measured")
+                self.assertEqual(track["observations"][frame]["points"], 2)
+            self.assertEqual(accepted["observations"][0]["overlap_points"], 0)
+            self.assertEqual((output / index["track_revision"]).read_bytes(), revision.read_bytes())
+
+            filtering_only = root / "map-only"
+            previous = generate(manifest, revision, filtering_only, .3, 1., 0., scene="scene", profile="studio")
+            self.assertEqual(metadata["removed_points"], previous["removed_points"])
+            self.assertEqual((output / "motion.jsonl").read_bytes(), (filtering_only / "motion.jsonl").read_bytes())
+
     def test_rotation_overlap_and_unmeasured_history(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)

@@ -549,15 +549,17 @@ void DrawObjects()
       ImGui::EndTooltip();
     }
   }
+  const auto status = observation.at("status").get<std::string>();
   ImGui::TextWrapped("Frame %s · %s · %s", observation.at("frame").get<std::string>().c_str(),
-    observation.at("evidence").get<std::string>().c_str(), observation.at("status").get<std::string>().c_str());
+    observation.at("evidence").get<std::string>().c_str(),
+    status == "ego_vehicle" ? "Ego vehicle crop skipped" : status.c_str());
   if (observation.value("overlap_points", 0) > 0)
     ImGui::TextDisabled("%zu ambiguous overlapping returns excluded", observation.at("overlap_points").get<std::size_t>());
   ImGui::TextDisabled("Object coordinates in metres · geometric box crops");
   if (object_loading.valid()) ImGui::TextDisabled("Reading object clouds...");
   const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
   canvas::DrawMap(object_view, geometry, geometry, {}, object_points[object_display], false, 0, 0, inspected, 1.f);
-  if (ImGui::SmallButton("Copy accumulated PCD path"))
+  if (track.at("points").get<std::size_t>() && ImGui::SmallButton("Copy accumulated PCD path"))
     ImGui::SetClipboardText(ObjectFile(track.at("cloud").get<std::string>()).u8string().c_str());
 }
 
