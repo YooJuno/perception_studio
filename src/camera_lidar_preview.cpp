@@ -104,6 +104,7 @@ struct CameraLidarPreview {
   std::optional<IssueReview> issue;
   std::vector<ProjectedBox> boxes;
   std::filesystem::path results_file;
+  std::filesystem::path single_submission, pending_single_submission;
   std::string error;
   std::string results_error;
   std::string navigation_notice;
@@ -113,6 +114,7 @@ struct CameraLidarPreview {
   ComparisonSource source = ComparisonSource::Dataset;
   bool open = true;
   bool can_build_report = false;
+  bool pick_comparison = false;
   bool load_camera = true;
   bool overlay = true;
   bool show_missed = true;
@@ -367,7 +369,8 @@ void RefreshBoxes(CameraLidarPreview& state)
   }
 }
 
-void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& file, bool open_summary)
+void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& file, bool open_summary,
+                       std::filesystem::path single_submission = {})
 {
   auto report = ReadFusionReport(file);
   auto results = FindFusionResults(*report, state.frame);
@@ -379,6 +382,7 @@ void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& f
   state.report = std::move(report);
   state.results = std::move(results);
   state.results_file = file;
+  state.single_submission = std::move(single_submission);
   state.project_boxes = true;
   state.results_error.clear();
   state.navigation_notice.clear();
@@ -388,16 +392,19 @@ void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& f
 }
 
 void StartPreviewReport(CameraLidarPreview& state, const std::filesystem::path& reports_root,
-                        const std::filesystem::path& input = {})
+                        const std::filesystem::path& input = {}, const std::filesystem::path& comparison = {})
 {
   if (report_job.Active()) return;
   if (!state.can_build_report) throw std::runtime_error("Open an imported nuScenes recording to prepare a report.");
   if (reports_root.empty()) throw std::runtime_error("The application reports folder is unavailable.");
+  std::filesystem::path single_submission;
   if (input.empty() || input.filename() == "provenance.json") {
     report_job.Start(state.session->manifest, reports_root, input.parent_path());
   } else {
-    report_job.StartSubmission(state.session->manifest, reports_root, input);
+    if (comparison.empty()) single_submission = input;
+    report_job.StartSubmission(state.session->manifest, reports_root, input, comparison);
   }
+  state.pending_single_submission = std::move(single_submission);
   state.results_error.clear();
 }
 
@@ -406,29 +413,39 @@ void PollPreviewReport()
   if (!report_job.Active()) return;
   try {
     if (const auto file = report_job.Poll(); file && preview) {
-      LoadPreviewReport(*preview, *file, true);
+      LoadPreviewReport(*preview, *file, true, std::exchange(preview->pending_single_submission, {}));
     }
   } catch (const std::exception& problem) {
-    if (preview) preview->results_error = problem.what();
+    if (preview) {
+      preview->pending_single_submission.clear();
+      preview->results_error = problem.what();
+    }
   }
 }
 
 void ReadPickedResults(CameraLidarPreview& state, const std::filesystem::path& reports_root)
 {
-  const auto picked = results_picker.Poll();
-  if (!picked) return;
-  if (!picked->error.empty()) {
-    state.results_error = picked->error;
-  } else if (!picked->path.empty()) {
-    try {
-      if (picked->path.filename() == "provenance.json" || IsNuScenesSubmission(picked->path)) {
+  try {
+    const auto picked = results_picker.Poll();
+    if (!picked) return;
+    const bool compare = std::exchange(state.pick_comparison, false);
+    if (!picked->error.empty()) {
+      state.results_error = picked->error;
+    } else if (!picked->path.empty()) {
+      const bool provenance = picked->path.filename() == "provenance.json";
+      const bool submission = !provenance && IsNuScenesSubmission(picked->path);
+      if (compare) {
+        if (!submission) throw std::runtime_error("Choose a second nuScenes prediction JSON to compare.");
+        StartPreviewReport(state, reports_root, picked->path, state.single_submission);
+      } else if (provenance || submission) {
         StartPreviewReport(state, reports_root, picked->path);
       } else {
         LoadPreviewReport(state, picked->path, false);
       }
-    } catch (const std::exception& problem) {
-      state.results_error = problem.what();
     }
+  } catch (const std::exception& problem) {
+    state.pick_comparison = false;
+    state.results_error = problem.what();
   }
 }
 
@@ -456,6 +473,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     try {
       results_picker.OpenFile(state.results_file.empty() ? std::filesystem::current_path()
                                                          : state.results_file.parent_path());
+      state.pick_comparison = false;
     } catch (const std::exception& problem) {
       state.results_error = problem.what();
     }
@@ -465,6 +483,19 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
                                      : "Open a Studio comparison report JSON.");
     if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
     ImGui::EndTooltip();
+  }
+  if (can_build && !state.single_submission.empty()) {
+    constexpr char compare_label[] = "Compare another...";
+    SameLineIfFits(compare_label);
+    if (ImGui::Button(compare_label)) {
+      try {
+        results_picker.OpenFile(state.single_submission.parent_path());
+        state.pick_comparison = true;
+      } catch (const std::exception& problem) {
+        state.results_error = problem.what();
+      }
+    }
+    ImGui::SetItemTooltip("Choose nuScenes predictions for the other sensor mode.");
   }
   if (!state.report && can_build) {
     SameLineIfFits("Load dataset labels");
@@ -540,6 +571,17 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   return nullptr;
 }
 
+const char* PairedIssueExplanation(FusionIssueKind kind)
+{
+  if (kind == FusionIssueKind::Recovered) {
+    return "Camera + LiDAR matched a dataset box that LiDAR alone missed in that frame.";
+  }
+  if (kind == FusionIssueKind::NewlyMissed) {
+    return "Camera + LiDAR missed a dataset box that LiDAR alone matched in that frame.";
+  }
+  return nullptr;
+}
+
 bool IssueLink(const char* value, FusionIssueKind kind, FusionDetector detector, const char* scope)
 {
   ImGui::PushID(static_cast<int>(kind));
@@ -547,11 +589,11 @@ bool IssueLink(const char* value, FusionIssueKind kind, FusionDetector detector,
   ImGui::PushStyleColor(ImGuiCol_TextLink, IssueColor(kind));
   const bool clicked = ImGui::TextLink(value);
   ImGui::PopStyleColor();
-  if (kind == FusionIssueKind::FalsePositive || kind == FusionIssueKind::Missed) {
+  if (const auto* explanation = PairedIssueExplanation(kind)) {
+    ImGui::SetItemTooltip("%s\nOpen the matching frames in %s.", explanation, scope);
+  } else {
     ImGui::SetItemTooltip("%s for %s in %s. Open the matching frames.", IssueLabel(kind),
                           detector == FusionDetector::Lidar ? "LiDAR only" : "Camera + LiDAR", scope);
-  } else {
-    ImGui::SetItemTooltip("%s in %s. Open the matching frames.", IssueLabel(kind), scope);
   }
   ImGui::PopID();
   ImGui::PopID();
@@ -676,6 +718,7 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
       if (IssueLink(value, kind, detector, "the report")) request = FusionIssueFilter{kind, detector, {}, {}};
     } else {
       ImGui::TextDisabled("%s", value);
+      if (const auto* explanation = PairedIssueExplanation(kind)) ImGui::SetItemTooltip("%s", explanation);
     }
   };
   ImGui::TextWrapped("%zu frame%s   %zu dataset box%s", summary.frames, summary.frames == 1 ? "" : "s",
@@ -684,6 +727,9 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
     ImGui::TextWrapped("Matched / false positives / missed");
     const auto detector_total = [&](const FusionSummaryCounts& count, ComparisonSource source, FusionDetector mode) {
       ImGui::TextWrapped("%s  %zu /", SourceLabel(source), count.matched);
+      if (const auto* detector = SelectedDetector(state.results, source)) {
+        ImGui::SetItemTooltip("%s", detector->name.c_str());
+      }
       total_link(count.false_positives, "", FusionIssueKind::FalsePositive, mode, true, 3.f);
       SameLineIfWidthFits(ImGui::CalcTextSize("/").x, 3.f);
       ImGui::TextUnformatted("/");

@@ -4,10 +4,26 @@ from pathlib import Path
 
 from tools.fusion_comparison import (LCF3D_REPOSITORY, LCF3D_REVISION, compare,
                                      predictions, read_lcf3d_run, read_recording_submission,
-                                     sha256, summarize_report, write_json)
+                                     read_recording_submissions, sha256, summarize_report, write_json)
 
 
 class FusionComparisonTests(unittest.TestCase):
+    def test_two_standard_submissions_require_one_of_each_mode_and_record_both_sources(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            lidar, fusion, duplicate = (root / name for name in ("LiDAR.json", "Fusion.json", "Other LiDAR.json"))
+            for path, camera in ((lidar, False), (fusion, True), (duplicate, False)):
+                write_json(path, {"meta": {"use_lidar": True, "use_camera": camera}, "results": {"sample": []}})
+            submissions, sources, provenance = read_recording_submissions([fusion, lidar], {"sample"})
+            self.assertEqual(set(submissions), {"lidar", "fusion"})
+            self.assertEqual(sources, {"lidar": "LiDAR", "fusion": "Fusion"})
+            self.assertEqual(provenance["submissions"]["fusion"]["sha256"], sha256(fusion))
+            self.assertEqual(provenance["submissions"]["lidar"]["sha256"], sha256(lidar))
+            with self.assertRaisesRegex(ValueError, "one LiDAR-only and one camera"):
+                read_recording_submissions([lidar, duplicate], {"sample"})
+            with self.assertRaisesRegex(ValueError, "two different"):
+                read_recording_submissions([lidar, lidar], {"sample"})
+
     def test_standard_submission_selects_recorded_samples_and_keeps_exact_source_hash(self):
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "results_nusc.json"

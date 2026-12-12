@@ -183,6 +183,23 @@ def read_recording_submission(path, sample_tokens):
     return mode, {"results": results}, provenance
 
 
+def read_recording_submissions(paths, sample_tokens):
+    if len(paths) == 2 and paths[0].samefile(paths[1]):
+        raise ValueError("Choose two different nuScenes prediction files")
+    submissions = {}
+    sources = {}
+    origins = {}
+    for path in paths:
+        mode, submission, provenance = read_recording_submission(path, sample_tokens)
+        if mode in submissions:
+            raise ValueError("To compare two files, choose one LiDAR-only and one camera + LiDAR submission")
+        submissions[mode] = submission
+        sources[mode] = path.stem
+        origins[mode] = provenance["submission"]
+    provenance = {"submission": next(iter(origins.values()))} if len(origins) == 1 else {"submissions": origins}
+    return submissions, sources, provenance
+
+
 def read_lcf3d_run(directory, release):
     provenance_path = directory / "provenance.json"
     provenance = read_json(provenance_path)
@@ -312,7 +329,8 @@ def build_report(args):
     frames = checked_capture(manifest, root, release, args.scene)
     tables = root / release
     categories = nusc._index(nusc._records(tables / "category.json"), "token", "category")
-    labels = nusc._load_annotations(tables, {row["sample_token"] for row in frames}, categories)
+    samples = {row["sample_token"] for row in frames}
+    labels = nusc._load_annotations(tables, samples, categories)
 
     sources = {"dataset": "nuScenes official annotations"}
     provenance = {}
@@ -322,10 +340,8 @@ def build_report(args):
         raw, provenance = read_lcf3d_run(args.lcf3d_run, release)
         sources.update(lidar="LCF3D LiDAR branch", fusion="LCF3D camera and LiDAR")
     elif args.submission:
-        mode, submission, provenance = read_recording_submission(args.submission,
-                                                                 {row["sample_token"] for row in frames})
-        raw[mode] = submission
-        sources[mode] = args.submission.stem
+        raw, names, provenance = read_recording_submissions(args.submission, samples)
+        sources.update(names)
     elif saved:
         sources["lidar"] = "Saved LiDAR detector results"
 
@@ -367,12 +383,15 @@ def main():
     parser.add_argument("--score", type=float, default=0.10, help="Minimum score for per-frame diagnostics")
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--lcf3d-run", type=Path, help="Directory published by the original LCF3D runner")
-    source.add_argument("--submission", type=Path, help="Standard nuScenes detection JSON for LiDAR or camera and LiDAR")
+    source.add_argument("--submission", type=Path, action="append",
+                        help="Standard nuScenes detection JSON; repeat once to compare LiDAR and camera + LiDAR")
     source.add_argument("--lidar-labels", type=Path, action="append", help="Saved Studio LiDAR prediction labels directory; repeat for disjoint scenes")
     args = parser.parse_args()
     try:
         if not 0 <= args.score <= 1:
             raise ValueError("Choose a confidence between 0 and 1")
+        if args.submission and len(args.submission) > 2:
+            raise ValueError("Choose at most two nuScenes prediction files")
         output = args.output.resolve()
         if output.exists():
             raise FileExistsError(f"Choose a new comparison directory: {output}")
