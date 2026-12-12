@@ -37,6 +37,7 @@ fs::path tracklets, runs, filtered;
 std::string scene, error;
 std::array<char, 120> profile{};
 bool approved_only{}, show{}, accumulate_objects{}, can_audit{};
+bool remove_object_ground{};
 ImVec2 dialog_viewport_size{};
 StaticMotionSettings motion;
 fs::path annotation_dataset, audit_file, pending_audit;
@@ -455,6 +456,7 @@ void DrawInput(const PreparedSession& session, bool busy)
   }
   ImGui::SetNextItemWidth(125.f);
   ImGui::InputText("Tracker profile", profile.data(), profile.size());
+  const bool nu_scenes = HasNuScenesStaticScans(session, scene);
   if (tracklets.extension() == ".json") {
     ImGui::Checkbox("Approved detections only", &approved_only);
     ImGui::Checkbox("Accumulate reviewed objects", &accumulate_objects);
@@ -463,6 +465,10 @@ void DrawInput(const PreparedSession& session, bool busy)
       ImGui::SliderFloat("Object voxel (m)", &object_voxel, .01f, .5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
       ImGui::SetNextItemWidth(125.f);
       ImGui::SliderFloat("Box inset (m)", &object_inset, 0.f, .5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+      if (nu_scenes && !approved_only) {
+        ImGui::Checkbox("Remove road points from object crops", &remove_object_ground);
+        ImGui::SetItemTooltip("LineFit ground removal near the bottom of unreviewed vehicle boxes.");
+      }
     }
   }
   ImGui::SetNextItemWidth(125.f);
@@ -474,9 +480,6 @@ void DrawInput(const PreparedSession& session, bool busy)
     ImGui::InputDouble("Moving speed (m/s)", &motion.moving_m_s, .05, 0., "%.3f");
     ImGui::SetNextItemWidth(160.f);
     ImGui::InputDouble("Box padding (m)", &motion.padding_m, .05, 0., "%.3f");
-    const bool nu_scenes = std::any_of(session.frames.begin(), session.frames.end(), [](const SessionFrame& frame) {
-      return frame.scene == scene && frame.dataset == "nuscenes";
-    });
     if (nu_scenes && !NuScenesSweepDetectionRun(tracklets).empty()) {
       ImGui::Checkbox("Use measured nuScenes sweeps for motion", &motion.use_nuscenes_sweeps);
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("Estimate speed with confirmed measured sweeps. The result keeps the selected keyframes.");
@@ -496,7 +499,8 @@ void DrawInput(const PreparedSession& session, bool busy)
   if (run) {
     error.clear();
     filtered = StartStaticScene(filtering, session, scene, tracklets, profile.data(), approved_only, runs,
-                               motion, accumulate_objects, object_voxel, object_inset);
+                               motion, accumulate_objects, object_voxel, object_inset,
+                               nu_scenes && accumulate_objects && !approved_only && remove_object_ground);
   }
 }
 
@@ -555,6 +559,8 @@ void DrawObjects()
     status == "ego_vehicle" ? "Ego vehicle crop skipped" : status.c_str());
   if (observation.value("overlap_points", 0) > 0)
     ImGui::TextDisabled("%zu ambiguous overlapping returns excluded", observation.at("overlap_points").get<std::size_t>());
+  if (const auto removed = observation.value("ground_points_removed", std::size_t{}))
+    ImGui::TextDisabled("%zu ground-classified returns removed", removed);
   ImGui::TextDisabled("Object coordinates in metres · geometric box crops");
   if (object_loading.valid()) ImGui::TextDisabled("Reading object clouds...");
   const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
@@ -872,6 +878,7 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
   approved_only = false;
   motion = {};
   accumulate_objects = tracklets.extension() == ".json";
+  remove_object_ground = false;
   object_report = {};
   object_purity.clear();
   annotation_audit = {};

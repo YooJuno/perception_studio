@@ -2,9 +2,11 @@
 #include "perception/lidar_session.hpp"
 
 #include <Eigen/Geometry>
+#include <lidar_viewer/platform.hpp>
 #include <lidar_viewer/training_job.hpp>
 #include <nlohmann/json.hpp>
 
+#include <algorithm>
 #include <cmath>
 #include <cstdlib>
 #include <fstream>
@@ -71,6 +73,13 @@ bool CanCleanStaticScene(const SessionFrame& frame)
     (frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1" || frame.dataset == "nuscenes");
 }
 
+bool HasNuScenesStaticScans(const PreparedSession& session, std::string_view scene)
+{
+  return std::any_of(session.frames.begin(), session.frames.end(), [&](const SessionFrame& frame) {
+    return frame.scene == scene && frame.dataset == "nuscenes";
+  });
+}
+
 bool StaticMotionSettings::Valid() const
 {
   return std::isfinite(stationary_m_s) && std::isfinite(moving_m_s) && std::isfinite(padding_m) &&
@@ -91,7 +100,8 @@ fs::path NuScenesSweepDetectionRun(const fs::path& tracklets)
 
 fs::path StartStaticScene(lidar_viewer::TrainingJob& job, const PreparedSession& session, std::string_view scene,
                           const fs::path& tracks, std::string_view profile, bool approved_only, const fs::path& runs,
-                          const StaticMotionSettings& motion, bool accumulate_objects, float object_voxel, float object_inset)
+                          const StaticMotionSettings& motion, bool accumulate_objects, float object_voxel,
+                          float object_inset, bool remove_object_ground)
 {
   if (job.Running() || runs.empty() || profile.empty() || !fs::is_regular_file(tracks)) {
     throw std::runtime_error("Choose a track file, tracker profile and output folder");
@@ -101,6 +111,13 @@ fs::path StartStaticScene(lidar_viewer::TrainingJob& job, const PreparedSession&
   if (motion.use_nuscenes_sweeps) {
     sweep_run = NuScenesSweepDetectionRun(tracks);
     if (sweep_run.empty() || approved_only) throw std::runtime_error("Choose the unedited tracklets.jsonl from a nuScenes detection run");
+  }
+  fs::path ground_runner;
+  if (remove_object_ground) {
+    if (!accumulate_objects || approved_only || tracks.extension() != ".json" || !HasNuScenesStaticScans(session, scene))
+      throw std::runtime_error("Road point removal requires unreviewed vehicle crops from a nuScenes recording");
+    ground_runner = lidar_viewer::ExecutablePath();
+    if (!fs::is_regular_file(ground_runner)) throw std::runtime_error("Cannot locate the native ground segmentation runner");
   }
   fs::create_directories(runs);
   std::size_t index = 1;
@@ -118,6 +135,7 @@ fs::path StartStaticScene(lidar_viewer::TrainingJob& job, const PreparedSession&
   if (accumulate_objects) {
     args.insert(args.end(), {"--object-voxel", std::to_string(object_voxel),
                             "--object-inset", std::to_string(object_inset)});
+    if (!ground_runner.empty()) args.insert(args.end(), {"--object-ground-runner", ground_runner.u8string()});
   }
   job.StartCommand(args, run / "worker.log");
   return filtered;

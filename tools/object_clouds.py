@@ -59,7 +59,7 @@ def synchronized_ego_center(frame):
 
 
 def accumulate(frames, poses, revision_path, output, *, manifest, source_revision,
-               scene, profile, approved_only, voxel, inset):
+               scene, profile, approved_only, voxel, inset, ground_runner=None):
     if not np.isfinite([voxel, inset]).all() or not .01 <= voxel <= .5 or not 0 <= inset <= .5:
         raise ValueError("Use object voxels of 0.01–0.50 m and box inset of 0–0.50 m")
     document = json.loads(revision_path.read_text(encoding="utf-8"))
@@ -146,6 +146,21 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
     if not tracks or (profile is None and len(profiles) > 1):
         raise ValueError("Select one scene and tracker profile containing reviewed tracks")
 
+    ground_directory = None
+    ground_masks = {}
+    ground_points_removed = 0
+    if ground_runner is not None:
+        if __package__:
+            from . import object_cloud_ground as ground
+        else:
+            import object_cloud_ground as ground
+        ground_runner = ground_runner.resolve(strict=True)
+        runner_hash = digest(ground_runner)
+        ground_scan_hashes = {key: digest(Path(frames[key]["lidar"])) for key in scheduled}
+        ground_directory = ground.classify_ground(frames, ground_runner, output.parent)
+        if digest(ground_runner) != runner_hash:
+            raise ValueError("The ground removal executable changed during processing")
+
     for key, observations in scheduled.items():
         frame = frames[key]
         fields = {"nuscenes": 5, "kitti-raw": 4, "boreas-objects-v1": 4}.get(frame["dataset"])
@@ -160,6 +175,9 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
         for _, _, _, box in observations:
             ownership += points_inside_boxes(points[:, :3], [box], 0.)
         source_hash = digest(path)
+        if ground_directory is not None and source_hash != ground_scan_hashes[key]:
+            raise ValueError(f"The source scan changed during ground removal: {path}")
+        ground_mask = None
         for info, saved, target, box in observations:
             inside = points_inside_boxes(points[:, :3], [box], -inset)
             saved["overlap_points"] = int(np.count_nonzero(inside & (ownership > 1)))
@@ -168,6 +186,15 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
             local[:, :3] = (local[:, :3] - box["center_m"]) @ rotation_xyzw(box["orientation_xyzw"])
             if not np.isfinite(local).all() or (len(local) and np.abs(local[:, :3]).max() > 1e5):
                 raise ValueError("Object points are outside the supported coordinate range")
+            if (ground_directory is not None and info["source"] == "detector" and saved["state"] == "unreviewed"
+                    and saved["class_name"] in ("car", "bus", "truck") and len(indices) > 1):
+                if ground_mask is None:
+                    token = frame["frame"]
+                    file, ground_mask = ground.read_ground_mask(ground_directory, token, len(points))
+                    ground_masks[token] = digest(file)
+                local, indices, count = ground.remove_ground_from_crop(local, indices, ground_mask, box["size_m"][2])
+                saved["ground_points_removed"] = count
+                ground_points_removed += count
             ordinal = len([row for row in info["observations"] if "cloud" in row])
             filename = f"scan-{ordinal:06d}"
             keys, sums, counts = voxel_points(local, voxel)
@@ -217,7 +244,14 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
                                     "the scan-time ego origin in rotated LiDAR XY with synchronized poses.",
               "ego_vehicle_observations": ego_observations,
               "point_purity_reference": None, "tracks": tracks}
+    if ground_directory is not None:
+        report["ground_exclusion"] = {"method": ground.METHOD, "box_floor_band_m": ground.VEHICLE_FLOOR_BAND_M,
+                                      "scope": "unreviewed detector car, bus and truck observations",
+                                      "runner_sha256": runner_hash,
+                                      "mask_sha256": ground_masks, "removed_points": ground_points_removed}
     write_json(folder / "index.json", report)
-    return {"object_tracks": len(tracks), "object_points": sum(row["points"] for row in tracks),
-            "object_ego_vehicle_observations": ego_observations,
-            "object_clouds": "objects/index.json"}
+    summary = {"object_tracks": len(tracks), "object_points": sum(row["points"] for row in tracks),
+               "object_ego_vehicle_observations": ego_observations, "object_clouds": "objects/index.json"}
+    if ground_directory is not None:
+        summary["object_ground_points_removed"] = ground_points_removed
+    return summary

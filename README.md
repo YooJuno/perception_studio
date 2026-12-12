@@ -671,6 +671,8 @@ python tools/lidar_research_workflow.py run --method kiss-matcher --cache ./rese
 
 nuScenes에서 자동 검출된 미검수 `car`, `bus`, `truck` 박스가 스캔 시각의 자차 원점을 수평면에서 포함하면 객체 누적에서 제외한다. `ego_vehicle` 상태와 제외 건수를 결과에 남기며, 수동 승인 및 공식 주석은 기존대로 처리한다. 같은 시각의 차량 자세가 있는 프레임에서만 이 판정을 적용한다.
 
+**Static background → Accumulate reviewed objects → Remove road points from object crops**를 켜면 LiDAR Studio의 LineFit으로 지면을 추정한다. 미검수 차량 박스의 바닥에서 15cm 이내인 지면 판정점만 객체 누적에서 뺀다. 마스크와 원본 스캔의 점 순서를 맞추고, 판정이 불명확한 점과 해당 관측을 비워 버릴 제거는 보류한다. 관측별 제외 건수와 사용한 마스크의 해시를 `objects/index.json`에 기록한다. CLI에서는 아래 객체 누적 명령에 `--object-ground-runner "$app"`을 추가한다. [LineFit 원본 구현](https://github.com/lorenwel/linefit_ground_segmentation)
+
 결과의 objects/index.json에는 씬·트랙·원본 ID, 정수 나노초·클럭, 관측/예측/보간·검수 상태, 실제 사용한 박스·pose, 스캔 SHA-256과 원본 점 인덱스, 복셀·inset 설정이 남는다. objects/tracks.json과 objects/source-frames.jsonl은 실행에 사용한 입력 사본이다. 모델 실행 요약이 원본 tracklets 옆에서 확인되면 함께 저장한다. 단일 관측과 누적 PCD는 동일한 객체 좌표계의 XYZI 점군이다.
 
 ~~~sh

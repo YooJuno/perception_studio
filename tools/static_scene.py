@@ -206,7 +206,9 @@ def cleaned_frames(frames, boxes, stage, padding, stats, with_detector):
 
 def generate(recording, tracklets, output, stationary_speed, moving_speed, padding, *,
              scene=None, profile=None, approved_only=False, object_voxel=None, object_inset=.05,
-             sweep_motion_run=None):
+             sweep_motion_run=None, object_ground_runner=None):
+    if object_ground_runner is not None and (object_voxel is None or approved_only):
+        raise ValueError("Ground removal for objects needs an accumulation that includes unreviewed vehicle crops")
     manifest = recording / "frames.jsonl" if recording.is_dir() else recording
     manifest_bytes = manifest.read_bytes()
     sweep_histories = None
@@ -293,7 +295,8 @@ def generate(recording, tracklets, output, stationary_speed, moving_speed, paddi
                 from object_clouds import accumulate
             summary.update(accumulate(frames, poses, selected_tracks, stage, manifest=manifest,
                                       source_revision=tracklets, scene=scene, profile=profile,
-                                      approved_only=approved_only, voxel=object_voxel, inset=object_inset))
+                                      approved_only=approved_only, voxel=object_voxel, inset=object_inset,
+                                      ground_runner=object_ground_runner))
             (stage / "objects/source-frames.jsonl").write_bytes(manifest_bytes)
             selected_tracks.unlink()
             if manifest.read_bytes() != manifest_bytes:
@@ -316,6 +319,7 @@ def main():
     parser.add_argument("--approved-only", action="store_true", help="Remove points only for approved detections")
     parser.add_argument("--object-voxel", type=float, help="Also accumulate reviewed objects at this voxel size in metres")
     parser.add_argument("--object-inset", type=float, default=.05, help="Trim box boundaries before cropping object returns")
+    parser.add_argument("--object-ground-runner", type=Path, help="Use LineFit from this Perception Studio executable for object crops")
     parser.add_argument("--nuscenes-sweep-motion", type=Path, help="Use confirmed measured sweeps from this full-rate nuScenes detector result for motion")
     args = parser.parse_args()
 
@@ -331,9 +335,9 @@ def main():
                           args.stationary_speed, args.moving_speed, args.padding_m,
                           scene=args.scene, profile=args.profile, approved_only=args.approved_only,
                           object_voxel=args.object_voxel, object_inset=args.object_inset,
-                          sweep_motion_run=args.nuscenes_sweep_motion)
+                          sweep_motion_run=args.nuscenes_sweep_motion, object_ground_runner=args.object_ground_runner)
         print(json.dumps(report))
-    except (OSError, ValueError, KeyError) as error:
+    except (OSError, ValueError, KeyError, RuntimeError) as error:
         parser.exit(1, f"Static scene: {error}\n")
 
 
