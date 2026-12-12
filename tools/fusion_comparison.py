@@ -209,7 +209,19 @@ def read_recording_submissions(paths, sample_tokens):
 def attach_official_evaluation(directories, modes, provenance, plan):
     expected_split = {"v1.0-mini": "mini_val", "v1.0-trainval": "val"}[plan["release"]]
     sample_count = len(plan["samples"])
-    origins = provenance["submissions"] if "submissions" in provenance else {modes[0]: provenance["submission"]}
+    scope = {"release": plan["release"], "split": expected_split, "samples": sample_count,
+             "prepared_manifest_sha256": plan["prepared_sha256"]}
+    if not isinstance(provenance, dict):
+        raise ValueError("The report needs the provenance of each imported prediction source")
+    origins = provenance.get("submissions")
+    if origins is None and len(modes) == 1 and "submission" in provenance:
+        origins = {modes[0]: provenance["submission"]}
+    if not isinstance(origins, dict) or origins.keys() != set(modes) or not origins:
+        raise ValueError("The report needs the provenance of each imported prediction source")
+    identities = {mode: {"sha256": origin["sha256"], "meta": origin["meta"]} for mode, origin in origins.items()}
+    if any(not isinstance(identity["meta"], dict) or identity["meta"].get("use_lidar") is not True
+           or identity["meta"].get("use_camera") is not (mode == "fusion") for mode, identity in identities.items()):
+        raise ValueError("The reported modalities do not match each imported prediction source")
     detectors = {}
     for directory in directories:
         record = read_json(directory / "provenance.json")
@@ -221,9 +233,11 @@ def attach_official_evaluation(directories, modes, provenance, plan):
                 or dataset["samples"] != sample_count or dataset["prepared_manifest_sha256"] != plan["prepared_sha256"]):
             raise ValueError("Official evaluation must cover this full recording and nuScenes validation split")
         source = record["submission"]
-        mode = next((key for key, origin in origins.items()
-                     if origin["sha256"] == source["sha256"] and origin["meta"] == source["meta"]), None)
-        if mode is None or mode in detectors:
+        identity = {"sha256": source["sha256"], "meta": source["meta"]}
+        mode = next((key for key, origin in identities.items() if origin == identity), None)
+        if mode is None:
+            raise ValueError("This evaluation does not match a prediction source in the report")
+        if mode in detectors:
             raise ValueError("Choose one official evaluation per imported prediction source")
         metrics_bytes = (directory / "metrics_summary.json").read_bytes()
         digest = sha256_digest(metrics_bytes).hexdigest()
@@ -233,8 +247,30 @@ def attach_official_evaluation(directories, modes, provenance, plan):
         scores = {name: metrics[name] for name in ("mean_ap", "nd_score")}
         if any(type(score) not in (float, int) or not 0 <= score <= 1 for score in scores.values()):
             raise ValueError("Expected official mAP and NDS in the interval from 0 to 1")
-        detectors[mode] = {**scores, "evaluator": evaluator, "metrics_sha256": digest}
-    provenance["official_evaluation"] = {"split": expected_split, "samples": sample_count, "detectors": detectors}
+        detectors[mode] = {**scores, "evaluator": evaluator, "metrics_sha256": digest, "submission": identity}
+
+    previous = provenance.get("official_evaluation")
+    if previous is not None:
+        if (not isinstance(previous, dict) or previous.get("split") != expected_split
+                or type(previous.get("samples")) is not int or previous["samples"] != sample_count
+                or not isinstance(previous.get("detectors"), dict)
+                or any(previous.get(key, value) != value for key, value in scope.items())):
+            raise ValueError("Earlier official scores do not match this recording and validation split")
+        for mode, score in previous["detectors"].items():
+            if (mode not in identities or not isinstance(score, dict)
+                    or score.get("submission", identities[mode]) != identities[mode]):
+                raise ValueError("An earlier official score does not match its imported prediction source")
+            evaluator = score.get("evaluator", {})
+            digest = score.get("metrics_sha256")
+            if (not isinstance(evaluator, dict) or evaluator.get("package") != "nuscenes-devkit"
+                    or evaluator.get("config") != "detection_cvpr_2019"
+                    or not isinstance(digest, str) or len(digest) != 64 or any(c not in "0123456789abcdef" for c in digest)
+                    or any(type(score.get(key)) not in (float, int) or not 0 <= score[key] <= 1
+                           for key in ("mean_ap", "nd_score"))):
+                raise ValueError("An earlier official score is invalid")
+            # Earlier comparison reports established this association when attaching the metrics.
+            detectors.setdefault(mode, {**score, "submission": identities[mode]})
+    provenance["official_evaluation"] = {**scope, "detectors": detectors}
 
 
 def read_lcf3d_run(directory, release):
@@ -346,7 +382,7 @@ def summarize_report(rows, modes):
     return summary
 
 
-def build_report(args):
+def comparison_input(args):
     recording = args.recording.resolve(strict=True)
     manifest = recording / "frames.jsonl" if recording.is_dir() else recording
     if args.dataset_root:
@@ -364,7 +400,48 @@ def build_report(args):
     if release not in ("v1.0-mini", "v1.0-trainval"):
         raise ValueError("Detection comparison requires a nuScenes release with official annotations")
     frames = checked_capture(manifest, root, release, args.scene)
-    tables = root / release
+    plan = {"type": "NuScenesFusionInput", "schema_version": 1, "dataset_root": str(root), "release": release,
+            "prepared_sha256": sha256(manifest), "cameras_per_frame": len(CAMERAS),
+            "samples": [{"sample_token": frame["sample_token"], "lidar_token": frame["frame"], "scene": frame["scene"],
+                         "timestamp_ns": frame["timestamp_ns"]} for frame in frames]}
+    return frames, plan
+
+
+def read_existing_comparison(path, frames, release):
+    report = read_json(path)
+    if (not isinstance(report, dict) or report.get("type") != "CameraLidarDetectionComparison"
+            or type(report.get("schema_version")) is not int or report["schema_version"] != 1
+            or report.get("dataset") != "nuscenes" or report.get("release") != release
+            or report.get("coordinates") != "lidar_flu" or report.get("units") != "meters"):
+        raise ValueError("Choose a nuScenes comparison report for this dataset release")
+    rows = report["frames"]
+    summary = report["summary"]
+    if (not isinstance(rows, dict) or rows.keys() != {frame["frame"] for frame in frames}
+            or not isinstance(summary, dict) or type(summary.get("frames")) is not int or summary["frames"] != len(frames)):
+        raise ValueError("The comparison report must cover every selected recording frame")
+    sources = report["sources"]
+    modes = tuple(mode for mode in ("lidar", "fusion") if mode in sources)
+    for frame in frames:
+        row = rows[frame["frame"]]
+        keys = ("sample_token", "scene", "timestamp_ns", "timestamp_domain")
+        pose = np.asarray(row["world_from_lidar"])
+        if (any(type(row[key]) is not type(frame[key]) or row[key] != frame[key] for key in keys)
+                or pose.shape != (16,) or pose.dtype.kind not in "fiu"
+                or not np.allclose(pose, np.asarray(frame["world_from_lidar"]).ravel(), atol=1e-6, rtol=0)
+                or any(not isinstance(row.get(mode), dict) for mode in modes)):
+            raise ValueError(f"The comparison frame does not match the recording: {frame['frame']}")
+    return report, modes
+
+
+def build_report(args):
+    frames, plan = comparison_input(args)
+    release = plan["release"]
+    if args.existing_report:
+        report, modes = read_existing_comparison(args.existing_report, frames, release)
+        attach_official_evaluation(args.official_evaluation, modes, report.get("provenance"), plan)
+        return report, plan
+
+    tables = Path(plan["dataset_root"]) / release
     categories = nusc._index(nusc._records(tables / "category.json"), "token", "category")
     samples = {row["sample_token"] for row in frames}
     labels = nusc._load_annotations(tables, samples, categories)
@@ -403,10 +480,6 @@ def build_report(args):
               "match_policy": "Greedy same-class matching by descending prediction confidence with a strict 2 m horizontal "
                               "center distance. Both sides use class ranges. Reference boxes require LiDAR or radar returns. "
                               "Counts are per-frame diagnostics; the official evaluator applies additional ignore rules."}
-    plan = {"type": "NuScenesFusionInput", "schema_version": 1, "dataset_root": str(root), "release": release,
-            "prepared_sha256": sha256(manifest), "cameras_per_frame": len(CAMERAS),
-            "samples": [{"sample_token": frame["sample_token"], "lidar_token": frame["frame"], "scene": frame["scene"],
-                         "timestamp_ns": frame["timestamp_ns"]} for frame in frames]}
     if args.official_evaluation:
         attach_official_evaluation(args.official_evaluation, modes, provenance, plan)
     return report, plan
@@ -424,16 +497,19 @@ def main():
     source.add_argument("--lcf3d-run", type=Path, help="Directory published by the original LCF3D runner")
     source.add_argument("--submission", type=Path, action="append",
                         help="Standard nuScenes detection JSON; repeat once to compare LiDAR and camera + LiDAR")
+    source.add_argument("--existing-report", type=Path, help="Copy a comparison report and attach verified metrics")
     source.add_argument("--lidar-labels", type=Path, action="append", help="Saved Studio LiDAR prediction labels directory; repeat for disjoint scenes")
     parser.add_argument("--official-evaluation", type=Path, action="append",
-                        help="Verified official score directory for an imported --submission; repeat for the other detector")
+                        help="Verified official score directory for a standard submission in the report; repeat for the other detector")
     args = parser.parse_args()
     try:
         if not 0 <= args.score <= 1:
             raise ValueError("Choose a confidence between 0 and 1")
         if args.submission and len(args.submission) > 2:
             raise ValueError("Choose at most two nuScenes prediction files")
-        if args.official_evaluation and (not args.submission or len(args.official_evaluation) > len(args.submission)):
+        if args.existing_report and not args.official_evaluation:
+            raise ValueError("Provide at least one official evaluation to attach to the existing report")
+        if args.official_evaluation and len(args.official_evaluation) > (2 if args.existing_report else len(args.submission or ())):
             raise ValueError("Choose at most one official evaluation for each standard submission")
         output = args.output.resolve()
         if output.exists():

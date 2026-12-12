@@ -1,9 +1,10 @@
 import tempfile
 import unittest
+from copy import deepcopy
 from pathlib import Path
 
 from tools.fusion_comparison import (LCF3D_REPOSITORY, LCF3D_REVISION, attach_official_evaluation, compare,
-                                     predictions, read_lcf3d_run, read_recording_submission,
+                                     predictions, read_existing_comparison, read_lcf3d_run, read_recording_submission,
                                      read_recording_submissions, sha256, summarize_report, write_json)
 
 
@@ -27,11 +28,80 @@ class FusionComparisonTests(unittest.TestCase):
             self.assertEqual(provenance["official_evaluation"]["detectors"]["lidar"]["mean_ap"], .49)
             with self.assertRaisesRegex(ValueError, "full recording"):
                 attach_official_evaluation([root], ("lidar",), provenance, {**plan, "samples": [None] * 40})
-            with self.assertRaisesRegex(ValueError, "prediction source"):
+            with self.assertRaisesRegex(ValueError, "does not match a prediction source"):
                 attach_official_evaluation([root], ("lidar",), {"submission": {**source, "sha256": "another"}}, plan)
             metrics.write_text("{}", encoding="utf-8")
             with self.assertRaisesRegex(ValueError, "recorded hash"):
                 attach_official_evaluation([root], ("lidar",), provenance, plan)
+
+    def test_second_official_evaluation_retains_and_binds_existing_scores(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            evaluator = {"package": "nuscenes-devkit", "version": "1.2.0", "config": "detection_cvpr_2019"}
+            dataset = {"version": "v1.0-mini", "split": "mini_val", "samples": 81,
+                       "prepared_manifest_sha256": "recording-digest"}
+            plan = {"release": "v1.0-mini", "samples": [None] * 81, "prepared_sha256": "recording-digest"}
+            modes = ("lidar", "fusion")
+            origins = {}
+            for mode, mean_ap in zip(modes, (.4, .6)):
+                directory = root / mode
+                directory.mkdir()
+                metrics = directory / "metrics_summary.json"
+                write_json(metrics, {"mean_ap": mean_ap, "nd_score": .55})
+                source = {"sha256": f"{mode}-digest", "meta": {"use_lidar": True, "use_camera": mode == "fusion"}}
+                origins[mode] = source
+                write_json(directory / "provenance.json", {"type": "NuScenesOfficialDetectionMetrics", "schema_version": 1,
+                           "submission": source, "dataset": dataset, "evaluator": evaluator,
+                           "artifacts": {metrics.name: sha256(metrics)}})
+            provenance = {"submissions": origins}
+            attach_official_evaluation([root / "lidar"], modes, provenance, plan)
+            prior = provenance["official_evaluation"]
+            # Reports produced before source/scope fields were added still have verified legacy scores.
+            prior.pop("release")
+            prior.pop("prepared_manifest_sha256")
+            prior["detectors"]["lidar"].pop("submission")
+            attach_official_evaluation([root / "fusion"], modes, provenance, plan)
+            attached = provenance["official_evaluation"]
+            self.assertEqual(attached["prepared_manifest_sha256"], plan["prepared_sha256"])
+            self.assertEqual({mode: score["mean_ap"] for mode, score in attached["detectors"].items()},
+                             {"lidar": .4, "fusion": .6})
+            self.assertEqual(attached["detectors"]["lidar"]["submission"], origins["lidar"])
+            with self.assertRaisesRegex(ValueError, "one official evaluation per imported prediction source"):
+                attach_official_evaluation([root / "fusion"] * 2, modes, provenance, plan)
+            attached["prepared_manifest_sha256"] = "other-recording"
+            with self.assertRaisesRegex(ValueError, "Earlier official scores do not match this recording"):
+                attach_official_evaluation([root / "fusion"], modes, provenance, plan)
+            attached["prepared_manifest_sha256"] = plan["prepared_sha256"]
+            attached["detectors"]["lidar"]["submission"] = origins["fusion"]
+            with self.assertRaisesRegex(ValueError, "earlier official score does not match"):
+                attach_official_evaluation([root / "fusion"], modes, provenance, plan)
+
+    def test_existing_report_must_match_all_recorded_frame_identities(self):
+        pose = [[1, 0, 0, 0], [0, 1, 0, 0], [0, 0, 1, 0], [0, 0, 0, 1]]
+        frame = {"frame": "lidar-scan", "sample_token": "keyframe", "scene": "scene-0103", "timestamp_ns": 123,
+                 "timestamp_domain": "nuscenes_unix", "world_from_lidar": pose}
+        row = {**frame, "world_from_lidar": sum(pose, []), "lidar": {}}
+        report = {"type": "CameraLidarDetectionComparison", "schema_version": 1, "dataset": "nuscenes",
+                  "release": "v1.0-mini", "coordinates": "lidar_flu", "units": "meters",
+                  "frames": {"lidar-scan": row}, "summary": {"frames": 1}, "sources": {"lidar": "Detector"}}
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            known = root / "report.json"
+            write_json(known, report)
+            self.assertEqual(read_existing_comparison(known, [frame], "v1.0-mini"), (report, ("lidar",)))
+            with self.assertRaisesRegex(ValueError, "every selected recording frame"):
+                read_existing_comparison(known, [frame, {**frame, "frame": "next-scan"}], "v1.0-mini")
+            with self.assertRaisesRegex(ValueError, "this dataset release"):
+                read_existing_comparison(known, [frame], "v1.0-trainval")
+            for key, value in (("sample_token", "other"), ("scene", "scene-0916"), ("timestamp_ns", 124),
+                               ("timestamp_domain", "other-clock"), ("world_from_lidar", [0] * 16)):
+                with self.subTest(key=key):
+                    modified = deepcopy(report)
+                    modified["frames"]["lidar-scan"][key] = value
+                    path = root / f"wrong-{key}.json"
+                    write_json(path, modified)
+                    with self.assertRaisesRegex(ValueError, "does not match the recording"):
+                        read_existing_comparison(path, [frame], "v1.0-mini")
 
     def test_two_standard_submissions_require_one_of_each_mode_and_record_both_sources(self):
         with tempfile.TemporaryDirectory() as temp:

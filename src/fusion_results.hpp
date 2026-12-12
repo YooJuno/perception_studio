@@ -71,6 +71,7 @@ struct FusionIssueFilter {
 
 struct FusionReport;
 bool IsNuScenesSubmission(const std::filesystem::path& path);
+bool IsNuScenesOfficialEvaluation(const std::filesystem::path& path);
 std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path);
 std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame);
 const FusionSummary* GetFusionSummary(const FusionReport& report);

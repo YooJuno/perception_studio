@@ -14,17 +14,28 @@ namespace fs = std::filesystem;
 
 void FusionReportJob::Start(const fs::path& manifest, const fs::path& reports_root, const fs::path& lcf3d_run)
 {
-  StartWithSource(manifest, reports_root, "--lcf3d-run", lcf3d_run);
+  std::vector<std::string> options;
+  if (!lcf3d_run.empty()) options = {"--lcf3d-run", lcf3d_run.u8string()};
+  StartReport(manifest, reports_root, options);
 }
 
 void FusionReportJob::StartSubmission(const fs::path& manifest, const fs::path& reports_root,
                                       const fs::path& submission, const fs::path& comparison)
 {
-  StartWithSource(manifest, reports_root, "--submission", submission, comparison);
+  std::vector<std::string> options{"--submission", submission.u8string()};
+  if (!comparison.empty()) options.insert(options.end(), {"--submission", comparison.u8string()});
+  StartReport(manifest, reports_root, options);
 }
 
-void FusionReportJob::StartWithSource(const fs::path& manifest, const fs::path& reports_root,
-                                      const char* option, const fs::path& source, const fs::path& comparison)
+void FusionReportJob::StartEvaluation(const fs::path& manifest, const fs::path& reports_root,
+                                       const fs::path& current_report, const fs::path& evaluation_directory)
+{
+  StartReport(manifest, reports_root, {"--existing-report", current_report.u8string(),
+                                      "--official-evaluation", evaluation_directory.u8string()});
+}
+
+void FusionReportJob::StartReport(const fs::path& manifest, const fs::path& reports_root,
+                                  const std::vector<std::string>& options)
 {
   if (Active()) throw std::runtime_error("A comparison report is already being created.");
   const auto script = fs::u8path(PERCEPTION_TOOLS) / "fusion_comparison.py";
@@ -43,8 +54,7 @@ void FusionReportJob::StartWithSource(const fs::path& manifest, const fs::path& 
   auto output = job / "result";
   std::vector<std::string> command{python.u8string(), "-u", script.u8string(), manifest.u8string(),
                                    "--output", output.u8string()};
-  if (!source.empty()) command.insert(command.end(), {option, source.u8string()});
-  if (!comparison.empty()) command.insert(command.end(), {option, comparison.u8string()});
+  command.insert(command.end(), options.begin(), options.end());
   worker_.StartCommand(command, job / "run.log");
   output_ = std::move(output);
 }

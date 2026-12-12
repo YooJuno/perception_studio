@@ -224,6 +224,18 @@ bool IsNuScenesSubmission(const std::filesystem::path& path)
   return header.substr(key, 6) == "\"meta\"" || header.substr(key, 9) == "\"results\"";
 }
 
+bool IsNuScenesOfficialEvaluation(const std::filesystem::path& path)
+{
+  std::error_code error;
+  if (!std::filesystem::is_regular_file(path, error) || std::filesystem::file_size(path, error) > 256 * 1024 || error)
+    return false;
+  std::ifstream stream(path, std::ios::binary);
+  if (!stream) return false;
+  const auto metadata = Json::parse(stream, nullptr, false);
+  const auto kind = metadata.find("type");
+  return kind != metadata.end() && kind->is_string() && *kind == "NuScenesOfficialDetectionMetrics";
+}
+
 std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path)
 {
   std::error_code status;

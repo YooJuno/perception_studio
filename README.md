@@ -63,6 +63,8 @@ Studio Python으로 준비 녹화를 검사하고 공식 주석부터 열 수 �
 
 표준 예측 JSON도 공식 nuScenes 평가기로 채점할 수 있다. `mini_val` 또는 `val` 전체 샘플을 담은 준비 녹화가 필요하다. 보고서 생성 시 동일한 예측 파일과 녹화를 지정하면 **Report summary**에 공식 mAP·NDS와 평가 분할이 표시된다.
 
+비교보고서를 이미 열었다면 같은 **Open results…**에서 공식 평가 폴더의 `provenance.json`을 고른다. 앱은 녹화와 예측 파일 해시를 대조하고, 기존 파일과 검출 통계는 유지한 채 평가 점수를 담은 새 보고서를 연다. 두 모델을 비교 중이면 평가 파일을 하나씩 추가할 수 있다.
+
 ```sh
 python3 -m venv .venv-nuscenes-eval
 .venv-nuscenes-eval/bin/python -m pip install nuscenes-devkit==1.2.0 ijson

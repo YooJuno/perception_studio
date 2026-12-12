@@ -398,7 +398,14 @@ void StartPreviewReport(CameraLidarPreview& state, const std::filesystem::path& 
   if (!state.can_build_report) throw std::runtime_error("Open an imported nuScenes recording to prepare a report.");
   if (reports_root.empty()) throw std::runtime_error("The application reports folder is unavailable.");
   std::filesystem::path single_submission;
-  if (input.empty() || input.filename() == "provenance.json") {
+  const bool provenance = input.filename() == "provenance.json";
+  if (provenance && IsNuScenesOfficialEvaluation(input)) {
+    if (!state.report || state.results_file.empty()) {
+      throw std::runtime_error("Open the matching comparison report before attaching devkit scores.");
+    }
+    single_submission = state.single_submission;
+    report_job.StartEvaluation(state.session->manifest, reports_root, state.results_file, input.parent_path());
+  } else if (input.empty() || provenance) {
     report_job.Start(state.session->manifest, reports_root, input.parent_path());
   } else {
     if (comparison.empty()) single_submission = input;
@@ -481,6 +488,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   if (ImGui::BeginItemTooltip()) {
     ImGui::TextUnformatted(can_build ? "Open a Studio report, nuScenes prediction JSON, or LCF3D provenance.json."
                                      : "Open a Studio comparison report JSON.");
+    if (can_build) ImGui::TextUnformatted("Attach devkit scores with the evaluation's provenance.json.");
     if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
     ImGui::EndTooltip();
   }
