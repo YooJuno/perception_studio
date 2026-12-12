@@ -35,6 +35,68 @@ function(perception_workspace_target)
         perception_change(backend [=[    process_.Open(python_, {"-B", root_/"python"/"studio_worker.py"}, state_/".cache"/"worker.log");]=]
           [=[    process_.Open(python_, {"-B", std::filesystem::u8path(PERCEPTION_VISION_INPUT_WORKER), root_/"python"},
                   state_/".cache"/"worker.log");]=])
+        perception_change(backend [=[  bool busy{};
+};
+class Backend {]=] [=[  bool busy{};
+  std::uint64_t prepared_frame_pending{}, prepared_frame_finished{}, prepared_frame_applied{};
+};
+class Backend {]=])
+        perception_change(backend [=[  void Open(const std::string&path,const std::string&scenario="drive") {
+    Cancel();]=] [=[  void Open(const std::string&path,const std::string&scenario="drive") {
+    if(Get()->prepared_frame_pending)return;
+    Cancel();]=])
+        perception_change(backend [=[          s.error=error;s.status="Reopen camera data after worker reset";s.source_generation=next_generation;++s.scene_revision;});]=]
+          [=[          s.error=error;s.status="Reopen camera data after worker reset";s.source_generation=next_generation;++s.scene_revision;
+          if(s.prepared_frame_pending)s.prepared_frame_finished=std::exchange(s.prepared_frame_pending,0);});]=])
+        perception_change(backend [=[  void Calibration(const std::string&path) {]=] [=[  // Camera pixels and the scene are committed in one snapshot.
+  void OpenPreparedFrame(perception::PreparedVisionFrameRequest request) {
+    const auto generation=++generation_;
+    Publish([&](Snapshot& s) {
+      s.prepared_frame_pending=request.id;s.busy=true;s.operation="prepared_frame";
+      s.error.clear();s.status="Opening recording frame...";
+    });
+    Enqueue([this,request=std::move(request),generation] {
+      try {
+        if(generation!=generation_)throw TransportFailure("Camera source changed during the recording frame request");
+        Publish([](Snapshot& s){s.busy=true;s.operation="prepared_frame";s.status="Opening recording frame...";});
+        Json command={{"op","prepared_frame"},{"path",request.image.u8string()}};
+        if(!request.scene.empty()) {
+          const auto& identity=request.label_identity.value();
+          command["scene"]=request.scene.u8string();
+          command["scene_identity"]={{"scene_id",identity.token},{"timestamp_ns",identity.timestamp_ns},
+            {"timestamp_domain",identity.timestamp_domain},{"frame_id",identity.coordinates},{"units","meters"}};
+        }
+        const auto reply=Rpc(command);
+        const auto object=[&](const char* key) {
+          const auto found=reply.meta.find(key);
+          return found!=reply.meta.end()&&found->is_object();
+        };
+        if(!reply.pixels||!object("source")||!object("frame")||!object("workspace"))
+          throw TransportFailure("Invalid prepared frame from camera worker");
+        if(generation!=generation_)throw TransportFailure("Camera source changed during the recording frame request");
+        Publish([&](Snapshot& s) {
+          s.source=reply.meta.at("source");s.frame=reply.meta.at("frame");s.pixels=reply.pixels;
+          s.workspace=std::make_shared<Json>(reply.meta.at("workspace"));s.workspace_pixels.reset();
+          s.workspace_width=0;s.workspace_height=0;++s.workspace_revision;
+          s.runs=std::make_shared<std::vector<RunView>>();s.event_log=Json::array();s.alignment=Json::object();
+          s.completed=0;s.total=0;s.index=s.frame.value("index",0);s.frame_ticket=0;
+          s.source_generation=generation;++s.image_revision;++s.scene_revision;
+          s.prepared_frame_pending=0;s.prepared_frame_finished=request.id;s.prepared_frame_applied=request.id;
+          s.busy=false;s.operation.clear();s.error.clear();s.status="Ready";
+        });
+      } catch(const TransportFailure&) {
+        throw;
+      } catch(const std::exception& error) {
+        auto rejected=generation;
+        generation_.compare_exchange_strong(rejected,generation-1);
+        Publish([&](Snapshot& s) {
+          s.prepared_frame_pending=0;s.prepared_frame_finished=request.id;
+          s.busy=false;s.operation.clear();s.error=error.what();s.status="Could not open recording frame";
+        });
+      }
+    });
+  }
+  void Calibration(const std::string&path) {]=])
         file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/perception/backend.hpp" CONTENT "@backend@" @ONLY)
         include("${PERCEPTION_ROOT}/cmake/VisionDatasetGuideIntegration.cmake")
         perception_vision_dataset_guide(contents)
@@ -42,9 +104,28 @@ function(perception_workspace_target)
         perception_vision_start_examples(contents)
         include("${PERCEPTION_ROOT}/cmake/VisionMappingControls.cmake")
         perception_vision_mapping_controls(contents)
+        perception_change(contents [=[  if(path.empty())return;
+  u.playing=false;
+  u.route_dataset=true;]=] [=[  if(path.empty()||s.prepared_frame_pending||perception::PreparedVisionFrameRequestPending())return;
+  u.playing=false;
+  u.route_dataset=true;]=])
+        perception_change(contents [=[      glfwPollEvents();auto state=backend.Get();const auto&s=*state;const auto download=downloader.Get();]=]
+          [=[      glfwPollEvents();auto state=backend.Get();const auto&s=*state;const auto download=downloader.Get();
+      if(perception::CompletePreparedVisionFrameRequest(s.prepared_frame_finished,
+          s.prepared_frame_finished==s.prepared_frame_applied)) {
+        ShowInputIn(u,7,0);
+        u.work_show_input=false;u.work_show_preview=false;u.open_data_panel=false;u.route_dataset=false;
+        u.playing=false;u.needs_frame=false;
+      }
+      if(!s.busy) {
+        if(auto requested=perception::TakePreparedVisionFrameRequest()) {
+          backend.OpenPreparedFrame(std::move(*requested));
+          continue;
+        }
+      }]=])
         perception_change(contents "int main(int argc,char**argv)" "int RunVisionWorkspace(int argc,char**argv)")
         perception_change(contents "Text(\"VISION STUDIO\");"
-          "perception::DrawWorkspaceSwitch(perception::Workspace::Vision, s.busy);")
+          "perception::DrawWorkspaceSwitch(perception::Workspace::Vision, s.busy || s.prepared_frame_pending);")
         perception_change(contents "s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};"
           "s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};\n  perception::ApplyWorkspaceControlStyle(s, perception::Workspace::Vision);")
         perception_change(contents "  ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});\n  const bool clicked=ImGui::Button(label,size);\n  ImGui::PopStyleColor();\n  return clicked;"

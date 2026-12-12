@@ -114,6 +114,7 @@ void ReleaseWorkspaceImages()
   industrial::ReleaseMaskPreview();
   ReleaseLabelReviewImages();
   ReleaseCameraLidarPreviewImages();
+  CancelPreparedVisionFrameRequest();
   ReleaseNavsimReviewImages();
 }
 

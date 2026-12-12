@@ -92,6 +92,7 @@ ImU32 IssueColor(FusionIssueKind kind)
 
 struct CameraLidarPreview {
   std::shared_ptr<const PreparedSession> session;
+  std::function<void(std::size_t, std::string_view)> use_in_3d;
   SessionFrame frame;
   std::size_t frame_index{};
   std::optional<std::size_t> previous_frame, next_frame;
@@ -108,6 +109,7 @@ struct CameraLidarPreview {
   std::string error;
   std::string results_error;
   std::string navigation_notice;
+  std::string transition_error;
   std::string preferred_camera;
   ImVec2 viewport_size{};
   std::size_t camera{};
@@ -185,6 +187,7 @@ void SetCamera(CameraLidarPreview& state, std::size_t camera)
   state.camera = camera;
   state.load_camera = true;
   state.project_boxes = true;
+  state.transition_error.clear();
 }
 
 void SetFrame(CameraLidarPreview& state, std::size_t index)
@@ -205,6 +208,7 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
   state.previous_frame = AdjacentFrame(*state.session, index, false);
   state.next_frame = AdjacentFrame(*state.session, index, true);
   state.navigation_notice.clear();
+  state.transition_error.clear();
   state.scan.reset();
   state.load_camera = true;
   state.project_boxes = true;
@@ -846,6 +850,26 @@ void LoadCamera(CameraLidarPreview& state)
   }
 }
 
+bool UsePreviewIn3D(CameraLidarPreview& state)
+{
+  try {
+    const auto& camera = state.frame.cameras.at(state.camera);
+    if (!CanPreviewCameraLidar(state.frame, camera.channel)) {
+      throw std::runtime_error("This frame needs an available camera image and LiDAR scan.");
+    }
+    if (std::exchange(state.load_camera, false)) LoadCamera(state);
+    if (!state.error.empty()) throw std::runtime_error(state.error);
+    if (!state.texture.handle || !state.scan || state.scan->empty()) {
+      throw std::runtime_error("This frame needs a readable camera image and LiDAR scan with points.");
+    }
+    state.use_in_3d(state.frame_index, camera.channel);
+    return true;
+  } catch (const std::exception& problem) {
+    state.transition_error = problem.what();
+    return false;
+  }
+}
+
 void DrawBoxes(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVec2 origin, float scale, float thickness)
 {
   const auto mouse = ImGui::GetMousePos();
@@ -929,11 +953,13 @@ bool CanPreviewCameraLidar(const SessionFrame& frame, std::string_view camera_ch
 }
 
 void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std::size_t frame_index,
-                            std::string_view preferred_camera)
+                            std::string_view preferred_camera,
+                            std::function<void(std::size_t, std::string_view)> use_in_3d)
 {
   if (!session) throw std::runtime_error("A prepared recording is needed for camera and LiDAR preview.");
   CameraLidarPreview next;
   next.session = std::move(session);
+  next.use_in_3d = std::move(use_in_3d);
   next.preferred_camera.assign(preferred_camera);
   SetFrame(next, frame_index);
   if (!preferred_camera.empty() && next.frame.cameras.at(next.camera).channel != preferred_camera)
@@ -988,15 +1014,25 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   constexpr char overlay_label[] = "LiDAR points";
   SameLineIfWidthFits(CheckboxWidth(overlay_label));
   ImGui::Checkbox(overlay_label, &state.overlay);
+  bool use_in_3d = false;
+  if (state.use_in_3d) {
+    constexpr char use_label[] = "Use in 3D";
+    SameLineIfFits(use_label);
+    ImGui::BeginDisabled(report_job.Active() || results_picker.Active());
+    use_in_3d = ImGui::Button(use_label);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Show this recording frame and camera in the 3D workspace.");
+  }
   SameLineIfFits("Close");
   ImGui::BeginDisabled(report_job.Active());
   const bool close = ImGui::Button("Close");
   ImGui::EndDisabled();
-  if (close) {
+  if (close || (use_in_3d && UsePreviewIn3D(state))) {
     ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
     return;
   }
+  if (!state.transition_error.empty()) ImGui::TextWrapped("%s", state.transition_error.c_str());
 
   if (const auto* summary = DrawComparison(state, reports_root)) {
     DrawReportSummary(state, *summary);
@@ -1014,7 +1050,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     const auto delta_ms = (static_cast<long double>(*camera.timestamp_ns) - *state.frame.timestamp_ns) / 1.e6L;
     ImGui::TextWrapped("Camera - LiDAR time %+.1f ms", static_cast<double>(delta_ms));
   }
-  if (!state.error.empty()) ImGui::TextWrapped("%s", state.error.c_str());
+  if (!state.error.empty() && state.error != state.transition_error) ImGui::TextWrapped("%s", state.error.c_str());
   DrawImage(state);
   ImGui::EndPopup();
 }

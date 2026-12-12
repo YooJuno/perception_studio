@@ -22,6 +22,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdlib>
+#include <functional>
 #include <future>
 #include <limits>
 #include <set>
@@ -33,6 +34,7 @@ namespace {
 std::shared_ptr<const PreparedSession> active_session;
 std::size_t active_frame{};
 std::string active_camera;
+bool active_vision_review{};
 std::filesystem::path active_review_root;
 bool active_lidar_scene{};
 std::vector<std::size_t> active_scene_indices;
@@ -49,6 +51,56 @@ std::string requested_frame;
 bool pending_lidar_frame{};
 bool show_dialog{};
 std::string error;
+
+struct PendingPreparedVisionFrame {
+  PreparedVisionFrameRequest request;
+  std::shared_ptr<const PreparedSession> session;
+  std::size_t source_frame, target_frame;
+  std::filesystem::path review_root;
+  std::string camera;
+  bool taken{};
+};
+
+std::optional<PendingPreparedVisionFrame> pending_vision_frame;
+std::uint64_t next_vision_request_id{};
+
+bool CurrentPreparedVisionRequest(const PendingPreparedVisionFrame& selection)
+{
+  return selection.session == active_session && selection.source_frame == active_frame &&
+         selection.review_root == active_review_root;
+}
+
+std::vector<std::string> VisionReviewFrameInput(const SessionFrame& frame, const std::filesystem::path& review_root,
+                                              std::string_view camera)
+{
+  auto args = SessionInput(frame, Workspace::Vision, {}, camera);
+  if (review_root.empty()) return args;
+  const auto scene = SessionLabelDirectory(frame, review_root) / "scene.json";
+  if (std::filesystem::is_regular_file(scene)) {
+    ReadSessionLabelScene(scene, frame);
+    args.insert(args.end(), {"--scene", scene.u8string()});
+  }
+  return args;
+}
+
+void QueuePreparedVisionFrame(const std::shared_ptr<const PreparedSession>& session, std::size_t source_frame,
+    const std::filesystem::path& review_root, std::size_t frame_index, std::string_view camera)
+{
+  if (session != active_session || source_frame != active_frame || review_root != active_review_root)
+    throw std::runtime_error("The active recording changed. Open Review recording again.");
+  if (pending_vision_frame) throw std::runtime_error("A recording frame is already opening.");
+  const auto& frame = session->frames.at(frame_index);
+  if (camera.empty() || !CanPreviewCameraLidar(frame, camera))
+    throw std::runtime_error("The selected camera and LiDAR scan are no longer available for this frame.");
+  const auto args = VisionReviewFrameInput(frame, review_root, camera);
+  auto image = std::filesystem::u8path(args.at(1));
+  auto scene = args.size() == 4 && args[2] == "--scene" ? std::filesystem::u8path(args[3]) : std::filesystem::path{};
+  std::optional<PreparedVisionScene> identity;
+  if (!scene.empty()) identity = PreparedVisionScene{frame.token, *frame.timestamp_ns, frame.timestamp_domain, "lidar_flu"};
+  pending_vision_frame = PendingPreparedVisionFrame{
+    {++next_vision_request_id, std::move(image), std::move(scene), std::move(identity)},
+    session, source_frame, frame_index, review_root, std::string(camera)};
+}
 
 const SessionCamera* PreparedVisionCamera(const SessionFrame& frame, const std::filesystem::path& input)
 {
@@ -84,10 +136,11 @@ std::optional<PreparedVisionMatch> MatchingPreparedVisionFrame(const std::filesy
   return PreparedVisionMatch{frame, *camera};
 }
 
-void OpenCurrentCameraLidarPreview(std::string_view preferred_camera = {})
+void OpenCurrentCameraLidarPreview(std::string_view preferred_camera = {},
+    std::function<void(std::size_t, std::string_view)> use_in_3d = {})
 {
   try {
-    OpenCameraLidarPreview(active_session, active_frame, preferred_camera);
+    OpenCameraLidarPreview(active_session, active_frame, preferred_camera, std::move(use_in_3d));
   } catch (const std::exception& problem) {
     error = problem.what();
     selected_frame = static_cast<int>(active_frame + 1);
@@ -100,6 +153,7 @@ void DetachPreparedSession()
   active_session.reset();
   active_frame = 0;
   active_camera.clear();
+  active_vision_review = false;
   active_review_root.clear();
   active_lidar_scene = false;
   active_scene_indices.clear();
@@ -366,6 +420,7 @@ void OpenSessionReviewFrame(std::size_t index, Workspace workspace)
   }
   active_frame = index;
   active_camera.clear();
+  active_vision_review = false;
 }
 
 void OpenQualityFrame(std::shared_ptr<const PreparedSession> session, std::size_t index,
@@ -376,6 +431,7 @@ void OpenQualityFrame(std::shared_ptr<const PreparedSession> session, std::size_
   active_session = std::move(session);
   active_frame = index;
   active_camera.assign(camera);
+  active_vision_review = false;
   active_lidar_scene = false;
   active_scene_indices.clear();
   next_lidar_scene.reset();
@@ -390,6 +446,7 @@ void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace wo
   active_session = std::make_shared<PreparedSession>(std::move(session));
   active_frame = frame;
   active_camera.clear();
+  active_vision_review = false;
   active_review_root = std::move(review_root);
   active_lidar_scene = open_scene;
 }
@@ -433,7 +490,43 @@ std::optional<FrameHandle> PreparedLidarFrame()
 std::string PreparedVisionRecording(const std::filesystem::path& input)
 {
   const auto match = MatchingPreparedVisionFrame(input);
-  return match ? match->frame.scene + " / " + match->camera.channel : std::string{};
+  if (!match) return {};
+  return match->frame.scene + " / " + match->camera.channel + "\nFrame " + std::to_string(active_frame + 1) +
+         " of " + std::to_string(active_session->frames.size());
+}
+
+bool PreparedVisionFrameRequestPending()
+{
+  return pending_vision_frame.has_value();
+}
+
+std::optional<PreparedVisionFrameRequest> TakePreparedVisionFrameRequest()
+{
+  if (!pending_vision_frame || pending_vision_frame->taken) return {};
+  if (!CurrentPreparedVisionRequest(*pending_vision_frame)) {
+    pending_vision_frame.reset();
+    return {};
+  }
+  pending_vision_frame->taken = true;
+  return pending_vision_frame->request;
+}
+
+bool CompletePreparedVisionFrameRequest(std::uint64_t id, bool accepted)
+{
+  if (!pending_vision_frame || pending_vision_frame->request.id != id || !pending_vision_frame->taken) return false;
+  auto selection = std::exchange(pending_vision_frame, std::nullopt);
+  if (!accepted || !CurrentPreparedVisionRequest(*selection)) return false;
+  active_frame = selection->target_frame;
+  active_camera = std::move(selection->camera);
+  active_vision_review = true;
+  next_lidar_scene.reset();
+  active_scene_indices.clear();
+  return true;
+}
+
+void CancelPreparedVisionFrameRequest()
+{
+  pending_vision_frame.reset();
 }
 
 void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
@@ -442,7 +535,13 @@ void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
   const auto match = MatchingPreparedVisionFrame(input, scene);
   if (!match || !CanPreviewCameraLidar(match->frame, match->camera.channel)) return;
   ImGui::BeginDisabled(busy);
-  if (ImGui::Button("Review recording...", {-1.f, height})) OpenCurrentCameraLidarPreview(match->camera.channel);
+  if (ImGui::Button("Review recording...", {-1.f, height})) {
+    OpenCurrentCameraLidarPreview(match->camera.channel,
+      [session = active_session, source_frame = active_frame, review_root = active_review_root]
+      (std::size_t frame, std::string_view camera) {
+        QueuePreparedVisionFrame(session, source_frame, review_root, frame, camera);
+      });
+  }
   ImGui::SetItemTooltip("Browse the recording with synchronized camera and LiDAR frames.");
   ImGui::EndDisabled();
 }
@@ -497,7 +596,10 @@ void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index)
     DetachPreparedSession();
     return;
   }
-  if (active_frame != session_index) active_camera.clear();
+  if (active_frame != session_index) {
+    active_camera.clear();
+    active_vision_review = false;
+  }
   active_frame = session_index;
 }
 
@@ -538,10 +640,14 @@ bool OpenPreparedRecordingPicker()
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace)
 {
   if (!active_session) return {};
+  const auto& frame = active_session->frames.at(active_frame);
   if (workspace == Workspace::Vision && !active_camera.empty()) {
-    return SessionInput(active_session->frames.at(active_frame), workspace, {}, active_camera);
+    if (!active_vision_review) return SessionInput(frame, workspace, {}, active_camera);
+    auto args = VisionReviewFrameInput(frame, active_review_root, active_camera);
+    args.insert(args.end(), {"--view", "workbench"});
+    return args;
   }
-  return SessionInput(active_session->frames.at(active_frame), workspace, active_review_root);
+  return SessionInput(frame, workspace, active_review_root);
 }
 
 void DrawSessionMenu(bool busy)
@@ -732,6 +838,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
         pending_session.reset();
         active_frame = index;
         active_camera.clear();
+        active_vision_review = false;
         active_review_root = pending_review_root;
         active_lidar_scene = open_scene;
         open_workspace = target;

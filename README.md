@@ -21,7 +21,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 데이터가 열린 뒤에도 상단 **Examples**에서 예제를 다시 고를 수 있다. 보유 파일은 하단 **Open**에서 열고, **What can I run?**에서 현재 데이터가 지원하는 작업을 확인한다. 네 대의 보정된 카메라가 있는 예제는 **Examples → Surround view**에서 고르면 카메라 화면에 합성 영상이 열린다.
 
-**Vision → Mapping**의 **Input recording**은 녹화 이름, 센서 형식, 사용할 프레임 범위를 표시한다. **View input frames**에서 RGB와 실측 깊이 또는 보정된 스테레오 영상을 나란히 확인하고 **Back to map**으로 지도에 돌아간다. 준비된 nuScenes 녹화는 같은 프레임의 실측 LiDAR 점을 보여준다. 프레임에 맞는 주석이 있으면 3D 박스를 함께 표시한다. **View camera frame**으로 카메라 영상을 보고, **Review recording…**으로 같은 카메라와 프레임부터 녹화를 넘겨볼 수 있다.
+**Vision → Mapping**의 **Input recording**은 녹화 이름, 센서 형식, 사용할 프레임 범위를 표시한다. **View input frames**에서 RGB와 실측 깊이 또는 보정된 스테레오 영상을 나란히 확인하고 **Back to map**으로 지도에 돌아간다. 준비된 nuScenes 녹화는 같은 프레임의 실측 LiDAR 점을 보여준다. 프레임에 맞는 주석이 있으면 3D 박스를 함께 표시한다. **View camera frame**으로 카메라 영상을 보고, **Review recording…**으로 같은 카메라와 프레임부터 녹화를 넘겨볼 수 있다. 검토 중 **Use in 3D**를 누르면 현재 보고 있는 카메라와 프레임을 매핑 화면에 적용한다. **Close**로 닫으면 기존 프레임을 유지한다.
 
 ### 카메라와 LiDAR 함께 보기
 

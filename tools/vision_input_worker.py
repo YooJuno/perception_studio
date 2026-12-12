@@ -1,5 +1,7 @@
-"""Add a recorded mapping-input preview to the pinned Vision Studio worker."""
+"""Add prepared recording operations to the pinned Vision Studio worker."""
 
+from contextlib import suppress
+import json
 from pathlib import Path
 import sys
 
@@ -49,15 +51,80 @@ def mapping_input(source, request):
             "width": pixels.shape[1], "height": pixels.shape[0], "image_bytes": pixels.nbytes}, pixels.tobytes()
 
 
+def close_source(source):
+    if hasattr(source, "close"):
+        with suppress(Exception):
+            source.close()
+
+
+def prepared_frame(engine, base_engine, request):
+    from studio_workbench import Workbench
+
+    path = Path(request["path"]).expanduser().resolve()
+    if not path.is_file() or path.suffix.lower() not in {".png", ".jpg", ".jpeg", ".bmp", ".tif", ".tiff"}:
+        raise ValueError("Choose a recorded camera image")
+    scene = request.get("scene")
+    if scene is not None and not isinstance(scene, str):
+        raise ValueError("Choose a SceneSnapshot file")
+    identity = request.get("scene_identity")
+    if scene and not isinstance(identity, dict):
+        raise ValueError("The prepared scene needs its recording frame identity")
+
+    runtime = base_engine()
+    staged_workbench = Workbench()
+    try:
+        opened, _ = runtime.handle({"op": "open", "path": str(path)})
+        if opened["source"]["count"] != 1:
+            raise ValueError("The prepared camera path must open exactly one image")
+        frame, pixels = runtime.handle({"op": "frame", "index": 0, "overlays": True})
+        width, height, size = (frame[key] for key in ("width", "height", "image_bytes"))
+        if (pixels is None or width <= 0 or height <= 0 or len(pixels) != size
+                or width * height * 4 != size or size > 64 * 1024 * 1024):
+            raise ValueError("The prepared camera image could not be returned")
+        if scene:
+            staged_workbench.handle({"action": "scene_open", "path": scene})
+            report = staged_workbench.state["report"]
+            fields = ("scene_id", "timestamp_ns", "timestamp_domain", "frame_id", "units")
+            if (report["frame_id"] != "lidar_flu" or report["units"] != "meters"
+                    or any(type(identity.get(key)) is not type(report[key]) or identity[key] != report[key]
+                           for key in fields)):
+                raise ValueError("The 3D labels do not match the selected recording frame")
+        response = {"source": opened["source"], "frame": frame, "workspace": staged_workbench.state,
+                    "width": width, "height": height, "image_bytes": size}
+        # Check the worker transport's JSON limit before replacing the active frame.
+        if len(json.dumps({**response, "ok": True}, allow_nan=False).encode()) > 16 * 1024 * 1024:
+            raise ValueError("The prepared scene exceeds the worker response limit")
+    except Exception:
+        close_source(runtime.source)
+        raise
+
+    previous_source = engine.source
+    runtime.segmenter = engine.segmenter
+    runtime.deeplab_segmenter = engine.deeplab_segmenter
+    runtime.extra_models = engine.extra_models
+    engine.__dict__.update(runtime.__dict__)
+    workbench = getattr(engine, "workbench", staged_workbench)
+    workbench.scene = staged_workbench.scene
+    workbench.state = staged_workbench.state
+    workbench.review = None
+    engine.workbench = workbench
+    close_source(previous_source)
+    return response, pixels
+
+
 def main():
     worker_root = Path(sys.argv[1]).resolve(strict=True)
     sys.path.insert(0, str(worker_root))
     import studio_worker
 
-    class InputPreviewEngine(studio_worker.Engine):
+    base_engine = studio_worker.Engine
+
+    class InputPreviewEngine(base_engine):
         def handle(self, request):
             if request.get("op") == "frame" and request.get("view") in {"mapping_rgbd", "mapping_stereo"}:
                 return mapping_input(self.source, request)
+            if request.get("op") == "prepared_frame":
+                return prepared_frame(self, base_engine, request)
             return super().handle(request)
 
     studio_worker.Engine = InputPreviewEngine

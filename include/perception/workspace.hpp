@@ -22,6 +22,12 @@ struct PreparedVisionScene {
   std::string timestamp_domain;
   std::string coordinates;
 };
+struct PreparedVisionFrameRequest {
+  std::uint64_t id;
+  std::filesystem::path image;
+  std::filesystem::path scene;
+  std::optional<PreparedVisionScene> label_identity;
+};
 GLFWwindow* CreateWindow(int width, int height);
 void ReleaseGraphics();
 void ReleaseWorkspaceImages();
@@ -41,6 +47,10 @@ void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace wo
                         std::filesystem::path review_root = {}, bool open_scene = false);
 void OpenPreparedSessionReview(SessionReview review);
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace);
+bool PreparedVisionFrameRequestPending();
+std::optional<PreparedVisionFrameRequest> TakePreparedVisionFrameRequest();
+bool CompletePreparedVisionFrameRequest(std::uint64_t id, bool accepted);
+void CancelPreparedVisionFrameRequest();
 std::string PreparedVisionRecording(const std::filesystem::path& input);
 void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
     const std::optional<PreparedVisionScene>& scene, bool busy, float height);
