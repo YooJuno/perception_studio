@@ -29,7 +29,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 ### nuScenes 3D 검출 비교
 
-**Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 한 번 열면 같은 창에서 프레임을 넘기며 **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 점군 표시와 박스 비교는 독립적으로 조작한다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
+**Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 프레임을 넘기며 **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 같은 녹화의 검토 창을 다시 열면 비교 보고서와 선택한 검출 결과를 계속 볼 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 점군 표시와 박스 비교는 독립적으로 조작한다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
 
 앱에서 가져온 nuScenes 녹화는 **Load dataset labels**로 공식 주석을 바로 열 수 있다. 저장된 LCF3D 실행 폴더가 있으면 같은 **Open results…**에서 `provenance.json`을 선택한다. 앱이 예측·평가 파일의 해시와 녹화의 센서 메타데이터를 확인한 뒤 비교 보고서를 만들고 연다. 이 변환은 CPU에서 실행되며, 생성된 보고서는 Perception Studio 데이터 폴더의 `fusion-reports` 아래에 보관된다.
 

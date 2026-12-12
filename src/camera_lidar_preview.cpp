@@ -124,7 +124,15 @@ struct CameraLidarPreview {
   bool project_boxes = true;
 };
 
+struct CachedPreviewReport {
+  std::weak_ptr<const PreparedSession> session;
+  std::shared_ptr<const FusionReport> report;
+  std::filesystem::path results_file, single_submission;
+  ComparisonSource source;
+};
+
 std::optional<CameraLidarPreview> preview;
+std::optional<CachedPreviewReport> cached_report;
 lidar_viewer::FileDialog results_picker;
 FusionReportJob report_job;
 
@@ -190,6 +198,18 @@ void SetCamera(CameraLidarPreview& state, std::size_t camera)
   state.transition_error.clear();
 }
 
+void ReadPreviewFrameResults(CameraLidarPreview& state)
+{
+  state.results.reset();
+  state.results_error.clear();
+  if (!state.report) return;
+  try {
+    state.results = FindFusionResults(*state.report, state.frame);
+  } catch (const std::exception& problem) {
+    state.results_error = problem.what();
+  }
+}
+
 void SetFrame(CameraLidarPreview& state, std::size_t index)
 {
   auto frame = state.session->frames.at(index);
@@ -212,15 +232,7 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
   state.scan.reset();
   state.load_camera = true;
   state.project_boxes = true;
-  state.results.reset();
-  state.results_error.clear();
-  if (state.report) {
-    try {
-      state.results = FindFusionResults(*state.report, state.frame);
-    } catch (const std::exception& problem) {
-      state.results_error = problem.what();
-    }
-  }
+  ReadPreviewFrameResults(state);
 }
 
 void ClearIssueReview(CameraLidarPreview& state)
@@ -965,13 +977,23 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
   if (!preferred_camera.empty() && next.frame.cameras.at(next.camera).channel != preferred_camera)
     throw std::runtime_error("The selected camera image is no longer available for this frame.");
   if (preview) ReleaseCameraLidarPreviewImages();
+  if (auto cached = std::exchange(cached_report, {}); cached && cached->session.lock() == next.session) {
+    next.report = std::move(cached->report);
+    next.results_file = std::move(cached->results_file);
+    next.single_submission = std::move(cached->single_submission);
+    next.source = cached->source;
+    ReadPreviewFrameResults(next);
+  }
   preview = std::move(next);
 }
 
 void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
 {
   PollPreviewReport();
-  if (!preview) return;
+  if (!preview) {
+    if (cached_report && cached_report->session.expired()) cached_report.reset();
+    return;
+  }
   auto& state = *preview;
   if (std::exchange(state.open, false)) ImGui::OpenPopup(Title);
   if (!ImGui::IsPopupOpen(Title)) {
@@ -1059,6 +1081,10 @@ void ReleaseCameraLidarPreviewImages()
 {
   results_picker.Cancel();
   report_job.Cancel();
+  if (preview && preview->report) {
+    cached_report = CachedPreviewReport{preview->session, std::move(preview->report), std::move(preview->results_file),
+                                        std::move(preview->single_submission), preview->source};
+  }
   preview.reset();
 }
 }
