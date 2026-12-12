@@ -2,7 +2,7 @@
 
 카메라와 LiDAR의 데이터 준비, 인식, 매핑을 한 앱에서 수행하는 자율주행 인식 연구 도구.
 
-[다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
+[다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
 
 - **Vision**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
 - **LiDAR**의 점군 재생, 지면 분리, 객체 검출·추적, ROI, LiDAR/IMU 매핑
@@ -13,7 +13,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 ## 이어서 개발하기
 
-**다음 구현은 nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교.** 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 카메라 모델용 CUDA 환경 준비는 같은 컴퓨터에서 병행할 수 있다.
+**주행 연구의 다음 구현은 nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교.** 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 로봇 3D 비전의 첫 작업은 [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision)에 정리했다.
 
 ### 모티프드라이브 공고와 프로젝트 범위
 
@@ -91,7 +91,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 "$studio_python" tools/reviewed_scene_dataset.py "$run/reviewed-tracks"
 ```
 
-### 이후 구현 순서
+### 모티프드라이브 후속 순서
 
 | 단계 | 다음 산출물 |
 | --- | --- |
@@ -99,6 +99,23 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | 3. 도로 구조와 학습 데이터 | 도로 경계·차선·주행 가능 영역의 벡터·BEV·Occupancy, 시각에 맞춘 카메라 투영, pose·보정·라벨 의존 관계와 변경분 재실행. [Occ3D](https://github.com/Tsinghua-MARS-Lab/Occ3D) |
 | 4. 멀티카메라 모델 | CUDA에서 원본 체크포인트로 동일 nuScenes validation을 먼저 평가. mAP·NDS·지연·메모리를 기록한 뒤 공식 라벨 학습과 LiDAR 후보 라벨을 추가한 학습을 비교. [BEVFormer](https://github.com/fundamentalvision/BEVFormer) · [DETR3D](https://github.com/WangYueFt/detr3d) |
 | 5–6. E2E·VLA·World Model | 기존 NAVSIM 기준선 재현 → 카메라 인코더와 플래너 공동학습 → 반응형 시뮬레이터에서 폐루프·RL 비교 → 언어 입력과 장면 변형 효과 분리 평가. [NAVSIM v2 평가](#navsim-v2-평가) · [모티프드라이브 시뮬레이션 공고](https://www.wanted.co.kr/wd/401198) |
+
+### 씨메스로보틱스 3D Vision
+
+3D Vision & Robot Guidance 직무를 참고해 RGB-D 촬영에서 객체 분할, CAD 기반 6D 자세 추정, 로봇 기준 작업 목표 계산까지 재현하는 연구. 여러 시점의 관측을 합쳤을 때 부품 자세와 작업 목표의 오차가 줄어드는지도 검증한다. [잡코리아 공고](https://www.jobkorea.co.kr/Recruit/GI_Read/50465220) · [동일 직무 상세](https://www.wanted.co.kr/wd/366079)
+
+| 작업 | 현재 `main` | 이어갈 구현과 검증 |
+| --- | --- | --- |
+| 3D 객체 인식 | RGB-D 깊이·SAM 2.1 분할, PCL 정합, FoundationPose ONNX CPU, BOP 기준 자세 비교 | NVIDIA 원본 FoundationPose의 CUDA 기준선. 대칭 부품과 가림이 있는 장면에서 마스크 IoU, 대칭 고려 자세 오차, 처리 시간과 실패 건수 비교 |
+| 다중 시점 정합·복원 | Vision의 RGB-D 매핑과 LiDAR SLAM, Machine Vision의 동일 부품 자세 일관성 검사 | 카메라 궤적과 깊이를 이용해 여러 시점의 부품 점군을 누적. 가림 구간의 관측 범위와 정합 잔차를 측정하고, 이후 원본 Gaussian Splatting·NeRF의 표면 정확도 비교 |
+| 센서 보정 | 고정·손목 장착 Hand–eye, 보정에 쓰지 않은 촬영의 잔차와 타임스탬프 차이 검사 | RGB-D·로봇 시각 보정부터 검증. 해당 센서 로그가 있는 경우 카메라·깊이·LiDAR 외부 파라미터와 재투영 오차 점검 |
+| 로봇 가이던스 | 로봇 베이스 기준 부품 자세와 TCP 목표 계산. 기준 TCP가 있는 기록의 위치·회전 오차 확인 | PhoCaL에서 시점에 따른 자세와 TCP 목표 변화를 재현. 실기 검증은 기준 TCP와 결과를 기록한 로봇 로그를 확보한 뒤 진행 |
+
+**CUDA 컴퓨터에서 첫 작업**
+
+1. 공통 빌드 후 **3D Machine Vision → Download examples**에서 BOP 예제를 준비한다. ITODD의 대칭 부품과 XYZ-IBD의 센서별 빈 피킹 장면부터 확인하고, 기존 14개 고정 사례로 PCL·ONNX CPU 기준선을 재현한다. 보정 검증에는 USDA DS1·DS8, 시점 간 자세 비교에는 PhoCaL을 사용한다. [앱과 기준선 실행법](#3d-machine-vision) · [PhoCaL 원본 데이터](https://www.campar.in.tum.de/public_datasets/2022_cvpr_wang/)
+2. NVIDIA 원본을 별도 환경의 고정 리비전으로 실행한다. 같은 깊이·마스크·카메라 보정·CAD를 입력하고 BOP CSV 변환만 추가해 **Open pose CSV…**에서 결과를 확인한다. 기준 마스크와 앱에서 고른 자동 마스크는 각각 동일한 입력으로 비교한다. [FoundationPose 원본 실행법](https://github.com/NVlabs/FoundationPose)
+3. 고정 사례를 재실행할 수 있도록 입력 프레임, 마스크 출처, 코드·가중치 버전과 GPU 환경을 저장한다. 프레임별 자세 오차, 추론 시간, 실패 사유를 남기고 같은 CAD 자세가 앱에서 열리면 CUDA 기준선 완료.
 
 ## 빌드
 
