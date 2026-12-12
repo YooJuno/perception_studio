@@ -20,20 +20,24 @@ REPOSITORY = "https://github.com/CarloSgaravatti/LCF3D"
 VERSION = "v1.0-mini"
 SPLIT = "mini_val"
 CONFIG = "configs/example_cfg_nuscenes.json"
+SWEEPS = 10
 MODELS = {
     "detector2d": (
         "model_configs/nuscenes/faster_rcnn_nuimages_nuscenes.py",
         "https://drive.google.com/file/d/13gjpdClc7BblBwZwwxthr4Oqx5qxGh5X/view",
+        "141fbe2888d5dc7019a427cdb6b413574a28b7dfac4199a5488e86fc022e4752",
     ),
     "detector3d": (
         "mmdetection3d/configs/pointpillars/pointpillars_hv_fpn_sbn-all_8xb4-2x_nus-3d.py",
         "https://download.openmmlab.com/mmdetection3d/v1.0.0_models/pointpillars/"
         "hv_pointpillars_fpn_sbn-all_4x8_2x_nus-3d/"
         "hv_pointpillars_fpn_sbn-all_4x8_2x_nus-3d_20210826_104936-fca299c1.pth",
+        "fca299c162adb38c1094cb8cdd15315d53f3cd333646b7a8531e29d7ced97dbf",
     ),
     "frustum_detector": (
         "model_configs/nuscenes/frustum_pointnet_nuscenes.py",
         "https://drive.google.com/file/d/16gkDjgxqEXryFhWml5dPmcNvI2xWc-eS/view",
+        "4e15610e6a1bee12bf11998f07df2544117e29a7cd865abbd9162d205527643f",
     ),
 }
 
@@ -94,16 +98,19 @@ def configure(upstream, checkpoints, directory):
     source = upstream / "src"
     config = read_json(source / CONFIG)
     weights = {}
-    for component, (config_path, official_weights) in MODELS.items():
+    for component, (config_path, official_weights, expected_hash) in MODELS.items():
         checkpoint = checkpoints[component]
         if not checkpoint.is_file():
             raise FileNotFoundError(f"{component} checkpoint is missing: {checkpoint}")
+        checksum = sha256(checkpoint)
+        if checksum != expected_hash:
+            raise ValueError(f"{component} checkpoint does not match the pinned original download: {checkpoint.name}")
         model_config = source / config_path
         config[component]["cfg_path"] = str(model_config)
         config[component]["checkpoint_path"] = str(checkpoint)
         weights[component] = {
             "checkpoint_name": checkpoint.name,
-            "sha256": sha256(checkpoint),
+            "sha256": checksum,
             "reference_checkpoint_url": official_weights,
             "config": config_path,
             "config_sha256": sha256(model_config),
@@ -114,6 +121,28 @@ def configure(upstream, checkpoints, directory):
                   "upstream_config_sha256": sha256(source / CONFIG),
                   "resolved_config_sha256": sha256(config_path), "checkpoints": weights}
     return source, config_path, provenance
+
+
+def verify_scan_windows(nusc, sample_tokens, dataset_root):
+    checked = set()
+    references = 0
+    for sample in sample_tokens:
+        token = nusc.get("sample", sample)["data"]["LIDAR_TOP"]
+        for _ in range(SWEEPS):
+            record = nusc.get("sample_data", token)
+            if token not in checked:
+                scan = dataset_root / record["filename"]
+                if not scan.is_file():
+                    raise FileNotFoundError(f"Missing LiDAR sweep for sample {sample}: {scan}")
+                size = scan.stat().st_size
+                if not size or size % 20:
+                    raise ValueError(f"Invalid nuScenes LiDAR sweep: {scan}")
+                checked.add(token)
+            references += 1
+            token = record["prev"]
+            if not token:
+                break
+    return {"sweeps_per_sample_max": SWEEPS, "sweep_references": references, "unique_scans": len(checked)}
 
 
 def serialize_lidar(original, nusc, token, detection, class_names, detection_config):
@@ -147,6 +176,7 @@ def infer(source, config_path, dataset_root, device, directory):
     nusc = original.NuScenes(version=VERSION, dataroot=str(dataset_root), verbose=False)
     scenes = original.create_splits_scenes()[SPLIT]
     sample_tokens = original._collect_sample_tokens(nusc, scenes)
+    scans = verify_scan_windows(nusc, sample_tokens, dataset_root)
     class_names = read_json(config_path)["classes"]
     detection_config = original.config_factory("detection_cvpr_2019")
     captured = []
@@ -166,7 +196,8 @@ def infer(source, config_path, dataset_root, device, directory):
 
     evaluator = source / "eval_nuscenes.py"
     args = [str(evaluator), "-output_dir", str(directory), "-nuscenes_root_path", str(dataset_root),
-            "-late_fusion_config", str(config_path), "-device", device, "--version", VERSION, "--eval_set", SPLIT]
+            "-late_fusion_config", str(config_path), "-device", device, "--version", VERSION, "--eval_set", SPLIT,
+            "--sweep_num", str(SWEEPS)]
     old_args = sys.argv
     multi_view_inference.LateFusionMultiViewInferencer = RecordLidarBaseline
     try:
@@ -196,7 +227,7 @@ def infer(source, config_path, dataset_root, device, directory):
     lidar_eval = original.NuScenesEval(nusc, config=detection_config, result_path=str(lidar_path),
                                        eval_set=SPLIT, output_dir=str(directory / "lidar-eval"), verbose=False)
     write_json(directory / "lidar_metrics.json", portable_metrics(lidar_eval.main(render_curves=False)))
-    return {"version": VERSION, "split": SPLIT, "scenes": scenes, "samples": len(sample_tokens),
+    return {"version": VERSION, "split": SPLIT, "scenes": scenes, "samples": len(sample_tokens), **scans,
             "metrics": {"fusion": "metrics.json", "lidar": "lidar_metrics.json"}}
 
 
