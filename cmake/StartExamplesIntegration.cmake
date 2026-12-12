@@ -92,7 +92,10 @@ constexpr int kExamplesPage=4;]=])
   ImGui::Separator();
 
   if(u.page==1||u.page==7||u.page==3) {
-    const char* canvas=Field(*s.workspace,"kind")=="scene"&&!SupportsMapping(s)?"3D scene":"3D map";
+    const auto kind=Field(*s.workspace,"kind","empty");
+    const bool recorded=kind=="empty"&&!perception::PreparedVisionRecording(
+      std::filesystem::u8path(Field(s.source,"input_path"))).empty();
+    const char* canvas=(kind=="scene"||recorded)&&!SupportsMapping(s)?"3D scene":"3D map";
     if(tab(canvas,u.page==7))ShowInputIn(u,7,0);
     perception::SameLineIfFits("Camera trajectory");
     if(tab("Camera trajectory",u.page==1)) {

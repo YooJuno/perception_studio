@@ -31,6 +31,13 @@ function(perception_vision_mapping_controls source)
     if(ImGui::CollapsingHeader("Frame range",ImGuiTreeNodeFlags_SpanLabelWidth)) {]=] [=[  const float toolbar_height=std::max(28.f,ImGui::GetFrameHeight());
   const auto vision_input=std::filesystem::u8path(active_path);
   const auto prepared_name=perception::PreparedVisionRecording(vision_input);
+  const bool raw_prepared=!can_map&&saved_kind=="empty"&&!prepared_name.empty();
+  const bool prepared_scene=raw_prepared||(kind=="scene"&&!prepared_name.empty());
+  std::optional<perception::PreparedVisionScene> label_scene;
+  if(prepared_scene&&kind=="scene"&&report.contains("timestamp_ns")&&report.at("timestamp_ns").is_number_integer()) {
+    label_scene=perception::PreparedVisionScene{Field(report,"scene_id"),report.at("timestamp_ns").get<std::int64_t>(),
+      Field(report,"timestamp_domain"),Field(report,"frame_id")};
+  }
   const bool stereo_input=s.source.value("stereo_mapping_supported",false);
   const char* input_view=stereo_input?"mapping_stereo":"mapping_rgbd";
   const auto request_input_frame=[&](int index) {
@@ -65,14 +72,11 @@ function(perception_vision_mapping_controls source)
     if(can_map) {
       ImGui::TextDisabled("%s",stereo_input?"Calibrated stereo":"Registered RGB-D");
       ImGui::TextDisabled("Frames %d–%d of %d",u.map_first+1,u.map_last+1,frames);
-    } else if(kind=="scene"&&!prepared_name.empty()) {
+    } else if(prepared_scene) {
       if(ImGui::Button(u.work_show_input?"Back to 3D scene":"View camera frame",{-1,toolbar_height}))
         u.work_show_input=!u.work_show_input;
-      if(report.contains("timestamp_ns")&&report.at("timestamp_ns").is_number_integer()) {
-        perception::DrawPreparedVisionRecordingReview(vision_input,Field(report,"scene_id"),
-          report.at("timestamp_ns").get<std::int64_t>(),Field(report,"timestamp_domain"),Field(report,"frame_id"),
-          s.busy,toolbar_height);
-      }
+      if(raw_prepared||label_scene)
+        perception::DrawPreparedVisionRecordingReview(vision_input,label_scene,s.busy,toolbar_height);
     } else if(frames>0)ImGui::TextDisabled("%d frame%s",frames,frames==1?"":"s");
   }
   const auto draw_frame_range=[&] {
@@ -146,7 +150,9 @@ function(perception_vision_mapping_controls source)
   if(can_map) {
     if(u.open_localization) {]=])
   perception_change(${source} [=[ImGui::CollapsingHeader("Scene import and teacher boxes",ImGuiTreeNodeFlags_SpanLabelWidth)]=]
-    [=[ImGui::CollapsingHeader("Scenes and 3D boxes",ImGuiTreeNodeFlags_SpanLabelWidth)]=])
+    [=[ImGui::CollapsingHeader("Scene boxes",ImGuiTreeNodeFlags_SpanLabelWidth)]=])
+  perception_change(${source} [=[ImGui::CollapsingHeader("Occupancy grid / A*",grid_flags)]=]
+    [=[ImGui::CollapsingHeader("Occupancy grid",grid_flags)]=])
   perception_change(${source} [=[  if(!report.empty()&&ImGui::CollapsingHeader("Technical details",ImGuiTreeNodeFlags_SpanLabelWidth))
     ImGui::TextWrapped("%s",report.dump(2).c_str());
   ImGui::EndChild();
@@ -196,7 +202,7 @@ function(perception_vision_mapping_controls source)
     ImGui::EndTable();
     return;
   }
-  if(kind=="scene"&&!can_map&&u.work_show_input&&!prepared_name.empty()) {
+  if(prepared_scene&&!can_map&&u.work_show_input) {
     if(u.image.handle&&u.image.width>0&&u.image.height>0) {
       const auto area=ImGui::GetContentRegionAvail();
       const float scale=std::min(area.x/u.image.width,area.y/u.image.height);
@@ -211,22 +217,24 @@ function(perception_vision_mapping_controls source)
     return;
   }
   if(kind=="occupancy_grid")ImGui::SeparatorText("Occupancy grid");]=])
+  perception_change(${source} [=[  if(!can_map&&kind=="empty") {]=] [=[  if(!can_map&&kind=="empty"&&!raw_prepared) {]=])
   perception_change(${source} [=[  Scene work_scene;]=] [=[  Scene work_scene;
   std::uint64_t work_point_source{};
   std::size_t work_recorded_points{};
   std::string work_points_error;]=])
   perception_change(${source} [=[  if(!stale_map&&u.work_built!=s.workspace_revision) {]=]
     [=[  if(!stale_map&&(u.work_built!=s.workspace_revision||
-      (kind=="scene"&&u.work_point_source!=s.source_generation))) {]=])
+      ((raw_prepared||kind=="scene"||u.work_recorded_points)&&u.work_point_source!=s.source_generation))) {]=])
+  perception_change(${source} [=[    const auto& primitives=workspace.contains("primitives")?workspace.at("primitives"):empty;]=]
+    [=[    const auto& primitives=!raw_prepared&&workspace.contains("primitives")?workspace.at("primitives"):empty;]=])
   perception_change(${source} [=[    if((was_empty||u.work_fit_pending)&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {]=] [=[    u.work_recorded_points=0;
     u.work_points_error.clear();
     u.work_point_source=s.source_generation;
-    if(kind=="scene"&&!prepared_name.empty()&&report.contains("timestamp_ns")&&report.at("timestamp_ns").is_number_integer()) {
+    if(raw_prepared||label_scene) {
       try {
-        const auto points=perception::PreparedVisionLidarPoints(vision_input,Field(report,"scene_id"),
-          report.at("timestamp_ns").get<std::int64_t>(),Field(report,"timestamp_domain"),Field(primitives,"frame_id"));
+        const auto points=perception::PreparedVisionLidarPoints(vision_input,label_scene);
         u.work_scene.points.reserve(u.work_scene.points.size()+points.size());
-        const bool local=Field(primitives,"frame_id")=="lidar_flu";
+        const bool local=raw_prepared||label_scene->coordinates=="lidar_flu";
         for(const auto& point:points) {
           const float shade=local?std::clamp((point[2]+2.f)/5.f,0.f,1.f):.55f;
           u.work_scene.points.push_back(V({point[0],point[1],point[2]},
@@ -240,7 +248,7 @@ function(perception_vision_mapping_controls source)
     if((was_empty||u.work_fit_pending||u.work_recorded_points)&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {]=])
   perception_change(${source} [=[      FitWorkbenchView(u);
       u.work_fit_pending=false;]=] [=[      FitWorkbenchView(u);
-      if(u.work_recorded_points&&Field(primitives,"frame_id")=="lidar_flu") {
+      if(u.work_recorded_points&&(raw_prepared||Field(primitives,"frame_id")=="lidar_flu")) {
         u.work_camera.target={0.,0.,-1.};
         u.work_camera.distance=std::min(u.work_camera.distance,65.f);
       }
@@ -248,7 +256,7 @@ function(perception_vision_mapping_controls source)
   perception_change(${source} [=[    u.work_built=s.workspace_revision;
   }]=] [=[    u.work_built=s.workspace_revision;
   }
-  if(kind=="scene") {
+  if(kind=="scene"||raw_prepared) {
     if(!u.work_points_error.empty())ImGui::TextWrapped("%s",u.work_points_error.c_str());
     else if(u.work_recorded_points)ImGui::TextDisabled("LiDAR scan / %zu points",u.work_recorded_points);
     else if(u.work_scene.points.empty()&&!u.work_scene.lines.empty())ImGui::TextDisabled("Annotations only / no matching LiDAR scan");
@@ -292,7 +300,7 @@ function(perception_vision_mapping_controls source)
     ImGui::BeginDisabled(show_result_preview);
     if(toolbar_toggle("Top view",u.work_camera.top))u.work_camera.top=!u.work_camera.top;
     if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",u.work_camera.top?"Switch to perspective":"Look down at the map");
-    const char* fit=kind=="scene"?(u.work_recorded_points?"Fit scan":"Fit scene"):"Fit map";
+    const char* fit=(kind=="scene"||raw_prepared)?(u.work_recorded_points?"Fit scan":"Fit scene"):"Fit map";
     SameLineIfFits(fit);
     if(ImGui::Button(fit,{0,toolbar_height}))FitWorkbenchView(u);
     ImGui::EndDisabled();

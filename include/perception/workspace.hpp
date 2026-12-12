@@ -16,6 +16,12 @@ namespace perception {
 enum class Workspace { Vision, Lidar };
 enum class SessionReview { Labels, DatasetTracks, SceneDetection };
 struct PreparedSession;
+struct PreparedVisionScene {
+  std::string token;
+  std::int64_t timestamp_ns;
+  std::string timestamp_domain;
+  std::string coordinates;
+};
 GLFWwindow* CreateWindow(int width, int height);
 void ReleaseGraphics();
 void ReleaseWorkspaceImages();
@@ -36,8 +42,8 @@ void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace wo
 void OpenPreparedSessionReview(SessionReview review);
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace);
 std::string PreparedVisionRecording(const std::filesystem::path& input);
-void DrawPreparedVisionRecordingReview(const std::filesystem::path& input, std::string_view token,
-    std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates, bool busy, float height);
+void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
+    const std::optional<PreparedVisionScene>& scene, bool busy, float height);
 std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,
-    std::string_view token, std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates);
+    const std::optional<PreparedVisionScene>& scene);
 }

@@ -70,13 +70,15 @@ struct PreparedVisionMatch {
   const SessionCamera& camera;
 };
 
-std::optional<PreparedVisionMatch> MatchingPreparedVisionFrame(const std::filesystem::path& input, std::string_view token,
-    std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates)
+std::optional<PreparedVisionMatch> MatchingPreparedVisionFrame(const std::filesystem::path& input,
+    const std::optional<PreparedVisionScene>& scene = {})
 {
-  if (!active_session || timestamp_domain.empty() || (coordinates != "lidar_flu" && coordinates != "world")) return {};
+  if (!active_session) return {};
   const auto& frame = active_session->frames.at(active_frame);
-  if (frame.token != token || frame.timestamp_ns != timestamp_ns || frame.timestamp_domain != timestamp_domain ||
-      (coordinates == "world" && !frame.world_from_lidar)) return {};
+  if (scene && (scene->timestamp_domain.empty() || frame.token != scene->token ||
+      frame.timestamp_ns != scene->timestamp_ns || frame.timestamp_domain != scene->timestamp_domain ||
+      (scene->coordinates != "lidar_flu" && scene->coordinates != "world") ||
+      (scene->coordinates == "world" && !frame.world_from_lidar))) return {};
   const auto* camera = PreparedVisionCamera(frame, input);
   if (!camera) return {};
   return PreparedVisionMatch{frame, *camera};
@@ -430,16 +432,14 @@ std::optional<FrameHandle> PreparedLidarFrame()
 
 std::string PreparedVisionRecording(const std::filesystem::path& input)
 {
-  if (!active_session) return {};
-  const auto& frame = active_session->frames.at(active_frame);
-  const auto* camera = PreparedVisionCamera(frame, input);
-  return camera ? frame.scene + " / " + camera->channel : std::string{};
+  const auto match = MatchingPreparedVisionFrame(input);
+  return match ? match->frame.scene + " / " + match->camera.channel : std::string{};
 }
 
-void DrawPreparedVisionRecordingReview(const std::filesystem::path& input, std::string_view token,
-    std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates, bool busy, float height)
+void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
+    const std::optional<PreparedVisionScene>& scene, bool busy, float height)
 {
-  const auto match = MatchingPreparedVisionFrame(input, token, timestamp_ns, timestamp_domain, coordinates);
+  const auto match = MatchingPreparedVisionFrame(input, scene);
   if (!match || !CanPreviewCameraLidar(match->frame, match->camera.channel)) return;
   ImGui::BeginDisabled(busy);
   if (ImGui::Button("Review recording...", {-1.f, height})) OpenCurrentCameraLidarPreview(match->camera.channel);
@@ -448,9 +448,9 @@ void DrawPreparedVisionRecordingReview(const std::filesystem::path& input, std::
 }
 
 std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,
-    std::string_view token, std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates)
+    const std::optional<PreparedVisionScene>& scene)
 {
-  const auto match = MatchingPreparedVisionFrame(input, token, timestamp_ns, timestamp_domain, coordinates);
+  const auto match = MatchingPreparedVisionFrame(input, scene);
   if (!match) return {};
   const auto& frame = match->frame;
   const auto scan = LoadFramePoints(MakeLidarFrame(frame)).points;
@@ -462,7 +462,7 @@ std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesyste
     const auto& point = scan[index];
     if (!(std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z))) continue;
     std::array<float, 3> xyz{point.x, point.y, point.z};
-    if (coordinates == "world") {
+    if (scene && scene->coordinates == "world") {
       const auto& pose = *frame.world_from_lidar;
       for (std::size_t axis = 0; axis < xyz.size(); ++axis) {
         const auto row = 4 * axis;
