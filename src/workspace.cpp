@@ -181,4 +181,9 @@ std::optional<Workspace> TakeNextWorkspace()
 {
   return std::exchange(next_workspace, std::nullopt);
 }
+
+bool WorkspaceSwitchPending(Workspace workspace)
+{
+  return next_workspace == workspace;
+}
 }

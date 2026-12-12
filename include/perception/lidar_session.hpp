@@ -17,6 +17,13 @@ struct LidarSessionSource {
   double frames_per_second{};
 };
 
+struct NativeLidarView {
+  std::vector<FrameHandle> frames;
+  std::size_t selected{};
+  std::filesystem::path source;
+  std::string profile;
+};
+
 FrameHandle MakeLidarFrame(const SessionFrame& frame);
 std::vector<FrameHandle> MakeLidarFrames(const std::vector<const SessionFrame*>& frames,
                                          std::size_t begin, std::size_t end);
@@ -26,4 +33,7 @@ std::optional<LidarSessionSource> PreparedLidarScene();
 std::optional<FrameHandle> PreparedLidarFrame();
 std::optional<std::string> PreparedLidarProfile();
 void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index);
+void RememberNativeLidarView(const std::vector<FrameHandle>& frames, std::size_t selected,
+                             const std::filesystem::path& source, const std::string& profile);
+std::optional<NativeLidarView> TakeNativeLidarView();
 }

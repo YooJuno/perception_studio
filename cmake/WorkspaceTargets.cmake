@@ -60,20 +60,46 @@ function(perception_workspace_target)
   perception::DrawWorkspaceSwitch(perception::Workspace::Lidar,
     studio.live_stats.record_busy || studio.live_stats.recording || studio.export_future.valid() ||
     studio.detector_setup_progress.Active() || (studio.training_workspace && studio.training_workspace->Running()));
+  if (!studio.live_mode && perception::WorkspaceSwitchPending(perception::Workspace::Vision))
+    perception::RememberNativeLidarView(studio.frames, studio.current_index, studio.loaded_source_path,
+      studio.dataset_profile);
+]=])
+        perception_change(contents "  TraceUi(\"example_close\");\n  ImGui::EndDisabled();" [=[
+  TraceUi("example_close");
+  ImGui::EndDisabled();
+  if (perception::DrawPreparedSessionOpenButton(input_busy || example_busy)) state.open_data_panel = false;
 ]=])
         perception_change(contents "    state.dataset_profile = point_review ? \"dataset\" : !state.frames.empty() && state.frames.front().dataset_sample ? \"dataset\" :\n      load_initial_input ? DetectDatasetProfile(input_path) : \"rosbag\";" [=[
+    auto native_view = point_review || load_initial_input ? std::nullopt : perception::TakeNativeLidarView();
+    if (native_view) {
+      std::error_code source_status;
+      if (!fs::exists(native_view->frames.at(native_view->selected).path, source_status)) {
+        native_view.reset();
+        state.ui_error = "The previous LiDAR input is no longer available. Use Open to select a recording.";
+      }
+    }
     const auto prepared_profile = point_review ? std::nullopt : perception::PreparedLidarProfile();
-    state.dataset_profile = prepared_profile ? *prepared_profile :
+    state.dataset_profile = native_view ? native_view->profile : prepared_profile ? *prepared_profile :
       point_review ? "dataset" : !state.frames.empty() && state.frames.front().dataset_sample ? "dataset" :
       load_initial_input ? DetectDatasetProfile(input_path) : "rosbag";
 ]=])
         perception_change(contents "    const bool async_initial_bag=indexed_capture && !point_review && !inspect;" [=[
     auto prepared_scene = point_review ? std::nullopt : perception::PreparedLidarScene();
     auto prepared_frame = point_review ? std::nullopt : perception::PreparedLidarFrame();
-    const bool async_initial_bag=!prepared_scene && !prepared_frame && indexed_capture && !point_review && !inspect;
+    const bool async_initial_bag=!prepared_scene && !prepared_frame && !native_view && indexed_capture && !point_review && !inspect;
 ]=])
         perception_change(contents "    if (inspect && !input_selected && !state.bag_sources.empty()) {" [=[
-    if (prepared_scene) {
+    if (native_view) {
+      input_path = native_view->frames.at(native_view->selected).path;
+      state.frames = std::move(native_view->frames);
+      state.dataset_tab_requested = state.frames.front().dataset_sample != nullptr;
+      state.loaded_source_path = native_view->source;
+      if (!state.loaded_source_path.empty()) {
+        const auto source = MakeBagSource(state.loaded_source_path);
+        state.bag_sources = MergeBagSources(std::move(state.bag_sources), FilterBagSources({source}, state.hidden_sources));
+      }
+      RestoreSelectedSourceIndex(state);
+    } else if (prepared_scene) {
       state.frames = std::move(prepared_scene->frames);
     } else if (prepared_frame) {
       state.frames.push_back(std::move(*prepared_frame));
@@ -91,11 +117,11 @@ function(perception_workspace_target)
     if (!state.frames.empty()) {
 ]=])
         perception_change(contents "      LoadFrameByIndex(state, 0, !inspect);"
-          "      LoadFrameByIndex(state, prepared_scene ? prepared_scene->selected : 0, !inspect);")
+          "      LoadFrameByIndex(state, native_view ? native_view->selected : prepared_scene ? prepared_scene->selected : 0, !inspect);")
         perception_change(contents "      ui::ApplyThemeColors(ImGui::GetStyle());"
           "      ui::ApplyThemeColors(ImGui::GetStyle());\n      perception::ApplyWorkspaceControlStyle(ImGui::GetStyle(), perception::Workspace::Lidar);")
         perception_change(contents "<< \" frames | first frame \" << state.base_frame.points.size()"
-          "<< (prepared_scene ? \" frames | selected frame \" : \" frames | first frame \") << state.base_frame.points.size()")
+          "<< (prepared_scene || native_view ? \" frames | selected frame \" : \" frames | first frame \") << state.base_frame.points.size()")
         perception_change(contents "      if (state.input_fps_estimate) {"
           [=[      if (prepared_scene && state.base_frame.imu && state.frames.front().imu_timeline) {
         const auto& imu = *state.base_frame.imu;

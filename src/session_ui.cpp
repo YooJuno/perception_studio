@@ -35,6 +35,7 @@ std::filesystem::path active_review_root;
 bool active_lidar_scene{};
 std::vector<std::size_t> active_scene_indices;
 std::optional<LidarSessionSource> next_lidar_scene;
+std::optional<NativeLidarView> remembered_lidar_view;
 lidar_viewer::FileDialog picker;
 enum class PickInput {Session, NuScenes, Quality, Labels, Tracks, MappingReport, LoopReport};
 PickInput pick_input{};
@@ -46,6 +47,34 @@ std::string requested_frame;
 bool pending_lidar_frame{};
 bool show_dialog{};
 std::string error;
+
+void DetachPreparedSession()
+{
+  active_session.reset();
+  active_frame = 0;
+  active_camera.clear();
+  active_review_root.clear();
+  active_lidar_scene = false;
+  active_scene_indices.clear();
+  next_lidar_scene.reset();
+}
+
+bool OpenPreparedSessionPicker()
+{
+  try {
+    error.clear();
+    pending_session.reset();
+    pending_review_root = active_review_root;
+    pick_input = PickInput::Session;
+    picker.OpenFile(active_session ? active_session->manifest.parent_path() : std::filesystem::current_path());
+    return true;
+  } catch (const std::exception& problem) {
+    error = problem.what();
+    selected_frame = active_session ? static_cast<int>(active_frame + 1) : 1;
+    show_dialog = true;
+    return false;
+  }
+}
 
 std::filesystem::path DatasetTracklets()
 {
@@ -364,13 +393,45 @@ std::optional<std::string> PreparedLidarProfile()
 
 void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index)
 {
-  if (!active_session || !active_lidar_scene || index >= active_scene_indices.size()) return;
-  const auto session_index = active_scene_indices[index];
-  const auto& selected = active_session->frames[session_index];
-  if (frame.scan_timestamp_ns == selected.timestamp_ns && frame.path == selected.scan && frame.label == selected.token) {
-    if (active_frame != session_index) active_camera.clear();
-    active_frame = session_index;
+  if (!active_session) return;
+  if (active_lidar_scene && index >= active_scene_indices.size()) {
+    DetachPreparedSession();
+    return;
   }
+  const auto session_index = active_lidar_scene ? active_scene_indices[index] : active_frame;
+  const auto& selected = active_session->frames[session_index];
+  std::error_code status;
+  const bool same_scan = frame.path == selected.scan || std::filesystem::equivalent(frame.path, selected.scan, status);
+  if (!same_scan || (active_lidar_scene && (frame.scan_timestamp_ns != selected.timestamp_ns || frame.label != selected.token))) {
+    DetachPreparedSession();
+    return;
+  }
+  if (active_frame != session_index) active_camera.clear();
+  active_frame = session_index;
+}
+
+void RememberNativeLidarView(const std::vector<FrameHandle>& frames, std::size_t selected,
+                             const std::filesystem::path& source, const std::string& profile)
+{
+  remembered_lidar_view.reset();
+  if (!active_session && selected < frames.size()) remembered_lidar_view = NativeLidarView{frames, selected, source, profile};
+}
+
+std::optional<NativeLidarView> TakeNativeLidarView()
+{
+  if (active_session) {
+    remembered_lidar_view.reset();
+    return std::nullopt;
+  }
+  return std::exchange(remembered_lidar_view, std::nullopt);
+}
+
+bool DrawPreparedSessionOpenButton(bool busy)
+{
+  ImGui::BeginDisabled(busy || picker.Active() || loading.valid());
+  const bool open = ImGui::Button("Open prepared recording...");
+  ImGui::EndDisabled();
+  return open && OpenPreparedSessionPicker();
 }
 
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace)
@@ -386,19 +447,7 @@ void DrawSessionMenu(bool busy)
 {
   const bool available = !busy && !picker.Active() && !loading.valid();
   DrawDrivingExamples(available);
-  if (ImGui::MenuItem("Open prepared session...", nullptr, false, available)) {
-    try {
-      error.clear();
-      pending_session.reset();
-      pending_review_root = active_review_root;
-      pick_input = PickInput::Session;
-      picker.OpenFile(active_session ? active_session->manifest.parent_path() : std::filesystem::current_path());
-    } catch (const std::exception& problem) {
-      error = problem.what();
-      selected_frame = active_session ? static_cast<int>(active_frame + 1) : 1;
-      show_dialog = true;
-    }
-  }
+  if (ImGui::MenuItem("Open prepared recording...", nullptr, false, available)) OpenPreparedSessionPicker();
   if (ImGui::MenuItem("Open loop review...", nullptr, false, available)) {
     pick_input = PickInput::LoopReport;
     try {
@@ -500,12 +549,7 @@ void DrawSessionMenu(bool busy)
     ImGui::EndMenu();
   }
   if (ImGui::MenuItem("Detach session", nullptr, false, available)) {
-    active_session.reset();
-    active_camera.clear();
-    active_review_root.clear();
-    active_lidar_scene = false;
-    active_scene_indices.clear();
-    next_lidar_scene.reset();
+    DetachPreparedSession();
   }
 }
 

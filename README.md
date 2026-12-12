@@ -9,7 +9,7 @@
 - **3D Machine Vision**의 Hand–eye 보정, RGB-D 객체 점군 추출, CAD 기반 6D 자세와 로봇 기준 좌표
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
-Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. **Open prepared session…**에서 준비한 주행의 `frames.jsonl`을 고르고 프레임을 선택하면, Vision과 LiDAR를 오갈 때 해당 프레임의 전방 영상과 스캔이 각각 열린다. **Choose session frame…**에서 다른 프레임으로 이동할 수 있다. 지도와 편집 결과는 전환 전에 내보낸다. 기존 설치 앱의 사용자 설정 경로를 공유한다. Vision 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. **Open prepared recording…**에서 준비한 주행의 `frames.jsonl`을 고르고 프레임을 선택하면, Vision과 LiDAR를 오갈 때 해당 프레임의 전방 영상과 스캔이 각각 열린다. LiDAR에서는 하단 **Open**에도 이 버튼이 있다. **Choose session frame…**에서 다른 프레임으로 이동할 수 있다. Scan Viewer에서 직접 연 녹화는 Vision을 거쳐 돌아오면 마지막으로 본 프레임에서 다시 열린다. 지도와 편집 결과는 전환 전에 내보낸다. 기존 설치 앱의 사용자 설정 경로를 공유한다. Vision 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
 
 ## 이어서 개발하기
 
@@ -276,13 +276,13 @@ KITTI 투영에 `--compensate-ego-motion`을 추가하면 OXTS pose로 LiDAR와 
 
 연속 스윕을 포함한 nuScenes 벤치마크에서 검출한 박스를 투영할 때는 `project`에 벤치마크의 `--run-manifest /path/to/run/frames.tsv`를 넘긴다. 준비된 카메라 기록과 일치하는 LiDAR 키프레임만 가져오고, 검출기에 적용된 센서 회전과 장착 높이를 역변환해 박스를 LiDAR 좌표로 복원한다. `--exclude-ego-vehicles`를 추가하면 기록된 차량 원점을 평면에서 포함하는 차량 박스를 후보 라벨에서 제외하고 그 수를 보고한다. 원본 검출 결과와 벤치마크 집계는 유지된다.
 
-**Open prepared session…**에서 `frames.jsonl`을 열고 프레임을 선택한다. **Open LiDAR scene**을 누르면 선택한 씬 전체를 Scans에서 재생하고 Mapping에 사용할 수 있다. Vision으로 전환하면 LiDAR에서 보고 있던 프레임의 카메라 영상을 연다. 실행 파일에서 같은 씬을 바로 열려면 `"$app" lidar --session "$prepared" --session-frame 57 --session-scene`처럼 실행한다.
+**Open prepared recording…**에서 `frames.jsonl`을 열고 프레임을 선택한다. **Open LiDAR scene**을 누르면 선택한 씬 전체를 Scans에서 재생하고 Mapping에 사용할 수 있다. Vision으로 전환하면 LiDAR에서 보고 있던 프레임의 카메라 영상을 연다. 실행 파일에서 같은 씬을 바로 열려면 `"$app" lidar --session "$prepared" --session-frame 57 --session-scene`처럼 실행한다.
 
 준비된 세션에서 **Open candidate labels folder…**로 위 `project` 출력 폴더를 선택하면 Vision의 **Mapping**에서 같은 프레임의 3D 박스를 연다. 촬영 시각이 일치하는 투영 미리보기가 있으면 **Camera Viewer**에서 영상 위의 후보를 볼 수 있다.
 
 **Driving examples**에 설치된 주행이 표시된다. `frames.jsonl` 옆의 `labels/`에 라벨이 있으면 세션을 열 때 자동으로 연결한다. **Review 3D labels…**에서 박스 중심·크기·yaw·클래스를 수정하면 영상 위 투영이 갱신된다. **Accept box**, **Reject box**로 검수한 뒤 **Export revision**을 누르면 `labels/<scene>/<frame>/reviews/vN/review.json`을 생성한다. 원본 스냅샷, 검수 판정, 승인한 3D 박스와 카메라별 투영을 함께 저장한다. 같은 프레임을 다시 열면 최근 검수본을 불러온다.
 
-nuScenes **Scene detection… → Export reviewed frames…**에서 저장한 검수본 중 승인 박스가 있는 프레임을 선택하고 저장할 폴더를 고른다. 새 묶음에 LiDAR 원본, 카메라 영상과 보정, 승인한 3D 박스와 2D 투영, 모델 실행 정보와 판정 이력이 담긴다. 묶음의 `frames.jsonl`을 **Open prepared session…**으로 다시 열 수 있다. 카메라 라벨은 LiDAR 박스의 기하 투영이며, 미검수 영역의 객체 유무와 가림은 미확정 상태로 둔다.
+nuScenes **Scene detection… → Export reviewed frames…**에서 저장한 검수본 중 승인 박스가 있는 프레임을 선택하고 저장할 폴더를 고른다. 새 묶음에 LiDAR 원본, 카메라 영상과 보정, 승인한 3D 박스와 2D 투영, 모델 실행 정보와 판정 이력이 담긴다. 묶음의 `frames.jsonl`을 **Open prepared recording…**으로 다시 열 수 있다. 카메라 라벨은 LiDAR 박스의 기하 투영이며, 미검수 영역의 객체 유무와 가림은 미확정 상태로 둔다.
 
 ```python
 from tools.reviewed_scene_dataset import ReviewedSceneDataset

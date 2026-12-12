@@ -1195,6 +1195,12 @@ bool RowAction(const char* label)
   return ImGui::Button(label);
 }
 
+void FitLabeledInput(float preferred_width, const char* label)
+{
+  const float label_width = ImGui::CalcTextSize(label).x + ImGui::GetStyle().ItemInnerSpacing.x;
+  ImGui::SetNextItemWidth(std::min(preferred_width, std::max(1.f, ImGui::GetContentRegionAvail().x - label_width)));
+}
+
 void DrawRecentStudies()
 {
   if (ImGui::BeginPopup("Industrial results")) {
@@ -1413,7 +1419,7 @@ void DrawDatasetLab()
     const bool show_inputs = !have_report || ImGui::TreeNode("Study inputs");
     if (show_inputs) {
       ImGui::TextDisabled("%s", dataset->root.filename().u8string().c_str());
-      ImGui::SetNextItemWidth(230);
+      FitLabeledInput(230.f, "View");
       if (ImGui::BeginCombo("View", ViewName(dataset->views.at(view_index)).c_str())) {
         for (std::size_t i = 0; i < dataset->views.size(); ++i) {
           if (ImGui::Selectable(ViewName(dataset->views[i]).c_str(), i == static_cast<std::size_t>(view_index))) {
@@ -1426,12 +1432,12 @@ void DrawDatasetLab()
       }
       const auto& source_view = dataset->views.at(view_index);
       const auto& images = source_view.images;
-      ImGui::SameLine();
-      ImGui::SetNextItemWidth(170);
+      ContinueActionRow(170.f + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize("Capture").x);
+      FitLabeledInput(170.f, "Capture");
       const auto frame = std::to_string(images.at(image_index));
       if (ImGui::SliderInt("Capture", &image_index, 0, static_cast<int>(images.size() - 1), frame.c_str(),
                           ImGuiSliderFlags_NoInput | ImGuiSliderFlags_AlwaysClamp)) SelectImage();
-      ImGui::SetNextItemWidth(300);
+      FitLabeledInput(300.f, "Study");
       ImGui::Combo("Study", &study_operation,
         "Robust multi-view registration\0TSDF surface reconstruction\0RGB-D sensor calibration\0NeRF / Gaussian Splatting export\0Multi-view bundle adjustment\0MapAnything reconstruction\0");
       const bool neural_export = study_operation == 3;
@@ -1447,7 +1453,7 @@ void DrawDatasetLab()
       }
       const bool matching = study_operation == 2 || study_operation == 4;
       if (matching) {
-        ImGui::SetNextItemWidth(240);
+        FitLabeledInput(240.f, "Image features");
         ImGui::Combo("Image features", &study_feature_method, "SIFT\0ORB\0SuperPoint + LightGlue (CPU)\0");
       }
       const bool matcher_missing = matching && study_feature_method == 2 && !StudyMatcherInstalled();
@@ -1463,8 +1469,9 @@ void DrawDatasetLab()
       if (!mapanything && !instances.empty()) {
         ImGui::Checkbox("Selected part (annotation mask)", &study_part);
         if (study_part) {
-          ImGui::SameLine();
-          ImGui::SetNextItemWidth(280);
+          const float instance_width = std::min(280.f, ImGui::GetContentRegionAvail().x);
+          ContinueActionRow(instance_width);
+          ImGui::SetNextItemWidth(instance_width);
           if (ImGui::BeginCombo("##Study instance", InstanceName(instances.at(instance_index)).c_str())) {
             for (std::size_t i = 0; i < instances.size(); ++i) {
               if (ImGui::Selectable(InstanceName(instances[i]).c_str(), i == static_cast<std::size_t>(instance_index)))
@@ -1497,8 +1504,10 @@ void DrawDatasetLab()
           if (ImGui::IsItemHovered()) ImGui::SetTooltip(sensor_holdout ? "Fit the current View sensor and evaluate the separate sensor above." :
             "Use the current View sensor across captures.");
         }
-        ImGui::TextDisabled("%s", mapanything ? "Uses 2–8 images of the full scene with dataset camera priors." :
+        ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyle().Colors[ImGuiCol_TextDisabled]);
+        ImGui::TextWrapped("%s", mapanything ? "Uses 2–8 images of the full scene with dataset camera priors." :
           "Uses calibrated views of the same scene. Dataset poses remain the input reference.");
+        ImGui::PopStyleColor();
         ImGui::TreePop();
       }
       if (!study_extrinsics_known) ImGui::TextWrapped("This study needs dataset camera extrinsics. The XYZ-IBD examples include calibrated poses.");
@@ -1842,11 +1851,13 @@ void DrawWindow()
   if (std::exchange(open_window, false)) ImGui::OpenPopup(kTitle);
   const auto display = ImGui::GetIO().DisplaySize;
   static ImVec2 last_dialog_viewport{};
-  if (display.x != last_dialog_viewport.x || display.y != last_dialog_viewport.y)
+  const bool viewport_changed = display.x != last_dialog_viewport.x || display.y != last_dialog_viewport.y;
+  if (viewport_changed)
     ImGui::SetNextWindowPos({display.x * .5f, display.y * .5f}, ImGuiCond_Always, {.5f, .5f});
   const ImVec2 available{std::max(1.f, display.x - 32), std::max(1.f, display.y - 32)};
   ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, available);
-  ImGui::SetNextWindowSize({std::min(1000.f, available.x), std::min(820.f, available.y)}, ImGuiCond_Appearing);
+  ImGui::SetNextWindowSize({std::min(1000.f, available.x), std::min(820.f, available.y)},
+                           viewport_changed ? ImGuiCond_Always : ImGuiCond_Appearing);
   ImGui::SetNextWindowBgAlpha(1.f);
   if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
   last_dialog_viewport = display;
