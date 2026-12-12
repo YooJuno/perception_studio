@@ -21,7 +21,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 데이터가 열린 뒤에도 상단 **Examples**에서 예제를 다시 고를 수 있다. 보유 파일은 하단 **Open**에서 열고, **What can I run?**에서 현재 데이터가 지원하는 작업을 확인한다. 네 대의 보정된 카메라가 있는 예제는 **Examples → Surround view**에서 고르면 카메라 화면에 합성 영상이 열린다.
 
-**Vision → Mapping**의 **Input recording**은 녹화 이름, 센서 형식, 사용할 프레임 범위를 표시한다. **View input frames**에서 RGB와 실측 깊이 또는 보정된 스테레오 영상을 나란히 확인하고 **Back to map**으로 지도에 돌아간다. 준비된 nuScenes 녹화는 같은 프레임의 실측 LiDAR 점을 보여준다. 프레임에 맞는 주석이 있으면 3D 박스를 함께 표시한다. **Center scan**으로 센서 주변을 다시 화면 중앙에 놓는다. **View camera frame**으로 카메라 영상을 보고, **Review recording…**으로 같은 카메라와 프레임부터 녹화를 넘겨볼 수 있다. 검토 중 **Use in 3D**를 누르면 현재 보고 있는 카메라와 프레임을 매핑 화면에 적용한다. **Close**로 닫으면 기존 프레임을 유지한다.
+**Vision → Mapping**의 **Input recording**은 녹화 이름과 현재 프레임 또는 지도에 사용할 범위를 표시한다. **View input frames**에서 RGB와 실측 깊이 또는 보정된 스테레오 영상을 나란히 확인하고 **Back to map**으로 지도에 돌아간다. 준비된 nuScenes 녹화는 같은 프레임의 실측 LiDAR 점을 보여준다. 주석이 있으면 3D 박스도 표시한다. **Center scan**으로 센서 주변을 다시 화면 중앙에 놓는다. **View input frames…**에서 현재 카메라와 프레임부터 녹화를 넘겨볼 수 있다. 검토 중 **Use in 3D**를 누르면 현재 보고 있는 카메라와 프레임을 매핑 화면에 적용한다. **Close**로 닫으면 기존 프레임을 유지한다.
 
 ### 카메라와 LiDAR 함께 보기
 
@@ -29,7 +29,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 ### nuScenes 3D 검출 비교
 
-**Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 프레임을 넘기며 **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 같은 녹화의 검토 창을 다시 열면 비교 보고서와 선택한 검출 결과를 계속 볼 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 점군 표시와 박스 비교는 독립적으로 조작한다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
+**Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 프레임을 넘기며 **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 영상 위에는 **Camera only**, **LiDAR points**, **3D boxes**, **Points + boxes** 중 표시할 내용을 고른다. 같은 녹화의 검토 창을 다시 열면 비교 보고서와 선택한 검출 결과를 계속 볼 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
 
 앱에서 가져온 nuScenes 녹화는 **Load dataset labels**로 공식 주석을 바로 열 수 있다. 저장된 LCF3D 실행 폴더가 있으면 같은 **Open results…**에서 `provenance.json`을 선택한다. 앱이 예측·평가 파일의 해시와 녹화의 센서 메타데이터를 확인한 뒤 비교 보고서를 만들고 연다. 이 변환은 CPU에서 실행되며, 생성된 보고서는 Perception Studio 데이터 폴더의 `fusion-reports` 아래에 보관된다.
 

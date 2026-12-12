@@ -30,9 +30,9 @@ function(perception_vision_mapping_controls source)
     clamp_last();
     if(ImGui::CollapsingHeader("Frame range",ImGuiTreeNodeFlags_SpanLabelWidth)) {]=] [=[  const float toolbar_height=std::max(28.f,ImGui::GetFrameHeight());
   const auto vision_input=std::filesystem::u8path(active_path);
-  const auto prepared_name=perception::PreparedVisionRecording(vision_input);
-  const bool raw_prepared=!can_map&&saved_kind=="empty"&&!prepared_name.empty();
-  const bool prepared_scene=raw_prepared||(kind=="scene"&&!prepared_name.empty());
+  const auto prepared=perception::PreparedVisionRecording(vision_input);
+  const bool raw_prepared=!can_map&&saved_kind=="empty"&&prepared.has_value();
+  const bool prepared_scene=raw_prepared||(kind=="scene"&&prepared.has_value());
   std::optional<perception::PreparedVisionScene> label_scene;
   if(prepared_scene&&kind=="scene"&&report.contains("timestamp_ns")&&report.at("timestamp_ns").is_number_integer()) {
     label_scene=perception::PreparedVisionScene{Field(report,"scene_id"),report.at("timestamp_ns").get<std::int64_t>(),
@@ -57,7 +57,7 @@ function(perception_vision_mapping_controls source)
   ImGui::SeparatorText("Input recording");
   if(s.source.empty())Muted("No recording selected");
   else {
-    auto name=prepared_name.empty()?RecordingName(s,datasets):prepared_name;
+    auto name=prepared?prepared->name:RecordingName(s,datasets);
     if(can_map) {
       const auto detail=name.find(" — ");
       if(detail!=std::string::npos)name.resize(detail);
@@ -73,10 +73,12 @@ function(perception_vision_mapping_controls source)
       ImGui::TextDisabled("%s",stereo_input?"Calibrated stereo":"Registered RGB-D");
       ImGui::TextDisabled("Frames %d–%d of %d",u.map_first+1,u.map_last+1,frames);
     } else if(prepared_scene) {
-      if(ImGui::Button(u.work_show_input?"Back to 3D scene":"View camera frame",{-1,toolbar_height}))
-        u.work_show_input=!u.work_show_input;
-      if(raw_prepared||label_scene)
+      ImGui::TextDisabled("Frame %zu of %zu",prepared->frame_number,prepared->frame_count);
+      const bool has_review=(raw_prepared||label_scene)&&
         perception::DrawPreparedVisionRecordingReview(vision_input,label_scene,s.busy,toolbar_height);
+      if(has_review)u.work_show_input=false;
+      else if(ImGui::Button(u.work_show_input?"Back to 3D scene":"View camera frame",{-1,toolbar_height}))
+        u.work_show_input=!u.work_show_input;
     } else if(frames>0)ImGui::TextDisabled("%d frame%s",frames,frames==1?"":"s");
   }
   const auto draw_frame_range=[&] {

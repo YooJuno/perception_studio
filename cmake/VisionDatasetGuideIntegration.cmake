@@ -42,8 +42,9 @@ function(perception_vision_dataset_guide source_var)
   const bool opening=s.operation=="open";
   const bool have_recording=!opening&&!s.source.empty();
   const bool can_map=have_recording&&u.page==0&&SupportsMapping(s);
-  const auto name=have_recording?RecordingName(s,datasets):opening?"Opening dataset...":"No dataset selected";
   const auto path=have_recording?Field(s.source,"input_path"):std::string{};
+  const auto prepared=perception::PreparedVisionRecording(std::filesystem::u8path(path));
+  const auto name=prepared?prepared->name:have_recording?RecordingName(s,datasets):opening?"Opening dataset...":"No dataset selected";
   constexpr const char* dataset_label="Open";
   const char* guide_label="What can I run?";
   const char* map_label=can_map?"Map recording":nullptr;

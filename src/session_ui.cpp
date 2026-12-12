@@ -87,7 +87,7 @@ void QueuePreparedVisionFrame(const std::shared_ptr<const PreparedSession>& sess
     const std::filesystem::path& review_root, std::size_t frame_index, std::string_view camera)
 {
   if (session != active_session || source_frame != active_frame || review_root != active_review_root)
-    throw std::runtime_error("The active recording changed. Open Review recording again.");
+    throw std::runtime_error("The active recording changed. Open the input frames again.");
   if (pending_vision_frame) throw std::runtime_error("A recording frame is already opening.");
   const auto& frame = session->frames.at(frame_index);
   if (camera.empty() || !CanPreviewCameraLidar(frame, camera))
@@ -487,12 +487,12 @@ std::optional<FrameHandle> PreparedLidarFrame()
   return std::nullopt;
 }
 
-std::string PreparedVisionRecording(const std::filesystem::path& input)
+std::optional<PreparedVisionInput> PreparedVisionRecording(const std::filesystem::path& input)
 {
   const auto match = MatchingPreparedVisionFrame(input);
   if (!match) return {};
-  return match->frame.scene + " / " + match->camera.channel + "\nFrame " + std::to_string(active_frame + 1) +
-         " of " + std::to_string(active_session->frames.size());
+  return PreparedVisionInput{match->frame.scene + " / " + match->camera.channel,
+                             active_frame + 1, active_session->frames.size()};
 }
 
 bool PreparedVisionFrameRequestPending()
@@ -529,13 +529,13 @@ void CancelPreparedVisionFrameRequest()
   pending_vision_frame.reset();
 }
 
-void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
+bool DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
     const std::optional<PreparedVisionScene>& scene, bool busy, float height)
 {
   const auto match = MatchingPreparedVisionFrame(input, scene);
-  if (!match || !CanPreviewCameraLidar(match->frame, match->camera.channel)) return;
+  if (!match || !CanPreviewCameraLidar(match->frame, match->camera.channel)) return false;
   ImGui::BeginDisabled(busy);
-  if (ImGui::Button("Review recording...", {-1.f, height})) {
+  if (PrimaryAction("View input frames...", -1.f, height)) {
     OpenCurrentCameraLidarPreview(match->camera.channel,
       [session = active_session, source_frame = active_frame, review_root = active_review_root]
       (std::size_t frame, std::string_view camera) {
@@ -544,6 +544,7 @@ void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
   }
   ImGui::SetItemTooltip("Browse the recording with synchronized camera and LiDAR frames.");
   ImGui::EndDisabled();
+  return true;
 }
 
 std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,

@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdio>
+#include <iterator>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -118,7 +119,8 @@ struct CameraLidarPreview {
   bool can_build_report = false;
   bool pick_comparison = false;
   bool load_camera = true;
-  bool overlay = true;
+  bool show_points = true;
+  bool show_boxes = true;
   bool show_missed = true;
   bool show_summary = false;
   bool project_boxes = true;
@@ -146,6 +148,48 @@ void SameLineIfWidthFits(float width, float spacing = -1.f)
 float CheckboxWidth(const char* label)
 {
   return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+}
+
+void DrawPreviewLayers(CameraLidarPreview& state)
+{
+  if (!state.report) {
+    constexpr char label[] = "LiDAR points";
+    SameLineIfWidthFits(CheckboxWidth(label));
+    ImGui::Checkbox(label, &state.show_points);
+    return;
+  }
+
+  struct LayerChoice {
+    const char* label;
+    bool points;
+    bool boxes;
+  };
+  static constexpr char points_and_boxes_label[] = "Points + boxes";
+  constexpr LayerChoice layers[]{
+    {"Camera only", false, false},
+    {"LiDAR points", true, false},
+    {"3D boxes", false, true},
+    {points_and_boxes_label, true, true},
+  };
+  const auto active = std::find_if(std::begin(layers), std::end(layers), [&](const auto& layer) {
+    return layer.points == state.show_points && layer.boxes == state.show_boxes;
+  });
+  const float width = ImGui::CalcTextSize(points_and_boxes_label).x + ImGui::GetFrameHeight() +
+                      2.f * ImGui::GetStyle().FramePadding.x;
+  SameLineIfWidthFits(width);
+  ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x, 1.f, width));
+  if (ImGui::BeginCombo("##CameraLidarLayers", active->label)) {
+    for (const auto& layer : layers) {
+      if (ImGui::Selectable(layer.label, &layer == active)) {
+        state.show_points = layer.points;
+        if (state.show_boxes != layer.boxes) state.project_boxes = true;
+        state.show_boxes = layer.boxes;
+      }
+    }
+    ImGui::EndCombo();
+  } else {
+    ImGui::SetItemTooltip("Choose what appears over the camera image.");
+  }
 }
 
 const FusionDetectionResult* SelectedDetector(const std::optional<FusionResults>& results, ComparisonSource source)
@@ -287,6 +331,7 @@ void OpenIssueReview(CameraLidarPreview& state, FusionIssueFilter filter)
     IssueReview issue{std::move(filter), std::move(frames), 0, {}};
     SetIssueFrame(state, issue, 0);
     state.issue = std::move(issue);
+    state.show_boxes = true;
     state.show_summary = false;
   } catch (const std::exception& problem) {
     state.navigation_notice = problem.what();
@@ -323,7 +368,7 @@ void DrawFrameNavigation(CameraLidarPreview& state)
   const bool next = ImGui::Button(next_label);
   ImGui::EndDisabled();
   bool jump = false;
-  if (!state.issue && SelectedDetector(state.results, state.source)) {
+  if (!state.issue && state.report && !GetFusionSummary(*state.report) && SelectedDetector(state.results, state.source)) {
     SameLineIfFits("Next false positive");
     ImGui::BeginDisabled(!state.next_frame);
     jump = ImGui::Button("Next false positive");
@@ -338,8 +383,12 @@ void DrawFrameNavigation(CameraLidarPreview& state)
         SetIssueFrame(state, *state.issue, previous ? position - 1 : position + 1);
       } else {
         const auto target = previous ? state.previous_frame : next ? state.next_frame : NextFalsePositive(state);
-        if (target) SetFrame(state, *target);
-        else state.navigation_notice = "No later frame has a false positive for this detector.";
+        if (target) {
+          SetFrame(state, *target);
+          if (jump) state.show_boxes = true;
+        } else {
+          state.navigation_notice = "No later frame has a false positive for this detector.";
+        }
       }
     } catch (const std::exception& problem) {
       state.navigation_notice = problem.what();
@@ -356,7 +405,7 @@ void DrawFrameNavigation(CameraLidarPreview& state)
 void RefreshBoxes(CameraLidarPreview& state)
 {
   state.boxes.clear();
-  if (!state.results) return;
+  if (!state.show_boxes || !state.results) return;
   const auto& camera = state.frame.cameras[state.camera];
   const ReviewCamera view{camera, *camera.geometry, "session_calibration"};
   const auto add = [&](const ReviewBox& box, std::optional<double> score, ImU32 color, const char* outcome) {
@@ -562,7 +611,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     } else if (!state.results) {
       if (state.results_error.empty()) ImGui::TextWrapped("The loaded comparison has no entry for this frame.");
     } else if (const auto* detector = SelectedDetector(state.results, state.source)) {
-      if (!detector->missed.empty()) {
+      if (state.show_boxes && !detector->missed.empty()) {
         constexpr char missed_label[] = "Show missed boxes";
         SameLineIfWidthFits(CheckboxWidth(missed_label));
         if (ImGui::Checkbox(missed_label, &state.show_missed)) state.project_boxes = true;
@@ -917,13 +966,13 @@ void DrawImage(const CameraLidarPreview& state)
   if (!state.texture.handle) return;
   const auto [width, height] = state.frame.cameras[state.camera].geometry->image_size;
   double first{}, span = 1.;
-  if (state.overlay && !state.points.empty()) {
+  if (state.show_points && !state.points.empty()) {
     const auto [near, far] = std::minmax_element(state.points.begin(), state.points.end(),
       [](const auto& a, const auto& b) { return a.range < b.range; });
     first = near->range;
     span = std::max(.001, far->range - first);
     ImGui::TextWrapped("LiDAR range %.1f to %.1f m, amber to cyan", first, far->range);
-  } else if (state.overlay && state.error.empty()) {
+  } else if (state.show_points && state.error.empty()) {
     ImGui::TextWrapped("No LiDAR returns project into this camera image.");
   }
 
@@ -933,12 +982,13 @@ void DrawImage(const CameraLidarPreview& state)
   const ImVec2 size{width * scale, height * scale};
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - size.x) * .5f);
   ImGui::Image(ImTextureID(state.texture.handle), size);
+  if (!state.show_points && !state.show_boxes) return;
 
   const auto origin = ImGui::GetItemRectMin();
   const float radius = std::clamp(size.x / 700.f, 1.f, 2.f);
   auto* draw = ImGui::GetWindowDrawList();
   draw->PushClipRect(origin, ImGui::GetItemRectMax(), true);
-  if (state.overlay) {
+  if (state.show_points) {
     for (const auto& p : state.points) {
       const double t = (p.range - first) / span;
       const float x = origin.x + p.x * scale, y = origin.y + p.y * scale;
@@ -946,7 +996,7 @@ void DrawImage(const CameraLidarPreview& state)
       draw->AddRectFilled({x - radius, y - radius}, {x + radius, y + radius}, color);
     }
   }
-  DrawBoxes(state.boxes, *draw, origin, scale, state.issue ? 2.5f : 1.5f);
+  if (state.show_boxes) DrawBoxes(state.boxes, *draw, origin, scale, state.issue ? 2.5f : 1.5f);
   draw->PopClipRect();
 }
 }
@@ -1033,9 +1083,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     ImGui::SetTooltip(state.issue ? "Preferred camera %s" : "%s is unavailable for this frame.",
                       state.preferred_camera.c_str());
   }
-  constexpr char overlay_label[] = "LiDAR points";
-  SameLineIfWidthFits(CheckboxWidth(overlay_label));
-  ImGui::Checkbox(overlay_label, &state.overlay);
+  DrawPreviewLayers(state);
   bool use_in_3d = false;
   if (state.use_in_3d) {
     constexpr char use_label[] = "Use in 3D";
@@ -1063,7 +1111,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   }
   if (std::exchange(state.load_camera, false)) LoadCamera(state);
   if (std::exchange(state.project_boxes, false)) RefreshBoxes(state);
-  if (state.issue) {
+  if (state.issue && state.show_boxes) {
     ImGui::TextWrapped("%zu of %zu matching boxes in this camera", state.boxes.size(), state.issue->boxes.size());
   }
   const auto& camera = state.frame.cameras[state.camera];

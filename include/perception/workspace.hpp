@@ -16,6 +16,10 @@ namespace perception {
 enum class Workspace { Vision, Lidar };
 enum class SessionReview { Labels, DatasetTracks, SceneDetection };
 struct PreparedSession;
+struct PreparedVisionInput {
+  std::string name;
+  std::size_t frame_number, frame_count;
+};
 struct PreparedVisionScene {
   std::string token;
   std::int64_t timestamp_ns;
@@ -51,8 +55,8 @@ bool PreparedVisionFrameRequestPending();
 std::optional<PreparedVisionFrameRequest> TakePreparedVisionFrameRequest();
 bool CompletePreparedVisionFrameRequest(std::uint64_t id, bool accepted);
 void CancelPreparedVisionFrameRequest();
-std::string PreparedVisionRecording(const std::filesystem::path& input);
-void DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
+std::optional<PreparedVisionInput> PreparedVisionRecording(const std::filesystem::path& input);
+bool DrawPreparedVisionRecordingReview(const std::filesystem::path& input,
     const std::optional<PreparedVisionScene>& scene, bool busy, float height);
 std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,
     const std::optional<PreparedVisionScene>& scene);
