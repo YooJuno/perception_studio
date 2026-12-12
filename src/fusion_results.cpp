@@ -8,8 +8,14 @@
 #include <map>
 #include <set>
 #include <stdexcept>
+#include <utility>
 
 namespace perception {
+struct FusionReport {
+  nlohmann::json data;
+  double match_distance_m{};
+};
+
 namespace {
 using Json = nlohmann::json;
 constexpr std::uintmax_t max_report_bytes = 64 * 1024 * 1024;
@@ -73,23 +79,41 @@ std::optional<FusionDetectionResult> ReadDetection(const char* key, const Json& 
 }
 }
 
-FusionResults LoadFusionResults(const std::filesystem::path& path, const SessionFrame& frame)
+std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path)
 {
-  if (!frame.world_from_lidar || !frame.timestamp_ns || frame.timestamp_domain.empty())
-    throw std::runtime_error("This frame needs a recorded LiDAR timestamp and pose for comparison.");
   std::error_code status;
   const auto size = std::filesystem::file_size(path, status);
-  if (status || size > max_report_bytes) throw std::runtime_error("Choose a detection comparison JSON smaller than 64 MB.");
+  if (status) throw std::runtime_error("The detection comparison could not be opened.");
+  if (size > max_report_bytes) throw std::runtime_error("Choose a detection comparison JSON smaller than 64 MB.");
   std::ifstream stream(path, std::ios::binary);
   if (!stream) throw std::runtime_error("The detection comparison could not be opened.");
-  const auto report = Json::parse(stream);
-  if (report.value("type", "") != "CameraLidarDetectionComparison" || report.value("schema_version", 0) != 1 ||
-      report.value("dataset", "") != frame.dataset || report.value("coordinates", "") != "lidar_flu" ||
+  auto report = Json::parse(stream);
+  if (!report.is_object() || report.value("type", "") != "CameraLidarDetectionComparison" ||
+      report.value("schema_version", 0) != 1 ||
+      report.value("dataset", "").empty() || report.value("coordinates", "") != "lidar_flu" ||
       report.value("units", "") != "meters")
-    throw std::runtime_error("This is not a detection comparison for the active dataset.");
-  const auto& frames = report.at("frames");
+    throw std::runtime_error("Choose a detection comparison with recorded frames.");
+  const auto frames = report.find("frames");
+  if (frames == report.end() || !frames->is_object() || frames->empty())
+    throw std::runtime_error("The comparison has no recorded frames.");
+  const auto distance = report.at("match_distance_m").get<double>();
+  if (!std::isfinite(distance) || distance <= 0. || distance > 10.)
+    throw std::runtime_error("Invalid center distance in the detection comparison.");
+  const auto sources = report.find("sources");
+  if (sources == report.end() || !sources->is_object() || sources->value("dataset", "").empty())
+    throw std::runtime_error("The comparison is missing a dataset label source.");
+  return std::make_shared<const FusionReport>(FusionReport{std::move(report), distance});
+}
+
+std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame)
+{
+  if (report.data.at("dataset") != frame.dataset)
+    throw std::runtime_error("The detection comparison belongs to a different dataset.");
+  const auto& frames = report.data.at("frames");
   const auto found = frames.find(frame.token);
-  if (found == frames.end()) throw std::runtime_error("The comparison has no results for this LiDAR frame.");
+  if (found == frames.end()) return std::nullopt;
+  if (!frame.world_from_lidar || !frame.timestamp_ns || frame.timestamp_domain.empty())
+    throw std::runtime_error("This frame needs a recorded LiDAR timestamp and pose for comparison.");
   const auto& row = *found;
   const auto pose = row.at("world_from_lidar").get<std::array<double, 16>>();
   const bool same_pose = std::equal(pose.begin(), pose.end(), frame.world_from_lidar->begin(), [](double a, double b) {
@@ -101,12 +125,9 @@ FusionResults LoadFusionResults(const std::filesystem::path& path, const Session
     throw std::runtime_error("The comparison frame does not match the recorded LiDAR time and pose.");
 
   FusionResults result;
-  result.match_distance_m = report.at("match_distance_m").get<double>();
-  if (!std::isfinite(result.match_distance_m) || result.match_distance_m <= 0. || result.match_distance_m > 10.)
-    throw std::runtime_error("Invalid center distance in the detection comparison.");
-  const auto& sources = report.at("sources");
+  result.match_distance_m = report.match_distance_m;
+  const auto& sources = report.data.at("sources");
   result.dataset.name = sources.at("dataset").get<std::string>();
-  if (result.dataset.name.empty()) throw std::runtime_error("The comparison is missing a dataset label source.");
   result.dataset.boxes = ReadBoxes(row.at("dataset"), false);
   std::map<std::string, const ReviewBox*> annotations;
   for (const auto& box : result.dataset.boxes) annotations.emplace(box.box.id, &box.box);

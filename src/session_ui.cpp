@@ -481,7 +481,7 @@ void DrawSessionMenu(bool busy)
   const auto& active = active_session->frames.at(active_frame);
   if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Camera + LiDAR preview...", nullptr, false, available)) {
     try {
-      OpenCameraLidarPreview(active);
+      OpenCameraLidarPreview(active_session, active_frame);
     } catch (const std::exception& problem) {
       error = problem.what();
       selected_frame = static_cast<int>(active_frame + 1);
@@ -600,7 +600,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 
   std::optional<Workspace> open_workspace;
   if (loading.valid()) ImGui::TextUnformatted("Opening frame list...");
-  const auto* session = pending_session ? pending_session.get() : active_session.get();
+  const auto session = pending_session ? pending_session : active_session;
   if (session && !loading.valid()) {
     DrawPreparedScenes(*session);
     ImGui::SetNextItemWidth(300.f);
@@ -632,7 +632,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     }
     if (preview) {
       try {
-        OpenCameraLidarPreview(frame);
+        OpenCameraLidarPreview(session, index);
         pending_session.reset();
         ImGui::CloseCurrentPopup();
       } catch (const std::exception& problem) {

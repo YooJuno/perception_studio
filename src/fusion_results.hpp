@@ -2,6 +2,8 @@
 
 #include "session_labels.hpp"
 
+#include <memory>
+
 namespace perception {
 struct FusionBox {
   ReviewBox box;
@@ -25,5 +27,7 @@ struct FusionResults {
   double match_distance_m{};
 };
 
-FusionResults LoadFusionResults(const std::filesystem::path& path, const SessionFrame& frame);
+struct FusionReport;
+std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path);
+std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame);
 }
