@@ -2,7 +2,7 @@
 
 카메라와 LiDAR의 데이터 준비, 인식, 매핑을 한 앱에서 수행하는 자율주행 인식 연구 도구.
 
-[개발 로드맵과 현재 상태](docs/ROADMAP.md)
+[다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
 
 - **Vision**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
 - **LiDAR**의 점군 재생, 지면 분리, 객체 검출·추적, ROI, LiDAR/IMU 매핑
@@ -10,6 +10,95 @@
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
 Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. **Open prepared session…**에서 준비한 주행의 `frames.jsonl`을 고르고 프레임을 선택하면, Vision과 LiDAR를 오갈 때 해당 프레임의 전방 영상과 스캔이 각각 열린다. **Choose session frame…**에서 다른 프레임으로 이동할 수 있다. 지도와 편집 결과는 전환 전에 내보낸다. 기존 설치 앱의 사용자 설정 경로를 공유한다. Vision 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+
+## 이어서 개발하기
+
+**다음 구현은 nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교.** 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 카메라 모델용 CUDA 환경 준비는 같은 컴퓨터에서 병행할 수 있다.
+
+### 모티프드라이브 공고와 프로젝트 범위
+
+| 공고 | Perception Studio에서 구현할 흐름 |
+| --- | --- |
+| Senior LiDAR Algorithm Engineer | 주행 로그의 센서 보정·동기화 → LiDAR·IMU·GNSS 위치 추정과 반복 주행 정합 → 정적 지도, 객체·도로 구조 자동 라벨 → 카메라 투영 및 변경분 재처리. [공고](https://www.wanted.co.kr/wd/401190) |
+| Perception Engineer | 멀티카메라 3D 검출의 BEV·Perspective View 비교, 시간 정보와 장면 표현 실험, 벡터 지도·3D Occupancy 예측. LiDAR 검수 라벨을 카메라 모델 학습에 연결. [공고](https://www.wanted.co.kr/wd/401193) |
+| E2E/VLA Engineer | 인식 인코더와 플래너 공동학습, 모방학습·강화학습, 폐루프 평가, 언어 추론과 주행 궤적 연결, GPU 추론 최적화. [공고](https://www.wanted.co.kr/wd/401192) |
+
+현재 `main`의 기능 기준점은 `cc9fbef`. nuScenes 원본 가져오기, 카메라 보정·시간 검사, CenterPoint 검출, 트랙 ID 병합·보간·재평가, 승인 라벨 묶음 내보내기까지 완료. Mini 두 씬 788스캔에서 검증용 수정 후 ID 변경이 각각 14 → 13회, 16 → 15회로 줄었고, 묶음은 Vision·LiDAR와 Python 로더에서 다시 읽었다. Boreas 다중 세션 정합과 NAVSIM warmup 220개 및 NAVhard 3개 그룹 평가도 재현했다. 멀티카메라 모델의 본격 학습, 폐루프 정책 학습, VLA 학습은 후속 작업이다. [검증 내역](docs/ROADMAP.md)
+
+### 다음 작업의 입출력과 완료 기준
+
+1. **입력 연결.** nuScenes `scene-0103`, `scene-0916`의 원본 스캔, `frames.jsonl`의 스캔 시각·`world_from_lidar`, 저장한 `ReviewedTracklets`를 씬·LiDAR 토큰·정수 나노초로 연결한다. 트랙 리뷰는 카메라 키프레임에 있으므로 첫 구현도 같은 키프레임에서 시작한다. [트랙 변환과 평가](tools/nuscenes_track_review.py) · [트랙 검수 코어](src/track_review.cpp)
+2. **객체별 누적.** 검수 트랙에서 실제 스캔의 박스 안 점을 잘라내고, 스캔마다 박스 중심·회전을 적용해 동일한 객체 좌표계로 옮긴다. 원본 LiDAR 토큰과 트랙 ID, 관측·트래커 예측·보간 이력을 보존한다. 가림 구간은 다른 시점의 실측 점으로 채우고, 실측이 없는 구간은 미관측으로 남긴다. 박스 겹침과 지면·옆 차량의 점 혼입을 사례로 확인한다. [박스 내부 점 판정](tools/static_scene.py) · [승인 묶음 로더](tools/reviewed_scene_dataset.py)
+3. **앱과 평가 연결.** 동일한 차량의 단일 스캔과 누적 점군, 동일한 pose·복셀 설정의 원본과 동적 점 제거 지도를 비교한다. 두 씬에서 이동 차량·정차 차량·가림 사례를 확인한다. 참조 점을 확보한 사례는 객체 점 순도·동적 점 제거율·정적 점 보존율을 집계하고, 사용한 참조 기준을 보고서에 적는다. 기존 [`static_scene.py`](tools/static_scene.py)의 움직임 판정과 지도 비교 경로를 먼저 재사용한다.
+4. **완료 기준.** 같은 입력과 트랙 리비전으로 결과 재생성, 점군과 지도를 Studio에서 다시 열기, 원본·검수본·모델 리비전·실행 설정·비교 결과 저장, 관련 회귀 테스트 통과. 원본 알고리즘은 서브모듈이나 별도 런타임에 고정하고 Studio에서는 데이터 변환·실행·검수 UI를 담당한다.
+
+### 새 컴퓨터에서 빌드와 CUDA 확인
+
+아래는 Ubuntu 24.04 x86-64 기준이다. Windows에서 아래 Bash 명령을 쓰려면 WSL2 Ubuntu를 준비하고 WSL 안에서 `nvidia-smi`를 확인한다. 공통 빌드 명령은 [빌드](#빌드)에 있다. 저장소가 이미 있으면 `git switch main`, `git pull --ff-only`, `git submodule update --init --recursive` 순서로 맞춘다. [NVIDIA WSL 안내](https://docs.nvidia.com/cuda/wsl-user-guide/index.html)
+
+```sh
+sudo apt update
+sudo apt install build-essential git cmake ninja-build python3-venv \
+  libglfw3-dev libglew-dev nlohmann-json3-dev libeigen3-dev libboost-dev \
+  libopencv-dev libassimp-dev libpcl-dev libceres-dev libnanoflann-dev \
+  libcurl4-openssl-dev libssl-dev libarchive-dev libhdf5-dev libblosc-dev \
+  libsqlite3-dev zlib1g-dev libtbb-dev libyaml-cpp-dev zenity
+nvidia-smi
+```
+
+- **앱의 CenterPoint 추론.** 공통 빌드를 끝낸 뒤 `.venv/bin/python modules/lidar/tools/setup_detector.py --model tiny --cuda`로 CUDA용 ONNX Runtime과 가중치를 준비한다. `result/native/timings.tsv`의 `provider` 또는 앱 검출 상태에서 `CUDAExecutionProvider`를 확인한다. 이전 수치는 `CPUExecutionProvider`에서 얻은 기준값이다. 동일 provider·모델·설정으로 수치 재현을 확인하고, GPU 실행은 별도 결과로 기록한다. [검출기 설치 안내](https://github.com/YooJuno/lidar_studio/blob/4f1ebe2d675c9b261c58448a661d0de4859f88fa/docs/guide.md#사람차량-인식--원본-tier-iv-모델)
+- **C++ CUDA와 학습 환경.** C++ 지면 분리·클러스터링 가속을 사용할 때는 `nvcc`에 맞춰 `-DLIDAR_VIEWER_ENABLE_CUDA=ON`과 GPU의 `LIDAR_VIEWER_CUDA_ARCHITECTURES`를 지정한다. PyTorch 학습은 모델별 별도 환경에서 원저자 Python·PyTorch·CUDA 확장 버전을 맞추고 `torch.cuda.is_available()`과 짧은 공식 추론을 먼저 확인한다. NAVSIM은 [기존 별도 환경](#navsim-v2-평가)을 재현한다. [PyTorch CUDA 설치](https://pytorch.org/get-started/locally/)
+
+### nuScenes 두 씬 기준선 재현
+
+공식 nuScenes Mini 압축을 `$HOME/Datasets/nuScenes`에 푼다. 같은 최상위 디렉터리에 `v1.0-mini`, `samples`, `sweeps`가 있어야 한다. 아래 명령은 앱이 검색하는 Linux 캐시에 세션과 실행 결과를 만들고, 원본 데이터는 지정한 경로에 둔다. [nuScenes 다운로드](https://www.nuscenes.org/download)
+
+```bash
+set -o pipefail
+studio_python="$PWD/.venv/bin/python"
+studio_app="$PWD/build/perception_studio"
+studio_data="$HOME/.local/share/perception-studio"
+nuscenes_root="$HOME/Datasets/nuScenes"
+
+recording=$(
+  "$studio_python" tools/nuscenes_import.py "$nuscenes_root" --version v1.0-mini \
+    --scene scene-0103 --scene scene-0916 --cache "$studio_data/datasets/nuscenes-imports" |
+    tail -n 1 | "$studio_python" -c 'import json, sys; print(json.load(sys.stdin)["recording"])'
+) || exit 1
+
+for scene in scene-0103 scene-0916; do
+  run="$studio_data/detection-runs/$scene/$(date +%s%N)-handoff"
+  "$studio_python" tools/nuscenes_detection.py "$recording" --scene "$scene" \
+    --model tiny --score .35 --sweeps --runner "$studio_app" --output "$run" || exit 1
+  "$studio_python" tools/nuscenes_track_review.py "$recording" --run "$run/result" || exit 1
+  cut -f7 "$run/result/native/timings.tsv" | sort -u
+done
+
+"$studio_app" vision --session "$recording" --session-review detection
+```
+
+가져오기 결과는 81키프레임, 실행 결과는 `scene-0103` 389스캔과 `scene-0916` 399스캔이다. **Review tracks…**의 ID 변경 행에서 이전·현재 스캔을 열고 ID 병합과 **Propose gaps**를 검토한 뒤 **Export revision**으로 저장한다. `result/track-review/reviews/vN/tracks.json`이 다음 작업의 편집 입력이다. **Compare saved revision**으로 재평가하고 **Export approved track boxes…**로 옮길 수 있는 묶음을 만든다. 이전 컴퓨터에서 복사한 승인 묶음은 `tools/reviewed_scene_dataset.py`로 곧바로 읽을 수 있다. 가져오기 캐시와 원본 추론 실행에는 센서 파일의 절대 경로가 기록되므로, 새 컴퓨터에서는 위 절차로 해당 경로를 다시 만든다.
+
+기존 Mac 검증 묶음은 `~/Library/Application Support/Perception Studio/datasets/nuscenes-mini/verification` 아래의 `native-track-review-*/scene-*/reviewed-tracks`에 있다. 묶음 폴더를 통째로 복사하면 센서와 승인 라벨을 다시 열 수 있다. 씬 전체의 수정 작업에는 위에서 다시 만든 주행 세션과 트랙 검수본을 사용한다.
+
+기존 CPU 검증에 사용한 병합은 `scene-0103`에서 ID 185를 156으로, `scene-0916`에서 ID 86을 32로 연결한 사례다. CPU 기준선이 필요하면 검출 설치 명령에서 `--cuda`를 빼고 `CPUExecutionProvider`를 확인한다. CUDA 실행에서도 새 결과의 ID 변경 행으로 실제 대응을 확인한다. 명령으로 비교·내보내기를 재현할 때는 현재 씬의 `run`, `scene`, 실제 리비전 번호와 새 출력 폴더를 지정한다.
+
+```bash
+revision="$run/result/track-review/reviews/v1/tracks.json"
+"$studio_python" tools/nuscenes_track_review.py "$recording" --run "$run/result" --revision "$revision"
+"$studio_app" --export-reviewed-scene "$recording" --labels "$run/result/labels" \
+  --scene "$scene" --track-revision "$revision" --output "$run/reviewed-tracks"
+"$studio_python" tools/reviewed_scene_dataset.py "$run/reviewed-tracks"
+```
+
+### 이후 구현 순서
+
+| 단계 | 다음 산출물 |
+| --- | --- |
+| 2. 정밀 위치와 기준 지도 | Boreas 반복 주행의 deskew·LIO·GNSS 단절 평가. 동일 기준 pose로 ATE·RPE와 지도 중첩을 비교. [오도메트리 평가](#lidar-오도메트리-정량-평가) |
+| 3. 도로 구조와 학습 데이터 | 도로 경계·차선·주행 가능 영역의 벡터·BEV·Occupancy, 시각에 맞춘 카메라 투영, pose·보정·라벨 의존 관계와 변경분 재실행. [Occ3D](https://github.com/Tsinghua-MARS-Lab/Occ3D) |
+| 4. 멀티카메라 모델 | CUDA에서 원본 체크포인트로 동일 nuScenes validation을 먼저 평가. mAP·NDS·지연·메모리를 기록한 뒤 공식 라벨 학습과 LiDAR 후보 라벨을 추가한 학습을 비교. [BEVFormer](https://github.com/fundamentalvision/BEVFormer) · [DETR3D](https://github.com/WangYueFt/detr3d) |
+| 5–6. E2E·VLA·World Model | 기존 NAVSIM 기준선 재현 → 카메라 인코더와 플래너 공동학습 → 반응형 시뮬레이터에서 폐루프·RL 비교 → 언어 입력과 장면 변형 효과 분리 평가. [NAVSIM v2 평가](#navsim-v2-평가) · [모티프드라이브 시뮬레이션 공고](https://www.wanted.co.kr/wd/401198) |
 
 ## 빌드
 
@@ -20,8 +109,8 @@ python3 -m venv .venv
 .venv/bin/python -m pip install -r modules/vision/requirements.txt ijson Pillow scipy evo==1.38.3
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
-cmake --build build --target perception_studio --parallel
-ctest --test-dir build -R '^(perception_|vision_runtime|lidar_runtime)' --output-on-failure
+cmake --build build --target perception_studio perception_track_review_test --parallel 4
+ctest --test-dir build -R '^(perception_(version|session|review_bundle|track_review|industrial|data)|vision_runtime|lidar_runtime)$' --output-on-failure
 ```
 
 macOS에서 GLFW, GLEW, nlohmann-json, PCL, OpenCV, Assimp, Boost, Eigen, Ceres, TBB, libarchive, SQLite와 OpenSSL을 설치한다. CMake가 keg-only 패키지를 찾지 못하면 아래 경로를 configure에 추가한다.
