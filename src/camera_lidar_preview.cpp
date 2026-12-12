@@ -1,15 +1,18 @@
 #include "camera_lidar_preview.hpp"
+#include "fusion_results.hpp"
 #include "industrial_image.hpp"
 #include "perception/lidar_session.hpp"
 #include "scene.hpp"
 
 #include <Eigen/Core>
 #include <imgui.h>
+#include <lidar_viewer/file_dialog.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
 #include <cmath>
+#include <cstdio>
 #include <limits>
 #include <memory>
 #include <stdexcept>
@@ -25,21 +28,189 @@ struct ProjectedPoint {
   double depth = std::numeric_limits<double>::infinity();
 };
 
+struct ProjectedBox {
+  BoxProjection image;
+  std::string label;
+  std::optional<double> score;
+  ImU32 color{};
+  const char* outcome{};
+};
+
+enum class ComparisonSource { Lidar, Fusion, Dataset };
+
+constexpr ComparisonSource ComparisonSources[]{ComparisonSource::Lidar, ComparisonSource::Fusion,
+                                                ComparisonSource::Dataset};
+constexpr ImU32 FalsePositiveColor = IM_COL32(255, 103, 94, 255);
+constexpr ImU32 MissedColor = IM_COL32(255, 196, 73, 255);
+
+const char* SourceLabel(ComparisonSource source)
+{
+  switch (source) {
+    case ComparisonSource::Lidar: return "LiDAR only";
+    case ComparisonSource::Fusion: return "Camera + LiDAR";
+    case ComparisonSource::Dataset: return "Dataset labels";
+  }
+  return "Dataset labels";
+}
+
+ImU32 SourceColor(ComparisonSource source)
+{
+  switch (source) {
+    case ComparisonSource::Lidar: return IM_COL32(83, 190, 255, 255);
+    case ComparisonSource::Fusion: return IM_COL32(233, 151, 255, 255);
+    case ComparisonSource::Dataset: return IM_COL32(104, 230, 154, 255);
+  }
+  return IM_COL32_WHITE;
+}
+
 struct CameraLidarPreview {
   SessionFrame frame;
   std::optional<std::vector<KittiPoint>> scan;
   std::unique_ptr<studio::render::Renderer> renderer;
   studio::render::Texture texture;
   std::vector<ProjectedPoint> points;
+  std::optional<FusionResults> results;
+  std::vector<ProjectedBox> boxes;
+  std::filesystem::path results_file;
   std::string error;
+  std::string results_error;
   ImVec2 viewport_size{};
   std::size_t camera{};
+  ComparisonSource source = ComparisonSource::Dataset;
   bool open = true;
   bool load_camera = true;
   bool overlay = true;
+  bool show_missed = true;
+  bool project_boxes = true;
 };
 
 std::optional<CameraLidarPreview> preview;
+lidar_viewer::FileDialog results_picker;
+
+void SameLineIfWidthFits(float width)
+{
+  const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + width <= right) ImGui::SameLine();
+}
+
+float CheckboxWidth(const char* label)
+{
+  return ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x + ImGui::CalcTextSize(label).x;
+}
+
+const FusionDetectionResult* SelectedDetector(const CameraLidarPreview& state)
+{
+  if (!state.results || state.source == ComparisonSource::Dataset) return nullptr;
+  const auto& result = state.source == ComparisonSource::Lidar ? state.results->lidar : state.results->fusion;
+  return result ? &*result : nullptr;
+}
+
+void RefreshBoxes(CameraLidarPreview& state)
+{
+  state.boxes.clear();
+  if (!state.results) return;
+  const auto& camera = state.frame.cameras[state.camera];
+  const ReviewCamera view{camera, *camera.geometry, "session_calibration"};
+  const auto add = [&](const ReviewBox& box, std::optional<double> score, ImU32 color, const char* outcome) {
+    if (auto projection = ProjectReviewBox(box, view); projection && !projection->edges.empty()) {
+      state.boxes.push_back({std::move(*projection), box.label, score, color, outcome});
+    }
+  };
+
+  const auto color = SourceColor(state.source);
+  if (state.source == ComparisonSource::Dataset) {
+    for (const auto& row : state.results->dataset.boxes) add(row.box, row.score, color, nullptr);
+  } else if (const auto* detector = SelectedDetector(state)) {
+    for (const auto& row : detector->boxes) {
+      add(row.box, row.score, row.false_positive ? FalsePositiveColor : color,
+          row.false_positive ? "False positive" : "Matched dataset label");
+    }
+    if (state.show_missed) {
+      for (const auto& box : detector->missed) add(box, {}, MissedColor, "Missed dataset label");
+    }
+  }
+}
+
+void ReadPickedResults(CameraLidarPreview& state)
+{
+  const auto picked = results_picker.Poll();
+  if (!picked) return;
+  if (!picked->error.empty()) {
+    state.results_error = picked->error;
+  } else if (!picked->path.empty()) {
+    try {
+      state.results = LoadFusionResults(picked->path, state.frame);
+      state.results_file = picked->path;
+      state.source = state.results->lidar ? ComparisonSource::Lidar
+                   : state.results->fusion ? ComparisonSource::Fusion : ComparisonSource::Dataset;
+      state.project_boxes = true;
+      state.results_error.clear();
+    } catch (const std::exception& problem) {
+      state.results_error = problem.what();
+    }
+  }
+}
+
+void DrawComparison(CameraLidarPreview& state)
+{
+  ReadPickedResults(state);
+  ImGui::BeginDisabled(results_picker.Active());
+  if (ImGui::Button("Open results...")) {
+    try {
+      results_picker.OpenFile(state.results_file.empty() ? std::filesystem::current_path()
+                                                         : state.results_file.parent_path());
+    } catch (const std::exception& problem) {
+      state.results_error = problem.what();
+    }
+  }
+  ImGui::EndDisabled();
+  if (ImGui::IsItemHovered() && !state.results_file.empty()) {
+    ImGui::SetTooltip("%s", state.results_file.filename().u8string().c_str());
+  }
+  if (state.results) {
+    constexpr float comparison_width = 185.f;
+    SameLineIfWidthFits(comparison_width);
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x, 1.f, comparison_width));
+    if (ImGui::BeginCombo("##DetectionSource", SourceLabel(state.source))) {
+      for (const auto source : ComparisonSources) {
+        if (ImGui::Selectable(SourceLabel(source), source == state.source)) {
+          state.source = source;
+          state.project_boxes = true;
+        }
+      }
+      ImGui::EndCombo();
+    }
+
+    if (const auto* detector = SelectedDetector(state)) {
+      if (!detector->missed.empty()) {
+        constexpr char missed_label[] = "Show missed boxes";
+        SameLineIfWidthFits(CheckboxWidth(missed_label));
+        if (ImGui::Checkbox(missed_label, &state.show_missed)) state.project_boxes = true;
+      }
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(SourceColor(state.source)), "%zu matched", detector->matched);
+      if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+        ImGui::TextUnformatted(detector->name.c_str());
+        ImGui::Text("Same-class centers within %.2f m", state.results->match_distance_m);
+        ImGui::EndTooltip();
+      }
+      const auto false_positives = std::count_if(detector->boxes.begin(), detector->boxes.end(),
+                                                [](const auto& box) { return box.false_positive; });
+      const auto draw_count = [](std::size_t count, const char* label, ImU32 color) {
+        char text[64];
+        std::snprintf(text, sizeof(text), "%zu %s", count, label);
+        SameLineIfWidthFits(ImGui::CalcTextSize(text).x);
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s", text);
+      };
+      draw_count(static_cast<std::size_t>(false_positives), "false positives", FalsePositiveColor);
+      draw_count(detector->missed.size(), "missed", MissedColor);
+    } else if (state.source == ComparisonSource::Dataset) {
+      ImGui::Text("%zu dataset boxes in this frame", state.results->dataset.boxes.size());
+    } else {
+      ImGui::TextWrapped("%s results are unavailable for this frame.", SourceLabel(state.source));
+    }
+  }
+  if (!state.results_error.empty()) ImGui::TextWrapped("%s", state.results_error.c_str());
+}
 
 bool AvailableCamera(const SessionCamera& camera)
 {
@@ -109,6 +280,36 @@ void LoadCamera(CameraLidarPreview& state)
   }
 }
 
+void DrawBoxes(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVec2 origin, float scale)
+{
+  const auto mouse = ImGui::GetMousePos();
+  const double x = (mouse.x - origin.x) / scale;
+  const double y = (mouse.y - origin.y) / scale;
+  const ProjectedBox* hovered = nullptr;
+  double area = std::numeric_limits<double>::infinity();
+  const bool inspect = ImGui::IsItemHovered();
+  for (const auto& box : boxes) {
+    for (const auto& edge : box.image.edges) {
+      draw.AddLine({origin.x + float(edge[0]) * scale, origin.y + float(edge[1]) * scale},
+                   {origin.x + float(edge[2]) * scale, origin.y + float(edge[3]) * scale}, box.color, 1.5f);
+    }
+    if (inspect) {
+      const auto& b = box.image.bounds;
+      const double candidate_area = (b[2] - b[0]) * (b[3] - b[1]);
+      if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && candidate_area < area) {
+        hovered = &box;
+        area = candidate_area;
+      }
+    }
+  }
+  if (hovered && ImGui::BeginTooltip()) {
+    ImGui::TextUnformatted(hovered->label.c_str());
+    if (hovered->outcome) ImGui::TextUnformatted(hovered->outcome);
+    if (hovered->score) ImGui::Text("Confidence %.3f", *hovered->score);
+    ImGui::EndTooltip();
+  }
+}
+
 void DrawImage(const CameraLidarPreview& state)
 {
   if (!state.texture.handle) return;
@@ -130,18 +331,20 @@ void DrawImage(const CameraLidarPreview& state)
   const ImVec2 size{width * scale, height * scale};
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - size.x) * .5f);
   ImGui::Image(ImTextureID(state.texture.handle), size);
-  if (!state.overlay) return;
 
   const auto origin = ImGui::GetItemRectMin();
   const float radius = std::clamp(size.x / 700.f, 1.f, 2.f);
   auto* draw = ImGui::GetWindowDrawList();
   draw->PushClipRect(origin, ImGui::GetItemRectMax(), true);
-  for (const auto& p : state.points) {
-    const double t = (p.range - first) / span;
-    const float x = origin.x + p.x * scale, y = origin.y + p.y * scale;
-    const auto color = IM_COL32(255 - int(t * 145), 173 + int(t * 42), 54 + int(t * 197), 235);
-    draw->AddRectFilled({x - radius, y - radius}, {x + radius, y + radius}, color);
+  if (state.overlay) {
+    for (const auto& p : state.points) {
+      const double t = (p.range - first) / span;
+      const float x = origin.x + p.x * scale, y = origin.y + p.y * scale;
+      const auto color = IM_COL32(255 - int(t * 145), 173 + int(t * 42), 54 + int(t * 197), 235);
+      draw->AddRectFilled({x - radius, y - radius}, {x + radius, y + radius}, color);
+    }
   }
+  DrawBoxes(state.boxes, *draw, origin, scale);
   draw->PopClipRect();
 }
 }
@@ -196,6 +399,7 @@ void DrawCameraLidarPreview()
         if (ImGui::Selectable(state.frame.cameras[i].channel.c_str(), state.camera == i) && state.camera != i) {
           state.camera = i;
           state.load_camera = true;
+          state.project_boxes = true;
         }
         ImGui::PopID();
       }
@@ -205,11 +409,8 @@ void DrawCameraLidarPreview()
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted(state.frame.cameras.front().channel.c_str());
   }
-  const auto& style = ImGui::GetStyle();
-  constexpr char overlay_label[] = "LiDAR overlay";
-  const float overlay_width = ImGui::GetFrameHeight() + style.ItemInnerSpacing.x + ImGui::CalcTextSize(overlay_label).x;
-  const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
-  if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + overlay_width <= right) ImGui::SameLine();
+  constexpr char overlay_label[] = "LiDAR points";
+  SameLineIfWidthFits(CheckboxWidth(overlay_label));
   ImGui::Checkbox(overlay_label, &state.overlay);
   SameLineIfFits("Close");
   if (ImGui::Button("Close")) {
@@ -218,7 +419,9 @@ void DrawCameraLidarPreview()
     return;
   }
 
+  DrawComparison(state);
   if (std::exchange(state.load_camera, false)) LoadCamera(state);
+  if (std::exchange(state.project_boxes, false)) RefreshBoxes(state);
   const auto& camera = state.frame.cameras[state.camera];
   if (camera.timestamp_ns && state.frame.timestamp_ns && !camera.timestamp_domain.empty() &&
       camera.timestamp_domain == state.frame.timestamp_domain) {
@@ -232,6 +435,7 @@ void DrawCameraLidarPreview()
 
 void ReleaseCameraLidarPreviewImages()
 {
+  results_picker.Cancel();
   preview.reset();
 }
 }

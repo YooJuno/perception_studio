@@ -25,6 +25,28 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 하단 **Open**에서 준비한 KITTI 또는 nuScenes 녹화의 `frames.jsonl`을 고르고 **Camera + LiDAR**를 누른다. 선택한 카메라 영상에 같은 프레임의 LiDAR 점이 거리별 색으로 표시된다. 카메라를 바꾸거나 점 표시를 끌 수 있으며, 기록에 시각과 공통 시간 기준이 있으면 두 센서의 촬영 시각 차이가 표시된다. 이미 준비 녹화를 연 상태에서는 상단 작업 공간 메뉴의 **Camera + LiDAR preview…**로 다시 연다.
 
+### nuScenes 3D 검출 비교
+
+**Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 같은 영상에서 전환할 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 점군 표시와 박스 비교는 독립적으로 조작한다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
+
+Studio Python으로 준비 녹화를 검사하고 공식 주석부터 열 수 있다. 이미 저장한 LiDAR 검출은 `--lidar-labels`에 각 씬의 `result/labels` 폴더를 지정해 함께 볼 수 있다.
+
+```sh
+.venv/bin/python tools/fusion_comparison.py "$prepared_recording" --output ./fusion-inputs
+```
+
+융합 추론은 원저자의 CUDA 환경과 공개 가중치를 사용한다. LCF3D 체크아웃은 `a288fdf1d60366b5f4fe4a8d4e93fd1be48b6080`으로 맞춘다. 카메라는 nuScenes Faster R-CNN, LiDAR는 nuScenes PointPillars FPN `fca299c1`, 보완 단계는 nuScenes Frustum PointNet 가중치를 사용한다. [LCF3D 실행 환경과 가중치](https://github.com/CarloSgaravatti/LCF3D/tree/a288fdf1d60366b5f4fe4a8d4e93fd1be48b6080)
+
+```sh
+"$lcf3d_python" tools/lcf3d_inference.py --upstream "$lcf3d_checkout" --dataset-root "$nuscenes_mini" \
+  --camera-weights "$faster_rcnn" --lidar-weights "$pointpillars" --frustum-weights "$frustum_pointnet" \
+  --output ./lcf3d-mini-val
+.venv/bin/python tools/fusion_comparison.py "$prepared_recording" \
+  --lcf3d-run ./lcf3d-mini-val --output ./fusion-results
+```
+
+원저자 평가기는 `mini_val` 81개 프레임을 처리한다. 실행기는 원저자 융합 코드가 사용하는 같은 LiDAR 검출에서 융합 전 결과를 저장하고, 두 결과의 공식 지표와 가중치·출력 해시를 함께 남긴다. 마지막 명령이 만든 `fusion-results/report.json`을 앱에서 연다.
+
 ## 이어서 개발하기
 
 **nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교를 구현했다.** 공식 객체 박스로 이동 객체 점 제거율과 정지 객체 점 보존율을 확인할 수 있다. 검수 수정본과 점 단위 참조를 사용하면 더 넓은 범위에서 품질을 비교할 수 있다. 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 카메라 모델용 CUDA 환경 준비는 같은 컴퓨터에서 병행할 수 있다.
