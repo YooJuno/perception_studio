@@ -1,6 +1,7 @@
 #include "perception/workspace.hpp"
 #include "perception/industrial.hpp"
 #include "perception/session.hpp"
+#include "camera_lidar_preview.hpp"
 #include "navsim_review_ui.hpp"
 #include "session_labels.hpp"
 
@@ -111,6 +112,7 @@ void ReleaseWorkspaceImages()
   industrial::ReleaseStudyPreview();
   industrial::ReleaseMaskPreview();
   ReleaseLabelReviewImages();
+  ReleaseCameraLidarPreviewImages();
   ReleaseNavsimReviewImages();
 }
 

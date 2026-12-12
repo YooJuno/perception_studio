@@ -9,6 +9,7 @@
 #include "session_detection_ui.hpp"
 #include "session_review_bundle_ui.hpp"
 #include "session_labels.hpp"
+#include "camera_lidar_preview.hpp"
 #include "track_review.hpp"
 #include "tracking_evaluation.hpp"
 #include "static_map.hpp"
@@ -477,7 +478,17 @@ void DrawSessionMenu(bool busy)
     }
   }
   if (!active_session) return;
-  if (CanRunLidarResearch(active_session->frames.at(active_frame))) {
+  const auto& active = active_session->frames.at(active_frame);
+  if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Camera + LiDAR preview...", nullptr, false, available)) {
+    try {
+      OpenCameraLidarPreview(active);
+    } catch (const std::exception& problem) {
+      error = problem.what();
+      selected_frame = static_cast<int>(active_frame + 1);
+      show_dialog = true;
+    }
+  }
+  if (CanRunLidarResearch(active)) {
     const auto directory = DrivingDatasets();
     if (ImGui::MenuItem("Mapping research...", nullptr, false, available && !directory.empty()))
       OpenLidarResearch(active_session, active_frame, directory.parent_path() / "mapping-research");
@@ -573,6 +584,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     }
   }
   DrawLabelReview();
+  DrawCameraLidarPreview();
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
   DrawNuScenesTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "static-scenes");
   DrawReviewedSceneExport();
@@ -608,7 +620,25 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     const bool open_frame = PrimaryAction(frame_workspace == current ? "Open frame" : "Open LiDAR frame");
     SameLineIfFits("Open LiDAR scene");
     const bool open_scene = ImGui::Button("Open LiDAR scene");
-    if (open_frame || open_scene) {
+    bool preview = false;
+    if (!frame.cameras.empty()) {
+      const bool available = CanPreviewCameraLidar(frame);
+      SameLineIfFits("Camera + LiDAR");
+      ImGui::BeginDisabled(!available);
+      preview = ImGui::Button("Camera + LiDAR");
+      ImGui::EndDisabled();
+      if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("A readable scan and a calibrated camera image are needed.");
+    }
+    if (preview) {
+      try {
+        OpenCameraLidarPreview(frame);
+        pending_session.reset();
+        ImGui::CloseCurrentPopup();
+      } catch (const std::exception& problem) {
+        error = problem.what();
+      }
+    } else if (open_frame || open_scene) {
       try {
         const auto target = open_scene ? Workspace::Lidar : frame_workspace;
         CheckFrame(*session, index, pending_review_root, target);
@@ -627,7 +657,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
       }
     }
     ImGui::EndDisabled();
-    ImGui::SameLine();
+    SameLineIfFits("Close");
   }
   ImGui::BeginDisabled(loading.valid());
   if (ImGui::Button("Close")) {
