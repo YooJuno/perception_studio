@@ -1,6 +1,7 @@
 """Add prepared recording operations to the pinned Vision Studio worker."""
 
 from contextlib import suppress
+from itertools import islice
 import json
 from pathlib import Path
 import sys
@@ -55,6 +56,31 @@ def close_source(source):
     if hasattr(source, "close"):
         with suppress(Exception):
             source.close()
+
+
+def live_mapping_preview(workbench):
+    session = workbench.session
+    cloud_size = len(session.cloud.cells)
+    max_preview_points = 4000
+    point_stride = max(1, (cloud_size + max_preview_points - 1) // max_preview_points)
+    points = [{"position": point.tolist(), "color_rgb": np.rint(color).astype(np.uint8).tolist()}
+              for point, color, _ in islice(session.cloud.cells.values(), 0, None, point_stride)]
+    accepted = [pose for pose in session.poses if pose["pose_valid"]]
+    max_preview_segments = 500
+    pose_stride = max(1, (len(accepted) - 1 + max_preview_segments - 1) // max_preview_segments)
+    path = accepted[::pose_stride]
+    if accepted and path[-1] is not accepted[-1]:
+        path.append(accepted[-1])
+    lines = [{"start": first["position"], "end": second["position"], "color_rgb": [70, 230, 140]}
+             for first, second in zip(path, path[1:])]
+    report = {**workbench.state["report"], "processed_frames": len(session.poses),
+              "next_frame": session.next_frame, "accepted_poses": len(accepted), "pose_count": len(accepted),
+              "last_pose": accepted[-1] if accepted else None, "cloud_points": cloud_size,
+              "cloud_voxel_size_m": session.cloud.voxel_size_m, "landmark_count": len(session.landmarks),
+              "grid_status": None}
+    return {"kind": "rgbd_mapping", "preview_kind": "live_mapping", "report": report,
+            "primitives": {"frame_id": session.frame_id, "units": "meters",
+                           "boxes": [], "lines": lines, "points": points}}
 
 
 def prepared_frame(engine, base_engine, request):
@@ -129,6 +155,8 @@ def main():
                 return prepared_frame(self, base_engine, request)
             response = super().handle(request)
             metadata = response[0]
+            if op == "workbench" and request.get("action") == "mapping_advance" and request.get("preview") is True:
+                metadata["workspace"] = live_mapping_preview(self.workbench)
             if op == "workbench" and request.get("action") == "scene_open" and request.get("recording_scene") is True:
                 metadata["workspace"]["recording_input"] = getattr(self.source, "input_path", None)
             if op in {"open", "demo"} and hasattr(self, "workbench"):

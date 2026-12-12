@@ -56,6 +56,36 @@ class Backend {]=])
       });]=] [=[        s.runs=std::make_shared<std::vector<RunView>>();s.source_generation=generation;++s.scene_revision;
         if(r.meta.contains("workspace"))ApplyWorkspace(s,r);
       });]=])
+        perception_change(backend [=[    if(reply.pixels||kind_changed) {]=]
+          [=[    if(reply.pixels||kind_changed||(workspace.contains("preview_kind")&&workspace.at("preview_kind")=="live_mapping")) {]=])
+        perception_change(backend [=[      int processed=0;
+      std::string mapping_error;
+      try {
+        while(processed<count&&!cancel_&&generation==generation_) {
+          const auto batch=Rpc({{"op","workbench"},{"action","mapping_advance"},
+                                {"frames",std::min(4,count-processed)}});
+          const int next=batch.meta.at("processed_frames").get<int>();
+          if(next<=processed||next>count)throw std::runtime_error("Mapping progress disagrees with the selected range");
+          processed=next;
+          Publish([&](Snapshot&s){s.completed=processed;});]=] [=[      int processed=0;
+      auto last_preview=std::chrono::steady_clock::time_point{};
+      std::string mapping_error;
+      try {
+        while(processed<count&&!cancel_&&generation==generation_) {
+          const auto time=std::chrono::steady_clock::now();
+          const bool preview=processed==0||time-last_preview>=std::chrono::milliseconds(250);
+          const int batch_size=processed==0?1:std::min(4,count-processed);
+          const auto batch=Rpc({{"op","workbench"},{"action","mapping_advance"},
+                                {"frames",batch_size},{"preview",preview}});
+          if(generation!=generation_)return;
+          const int next=batch.meta.at("processed_frames").get<int>();
+          if(next<=processed||next>count)throw std::runtime_error("Mapping progress disagrees with the selected range");
+          processed=next;
+          Publish([&](Snapshot&s){
+            if(batch.meta.contains("workspace"))ApplyWorkspace(s,batch);
+            s.completed=processed;
+          });
+          if(preview)last_preview=std::chrono::steady_clock::now();]=])
         perception_change(backend [=[  void Calibration(const std::string&path) {]=] [=[  // Camera pixels and the scene are committed in one snapshot.
   void OpenPreparedFrame(perception::PreparedVisionFrameRequest request) {
     const auto generation=++generation_;

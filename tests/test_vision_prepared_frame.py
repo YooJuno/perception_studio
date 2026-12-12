@@ -139,3 +139,60 @@ class VisionPreparedFrameTests(unittest.TestCase):
                 self.assertEqual(workspace["kind"], "scene")
                 self.assertFalse(workspace.get("recording_input"))
                 self.assertEqual(workspace["report"]["scene_id"], fixture["scene_id"])
+
+    def test_live_mapping_keeps_legacy_progress_and_final_export(self):
+        from modules.vision.tests.test_rgbd import Fixture
+
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            fixture = Fixture(root)
+            open_mapping = {"op": "workbench", "action": "mapping_open", "path": str(root), "max_frames": 3}
+            advance = {"op": "workbench", "action": "mapping_advance", "frames": 1}
+            result = {"op": "workbench", "action": "mapping_result"}
+            save = {"op": "workbench", "action": "mapping_export"}
+            requests = [open_mapping, advance, {**advance, "preview": True}, advance, result,
+                        {**save, "output_dir": str(root / "with-preview")},
+                        open_mapping, advance, advance, advance, result,
+                        {**save, "output_dir": str(root / "baseline")}]
+            replies = self.worker_requests(requests, root)
+            for request, (metadata, _) in zip(requests, replies):
+                self.assertTrue(metadata["ok"], f"{request} {metadata.get('error', '')}")
+
+            legacy, pixels = replies[8]
+            self.assertEqual(legacy, {"ok": True, "processed_frames": 2, "next_frame": 2, "image_bytes": 0})
+            self.assertEqual(pixels, b"")
+            live, pixels = replies[2]
+            preview = live.pop("workspace")
+            self.assertEqual(live, legacy)
+            self.assertEqual(pixels, b"")
+            self.assertEqual((preview["kind"], preview["preview_kind"]), ("rgbd_mapping", "live_mapping"))
+            report, primitives = preview["report"], preview["primitives"]
+            self.assertEqual((report["processed_frames"], report["next_frame"], report["accepted_poses"]), (2, 2, 2))
+            self.assertIsNone(report["grid_status"])
+            self.assertEqual((primitives["frame_id"], primitives["units"]), ("camera0_flu", "meters"))
+            self.assertGreater(report["cloud_points"], 4000)
+            self.assertGreater(len(primitives["points"]), 0)
+            self.assertLessEqual(len(primitives["points"]), 4000)
+            np.testing.assert_allclose([point["position"][0] for point in primitives["points"]], 3., atol=.05)
+            self.assertEqual(len(primitives["lines"]), 1)
+            segment, = primitives["lines"]
+            self.assertEqual(segment["start"], [0., 0., 0.])
+            self.assertEqual(segment["end"], report["last_pose"]["position"])
+            np.testing.assert_allclose(segment["end"], [0., -7 * 3 / 220, 0.], atol=.025)
+            self.assertEqual(report["last_pose"]["timestamp_ns"], fixture.manifest["frames"][1]["timestamp_ns"])
+
+            final, pixels = replies[4]
+            baseline = replies[10][0]["workspace"]["report"]
+            self.assertTrue(pixels)
+            self.assertEqual(final["workspace"]["preview_kind"], "frame")
+            report = final["workspace"]["report"]
+            self.assertEqual((report["processed_frames"], report["accepted_poses"], report["next_frame"]), (3, 3, None))
+            for key in ("processed_frames", "next_frame", "accepted_poses", "cloud_points", "landmark_count", "grid_status"):
+                self.assertEqual(report[key], baseline[key], key)
+            saved = replies[5][0]["workspace"]["report"]["exports"]
+            baseline_saved = replies[11][0]["workspace"]["report"]["exports"]
+            for key in ("ply", "trajectory_tum"):
+                self.assertEqual(Path(saved[key]).read_bytes(), Path(baseline_saved[key]).read_bytes(), key)
+            with np.load(saved["landmarks_npz"]) as landmarks, np.load(baseline_saved["landmarks_npz"]) as baseline_landmarks:
+                for key in ("points", "descriptors"):
+                    np.testing.assert_array_equal(landmarks[key], baseline_landmarks[key])

@@ -133,6 +133,8 @@ function(perception_vision_mapping_controls source)
     ImGui::Text("%d poses   %d points",report.value("accepted_poses",0),report.value("cloud_points",0));]=]
     [=[    ImGui::Text("%d / %d frames processed",report.value("processed_frames",0),last-first+1);
     ImGui::Text("%d points",report.value("cloud_points",0));]=])
+  perception_change(${source} [=[  if(has_session&&report.value("processed_frames",0)>0) {]=]
+    [=[  if(has_session&&report.value("processed_frames",0)>0&&!(s.busy&&s.operation=="mapping")) {]=])
   perception_change(${source} [=[    if(ImGui::CollapsingHeader("Export location",ImGuiTreeNodeFlags_SpanLabelWidth)) {
       ImGui::SetNextItemWidth(-1);
       ImGui::InputTextWithHint("##MapExportPath","Default: .cache/exports",u.export_folder,sizeof(u.export_folder));
@@ -286,7 +288,8 @@ function(perception_vision_mapping_controls source)
   if(!stale_map&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {
     if(ImGui::Button(u.work_camera.top?"Perspective":"Top view"))u.work_camera.top=!u.work_camera.top;
     ImGui::SameLine();
-    if(ImGui::Button("Fit map"))FitWorkbenchView(u);]=] [=[  const bool has_result_preview=u.work_image.handle&&kind!="empty"&&
+    if(ImGui::Button("Fit map"))FitWorkbenchView(u);]=] [=[  const bool mapping_waiting=s.busy&&s.operation=="mapping"&&s.completed==0;
+  const bool has_result_preview=!mapping_waiting&&u.work_image.handle&&kind!="empty"&&
     (!has_session||report.value("processed_frames",0)>0);
   const bool grid_preview=has_grid&&Field(workspace,"preview_kind")!="frame";
   const bool has_query_preview=report.contains("localization");
@@ -299,7 +302,7 @@ function(perception_vision_mapping_controls source)
     if(toolbar_toggle(label,u.work_show_preview))u.work_show_preview=!u.work_show_preview;
   }
   const bool show_result_preview=has_result_preview&&(kind=="occupancy_grid"||(can_toggle_result&&u.work_show_preview));
-  const bool has_map=!stale_map&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty());
+  const bool has_map=!mapping_waiting&&!stale_map&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty());
   if(has_map) {
     if(can_toggle_result)SameLineIfFits("Top view");
     ImGui::BeginDisabled(show_result_preview);
