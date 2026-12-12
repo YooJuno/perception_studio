@@ -49,19 +49,25 @@ constexpr int kExamplesPage=4;]=])
   const bool examples=u.page==kExamplesPage;
   const bool mapping=u.page==1||u.page==7||u.page==3;
   const bool research=u.page==5||u.page==2;
-  auto tab=[](const char* label,bool selected) {
-    if(selected)ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});
+  const auto tab=[](const char* label,bool selected) {
+    ImGui::PushStyleVar(ImGuiStyleVar_FrameBorderSize,0.f);
+    ImGui::PushStyleColor(ImGuiCol_Button,{0.f,0.f,0.f,0.f});
     const bool clicked=ImGui::Button(label);
-    if(selected)ImGui::PopStyleColor();
+    if(selected) {
+      const auto start=ImGui::GetItemRectMin();
+      const auto end=ImGui::GetItemRectMax();
+      const float inset=ImGui::GetStyle().FramePadding.x;
+      ImGui::GetWindowDrawList()->AddRectFilled({start.x+inset,end.y-2.f},{end.x-inset,end.y},
+                                               ImGui::GetColorU32(ImGuiCol_CheckMark));
+    }
+    ImGui::PopStyleColor();
+    ImGui::PopStyleVar();
     return clicked;
   };
+  const float examples_x=ImGui::GetCursorPosX()+ImGui::GetContentRegionAvail().x-
+                         ImGui::CalcTextSize("Examples").x-2.f*ImGui::GetStyle().FramePadding.x;
   ImGui::AlignTextToFramePadding();
   Text("VISION STUDIO");
-  perception::SameLineIfFits("Examples");
-  if(tab("Examples",examples)) {
-    u.page=kExamplesPage;
-    u.playing=false;
-  }
   perception::SameLineIfFits("Camera");
   if(tab("Camera",!examples&&!mapping&&!research)) {
     if(IsSurround(s))ShowInputIn(u,6,3);
@@ -77,10 +83,17 @@ constexpr int kExamplesPage=4;]=])
     u.page=5;
     u.playing=false;
   }
+  perception::SameLineIfFits("Examples");
+  ImGui::SetCursorPosX(std::max(ImGui::GetCursorPosX(),examples_x));
+  if(tab("Examples",examples)) {
+    u.page=kExamplesPage;
+    u.playing=false;
+  }
   ImGui::Separator();
 
   if(u.page==1||u.page==7||u.page==3) {
-    if(tab("3D map",u.page==7))ShowInputIn(u,7,0);
+    const char* canvas=Field(*s.workspace,"kind")=="scene"&&!SupportsMapping(s)?"3D scene":"3D map";
+    if(tab(canvas,u.page==7))ShowInputIn(u,7,0);
     perception::SameLineIfFits("Camera trajectory");
     if(tab("Camera trajectory",u.page==1)) {
       if(IsSurround(s))u.page=1;

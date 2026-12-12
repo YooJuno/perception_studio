@@ -21,6 +21,8 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 데이터가 열린 뒤에도 상단 **Examples**에서 예제를 다시 고를 수 있다. 보유 파일은 하단 **Open**에서 열고, **What can I run?**에서 현재 데이터가 지원하는 작업을 확인한다. 네 대의 보정된 카메라가 있는 예제는 **Examples → Surround view**에서 고르면 카메라 화면에 합성 영상이 열린다.
 
+**Vision → Mapping**의 **Input recording**은 녹화 이름, 센서 형식, 사용할 프레임 범위를 표시한다. **View input frames**에서 RGB와 실측 깊이 또는 보정된 스테레오 영상을 나란히 확인하고 **Back to map**으로 지도에 돌아간다. 준비된 nuScenes 주석 장면은 같은 프레임의 실측 LiDAR 점과 3D 박스를 함께 표시하며 **View camera frame**으로 해당 카메라 영상도 볼 수 있다.
+
 ### 카메라와 LiDAR 함께 보기
 
 하단 **Open**에서 준비한 KITTI 또는 nuScenes 녹화의 `frames.jsonl`을 고르고 **Camera + LiDAR**를 누른다. 선택한 카메라 영상에 같은 프레임의 LiDAR 점이 거리별 색으로 표시된다. 카메라를 바꾸거나 점 표시를 끌 수 있으며, 기록에 시각과 공통 시간 기준이 있으면 두 센서의 촬영 시각 차이가 표시된다. 이미 준비 녹화를 연 상태에서는 상단 작업 공간 메뉴의 **Camera + LiDAR preview…**로 다시 연다.

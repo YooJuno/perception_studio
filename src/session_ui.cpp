@@ -20,6 +20,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <cstdlib>
 #include <future>
 #include <limits>
@@ -48,6 +49,21 @@ std::string requested_frame;
 bool pending_lidar_frame{};
 bool show_dialog{};
 std::string error;
+
+const SessionCamera* PreparedVisionCamera(const SessionFrame& frame, const std::filesystem::path& input)
+{
+  if (input.empty()) return nullptr;
+  const auto normalized = input.lexically_normal();
+  const auto labels = active_review_root.empty() ? std::filesystem::path{}
+                                                 : SessionLabelDirectory(frame, active_review_root);
+  for (const auto& camera : frame.cameras) {
+    if (camera.image.lexically_normal() == normalized ||
+        (!labels.empty() && (labels / std::filesystem::u8path(camera.channel + ".jpg")).lexically_normal() == normalized)) {
+      return &camera;
+    }
+  }
+  return nullptr;
+}
 
 void DetachPreparedSession()
 {
@@ -382,6 +398,42 @@ std::optional<FrameHandle> PreparedLidarFrame()
   const auto& frame = active_session->frames.at(active_frame);
   if (frame.dataset == "nuscenes" && frame.scan.extension() == ".bin") return MakeLidarFrame(frame);
   return std::nullopt;
+}
+
+std::string PreparedVisionRecording(const std::filesystem::path& input)
+{
+  if (!active_session) return {};
+  const auto& frame = active_session->frames.at(active_frame);
+  const auto* camera = PreparedVisionCamera(frame, input);
+  return camera ? frame.scene + " / " + camera->channel : std::string{};
+}
+
+std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,
+    std::string_view token, std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates)
+{
+  if (!active_session || timestamp_domain.empty() || (coordinates != "lidar_flu" && coordinates != "world")) return {};
+  const auto& frame = active_session->frames.at(active_frame);
+  if (frame.token != token || frame.timestamp_ns != timestamp_ns || frame.timestamp_domain != timestamp_domain ||
+      !PreparedVisionCamera(frame, input) || (coordinates == "world" && !frame.world_from_lidar)) return {};
+  const auto scan = LoadFramePoints(MakeLidarFrame(frame)).points;
+  constexpr std::size_t max_points = 65000;
+  const auto stride = std::max(std::size_t{1}, (scan.size() + max_points - 1) / max_points);
+  std::vector<std::array<float, 3>> points;
+  points.reserve((scan.size() + stride - 1) / stride);
+  for (std::size_t index = 0; index < scan.size(); index += stride) {
+    const auto& point = scan[index];
+    if (!(std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z))) continue;
+    std::array<float, 3> xyz{point.x, point.y, point.z};
+    if (coordinates == "world") {
+      const auto& pose = *frame.world_from_lidar;
+      for (std::size_t axis = 0; axis < xyz.size(); ++axis) {
+        const auto row = 4 * axis;
+        xyz[axis] = static_cast<float>(pose[row] * point.x + pose[row + 1] * point.y + pose[row + 2] * point.z + pose[row + 3]);
+      }
+    }
+    points.push_back(xyz);
+  }
+  return points;
 }
 
 std::optional<std::string> PreparedLidarProfile()

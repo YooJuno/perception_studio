@@ -8,6 +8,7 @@
 #include <GLFW/glfw3.h>
 #include <imgui.h>
 #include <algorithm>
+#include <cfloat>
 #include <cstdint>
 #include <exception>
 #include <utility>
@@ -127,23 +128,34 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
   const bool vision = current == Workspace::Vision;
   const auto next = vision ? Workspace::Lidar : Workspace::Vision;
   const char* next_name = vision ? "LiDAR" : "Vision";
+  const auto& io = ImGui::GetIO();
+  bool confirm = !busy && !io.WantTextInput && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_K, false);
+  const auto draw_menu = [&] {
+    ImGui::MenuItem(vision ? "Vision" : "LiDAR", nullptr, true, false);
+    confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
+    ImGui::Separator();
+    DrawSessionMenu(busy);
+    if (vision) DrawNavsimReviewMenu(busy);
+  };
+
   ImGui::BeginDisabled(busy);
-  if (ImGui::Button(vision ? "Vision##Workspace" : "LiDAR##Workspace"))
+  if (vision) {
+    ImGui::SetNextWindowSizeConstraints({200.f, 0.f}, {FLT_MAX, FLT_MAX});
+    if (ImGui::BeginCombo("##VisionWorkspace", "Vision", ImGuiComboFlags_WidthFitPreview)) {
+      draw_menu();
+      ImGui::EndCombo();
+    }
+  } else if (ImGui::Button("LiDAR##Workspace")) {
     ImGui::OpenPopup("##PerceptionWorkspaceMenu");
+  }
   ImGui::EndDisabled();
   if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("Finish the active operation before switching workspaces.");
   if (!busy && ImGui::IsItemHovered())
     ImGui::SetTooltip("Switch workspace (Ctrl+Shift+K)");
 
-  const auto& io = ImGui::GetIO();
-  bool confirm = !busy && !io.WantTextInput && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_K, false);
-  if (ImGui::BeginPopup("##PerceptionWorkspaceMenu")) {
-    ImGui::MenuItem(vision ? "Vision" : "LiDAR", nullptr, true, false);
-    confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
-    ImGui::Separator();
-    DrawSessionMenu(busy);
-    if (vision) DrawNavsimReviewMenu(busy);
+  if (!vision && ImGui::BeginPopup("##PerceptionWorkspaceMenu")) {
+    draw_menu();
     ImGui::EndPopup();
   }
   if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);

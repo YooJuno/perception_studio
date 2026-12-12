@@ -1,9 +1,12 @@
 #pragma once
 
+#include <array>
 #include <cstddef>
+#include <cstdint>
 #include <filesystem>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <vector>
 
 struct GLFWwindow;
@@ -32,4 +35,7 @@ void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace wo
                         std::filesystem::path review_root = {}, bool open_scene = false);
 void OpenPreparedSessionReview(SessionReview review);
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace);
+std::string PreparedVisionRecording(const std::filesystem::path& input);
+std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,
+    std::string_view token, std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates);
 }

@@ -1,6 +1,21 @@
 # Show the recording, map action and saved result before optional mapping controls.
 function(perception_vision_mapping_controls source)
-  perception_change(${source} [=[    ImGui::TextDisabled("%d frames",frames);
+  perception_change(${source} [=[  bool work_fit_pending{true},work_show_preview{};]=]
+    [=[  bool work_fit_pending{true},work_show_preview{},work_show_input{};
+  int work_input_index{};]=])
+  perception_change(${source} [=[          u.vo_first=0;u.map_first=0;u.map_last=-1;u.work_show_preview=false;u.perception_scene=false;]=]
+    [=[          u.vo_first=0;u.map_first=0;u.map_last=-1;u.work_show_preview=false;u.work_show_input=false;u.perception_scene=false;]=])
+  perception_change(${source} [=[      const bool has_timeline=s.source.value("count",0)>1&&((u.page==0&&!IsSurround(s))||]=] [=[      if(u.page!=7&&u.work_show_input) {
+        u.work_show_input=false;
+        u.needs_frame=true;
+      }
+      const bool has_timeline=s.source.value("count",0)>1&&((u.page==0&&!IsSurround(s))||]=])
+  perception_change(${source} [=[  ImGui::SeparatorText("Dataset");
+  if(s.source.empty())Muted("No recording selected");
+  else {
+    const auto name=RecordingName(s,datasets);
+    ImGui::TextWrapped("%s",name.c_str());
+    ImGui::TextDisabled("%d frames",frames);
   }
   if(can_map) {
     Muted(s.source.value("stereo_mapping_supported",false)?"Calibrated stereo":"Registered RGB-D");
@@ -13,11 +28,48 @@ function(perception_vision_mapping_controls source)
       u.map_last=u.map_last<0?max_last:std::clamp(u.map_last,u.map_first+1,max_last);
     };
     clamp_last();
-    if(ImGui::CollapsingHeader("Frame range",ImGuiTreeNodeFlags_SpanLabelWidth)) {]=] [=[  }
+    if(ImGui::CollapsingHeader("Frame range",ImGuiTreeNodeFlags_SpanLabelWidth)) {]=] [=[  const float toolbar_height=std::max(28.f,ImGui::GetFrameHeight());
+  const auto vision_input=std::filesystem::u8path(active_path);
+  const auto prepared_name=perception::PreparedVisionRecording(vision_input);
+  const bool stereo_input=s.source.value("stereo_mapping_supported",false);
+  const char* input_view=stereo_input?"mapping_stereo":"mapping_rgbd";
+  const auto request_input_frame=[&](int index) {
+    u.playing=false;
+    u.needs_frame=false;
+    u.work_input_index=index;
+    u.pending_ticket=backend.Frame(index,false,input_view,"annotation",s.source_generation,u.preview_width);
+  };
   const auto clamp_last=[&] {
     const int max_last=std::min(frames-1,u.map_first+MaxMappingFrames-1);
     u.map_last=u.map_last<0?max_last:std::clamp(u.map_last,u.map_first+1,max_last);
   };
+  if(can_map) {
+    u.map_first=std::clamp(u.map_first,0,frames-2);
+    clamp_last();
+  }
+  ImGui::SeparatorText("Input recording");
+  if(s.source.empty())Muted("No recording selected");
+  else {
+    auto name=prepared_name.empty()?RecordingName(s,datasets):prepared_name;
+    if(can_map) {
+      const auto detail=name.find(" — ");
+      if(detail!=std::string::npos)name.resize(detail);
+    }
+    ImGui::TextWrapped("%s",name.c_str());
+    if(!active_path.empty()&&ImGui::BeginItemTooltip()) {
+      ImGui::PushTextWrapPos(ImGui::GetFontSize()*30.f);
+      ImGui::TextUnformatted(active_path.c_str());
+      ImGui::PopTextWrapPos();
+      ImGui::EndTooltip();
+    }
+    if(can_map) {
+      ImGui::TextDisabled("%s",stereo_input?"Calibrated stereo":"Registered RGB-D");
+      ImGui::TextDisabled("Frames %d–%d of %d",u.map_first+1,u.map_last+1,frames);
+    } else if(kind=="scene"&&!prepared_name.empty()) {
+      if(ImGui::Button(u.work_show_input?"Back to 3D scene":"View camera frame",{-1,toolbar_height}))
+        u.work_show_input=!u.work_show_input;
+    } else if(frames>0)ImGui::TextDisabled("%d frame%s",frames,frames==1?"":"s");
+  }
   const auto draw_frame_range=[&] {
     if(!can_map)return;
     ImGui::BeginDisabled(s.busy);
@@ -33,12 +85,38 @@ function(perception_vision_mapping_controls source)
   };
   if(can_map) {
     ImGui::BeginDisabled(s.busy);
-    if(ImGui::Button("Change dataset",{-1,0}))ShowDatasetPicker(u,DatasetPurpose::Mapping,true);
+    if(ImGui::Button(u.work_show_input?"Back to map":"View input frames",{-1,toolbar_height})) {
+      u.work_show_input=!u.work_show_input;
+      if(u.work_show_input)request_input_frame(std::clamp(s.index,u.map_first,u.map_last));
+      else u.needs_frame=true;
+    }
+    if(ImGui::Button("Change dataset",{-1,toolbar_height}))ShowDatasetPicker(u,DatasetPurpose::Mapping,true);
     ImGui::Spacing();
-    u.map_first=std::clamp(u.map_first,0,frames-2);
-    clamp_last();
-    const int count=u.map_last-u.map_first+1;
-    ImGui::TextDisabled("%d of %d frames selected",count,frames);]=])
+    const int count=u.map_last-u.map_first+1;]=])
+  perception_change(${source} [=[      ImGui::SetNextItemWidth(64.f);
+      ImGui::InputInt("First",&u.map_first,0);
+      u.map_first=std::clamp(u.map_first,0,frames-2);
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(64.f);
+      ImGui::InputInt("Last",&u.map_last,0);
+      clamp_last();]=] [=[      int first=u.map_first+1;
+      int last=u.map_last+1;
+      ImGui::SetNextItemWidth(64.f);
+      if(ImGui::InputInt("First",&first,0))u.map_first=std::clamp(first,1,frames-1)-1;
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(64.f);
+      if(ImGui::InputInt("Last",&last,0))u.map_last=std::clamp(last,1,frames)-1;
+      clamp_last();]=])
+  perception_change(${source} [=[      u.work_fit_pending=true;
+      u.work_show_preview=false;]=] [=[      u.work_fit_pending=true;
+      u.work_show_preview=false;
+      if(u.work_show_input)u.needs_frame=true;
+      u.work_show_input=false;]=])
+  perception_change(${source} [=[    if(action=="localize"||action=="plan")u.work_show_preview=true;]=] [=[    if(action=="localize"||action=="plan") {
+      u.work_show_preview=true;
+      if(u.work_show_input)u.needs_frame=true;
+      u.work_show_input=false;
+    }]=])
   perception_change(${source} [=[    ImGui::Text("Frames %d to %d",first,last);
     ImGui::Text("%d / %d processed",report.value("processed_frames",0),last-first+1);
     ImGui::Text("%d poses   %d points",report.value("accepted_poses",0),report.value("cloud_points",0));]=]
@@ -75,5 +153,154 @@ function(perception_vision_mapping_controls source)
 
   ImGui::TableNextColumn();
   ImGui::BeginChild("WorkbenchScene",{0,0},true);]=])
+  perception_change(${source} [=[  ImGui::SeparatorText(kind=="scene"?"3D scene":kind=="occupancy_grid"?"Occupancy grid":"3D map");]=] [=[  if(can_map&&u.work_show_input) {
+    if(!s.busy&&!u.pending_ticket&&(u.work_input_index<u.map_first||u.work_input_index>u.map_last))
+      request_input_frame(std::clamp(u.work_input_index,u.map_first,u.map_last));
+    ImGui::BeginDisabled(s.busy||u.pending_ticket||u.work_input_index<=u.map_first);
+    if(ImGui::Button("Previous frame",{0,toolbar_height}))request_input_frame(u.work_input_index-1);
+    ImGui::EndDisabled();
+    SameLineIfFits("Next frame");
+    ImGui::BeginDisabled(s.busy||u.pending_ticket||u.work_input_index>=u.map_last);
+    if(ImGui::Button("Next frame",{0,toolbar_height}))request_input_frame(u.work_input_index+1);
+    ImGui::EndDisabled();
+    char frame_position[64];
+    std::snprintf(frame_position,sizeof(frame_position),"Frame %d of %d",u.work_input_index+1,frames);
+    SameLineIfFits(frame_position);
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("%s",frame_position);
+    if(!u.pending_ticket&&s.error.empty()&&u.image.handle&&u.image.width>0&&u.image.height>0&&
+        Field(s.frame,"view")==input_view&&s.index==u.work_input_index) {
+      const auto& panels=s.frame.at("input_panels");
+      const auto area=ImGui::GetContentRegionAvail();
+      const auto label_height=ImGui::GetTextLineHeightWithSpacing();
+      const float scale=std::min(area.x/u.image.width,(area.y-label_height)/u.image.height);
+      if(scale>0.f) {
+        const auto width=u.image.width*scale;
+        const auto start=ImGui::GetCursorPosX()+(area.x-width)*.5f;
+        ImGui::SetCursorPosX(start);
+        ImGui::TextUnformatted(panels.at(0).get_ref<const std::string&>().c_str());
+        ImGui::SameLine(start+width*.5f);
+        ImGui::TextUnformatted(panels.at(1).get_ref<const std::string&>().c_str());
+        ImGui::SetCursorPosX(start);
+        ImGui::Image(ImTextureID(u.image.handle),{width,u.image.height*scale});
+      }
+    } else if(s.error.empty())Muted("Loading input frames...");
+    ImGui::EndChild();
+    ImGui::EndTable();
+    return;
+  }
+  if(kind=="scene"&&!can_map&&u.work_show_input&&!prepared_name.empty()) {
+    if(u.image.handle&&u.image.width>0&&u.image.height>0) {
+      const auto area=ImGui::GetContentRegionAvail();
+      const float scale=std::min(area.x/u.image.width,area.y/u.image.height);
+      if(scale>0.f) {
+        const float width=u.image.width*scale;
+        ImGui::SetCursorPosX(ImGui::GetCursorPosX()+(area.x-width)*.5f);
+        ImGui::Image(ImTextureID(u.image.handle),{width,u.image.height*scale});
+      }
+    }
+    ImGui::EndChild();
+    ImGui::EndTable();
+    return;
+  }
+  if(kind=="occupancy_grid")ImGui::SeparatorText("Occupancy grid");]=])
+  perception_change(${source} [=[  Scene work_scene;]=] [=[  Scene work_scene;
+  std::uint64_t work_point_source{};
+  std::size_t work_recorded_points{};
+  std::string work_points_error;]=])
+  perception_change(${source} [=[  if(!stale_map&&u.work_built!=s.workspace_revision) {]=]
+    [=[  if(!stale_map&&(u.work_built!=s.workspace_revision||
+      (kind=="scene"&&u.work_point_source!=s.source_generation))) {]=])
+  perception_change(${source} [=[    if((was_empty||u.work_fit_pending)&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {]=] [=[    u.work_recorded_points=0;
+    u.work_points_error.clear();
+    u.work_point_source=s.source_generation;
+    if(kind=="scene"&&!prepared_name.empty()&&report.contains("timestamp_ns")&&report.at("timestamp_ns").is_number_integer()) {
+      try {
+        const auto points=perception::PreparedVisionLidarPoints(vision_input,Field(report,"scene_id"),
+          report.at("timestamp_ns").get<std::int64_t>(),Field(report,"timestamp_domain"),Field(primitives,"frame_id"));
+        u.work_scene.points.reserve(u.work_scene.points.size()+points.size());
+        const bool local=Field(primitives,"frame_id")=="lidar_flu";
+        for(const auto& point:points) {
+          const float shade=local?std::clamp((point[2]+2.f)/5.f,0.f,1.f):.55f;
+          u.work_scene.points.push_back(V({point[0],point[1],point[2]},
+            {.32f+.35f*shade,.51f+.25f*shade,.61f+.23f*shade,1.f}));
+        }
+        u.work_recorded_points=points.size();
+      } catch(const std::exception& error) {
+        u.work_points_error=error.what();
+      }
+    }
+    if((was_empty||u.work_fit_pending||u.work_recorded_points)&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {]=])
+  perception_change(${source} [=[      FitWorkbenchView(u);
+      u.work_fit_pending=false;]=] [=[      FitWorkbenchView(u);
+      if(u.work_recorded_points&&Field(primitives,"frame_id")=="lidar_flu") {
+        u.work_camera.target={0.,0.,-1.};
+        u.work_camera.distance=std::min(u.work_camera.distance,65.f);
+      }
+      u.work_fit_pending=false;]=])
+  perception_change(${source} [=[    u.work_built=s.workspace_revision;
+  }]=] [=[    u.work_built=s.workspace_revision;
+  }
+  if(kind=="scene") {
+    if(!u.work_points_error.empty())ImGui::TextWrapped("%s",u.work_points_error.c_str());
+    else if(u.work_recorded_points)ImGui::TextDisabled("LiDAR scan / %zu points",u.work_recorded_points);
+    else if(u.work_scene.points.empty()&&!u.work_scene.lines.empty())ImGui::TextDisabled("Annotations only / no matching LiDAR scan");
+  }]=])
+  perception_change(${source} [=[  if(u.work_image.handle&&kind!="empty"&&(!has_session||report.value("processed_frames",0)>0)) {
+    const bool grid_preview=has_grid&&Field(workspace,"preview_kind")!="frame";
+    if(kind!="occupancy_grid"&&ImGui::SmallButton(u.work_show_preview?"Show 3D map":grid_preview?"Show grid preview":"Show frame preview"))
+      u.work_show_preview=!u.work_show_preview;
+    if(u.work_show_preview||kind=="occupancy_grid") {
+      if(!grid_preview&&report.contains("localization"))
+        ImGui::TextDisabled("Query frame %d",report.at("localization").value("query_frame",0));
+      else if(!grid_preview&&report.contains("preview_frame"))ImGui::TextDisabled("Frame %d",report.at("preview_frame").get<int>());
+      const auto size=ImGui::GetContentRegionAvail();
+      const float scale=std::min(size.x/u.work_image.width,std::max(1.f,size.y)/u.work_image.height);
+      ImGui::Image(ImTextureID(u.work_image.handle),{u.work_image.width*scale,u.work_image.height*scale});
+      ImGui::EndChild();
+      ImGui::EndTable();
+      return;
+    }
+    ImGui::SameLine();
+  }
+  if(!stale_map&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty())) {
+    if(ImGui::Button(u.work_camera.top?"Perspective":"Top view"))u.work_camera.top=!u.work_camera.top;
+    ImGui::SameLine();
+    if(ImGui::Button("Fit map"))FitWorkbenchView(u);]=] [=[  const bool has_result_preview=u.work_image.handle&&kind!="empty"&&
+    (!has_session||report.value("processed_frames",0)>0);
+  const bool grid_preview=has_grid&&Field(workspace,"preview_kind")!="frame";
+  const bool has_query_preview=report.contains("localization");
+  const bool can_toggle_result=has_result_preview&&kind!="occupancy_grid"&&(!can_map||grid_preview||has_query_preview);
+  const auto toolbar_toggle=[&](const char* label,bool active) {
+    return active?PrimaryButton(label,{0,toolbar_height}):ImGui::Button(label,{0,toolbar_height});
+  };
+  if(can_toggle_result) {
+    const char* label=grid_preview?"Grid preview":has_query_preview?"Localization preview":"Frame preview";
+    if(toolbar_toggle(label,u.work_show_preview))u.work_show_preview=!u.work_show_preview;
+  }
+  const bool show_result_preview=has_result_preview&&(kind=="occupancy_grid"||(can_toggle_result&&u.work_show_preview));
+  const bool has_map=!stale_map&&(!u.work_scene.lines.empty()||!u.work_scene.points.empty());
+  if(has_map) {
+    if(can_toggle_result)SameLineIfFits("Top view");
+    ImGui::BeginDisabled(show_result_preview);
+    if(toolbar_toggle("Top view",u.work_camera.top))u.work_camera.top=!u.work_camera.top;
+    if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",u.work_camera.top?"Switch to perspective":"Look down at the map");
+    const char* fit=kind=="scene"?(u.work_recorded_points?"Fit scan":"Fit scene"):"Fit map";
+    SameLineIfFits(fit);
+    if(ImGui::Button(fit,{0,toolbar_height}))FitWorkbenchView(u);
+    ImGui::EndDisabled();
+  }
+  if(show_result_preview) {
+    if(!grid_preview&&has_query_preview)
+      ImGui::TextDisabled("Query frame %d",report.at("localization").value("query_frame",0)+1);
+    else if(!grid_preview&&report.contains("preview_frame"))ImGui::TextDisabled("Frame %d",report.at("preview_frame").get<int>()+1);
+    const auto size=ImGui::GetContentRegionAvail();
+    const float scale=std::min(size.x/u.work_image.width,std::max(1.f,size.y)/u.work_image.height);
+    ImGui::Image(ImTextureID(u.work_image.handle),{u.work_image.width*scale,u.work_image.height*scale});
+    ImGui::EndChild();
+    ImGui::EndTable();
+    return;
+  }
+  if(has_map) {]=])
   set(${source} "${${source}}" PARENT_SCOPE)
 endfunction()
