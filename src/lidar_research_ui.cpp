@@ -14,7 +14,7 @@
 namespace perception {
 namespace {
 namespace fs = std::filesystem;
-constexpr const char* kTitle = "Mapping research";
+constexpr const char* kTitle = "Compare LiDAR scans or find revisits";
 constexpr const char* kMethods[]{"kiss-matcher", "map-closures"};
 
 struct Dialog {
@@ -121,6 +121,9 @@ void OpenLidarResearch(std::shared_ptr<const PreparedSession> session, std::size
 void DrawLidarResearch(bool busy)
 {
   if (std::exchange(dialog.show, false)) ImGui::OpenPopup(kTitle);
+  const auto area = ImGui::GetMainViewport()->WorkSize;
+  const float width = std::clamp(area.x - 24.f, 1.f, 480.f);
+  ImGui::SetNextWindowSizeConstraints({width, 0.f}, {width, std::max(1.f, area.y - 24.f)});
   if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
   try {
     if (Poll()) {
@@ -131,32 +134,44 @@ void DrawLidarResearch(bool busy)
     ImGui::Text("%s · %zu scans", dialog.scene.c_str(), dialog.frames.size());
     ImGui::BeginDisabled(busy || worker.Running());
     ImGui::BeginDisabled(!dialog.supports_kiss);
-    ImGui::RadioButton("KISS-Matcher", &dialog.method, 0);
+    ImGui::RadioButton("Align two scans", &dialog.method, 0);
+    if (!dialog.supports_kiss && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Choose a nuScenes, KITTI Raw, or Boreas Objects recording to align two scans.");
     ImGui::EndDisabled();
     ImGui::SameLine();
-    ImGui::RadioButton("MapClosures", &dialog.method, 1);
+    ImGui::RadioButton("Find revisits in recording", &dialog.method, 1);
+    const bool align = dialog.method == 0;
+    ImGui::TextWrapped("%s", align ?
+      "See how two scans line up. If the dataset supplies reference poses, the report shows the error in meters and degrees." :
+      "Search the recording for places visited again. Open each candidate to compare the two local maps.");
+    ImGui::TextDisabled("Original research method · %s", align ? "KISS-Matcher" : "MapClosures");
+    ImGui::Spacing();
     const bool usable = dialog.frames.size() >= 2 && dialog.frames.size() <= static_cast<std::size_t>(std::numeric_limits<int>::max());
-    if (usable && dialog.method == 0) {
+    if (!usable) {
+      ImGui::TextWrapped("Open a scene with at least two usable scans.");
+    } else if (align) {
       const auto count = static_cast<int>(dialog.frames.size());
       ImGui::SetNextItemWidth(150);
-      if (ImGui::InputInt("Anchor scan", &dialog.anchor)) dialog.anchor = std::clamp(dialog.anchor, 1, count);
+      if (ImGui::InputInt("Reference scan", &dialog.anchor)) dialog.anchor = std::clamp(dialog.anchor, 1, count);
       ImGui::SetNextItemWidth(150);
-      if (ImGui::InputInt("Query scan", &dialog.query)) dialog.query = std::clamp(dialog.query, 1, count);
+      if (ImGui::InputInt("Scan to align", &dialog.query)) dialog.query = std::clamp(dialog.query, 1, count);
+      if (dialog.anchor == dialog.query) ImGui::TextDisabled("Choose two different scans.");
     }
     std::error_code status;
     const bool installed = fs::is_regular_file(dialog.directory / "models" / kMethods[dialog.method] / "SOURCE.json", status);
     bool start = false;
     if (installed) {
-      ImGui::BeginDisabled(!usable || (dialog.method == 0 && dialog.anchor == dialog.query));
-      start = PrimaryAction(dialog.method == 0 ? "Align scans" : "Find loop closures");
+      ImGui::BeginDisabled(!usable || (align && dialog.anchor == dialog.query));
+      start = PrimaryAction(align ? "Align scans" : "Search recording");
       ImGui::EndDisabled();
     } else {
-      start = PrimaryAction("Download original runtime");
+      start = PrimaryAction(align ? "Download scan alignment tool" : "Download revisit search tool");
     }
     ImGui::EndDisabled();
     if (start) Start(!installed);
     if (worker.Running()) {
-      ImGui::TextDisabled("%s", worker.Stopping() ? "Canceling..." : dialog.preparing ? "Preparing pinned runtime..." : "Running the original method...");
+      ImGui::TextDisabled("%s", worker.Stopping() ? "Canceling..." : dialog.preparing ? "Preparing the tool..." :
+        align ? "Aligning the selected scans..." : "Looking for revisits...");
       ImGui::BeginDisabled(worker.Stopping());
       if (ImGui::Button("Cancel")) worker.Cancel();
       ImGui::EndDisabled();

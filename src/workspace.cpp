@@ -17,6 +17,7 @@ struct WindowPosition { int x, y, width, height; bool maximized; };
 
 std::optional<WindowPosition> last_window;
 std::optional<Workspace> next_workspace;
+bool open_lidar_examples{};
 std::string switch_error;
 
 ImVec4 Color(std::uint32_t rgb)
@@ -139,7 +140,6 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
     ImGui::MenuItem(vision ? "Vision" : "LiDAR", nullptr, true, false);
     confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
     ImGui::Separator();
-    industrial::DrawMenu(busy);
     DrawSessionMenu(busy);
     if (vision) DrawNavsimReviewMenu(busy);
     ImGui::EndPopup();
@@ -185,5 +185,21 @@ std::optional<Workspace> TakeNextWorkspace()
 bool WorkspaceSwitchPending(Workspace workspace)
 {
   return next_workspace == workspace;
+}
+
+void OpenLidarExamples()
+{
+  open_lidar_examples = true;
+  SwitchTo(Workspace::Lidar);
+}
+
+bool TakeLidarExamplesRequest()
+{
+  return std::exchange(open_lidar_examples, false);
+}
+
+void OpenIndustrialWorkspace()
+{
+  industrial::OpenWindow();
 }
 }

@@ -2,14 +2,24 @@
 
 공개 데이터셋으로 카메라·LiDAR 인식, 매핑, 산업용 3D 비전을 연구하는 도구. 현재 범위는 저장된 데이터셋의 재생·분석·학습 입력 준비이며, 실제 로봇 연결이나 실기 검증을 요구하지 않는다.
 
-[다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
+[공개 예제로 시작](#공개-예제로-시작하기) · [다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
 
 - **Vision**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
 - **LiDAR**의 점군 재생, 지면 분리, 객체 검출·추적, ROI, LiDAR/IMU 매핑
 - **3D Machine Vision**의 Hand–eye 보정, RGB-D 객체 점군 추출, CAD 기반 6D 자세와 로봇 기준 좌표
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
-Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. **Open prepared recording…**에서 준비한 주행의 `frames.jsonl`을 고르고 프레임을 선택하면, Vision과 LiDAR를 오갈 때 해당 프레임의 전방 영상과 스캔이 각각 열린다. LiDAR에서는 하단 **Open**에도 이 버튼이 있다. **Choose session frame…**에서 다른 프레임으로 이동할 수 있다. Scan Viewer에서 직접 연 녹화는 Vision을 거쳐 돌아오면 마지막으로 본 프레임에서 다시 열린다. 지도와 편집 결과는 전환 전에 내보낸다. 기존 설치 앱의 사용자 설정 경로를 공유한다. Vision 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 두 작업 공간 모두 하단 **Open**에서 데이터를 연다. 준비한 주행의 `frames.jsonl`은 Vision의 **Import → Open prepared recording…** 또는 LiDAR의 **Open prepared recording…**에서 선택한다. Vision과 LiDAR를 오가면 같은 프레임의 전방 영상과 스캔이 각각 열린다. **Choose session frame…**에서 다른 프레임으로 이동할 수 있다. Scan Viewer에서 직접 연 녹화는 Vision을 거쳐 돌아오면 마지막으로 본 프레임에서 다시 열린다. 지도와 편집 결과는 전환 전에 내보낸다. 기존 설치 앱의 사용자 설정 경로를 공유한다. Vision 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+
+## 공개 예제로 시작하기
+
+`./build/perception_studio`를 실행하면 Vision이 열린다. 데이터가 없는 첫 화면의 **Try an example**에서 보고 싶은 결과를 고른다.
+
+- **Build an indoor 3D map**을 누르면 Open3D Redwood의 컬러와 깊이 영상 5장으로 실내 점군 지도를 만든다. 첫 다운로드는 약 4 MB다.
+- **Measure road depth**를 누르면 KITTI의 좌우 카메라 영상으로 도로의 거리를 계산한다. 색으로 표시된 거리 영상과 다음 프레임을 확인할 수 있다. 첫 다운로드는 약 32 MB다.
+- **Browse LiDAR recordings**를 누르면 LiDAR의 녹화 예제 목록이 열린다. 기록을 고르고 재생하면 주변 물체를 구성하는 3D 점을 볼 수 있다.
+
+데이터가 열린 뒤에도 상단 **Examples**에서 예제를 다시 고를 수 있다. 보유 파일은 하단 **Open**에서 열고, **What can I run?**에서 현재 데이터가 지원하는 작업을 확인한다. 네 대의 보정된 카메라가 있는 예제는 **Examples → Surround view**에서 고르면 카메라 화면에 합성 영상이 열린다.
 
 ## 이어서 개발하기
 
@@ -147,7 +157,7 @@ macOS에서는 `open "build/Perception Studio.app"`으로 실행한다. Ubuntu·
 
 ## 3D Machine Vision
 
-상단 작업 공간 메뉴의 **3D Machine Vision…**에서 **Local examples** 또는 **Open… → BOP dataset folder…**를 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Downloads…**에서 BOP·USDA 예제와 분석 모델을 한곳에서 준비한다. 다운로드를 다시 실행하면 검증한 파일을 재사용한다. 작업 화면은 스크롤할 수 있고 상태와 닫기 버튼은 아래에 유지한다.
+Vision의 **Research → 3D Machine Vision**에서 **Local examples** 또는 **Open… → BOP dataset folder…**를 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Downloads…**에서 BOP·USDA 예제와 분석 모델을 한곳에서 준비한다. 다운로드를 다시 실행하면 검증한 파일을 재사용한다. 작업 화면은 스크롤할 수 있고 상태와 닫기 버튼은 아래에 유지한다.
 
 | 데이터셋 | 비교할 장면 |
 | --- | --- |
@@ -586,7 +596,7 @@ nuScenes 결과의 **Annotation check → Evaluate official boxes**에서 같은
 
 ### 원저자 Mapping 연구
 
-준비된 녹화를 연 뒤 **Mapping research...**에서 알고리즘을 선택한다. **Download original runtime**은 고정한 공식 휠과 SHA-256을 확인한다. Linux x86-64와 Python 3.12를 사용한다. 결과는 원본 보고서와 함께 저장되며 **Open loop review...**에서 다시 열 수 있다.
+준비된 녹화를 연 뒤 **Mapping research...**에서 **Align two scans** 또는 **Find revisits in recording**을 선택한다. 도구를 내려받을 때 고정한 공식 휠과 SHA-256을 확인한다. Linux x86-64와 Python 3.12를 사용한다. 결과는 원본 보고서와 함께 저장되며 **Open loop review...**에서 다시 열 수 있다.
 
 - **KISS-Matcher**는 ICRA 2025 원저자의 v1.0.2 배포본을 쓰고 두 스캔을 0.3 m 기본 설정으로 정합한다. 뷰어는 원본 알고리즘의 유효 여부와 inlier 수, 데이터셋 기준 자세 오차를 각각 표시한다. [공식 배포본](https://pypi.org/project/kiss-matcher/1.0.2/) · [고정 소스](https://github.com/MIT-SPARK/KISS-Matcher/tree/e3440b63340af7414ebd0fdde04e40f02ff4e7d2)
 - **MapClosures**는 IJRR 2026 원저자의 v2.2.0, 내부 KISS-ICP와 기본 재방문 설정을 사용한다. `kitti-odometry` 기록에는 원본 KITTI 스캔 전처리를 적용한다. KITTI 07 전체를 실행해 6개 지역 지도와 1건의 재방문 후보를 얻었다. 공식 기록 자세는 재방문 추정 뒤 오차를 계산하는 데 쓴다. [논문](https://www.ipb.uni-bonn.de/pdfs/gupta2026ijrr.pdf) · [공식 릴리스](https://github.com/PRBonn/MapClosures/releases/tag/v2.2.0)

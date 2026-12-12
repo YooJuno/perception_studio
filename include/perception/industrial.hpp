@@ -70,7 +70,7 @@ Dataset OpenBop(const std::filesystem::path& root);
 std::vector<Instance> BopInstances(const DatasetView& view, int image);
 Result FitBop(const Dataset& dataset, std::size_t view, int image, int instance);
 
-void DrawMenu(bool busy);
+void OpenWindow();
 void DrawWindow();
 void OpenJob(const std::filesystem::path& file);
 void OpenDataset(const std::filesystem::path& folder, bool fit_first = false);

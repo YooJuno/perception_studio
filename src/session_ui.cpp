@@ -428,10 +428,20 @@ std::optional<NativeLidarView> TakeNativeLidarView()
 
 bool DrawPreparedSessionOpenButton(bool busy)
 {
-  ImGui::BeginDisabled(busy || picker.Active() || loading.valid());
+  ImGui::BeginDisabled(busy || !CanOpenPreparedRecording());
   const bool open = ImGui::Button("Open prepared recording...");
   ImGui::EndDisabled();
-  return open && OpenPreparedSessionPicker();
+  return open && OpenPreparedRecordingPicker();
+}
+
+bool CanOpenPreparedRecording()
+{
+  return !picker.Active() && !loading.valid();
+}
+
+bool OpenPreparedRecordingPicker()
+{
+  return CanOpenPreparedRecording() && OpenPreparedSessionPicker();
 }
 
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace)
@@ -447,7 +457,6 @@ void DrawSessionMenu(bool busy)
 {
   const bool available = !busy && !picker.Active() && !loading.valid();
   DrawDrivingExamples(available);
-  if (ImGui::MenuItem("Open prepared recording...", nullptr, false, available)) OpenPreparedSessionPicker();
   if (ImGui::MenuItem("Open loop review...", nullptr, false, available)) {
     pick_input = PickInput::LoopReport;
     try {

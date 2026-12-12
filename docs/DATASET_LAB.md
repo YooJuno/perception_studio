@@ -1,6 +1,6 @@
 # 데이터셋 기반 3D 기술 실험
 
-실행 위치는 **3D Machine Vision → Dataset lab**이다. 저장된 공개 데이터셋의 RGB-D·카메라 보정·객체 주석을 사용한다. 실제 센서나 로봇에 연결하지 않는다.
+실행 위치는 Vision의 **Research → 3D Machine Vision → Dataset lab**이다. 저장된 공개 데이터셋의 RGB-D·카메라 보정·객체 주석을 사용한다. 실제 센서나 로봇에 연결하지 않는다.
 
 **Local examples → Fixed poses · XYZ-IBD**에서 시작한다. 장면·기준 센서·촬영을 고르고, 부품 하나 또는 전체 장면을 선택한 뒤 **Run study**를 누른다. 같은 장면의 내려받은 촬영과 센서를 함께 읽는다. 데이터셋의 world-to-camera 외부 보정이 필요하며, 없는 데이터는 사유를 표시한다. 기본 최대 6개 시점을 사용하고 설정에서 변경한다.
 

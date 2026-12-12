@@ -1162,9 +1162,9 @@ void OpenAutomaticDataset(const std::filesystem::path& folder, std::string_view 
   mask_method = requested;
 }
 
-void DrawMenu(bool busy)
+void OpenWindow()
 {
-  if (ImGui::MenuItem("3D Machine Vision...", nullptr, false, !busy)) open_window = true;
+  open_window = true;
 }
 
 void WaitForIndustrialTasks()
