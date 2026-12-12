@@ -36,6 +36,8 @@ void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace wo
 void OpenPreparedSessionReview(SessionReview review);
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace);
 std::string PreparedVisionRecording(const std::filesystem::path& input);
+void DrawPreparedVisionRecordingReview(const std::filesystem::path& input, std::string_view token,
+    std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates, bool busy, float height);
 std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,
     std::string_view token, std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates);
 }

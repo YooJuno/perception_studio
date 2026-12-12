@@ -65,6 +65,34 @@ const SessionCamera* PreparedVisionCamera(const SessionFrame& frame, const std::
   return nullptr;
 }
 
+struct PreparedVisionMatch {
+  const SessionFrame& frame;
+  const SessionCamera& camera;
+};
+
+std::optional<PreparedVisionMatch> MatchingPreparedVisionFrame(const std::filesystem::path& input, std::string_view token,
+    std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates)
+{
+  if (!active_session || timestamp_domain.empty() || (coordinates != "lidar_flu" && coordinates != "world")) return {};
+  const auto& frame = active_session->frames.at(active_frame);
+  if (frame.token != token || frame.timestamp_ns != timestamp_ns || frame.timestamp_domain != timestamp_domain ||
+      (coordinates == "world" && !frame.world_from_lidar)) return {};
+  const auto* camera = PreparedVisionCamera(frame, input);
+  if (!camera) return {};
+  return PreparedVisionMatch{frame, *camera};
+}
+
+void OpenCurrentCameraLidarPreview(std::string_view preferred_camera = {})
+{
+  try {
+    OpenCameraLidarPreview(active_session, active_frame, preferred_camera);
+  } catch (const std::exception& problem) {
+    error = problem.what();
+    selected_frame = static_cast<int>(active_frame + 1);
+    show_dialog = true;
+  }
+}
+
 void DetachPreparedSession()
 {
   active_session.reset();
@@ -408,13 +436,23 @@ std::string PreparedVisionRecording(const std::filesystem::path& input)
   return camera ? frame.scene + " / " + camera->channel : std::string{};
 }
 
+void DrawPreparedVisionRecordingReview(const std::filesystem::path& input, std::string_view token,
+    std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates, bool busy, float height)
+{
+  const auto match = MatchingPreparedVisionFrame(input, token, timestamp_ns, timestamp_domain, coordinates);
+  if (!match || !CanPreviewCameraLidar(match->frame, match->camera.channel)) return;
+  ImGui::BeginDisabled(busy);
+  if (ImGui::Button("Review recording...", {-1.f, height})) OpenCurrentCameraLidarPreview(match->camera.channel);
+  ImGui::SetItemTooltip("Browse the recording with synchronized camera and LiDAR frames.");
+  ImGui::EndDisabled();
+}
+
 std::vector<std::array<float, 3>> PreparedVisionLidarPoints(const std::filesystem::path& input,
     std::string_view token, std::int64_t timestamp_ns, std::string_view timestamp_domain, std::string_view coordinates)
 {
-  if (!active_session || timestamp_domain.empty() || (coordinates != "lidar_flu" && coordinates != "world")) return {};
-  const auto& frame = active_session->frames.at(active_frame);
-  if (frame.token != token || frame.timestamp_ns != timestamp_ns || frame.timestamp_domain != timestamp_domain ||
-      !PreparedVisionCamera(frame, input) || (coordinates == "world" && !frame.world_from_lidar)) return {};
+  const auto match = MatchingPreparedVisionFrame(input, token, timestamp_ns, timestamp_domain, coordinates);
+  if (!match) return {};
+  const auto& frame = match->frame;
   const auto scan = LoadFramePoints(MakeLidarFrame(frame)).points;
   constexpr std::size_t max_points = 65000;
   const auto stride = std::max(std::size_t{1}, (scan.size() + max_points - 1) / max_points);
@@ -532,13 +570,7 @@ void DrawSessionMenu(bool busy)
   if (!active_session) return;
   const auto& active = active_session->frames.at(active_frame);
   if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Camera + LiDAR preview...", nullptr, false, available)) {
-    try {
-      OpenCameraLidarPreview(active_session, active_frame);
-    } catch (const std::exception& problem) {
-      error = problem.what();
-      selected_frame = static_cast<int>(active_frame + 1);
-      show_dialog = true;
-    }
+    OpenCurrentCameraLidarPreview();
   }
   if (CanRunLidarResearch(active)) {
     const auto directory = DrivingDatasets();

@@ -915,9 +915,11 @@ void DrawImage(const CameraLidarPreview& state)
 }
 }
 
-bool CanPreviewCameraLidar(const SessionFrame& frame)
+bool CanPreviewCameraLidar(const SessionFrame& frame, std::string_view camera_channel)
 {
-  if (!std::any_of(frame.cameras.begin(), frame.cameras.end(), AvailableCamera)) return false;
+  if (!std::any_of(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
+        return (camera_channel.empty() || camera.channel == camera_channel) && AvailableCamera(camera);
+      })) return false;
   try {
     MakeLidarFrame(frame);
     return true;
@@ -926,12 +928,16 @@ bool CanPreviewCameraLidar(const SessionFrame& frame)
   }
 }
 
-void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std::size_t frame_index)
+void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std::size_t frame_index,
+                            std::string_view preferred_camera)
 {
   if (!session) throw std::runtime_error("A prepared recording is needed for camera and LiDAR preview.");
   CameraLidarPreview next;
   next.session = std::move(session);
+  next.preferred_camera.assign(preferred_camera);
   SetFrame(next, frame_index);
+  if (!preferred_camera.empty() && next.frame.cameras.at(next.camera).channel != preferred_camera)
+    throw std::runtime_error("The selected camera image is no longer available for this frame.");
   if (preview) ReleaseCameraLidarPreviewImages();
   preview = std::move(next);
 }

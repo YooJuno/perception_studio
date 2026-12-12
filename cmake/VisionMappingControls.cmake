@@ -68,6 +68,11 @@ function(perception_vision_mapping_controls source)
     } else if(kind=="scene"&&!prepared_name.empty()) {
       if(ImGui::Button(u.work_show_input?"Back to 3D scene":"View camera frame",{-1,toolbar_height}))
         u.work_show_input=!u.work_show_input;
+      if(report.contains("timestamp_ns")&&report.at("timestamp_ns").is_number_integer()) {
+        perception::DrawPreparedVisionRecordingReview(vision_input,Field(report,"scene_id"),
+          report.at("timestamp_ns").get<std::int64_t>(),Field(report,"timestamp_domain"),Field(report,"frame_id"),
+          s.busy,toolbar_height);
+      }
     } else if(frames>0)ImGui::TextDisabled("%d frame%s",frames,frames==1?"":"s");
   }
   const auto draw_frame_range=[&] {
@@ -140,6 +145,8 @@ function(perception_vision_mapping_controls source)
   }
   if(can_map) {
     if(u.open_localization) {]=])
+  perception_change(${source} [=[ImGui::CollapsingHeader("Scene import and teacher boxes",ImGuiTreeNodeFlags_SpanLabelWidth)]=]
+    [=[ImGui::CollapsingHeader("Scenes and 3D boxes",ImGuiTreeNodeFlags_SpanLabelWidth)]=])
   perception_change(${source} [=[  if(!report.empty()&&ImGui::CollapsingHeader("Technical details",ImGuiTreeNodeFlags_SpanLabelWidth))
     ImGui::TextWrapped("%s",report.dump(2).c_str());
   ImGui::EndChild();
