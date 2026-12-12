@@ -46,7 +46,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
   src/map_pair.cpp src/mapping_review.cpp src/mapping_review_ui.cpp src/session_mapping.cpp src/session_motion.cpp
   src/static_map.cpp src/static_map_ui.cpp
-  src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/session_review_bundle_ui.cpp
+  src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
   src/navsim_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)

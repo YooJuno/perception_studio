@@ -584,7 +584,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     }
   }
   DrawLabelReview();
-  DrawCameraLidarPreview();
+  DrawCameraLidarPreview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "fusion-reports");
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
   DrawNuScenesTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "static-scenes");
   DrawReviewedSceneExport();

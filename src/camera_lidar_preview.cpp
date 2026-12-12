@@ -1,8 +1,10 @@
 #include "camera_lidar_preview.hpp"
+#include "fusion_report_job.hpp"
 #include "fusion_results.hpp"
 #include "industrial_image.hpp"
 #include "perception/lidar_session.hpp"
 #include "scene.hpp"
+#include "session_detection_ui.hpp"
 
 #include <Eigen/Core>
 #include <imgui.h>
@@ -110,6 +112,7 @@ struct CameraLidarPreview {
   std::size_t camera{};
   ComparisonSource source = ComparisonSource::Dataset;
   bool open = true;
+  bool can_build_report = false;
   bool load_camera = true;
   bool overlay = true;
   bool show_missed = true;
@@ -119,6 +122,7 @@ struct CameraLidarPreview {
 
 std::optional<CameraLidarPreview> preview;
 lidar_viewer::FileDialog results_picker;
+FusionReportJob report_job;
 
 void SameLineIfWidthFits(float width, float spacing = -1.f)
 {
@@ -195,6 +199,7 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
 
   state.frame = std::move(frame);
   state.frame_index = index;
+  state.can_build_report = CanDetectScene(*state.session, index);
   state.previous_frame = AdjacentFrame(*state.session, index, false);
   state.next_frame = AdjacentFrame(*state.session, index, true);
   state.navigation_notice.clear();
@@ -362,7 +367,49 @@ void RefreshBoxes(CameraLidarPreview& state)
   }
 }
 
-void ReadPickedResults(CameraLidarPreview& state)
+void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& file, bool open_summary)
+{
+  auto report = ReadFusionReport(file);
+  auto results = FindFusionResults(*report, state.frame);
+  ClearIssueReview(state);
+  if (results) {
+    state.source = results->lidar ? ComparisonSource::Lidar
+                 : results->fusion ? ComparisonSource::Fusion : ComparisonSource::Dataset;
+  }
+  state.report = std::move(report);
+  state.results = std::move(results);
+  state.results_file = file;
+  state.project_boxes = true;
+  state.results_error.clear();
+  state.navigation_notice.clear();
+  if (open_summary) {
+    state.show_summary = state.source != ComparisonSource::Dataset && GetFusionSummary(*state.report) != nullptr;
+  }
+}
+
+void StartPreviewReport(CameraLidarPreview& state, const std::filesystem::path& reports_root,
+                        const std::filesystem::path& lcf3d_run = {})
+{
+  if (report_job.Active()) return;
+  if (!state.can_build_report) throw std::runtime_error("Open an imported nuScenes recording to prepare a report.");
+  if (reports_root.empty()) throw std::runtime_error("The application reports folder is unavailable.");
+  report_job.Start(state.session->manifest, reports_root, lcf3d_run);
+  state.results_error.clear();
+}
+
+void PollPreviewReport()
+{
+  if (!report_job.Active()) return;
+  try {
+    if (const auto file = report_job.Poll(); file && preview) {
+      LoadPreviewReport(*preview, *file, true);
+    }
+  } catch (const std::exception& problem) {
+    if (preview) preview->results_error = problem.what();
+  }
+}
+
+void ReadPickedResults(CameraLidarPreview& state, const std::filesystem::path& reports_root)
 {
   const auto picked = results_picker.Poll();
   if (!picked) return;
@@ -370,19 +417,8 @@ void ReadPickedResults(CameraLidarPreview& state)
     state.results_error = picked->error;
   } else if (!picked->path.empty()) {
     try {
-      auto report = ReadFusionReport(picked->path);
-      auto results = FindFusionResults(*report, state.frame);
-      ClearIssueReview(state);
-      if (results) {
-        state.source = results->lidar ? ComparisonSource::Lidar
-                     : results->fusion ? ComparisonSource::Fusion : ComparisonSource::Dataset;
-      }
-      state.report = std::move(report);
-      state.results = std::move(results);
-      state.results_file = picked->path;
-      state.project_boxes = true;
-      state.results_error.clear();
-      state.navigation_notice.clear();
+      if (picked->path.filename() == "provenance.json") StartPreviewReport(state, reports_root, picked->path.parent_path());
+      else LoadPreviewReport(state, picked->path, false);
     } catch (const std::exception& problem) {
       state.results_error = problem.what();
     }
@@ -399,12 +435,16 @@ void DrawIssueReview(CameraLidarPreview& state)
   if (ImGui::Button("Clear filter")) ClearIssueReview(state);
 }
 
-const FusionSummary* DrawComparison(CameraLidarPreview& state)
+const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesystem::path& reports_root)
 {
-  ReadPickedResults(state);
+  ReadPickedResults(state, reports_root);
   const auto* summary = state.report ? GetFusionSummary(*state.report) : nullptr;
   if (!summary) state.show_summary = false;
-  ImGui::BeginDisabled(results_picker.Active());
+  const bool can_build = state.can_build_report && !reports_root.empty();
+  if (report_job.Active()) {
+    ImGui::TextDisabled("Preparing report...");
+  }
+  ImGui::BeginDisabled(results_picker.Active() || report_job.Active());
   if (ImGui::Button("Open results...")) {
     try {
       results_picker.OpenFile(state.results_file.empty() ? std::filesystem::current_path()
@@ -413,10 +453,22 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state)
       state.results_error = problem.what();
     }
   }
-  ImGui::EndDisabled();
-  if (ImGui::IsItemHovered() && !state.results_file.empty()) {
-    ImGui::SetTooltip("%s", state.results_file.filename().u8string().c_str());
+  if (ImGui::BeginItemTooltip()) {
+    ImGui::TextUnformatted(can_build ? "Open report.json or LCF3D provenance.json." : "Open a comparison report JSON.");
+    if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
+    ImGui::EndTooltip();
   }
+  if (!state.report && can_build) {
+    SameLineIfFits("Load dataset labels");
+    if (ImGui::Button("Load dataset labels")) {
+      try {
+        StartPreviewReport(state, reports_root);
+      } catch (const std::exception& problem) {
+        state.results_error = problem.what();
+      }
+    }
+  }
+  ImGui::EndDisabled();
   if (state.report) {
     if (summary) {
       const char* summary_label = state.show_summary ? "Back to preview" : "Report summary";
@@ -799,11 +851,13 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
   CameraLidarPreview next;
   next.session = std::move(session);
   SetFrame(next, frame_index);
+  if (preview) ReleaseCameraLidarPreviewImages();
   preview = std::move(next);
 }
 
-void DrawCameraLidarPreview()
+void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
 {
+  PollPreviewReport();
   if (!preview) return;
   auto& state = *preview;
   if (std::exchange(state.open, false)) ImGui::OpenPopup(Title);
@@ -848,13 +902,16 @@ void DrawCameraLidarPreview()
   SameLineIfWidthFits(CheckboxWidth(overlay_label));
   ImGui::Checkbox(overlay_label, &state.overlay);
   SameLineIfFits("Close");
-  if (ImGui::Button("Close")) {
+  ImGui::BeginDisabled(report_job.Active());
+  const bool close = ImGui::Button("Close");
+  ImGui::EndDisabled();
+  if (close) {
     ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
     return;
   }
 
-  if (const auto* summary = DrawComparison(state)) {
+  if (const auto* summary = DrawComparison(state, reports_root)) {
     DrawReportSummary(state, *summary);
     ImGui::EndPopup();
     return;
@@ -878,6 +935,7 @@ void DrawCameraLidarPreview()
 void ReleaseCameraLidarPreviewImages()
 {
   results_picker.Cancel();
+  report_job.Cancel();
   preview.reset();
 }
 }

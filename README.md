@@ -29,6 +29,8 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 **Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 한 번 열면 같은 창에서 프레임을 넘기며 **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 점군 표시와 박스 비교는 독립적으로 조작한다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
 
+앱에서 가져온 nuScenes 녹화는 **Load dataset labels**로 공식 주석을 바로 열 수 있다. 저장된 LCF3D 실행 폴더가 있으면 같은 **Open results…**에서 `provenance.json`을 선택한다. 앱이 예측·평가 파일의 해시와 녹화의 센서 메타데이터를 확인한 뒤 비교 보고서를 만들고 연다. 이 변환은 CPU에서 실행되며, 생성된 보고서는 Perception Studio 데이터 폴더의 `fusion-reports` 아래에 보관된다.
+
 **Report summary**에서 같은 기준으로 씬과 객체 클래스별 일치·오검출·누락을 본다. 두 모델 결과가 모두 있으면 같은 프레임의 공식 주석 ID로 융합이 새로 찾은 객체와 융합에서 새로 놓친 객체를 집계한다. Studio의 저장된 Tiny LiDAR 기준선은 차량·버스·트럭·보행자·자전거 다섯 클래스를 출력하며, 이 보고서의 주석 범위는 nuScenes 검출 클래스 전체다.
 
 전체·씬별·객체 종류별 오검출이나 누락 숫자를 누르면 첫 사례가 열리고, 관련 박스가 강조된다. 현재 카메라에 관련 객체가 없으면 박스가 보이는 카메라로 자동 전환한다. **Previous issue / Next issue**로 같은 조건의 프레임을 넘기고 **Clear filter**로 전체 결과로 돌아간다. 융합 비교의 **Recovered**와 **Newly missed** 숫자도 해당 공식 주석을 여는 데 쓸 수 있다.
@@ -49,7 +51,7 @@ Studio Python으로 준비 녹화를 검사하고 공식 주석부터 열 수 �
   --lcf3d-run ./lcf3d-mini-val --output ./fusion-results
 ```
 
-원저자 평가기는 `mini_val` 81개 프레임을 처리한다. 실행기는 원저자 융합 코드가 사용하는 같은 LiDAR 검출에서 융합 전 결과를 저장하고, 두 결과의 공식 지표와 가중치·출력 해시를 함께 남긴다. 마지막 명령이 만든 `fusion-results/report.json`을 앱에서 연다.
+원저자 평가기는 `mini_val` 81개 프레임을 처리한다. 실행기는 원저자 융합 코드가 사용하는 같은 LiDAR 검출에서 융합 전 결과를 저장하고, 두 결과의 공식 지표와 가중치·출력 해시를 함께 남긴다. 앱에서 `lcf3d-mini-val/provenance.json`을 직접 열거나, 마지막 명령이 만든 `fusion-results/report.json`을 연다.
 
 ## 이어서 개발하기
 
