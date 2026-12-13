@@ -1,4 +1,5 @@
 import unittest
+import json
 
 import numpy as np
 
@@ -43,6 +44,17 @@ class ResearchResultsTests(unittest.TestCase):
         result = occupancy_metrics(predicted, gt, mask)
         self.assertEqual(result, {"visible_voxels": 2, "semantic_iou": {"car": .5}, "miou": .5})
         self.assertEqual(len(occupancy_scene(self.frame, predicted, "Occ3D-model")["occupancy"]["cells"]), 2)
+
+    def test_map_display_threshold_preserves_unfiltered_evaluation_input(self):
+        vector = {"pts": [[1, 0], [9, 0]], "pts_num": 2, "cls_name": "divider"}
+        payload = {"results": [{"sample_token": "sample", "vectors": [
+            {**vector, "confidence_level": .8}, {**vector, "confidence_level": .1}]}]}
+        before = json.dumps(payload, sort_keys=True)
+        self.assertEqual(len(map_scene(self.frame, payload, "MapTRv2")["vector_map"]), 1)
+        self.assertEqual(len(map_scene(self.frame, payload, "MapTRv2", min_score=0)["vector_map"]), 2)
+        self.assertEqual(json.dumps(payload, sort_keys=True), before)
+        with self.assertRaisesRegex(ValueError, "between 0 and 1"):
+            map_scene(self.frame, payload, "MapTRv2", min_score=2)
 
     def test_trajectories_keep_scene_boundaries_and_reject_wrong_time(self):
         frames = []

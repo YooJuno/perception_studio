@@ -471,6 +471,27 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 
 실제 Mini 404프레임에서 위성 조각 404장과 거리뷰 2,190장을 생성했다. 학습 분할의 거리뷰 234개 결측은 그대로 유지하며 검증 81프레임은 6개 뷰가 모두 있다. 원본 변환기가 생성한 검증 벡터는 divider 465개·ped_crossing 76개·boundary 287개이며, 3개 클래스 모델이 사용하지 않는 centerline 531개도 입력에 보존했다. 이 단계는 원본 모델용 입력 준비이며 MapTRv2+Geo의 CUDA 추론·학습·벡터 AP 검증은 아직 수행하지 않았다.
 
+## SpatialRetrievalAD 원본 지도 추론
+
+`tools/spatial_retrieval_inference.py`는 같은 원본 리비전과 [공식 MapTRv2+Geo 24 epoch 가중치](https://drive.google.com/file/d/1AHya2zP9H50DrHA2DN6WiNj0x1cJQEkt/view)를 사용한다. SHA-256 `0fce0c51b913d8851fee5b45e55ed58cc50cddbdc7fca9bee16ee9097db647b5`를 검사하고 **41,969,312개 파라미터를 strict load**한다. 원본 6카메라·6거리뷰·위성 입력, LSS·지리 검색 융합·decoder·출력 변환·Chamfer AP 평가기를 사용한다. 모델의 2D BEV 벡터는 높이 복원 결과와 구분한다.
+
+검증 환경은 Python 3.8.20, Torch 1.10.0+cu113, torchvision 0.11.0+cu113, mmcv-full 1.4.0, mmdet 2.14.0, 저자의 저장소에 포함된 mmdet3d **0.17.2**, NumPy 1.22.2, Shapely 1.8.5.post1, NetworkX 2.8.8이다. mmdet3d는 `mmdetection3d/`에서 별도로 빌드하며 설치된 Python 패키지 파일을 원본과 대조한다. 저자가 제공한 `QuickCumsum` PyTorch pooling·attention CPU 경로를 사용하고, 공개된 pooling 값·미분 예제로 검사했다. 선택하지 않은 GKT·VoVNet은 import하지 않는다. 원본 loader의 위성 투영 행렬 하나를 원본 encoder가 기대하는 한 뷰 목록으로 감싸고, MMCV CPU 영상 배치 차원을 맞춘다. 원본 체크아웃은 수정하지 않는다. CUDA 실행·CPU/CUDA 수치 일치는 아직 검증하지 않았다.
+
+```sh
+"$maptr_python" tools/spatial_retrieval_inference.py --upstream "$spatial_mapping_checkout" \
+  --checkpoint "$maptrv2_geo_24ep_weights" --prepared ./maptrv2-geo-inputs \
+  --geography ./nugeo-prepared --device cpu --output ./maptrv2-geo-evaluation
+# 중단한 경우 같은 명령에 --resume 추가.
+.venv/bin/python tools/research_results.py map "$prepared_recording" \
+  ./maptrv2-geo-evaluation/original-results/nuscmap_results.json \
+  --sample "$sample_token" --model MapTRv2+Geo --output ./map-scene.json
+./build/perception_studio vision --session "$prepared_recording" --session-frame 1 --scene ./map-scene.json
+```
+
+실제 첫 프레임에서 원본 벡터 50개를 생성했고 앱의 실제 LiDAR 34,752점 위에 표시했다. 화면은 기본 score 0.5 이상인 6개 벡터를 보여주며, `--min-score 0`으로 전체 표시를 선택할 수 있다. 원본 예측과 AP 평가는 항상 필터 없이 유지한다. 실제 첫 2프레임에서 중단·재개와 연속 실행의 모든 원본 tensor 및 벡터 값이 정확히 일치했다. 공식 Mini-val 2씬·81프레임 전체 추론·평가는 진행 중이며, 부분 실행에서 AP를 만들지 않는다. Mini-val은 전체 nuScenes validation의 일부이며 전체 벤치마크 결과로 간주하지 않는다.
+
+`--without-retrieval`은 **같은 가중치**에서 저자의 `use_streetview`·`use_satellite` 스위치를 끄는 ablation이다. 동일 입력·보정·분할·가중치를 유지하고 보고서에 조건을 명시한다. 별도로 학습한 카메라 전용 모델 성능으로 해석하지 않는다. 이 비교의 81프레임 평가도 진행 중이다. 학습과 원본 CUDA 검증은 후속 작업이다.
+
 ## Occ3D 정답 데이터 준비와 검수
 
 `tools/occ3d_inputs.py`는 Occ3D의 Mini 404프레임을 추출하고 원본 nuScenes의 LiDAR 시각·ego pose와 6카메라 촬영 시각·보정·영상 이름을 대조한다. XYZ 200×200×16 격자, 0.4m voxel, 18개 의미 클래스와 LiDAR·카메라 가시성 마스크를 검사한다. [Occ3D 원본 설명](https://github.com/Tsinghua-MARS-Lab/Occ3D)

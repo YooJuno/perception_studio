@@ -64,6 +64,8 @@
 
 ## 진행 중
 
+- **CVPR 2026 SpatialRetrievalAD 지도 모델:** 저자의 MapTRv2+Geo 24 epoch 가중치 41,969,312개 파라미터를 strict load. 원본 offline 벡터 변환기에 맞춰 입력 누락 오류 해결. 실제 첫 프레임에서 50개 벡터 생성, score 0.5 이상 6개와 실제 LiDAR 34,752점을 앱에서 확인. 원저자 PyTorch pooling으로 CPU 실행하며 실제 2프레임의 재개·연속 출력 일치. Mini-val 81프레임의 원본 Chamfer AP와 동일 가중치에서 지리 입력을 끈 ablation 평가 진행 중. 별도 카메라 전용 학습이나 CUDA 수치 일치로 간주하지 않는다. [원본 실행 안내](../README.md#spatialretrievalad-원본-지도-추론)
+
 - **원본 Occupancy 모델 평가와 실시간 검수:** CVT-Occ의 BEVFormer occupancy 24 epoch 기준선 63,251,664개 파라미터를 strict load하고 실제 Mini 카메라로 200×200×16 예측 생성. 첫 프레임 camera-visible nonfree mIoU 35.05%. 실제 첫 2프레임의 시간 특징 저장·재개 결과가 연속 실행과 예측·원본 confusion matrix까지 일치. 공식 Mini-val 81프레임 전체 CPU 평가는 진행 중이며 부분 점수를 전체 성능으로 간주하지 않는다. 앱에 예측·정답·오류, 원본 6카메라, 클래스별 IoU와 새 결과 자동 갱신을 연결. 원본 구현·가중치 고정 및 데이터 재배포 출처는 [실행 안내](../README.md#원본-occupancy-추론과-진행-중-결과-검수)에 기록. CUDA·학습·최신 Occupancy 모델과의 비교는 남아 있다.
 
 | 우선순위 | 작업 | 완료 기준 |

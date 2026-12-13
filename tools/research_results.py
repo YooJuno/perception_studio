@@ -68,7 +68,9 @@ def detection_scene(frame, submission, model):
     return validate_scene(scene)
 
 
-def map_scene(frame, submission, model):
+def map_scene(frame, submission, model, min_score=.5):
+    if not np.isfinite(min_score) or not 0 <= min_score <= 1:
+        raise ValueError("Use a map display score between 0 and 1")
     scene = scene_payload(frame, model, "lidar_flu")
     entry = next((row for row in submission["results"] if row["sample_token"] == frame["sample_token"]), None)
     if entry is None:
@@ -76,12 +78,20 @@ def map_scene(frame, submission, model):
     polylines = []
     for index, vector in enumerate(entry["vectors"]):
         original = vector["pts"]
-        if vector["pts_num"] != len(original) or any(len(point) != 2 for point in original):
+        if (vector["pts_num"] != len(original) or len(original) < 2 or any(len(point) != 2 for point in original)
+                or not np.isfinite(np.asarray(original, dtype=float)).all()):
             raise ValueError("Expected MapTR XY polylines with matching point counts")
+        score = vector["confidence_level"]
+        if isinstance(score, bool) or not isinstance(score, (int, float)) or not np.isfinite(score) or not 0 <= score <= 1:
+            raise ValueError("Expected a finite MapTR score between 0 and 1")
+        if score < min_score:
+            continue
         polylines.append({"id": f"map-{index}", "class_name": vector["cls_name"],
                           "points": [[*point, 0] for point in original],
-                          "confidence": vector["confidence_level"]})
+                          "confidence": score})
     scene.update(vector_map=polylines, T_world_frame=frame["world_from_lidar"])
+    scene["provenance"]["notes"] = (f"Display: {len(polylines)} of {len(entry['vectors'])} original vectors with score >= {min_score:g}. "
+                                    "Original model results and evaluation remain unfiltered.")
     return validate_scene(scene)
 
 
@@ -311,6 +321,7 @@ def main():
         command.add_argument("--output", required=True, type=Path)
         imports[name] = command
     imports["occupancy"].add_argument("--ground-truth", type=Path)
+    imports["map"].add_argument("--min-score", type=float, default=.5, help="Display threshold only; original results and AP stay unfiltered (default: 0.5)")
     targets = commands.add_parser("trajectories")
     targets.add_argument("recording", type=Path)
     targets.add_argument("--steps", type=int, default=6)
@@ -340,7 +351,8 @@ def main():
                         metrics_report = occupancy_metrics(labels, gt["semantics"], gt["mask_camera"])
             else:
                 converter = detection_scene if args.command == "detection" else map_scene
-                scene = converter(frame, json.loads(args.result.read_text()), args.model)
+                options = {"min_score": args.min_score} if args.command == "map" else {}
+                scene = converter(frame, json.loads(args.result.read_text()), args.model, **options)
             save_scene(args.output, scene)
             print(json.dumps(metrics_report or {"scene": str(args.output)}))
         elif args.command == "trajectories":
