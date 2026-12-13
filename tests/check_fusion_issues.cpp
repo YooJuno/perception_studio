@@ -54,7 +54,8 @@ void CheckReportModes()
   fp["false_positive"] = true;
   const Json detection{{"boxes", Json::array({matched, fp})}, {"missed_ids", {"missed-label"}}};
   const std::vector<std::vector<std::string>> combinations{{"lidar"}, {"fusion"}, {"camera"},
-      {"lidar", "fusion"}, {"camera", "lidar"}, {"camera", "fusion"}};
+      {"lidar", "fusion"}, {"camera", "lidar"}, {"camera", "fusion"},
+      {"camera", "candidate"}, {"lidar", "candidate"}, {"fusion", "candidate"}};
   for (const auto& modes : combinations) {
     Json sources{{"dataset", "Official labels"}};
     Json row{{"scene", frame.scene}, {"timestamp_ns", 123}, {"timestamp_domain", frame.timestamp_domain},
@@ -87,6 +88,7 @@ void CheckReportModes()
       throw std::runtime_error("The saved report lost its detector summary or official scores.");
     for (const auto& mode : modes) {
       const auto detector = mode == "camera" ? FusionDetector::Camera
+                          : mode == "candidate" ? FusionDetector::Candidate
                           : mode == "fusion" ? FusionDetector::Fusion : FusionDetector::Lidar;
       const auto* predictions = FindFusionDetector(*result, detector);
       if (!predictions || predictions->matched != 1 || predictions->boxes.size() != 2)
@@ -101,6 +103,9 @@ void CheckReportModes()
     if (counts.contains("camera") && (!totals->overall.camera || !totals->official->camera ||
                                     totals->official->camera->mean_ap != .25))
       throw std::runtime_error("The camera summary or official mAP was lost.");
+    if (counts.contains("candidate") && (!totals->overall.candidate || !totals->official->candidate ||
+                                       totals->official->candidate->mean_ap != .25))
+      throw std::runtime_error("The second model summary or official mAP was lost.");
     if (counts.contains("camera")) {
       report["frames"]["scan"].erase("camera");
       { std::ofstream stream(path); stream << report; }

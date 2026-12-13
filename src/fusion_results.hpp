@@ -25,7 +25,7 @@ struct FusionResults {
   FusionSource dataset;
   std::optional<FusionDetectionResult> lidar, fusion;
   double match_distance_m{};
-  std::optional<FusionDetectionResult> camera;
+  std::optional<FusionDetectionResult> camera, candidate;
 };
 
 struct FusionSummaryCounts {
@@ -41,7 +41,7 @@ struct FusionSummaryRow {
   std::size_t reference_boxes{};
   std::optional<FusionSummaryCounts> lidar, fusion;
   std::optional<FusionSummaryChanges> changes;
-  std::optional<FusionSummaryCounts> camera;
+  std::optional<FusionSummaryCounts> camera, candidate;
 };
 
 struct FusionOfficialScores {
@@ -52,7 +52,7 @@ struct FusionOfficialEvaluation {
   std::string split;
   std::size_t samples{};
   std::optional<FusionOfficialScores> lidar, fusion;
-  std::optional<FusionOfficialScores> camera;
+  std::optional<FusionOfficialScores> camera, candidate;
 };
 
 struct FusionSummary {
@@ -63,7 +63,7 @@ struct FusionSummary {
 };
 
 enum class FusionIssueKind { Missed, FalsePositive, Recovered, NewlyMissed };
-enum class FusionDetector { Lidar, Fusion, Camera };
+enum class FusionDetector { Lidar, Fusion, Camera, Candidate };
 
 struct FusionIssueFilter {
   FusionIssueKind kind{};

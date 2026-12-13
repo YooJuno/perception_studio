@@ -180,6 +180,7 @@ def read_nuscenes_submission(path, sample_tokens):
 
 
 DETECTOR_MODALITIES = {"lidar": (True, False), "fusion": (True, True), "camera": (False, True)}
+DETECTOR_SOURCES = (*DETECTOR_MODALITIES, "candidate")
 
 
 def detector_mode(meta):
@@ -207,11 +208,18 @@ def read_recording_submissions(paths, sample_tokens):
     origins = {}
     for path in paths:
         mode, submission, provenance = read_recording_submission(path, sample_tokens)
+        if any(origin["sha256"] == provenance["submission"]["sha256"] for origin in origins.values()):
+            raise ValueError("Choose two different nuScenes prediction contents")
         if mode in submissions:
-            raise ValueError("To compare two files, choose different sensor modes: camera, LiDAR, or camera + LiDAR")
+            mode = "candidate"
         submissions[mode] = submission
         sources[mode] = path.stem
         origins[mode] = provenance["submission"]
+    if len(sources) == 2 and len(set(sources.values())) == 1:
+        sources = {mode: path.parent.name for mode, path in zip(submissions, paths)}
+        if len(set(sources.values())) == 1:
+            sources = {mode: ("Reference" if index == 0 else "Candidate") + ": " + name
+                       for index, (mode, name) in enumerate(sources.items())}
     provenance = {"submission": next(iter(origins.values()))} if len(origins) == 1 else {"submissions": origins}
     return submissions, sources, provenance
 
@@ -225,8 +233,14 @@ def submission_identities(modes, provenance):
     if not isinstance(origins, dict) or origins.keys() != set(modes) or not origins:
         raise ValueError("The report needs the provenance of each imported prediction source")
     identities = {mode: {"sha256": origin["sha256"], "meta": origin["meta"]} for mode, origin in origins.items()}
-    if any(detector_mode(identity["meta"]) != mode for mode, identity in identities.items()):
+    if any(detector_mode(identity["meta"]) is None
+           or (mode != "candidate" and detector_mode(identity["meta"]) != mode)
+           for mode, identity in identities.items()):
         raise ValueError("The reported modalities do not match each imported prediction source")
+    if "candidate" in identities:
+        primary = [mode for mode in identities if mode != "candidate"]
+        if len(primary) != 1 or detector_mode(identities["candidate"]["meta"]) != primary[0]:
+            raise ValueError("A comparison candidate must use the same sensor mode as its reference")
     return identities
 
 
@@ -434,7 +448,7 @@ def read_existing_comparison(path, frames, release):
             or not isinstance(summary, dict) or type(summary.get("frames")) is not int or summary["frames"] != len(frames)):
         raise ValueError("The comparison report must cover every selected recording frame")
     sources = report["sources"]
-    modes = tuple(mode for mode in DETECTOR_MODALITIES if mode in sources)
+    modes = tuple(mode for mode in DETECTOR_SOURCES if mode in sources)
     for frame in frames:
         row = rows[frame["frame"]]
         keys = ("sample_token", "scene", "timestamp_ns", "timestamp_domain")
@@ -503,7 +517,7 @@ def build_report(args):
             row["lidar"] = compare(frame, saved_lidar_boxes(frame, saved), annotations, args.score)
         rows[frame["frame"]] = row
 
-    modes = tuple(mode for mode in DETECTOR_MODALITIES if mode in sources)
+    modes = tuple(mode for mode in DETECTOR_SOURCES if mode in sources)
     report = {"type": "CameraLidarDetectionComparison", "schema_version": 1, "dataset": "nuscenes",
               "release": release, "coordinates": "lidar_flu", "units": "meters", "match_distance_m": MATCH_DISTANCE_M,
               "score_threshold": args.score, "sources": sources, "provenance": provenance, "frames": rows,
@@ -529,7 +543,7 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--lcf3d-run", type=Path, help="Directory published by the original LCF3D runner")
     source.add_argument("--submission", type=Path, action="append",
-                        help="Standard nuScenes detection JSON; repeat once to compare different camera/LiDAR sensor modes")
+                        help="Standard nuScenes detection JSON; repeat once to compare models or camera/LiDAR sensor modes")
     source.add_argument("--existing-report", type=Path, help="Copy a comparison report and attach verified metrics")
     source.add_argument("--lidar-labels", type=Path, action="append", help="Saved Studio LiDAR prediction labels directory; repeat for disjoint scenes")
     parser.add_argument("--retain-scores-from", type=Path,

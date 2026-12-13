@@ -27,6 +27,20 @@ def scored_comparison(mode):
 
 
 class FusionComparisonTests(unittest.TestCase):
+    def test_same_camera_checkpoint_comparison_retains_the_reference_official_score(self):
+        report, frames, plan = scored_comparison("camera")
+        reference = deepcopy(report["provenance"]["submission"])
+        candidate = {**deepcopy(reference), "sha256": "3" * 64}
+        provenance = {"submissions": {"camera": reference, "candidate": candidate}}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "report.json"
+            write_json(path, report)
+            retain_official_evaluation(path, frames, plan, ("camera", "candidate"), provenance)
+        scores = provenance["official_evaluation"]["detectors"]
+        self.assertEqual(set(scores), {"camera"})
+        self.assertEqual(scores["camera"]["submission"], reference)
+        self.assertEqual(scores["camera"]["mean_ap"], .25)
+
     def test_adding_another_sensor_retains_only_verified_existing_scores(self):
         for previous_mode, added_mode in (("camera", "lidar"), ("lidar", "fusion"), ("fusion", "camera")):
             with self.subTest(previous=previous_mode, added=added_mode), tempfile.TemporaryDirectory() as temp:
@@ -194,7 +208,7 @@ class FusionComparisonTests(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "does not match the recording"):
                         read_existing_comparison(path, [frame], "v1.0-mini")
 
-    def test_two_standard_submissions_require_one_of_each_mode_and_record_both_sources(self):
+    def test_two_standard_submissions_record_both_sources_and_reject_identical_contents(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
             lidar, fusion, duplicate = (root / name for name in ("LiDAR.json", "Fusion.json", "Other LiDAR.json"))
@@ -205,10 +219,43 @@ class FusionComparisonTests(unittest.TestCase):
             self.assertEqual(sources, {"lidar": "LiDAR", "fusion": "Fusion"})
             self.assertEqual(provenance["submissions"]["fusion"]["sha256"], sha256(fusion))
             self.assertEqual(provenance["submissions"]["lidar"]["sha256"], sha256(lidar))
-            with self.assertRaisesRegex(ValueError, "different sensor modes"):
+            with self.assertRaisesRegex(ValueError, "different nuScenes prediction contents"):
                 read_recording_submissions([lidar, duplicate], {"sample"})
             with self.assertRaisesRegex(ValueError, "two different"):
                 read_recording_submissions([lidar, lidar], {"sample"})
+
+    def test_same_sensor_models_keep_separate_predictions_names_and_official_scores(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = [root / name / "results_nusc.json" for name in ("original", "trained")]
+            meta = {"use_camera": True, "use_lidar": False}
+            for index, path in enumerate(paths):
+                path.parent.mkdir()
+                write_json(path, {"meta": meta, "results": {"sample": [], "unselected": [{}] * index}})
+            results, names, provenance = read_recording_submissions(paths, {"sample"})
+            self.assertEqual(set(results), {"camera", "candidate"})
+            self.assertEqual(names, {"camera": "original", "candidate": "trained"})
+            plan = {"release": "v1.0-mini", "samples": [None], "prepared_sha256": "recording"}
+            evaluations = []
+            for mode, path, ap in zip(("camera", "candidate"), paths, (.26, .25)):
+                directory = root / (mode + "-evaluation")
+                directory.mkdir()
+                metrics = directory / "metrics_summary.json"
+                write_json(metrics, {"mean_ap": ap, "nd_score": .32})
+                write_json(directory / "provenance.json", {"type": "NuScenesOfficialDetectionMetrics", "schema_version": 1,
+                    "submission": provenance["submissions"][mode], "dataset": {"version": "v1.0-mini", "split": "mini_val",
+                    "samples": 1, "prepared_manifest_sha256": "recording"},
+                    "evaluator": {"package": "nuscenes-devkit", "version": "1.2.0", "config": "detection_cvpr_2019"},
+                    "artifacts": {metrics.name: sha256(metrics)}})
+                evaluations.append(directory)
+            # The association follows each raw prediction hash, not the attachment order or shared sensor mode.
+            attach_official_evaluation(list(reversed(evaluations)), ("camera", "candidate"), provenance, plan)
+            scores = provenance["official_evaluation"]["detectors"]
+            self.assertEqual(scores["camera"]["mean_ap"], .26)
+            self.assertEqual(scores["candidate"]["mean_ap"], .25)
+            provenance["submissions"]["candidate"]["meta"] = {"use_camera": True, "use_lidar": True}
+            with self.assertRaisesRegex(ValueError, "same sensor mode"):
+                attach_official_evaluation([], ("camera", "candidate"), provenance, plan)
 
     def test_camera_only_submission_and_each_sensor_pair_keep_source_identity(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -253,10 +300,12 @@ class FusionComparisonTests(unittest.TestCase):
         frame = {"frame": "scan", "sample_token": "sample", "scene": "scene-0103", "timestamp_ns": 123,
                  "timestamp_domain": "nuscenes_unix", "world_from_lidar": pose}
         label = {"id": "car", "class_name": "car"}
-        for modes in (("camera",), ("camera", "lidar")):
+        for modes in (("camera",), ("camera", "lidar"), ("camera", "candidate")):
             rows = {"scan": {**frame, "dataset": [label], "camera": {"boxes": [], "missed_ids": ["car"]}}}
             if "lidar" in modes:
                 rows["scan"]["lidar"] = {"boxes": [], "missed_ids": []}
+            if "candidate" in modes:
+                rows["scan"]["candidate"] = {"boxes": [], "missed_ids": []}
             summary = summarize_report(rows, modes)
             self.assertEqual(summary["detection_counts"]["camera"], {"matched": 0, "false_positives": 0, "missed": 1})
             self.assertNotIn("paired_changes", summary)
