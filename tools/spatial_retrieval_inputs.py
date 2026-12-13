@@ -13,6 +13,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import urllib.request
+from unittest.mock import patch
 
 import numpy as np
 
@@ -225,6 +226,21 @@ def original_module(name, path):
     return module
 
 
+def audit_vector_annotations(infos):
+    counts = {name: 0 for name in ("divider", "ped_crossing", "boundary", "centerline")}
+    for info in infos:
+        annotation = info.get("annotation", {})
+        if set(annotation) != set(counts):
+            raise ValueError("Use the original MapTRv2 converter with offline vector annotations")
+        for name, lines in annotation.items():
+            for line in lines:
+                points = np.asarray(line)
+                if points.ndim != 2 or points.shape[0] < 2 or points.shape[1] != 2 or not np.isfinite(points).all():
+                    raise ValueError("An original map annotation has invalid XY polyline points")
+            counts[name] += len(lines)
+    return counts
+
+
 def mapping(args, stage):
     import mmcv
     from nuscenes import NuScenes
@@ -238,8 +254,11 @@ def mapping(args, stage):
         if not (args.dataset_root / "maps/expansion" / (location + ".json")).is_file():
             raise ValueError("Install the official nuScenes map expansion v1.3 before preparing map training inputs")
     sys.path[:0] = [str(args.devkit), str(args.upstream)]
-    converter = original_module("studio_spatial_map_converter", args.upstream / "tools/data_converter/nuscenes_converter.py")
-    converter.create_nuscenes_infos(str(args.dataset_root), str(stage), str(args.canbus_root), "nuscenes_map", version=VERSION)
+    converter_path = args.upstream / "tools/maptrv2/custom_nusc_map_converter.py"
+    # The original module parses CLI arguments on import; supply its real required output argument.
+    with patch.object(sys, "argv", [str(converter_path), "--out-dir", str(stage)]):
+        converter = original_module("studio_spatial_map_converter", converter_path)
+    converter.create_nuscenes_infos(str(args.dataset_root), str(stage), str(args.canbus_root), "nuscenes", version=VERSION)
     names = ["nuscenes_map_infos_temporal_train.pkl", "nuscenes_map_infos_temporal_val.pkl"]
     merge = original_module("studio_spatial_map_merge", args.upstream / "tools/merge_data.py")
     merge.NUSCENES_ROOT = str(args.dataset_root)
@@ -253,13 +272,16 @@ def mapping(args, stage):
     splits = audit_training_split(train, validation, expected_samples(nusc, "mini_train"), expected_samples(nusc))
     coverage = {"mini_train": audit_geographic_infos(train, args.geography),
                 "mini_val": audit_geographic_infos(validation, args.geography)}
+    annotations = {"mini_train": audit_vector_annotations(train), "mini_val": audit_vector_annotations(validation)}
     return {"type": "SpatialRetrievalMapInputs", "schema_version": 1,
             "source": {"repository": MAP_REPOSITORY, "revision": MAP_REVISION, "config": MAP_CONFIG,
-                       "config_sha256": sha256(args.upstream / MAP_CONFIG), "checkpoint_sha256": MAP_CHECKPOINT_SHA256},
+                       "config_sha256": sha256(args.upstream / MAP_CONFIG), "checkpoint_sha256": MAP_CHECKPOINT_SHA256,
+                       "converter": "tools/maptrv2/custom_nusc_map_converter.py", "converter_sha256": sha256(converter_path)},
             "dataset": {"root": str(args.dataset_root), "version": VERSION, "tables_sha256": tables(args.dataset_root),
                         "map_sha256": {location: sha256(args.dataset_root / "maps/expansion" / (location + ".json")) for location in LOCATIONS}},
             "geography_provenance_sha256": sha256(args.geography / "provenance.json"),
-            "splits": splits, "coverage": coverage, "artifacts": {name: sha256(stage / name) for name in names}}
+            "splits": splits, "coverage": coverage, "vector_annotations": annotations,
+            "artifacts": {name: sha256(stage / name) for name in names}}
 
 
 def main():

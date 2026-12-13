@@ -467,7 +467,9 @@ KITTI 형식의 `ImageSets/{test,val}.txt`, `{testing,training}/image_2`, `calib
   --canbus-root "$canbus_root" --output ./maptrv2-geo-inputs
 ```
 
-NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필요하다. 지도 입력 변환은 원본 MMDetection3D 환경에서 실행하며 원본 nuScenes map expansion v1.3도 필요하다. 소스·데이터 리비전, 공식 24 epoch 가중치 해시, 학습·검증 씬 분리, 영상·보정 행렬·출력 파일을 검사해 `provenance.json`에 남긴다. 실제 Mini 404프레임에서 위성 조각 404장과 거리뷰 2,190장을 생성했다. 학습 분할의 거리뷰 234개 결측은 그대로 유지하며 검증 81프레임은 6개 뷰가 모두 있다. 이 단계는 원본 모델용 입력 준비이며 MapTRv2+Geo의 CUDA 추론·학습·벡터 AP 검증은 아직 수행하지 않았다.
+NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필요하다. 지도 입력 변환은 원본 MMDetection3D 환경에서 실행하며 원본 nuScenes map expansion v1.3도 필요하다. 선택한 offline 지도 데이터셋에 맞춰 저자의 `tools/maptrv2/custom_nusc_map_converter.py`를 사용하며, 일반 nuScenes 변환기에 없는 `annotation` 필드를 검사한다. 검증한 변환 환경은 NumPy 1.22.2·Shapely 1.8.5.post1·NetworkX 2.8.8이다. 소스·데이터 리비전, 공식 24 epoch 가중치 해시, 학습·검증 씬 분리, 영상·보정 행렬·출력 파일을 검사해 `provenance.json`에 남긴다.
+
+실제 Mini 404프레임에서 위성 조각 404장과 거리뷰 2,190장을 생성했다. 학습 분할의 거리뷰 234개 결측은 그대로 유지하며 검증 81프레임은 6개 뷰가 모두 있다. 원본 변환기가 생성한 검증 벡터는 divider 465개·ped_crossing 76개·boundary 287개이며, 3개 클래스 모델이 사용하지 않는 centerline 531개도 입력에 보존했다. 이 단계는 원본 모델용 입력 준비이며 MapTRv2+Geo의 CUDA 추론·학습·벡터 AP 검증은 아직 수행하지 않았다.
 
 ## Occ3D 정답 데이터 준비와 검수
 

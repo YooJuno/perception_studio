@@ -6,10 +6,22 @@ import unittest
 
 import numpy as np
 
-from tools.spatial_retrieval_inputs import CAMERAS, LOCATIONS, VERSION, audit_geographic_infos, required_assets, safe_asset
+from tools.spatial_retrieval_inputs import CAMERAS, LOCATIONS, VERSION, audit_geographic_infos, audit_vector_annotations, required_assets, safe_asset
 
 
 class GeographicInputTests(unittest.TestCase):
+    def test_offline_model_requires_real_vector_annotations(self):
+        with self.assertRaisesRegex(ValueError, "offline vector annotations"):
+            audit_vector_annotations([{"cams": {}}])
+        annotation = {name: [] for name in ("divider", "ped_crossing", "boundary", "centerline")}
+        annotation["divider"] = [np.array([[1., 2.], [3., 4.]])]
+        result = audit_vector_annotations([{"annotation": annotation}])
+        self.assertEqual(result, {"divider": 1, "ped_crossing": 0, "boundary": 0, "centerline": 0})
+        for line in (np.array([[1., 2.]]), np.array([[1., float("nan")], [3., 4.]])):
+            annotation["divider"] = [line]
+            with self.assertRaisesRegex(ValueError, "invalid XY"):
+                audit_vector_annotations([{"annotation": annotation}])
+
     def test_release_asset_selection_uses_both_recorded_indexes(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
