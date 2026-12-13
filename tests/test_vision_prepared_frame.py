@@ -152,12 +152,12 @@ class VisionPreparedFrameTests(unittest.TestCase):
             save = {"op": "workbench", "action": "mapping_export"}
             requests = {
                 "open": open_mapping,
-                "first_frame": advance,
+                "first_frame": {**advance, "preview": True},
                 "paused": result,
                 "save_prefix": {**save, "output_dir": str(root / "prefix")},
                 "invalid_advance": {**advance, "frames": 0},
                 "still_paused": result,
-                "resumed_preview": {**advance, "preview": True},
+                "resumed_preview": {**advance, "preview": True, "input_preview": True},
                 "last_frame": advance,
                 "resumed_result": result,
                 "save_resumed": {**save, "output_dir": str(root / "resumed")},
@@ -176,6 +176,10 @@ class VisionPreparedFrameTests(unittest.TestCase):
 
             paused = report_for("paused")
             self.assertEqual((paused["processed_frames"], paused["next_frame"]), (1, 1))
+            image_free_preview, pixels = replies["first_frame"]
+            self.assertEqual(image_free_preview["workspace"]["preview_kind"], "live_mapping")
+            self.assertEqual(image_free_preview["image_bytes"], 0)
+            self.assertEqual(pixels, b"")
             prefix = report_for("save_prefix")["exports"]
             self.assertEqual(report_for("still_paused")["exports"], prefix)
             self.assertEqual(report_for("still_paused")["processed_frames"], 1)
@@ -185,8 +189,17 @@ class VisionPreparedFrameTests(unittest.TestCase):
             self.assertEqual(pixels, b"")
             live, pixels = replies["resumed_preview"]
             preview = live.pop("workspace")
+            width, height = live.pop("width"), live.pop("height")
+            self.assertEqual((width, height), (fixture.width, fixture.height))
+            self.assertEqual(live["image_bytes"], width * height * 4)
+            image = np.frombuffer(pixels, np.uint8).reshape(height, width, 4)
+            expected_image = cv2.cvtColor(cv2.imread(str(root / "rgb1.png")), cv2.COLOR_BGR2RGBA)
+            np.testing.assert_array_equal(image, expected_image)
+            self.assertEqual(preview["mapping_input"],
+                             {"index": 1, "timestamp_ns": fixture.manifest["frames"][1]["timestamp_ns"],
+                              "camera": "RGB camera"})
+            live["image_bytes"] = 0
             self.assertEqual(live, legacy)
-            self.assertEqual(pixels, b"")
             self.assertEqual((preview["kind"], preview["preview_kind"]), ("rgbd_mapping", "live_mapping"))
             self.assertNotIn("preview_frame", preview["report"])
             report, primitives = preview["report"], preview["primitives"]

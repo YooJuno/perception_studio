@@ -212,6 +212,15 @@ function(perception_vision_mapping_controls source)
     ImGui::Text("%d points",report.value("cloud_points",0));]=])
   perception_change(${source} [=[  if(has_session&&report.value("processed_frames",0)>0) {]=]
     [=[  if(has_session&&report.value("processed_frames",0)>0&&!building_map) {]=])
+  perception_change(${source} [=[      Muted(directory);
+      if(ImGui::Button("Copy saved folder"))ImGui::SetClipboardText(directory.c_str());]=]
+    [=[      if(ImGui::Button("Copy saved folder"))ImGui::SetClipboardText(directory.c_str());
+      if(ImGui::BeginItemTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize()*30.f);
+        ImGui::TextUnformatted(directory.c_str());
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
+      }]=])
   perception_change(${source} [=[    if(ImGui::CollapsingHeader("Export location",ImGuiTreeNodeFlags_SpanLabelWidth)) {
       ImGui::SetNextItemWidth(-1);
       ImGui::InputTextWithHint("##MapExportPath","Default: .cache/exports",u.export_folder,sizeof(u.export_folder));
@@ -230,6 +239,27 @@ function(perception_vision_mapping_controls source)
   }
   if(can_map) {
     if(u.open_localization) {]=])
+  perception_change(${source} [=[  if(u.open_localization||u.open_grid_tools||u.open_scene_tools)
+    ImGui::SetNextItemOpen(true);]=] [=[  const bool mapping_camera=can_map&&has_session&&!u.work_show_input&&report.value("processed_frames",0)>0&&
+    (!building_map||s.completed>0)&&!report.contains("localization");
+  if(mapping_camera) {
+    const bool live_camera=workspace.contains("mapping_input");
+    if(u.work_image.handle&&u.work_image.width>0&&u.work_image.height>0&&
+        (live_camera||Field(workspace,"preview_kind")=="frame")) {
+      const int index=live_camera?workspace.at("mapping_input").at("index").get<int>():report.value("preview_frame",-1);
+      const char* camera=stereo_input?"Left camera":"RGB camera";
+      ImGui::TextDisabled("%s / frame %d",camera,index+1);
+      const auto room=ImGui::GetContentRegionAvail();
+      const float height=std::clamp(room.y-32.f,64.f,160.f);
+      const float scale=std::min(room.x/u.work_image.width,height/u.work_image.height);
+      ImGui::Image(ImTextureID(u.work_image.handle),{u.work_image.width*scale,u.work_image.height*scale});
+    } else if(workspace.contains("input_preview_error")) {
+      Muted("Input image unavailable");
+      if(ImGui::IsItemHovered())ImGui::SetTooltip("%s",Field(workspace,"input_preview_error").c_str());
+    }
+  }
+  if(u.open_localization||u.open_grid_tools||u.open_scene_tools)
+    ImGui::SetNextItemOpen(true);]=])
   perception_change(${source} [=[ImGui::CollapsingHeader("Scene import and teacher boxes",ImGuiTreeNodeFlags_SpanLabelWidth)]=]
     [=[ImGui::CollapsingHeader("Scene boxes",ImGuiTreeNodeFlags_SpanLabelWidth)]=])
   perception_change(${source} [=[ImGui::CollapsingHeader("Occupancy grid / A*",grid_flags)]=]

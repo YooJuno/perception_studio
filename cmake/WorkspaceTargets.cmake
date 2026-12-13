@@ -134,7 +134,7 @@ class Backend {]=])
           const bool preview=processed==0||time-last_preview>=std::chrono::milliseconds(250);
           const int batch_size=processed==0?1:std::min(4,count-processed);
           const auto batch=Rpc({{"op","workbench"},{"action","mapping_advance"},
-                                {"frames",batch_size},{"preview",preview}});
+                                {"frames",batch_size},{"preview",preview},{"input_preview",preview}});
           if(generation!=generation_)return;
           const int next=batch.meta.at("processed_frames").get<int>();
           if(next<=processed||next>count)throw std::runtime_error("Mapping progress disagrees with the selected range");

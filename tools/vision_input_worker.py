@@ -79,9 +79,29 @@ def live_mapping_preview(workbench):
               "cloud_voxel_size_m": session.cloud.voxel_size_m, "landmark_count": len(session.landmarks),
               "grid_status": None, "exports": dict(session.exports)}
     report.pop("preview_frame", None)
+    report.pop("localization", None)
     return {"kind": "rgbd_mapping", "preview_kind": "live_mapping", "report": report,
             "primitives": {"frame_id": session.frame_id, "units": "meters",
                            "boxes": [], "lines": lines, "points": points}}
+
+
+def mapping_camera_preview(session):
+    from studio_core import read_image
+
+    pose = session.poses[-1]
+    source = session.source
+    stereo = getattr(source, "stereo", None)
+    image = stereo.read(pose["frame"]) if stereo is not None else read_image(source.paths[pose["frame"]][0])
+    if image is None or image.shape != (source.height, source.width, 3):
+        raise ValueError("The mapping camera image could not be decoded")
+    scale = min(1., 640 / source.width, 360 / source.height)
+    if scale < 1.:
+        image = cv2.resize(image, (max(1, round(source.width * scale)), max(1, round(source.height * scale))),
+                           interpolation=cv2.INTER_AREA)
+    rgba = cv2.cvtColor(image, cv2.COLOR_BGR2RGBA)
+    frame = {"index": pose["frame"], "timestamp_ns": pose["timestamp_ns"],
+             "camera": "Left camera" if stereo is not None else "RGB camera"}
+    return frame, rgba
 
 
 def prepared_frame(engine, base_engine, request):
@@ -168,6 +188,14 @@ def main():
             metadata = response[0]
             if action == "mapping_advance" and request.get("preview") is True:
                 metadata["workspace"] = live_mapping_preview(self.workbench)
+                if request.get("input_preview") is True and self.workbench.session.poses:
+                    try:
+                        frame, rgba = mapping_camera_preview(self.workbench.session)
+                        metadata["workspace"]["mapping_input"] = frame
+                        metadata.update(width=rgba.shape[1], height=rgba.shape[0], image_bytes=rgba.nbytes)
+                        response = metadata, rgba.tobytes()
+                    except (OSError, ValueError, cv2.error) as error:
+                        metadata["workspace"]["input_preview_error"] = str(error)
             if action == "scene_open" and request.get("recording_scene") is True:
                 metadata["workspace"]["recording_input"] = getattr(self.source, "input_path", None)
             if op in {"open", "demo"} and hasattr(self, "workbench"):
