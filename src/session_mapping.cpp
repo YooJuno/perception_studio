@@ -37,7 +37,7 @@ InputFormat ScanFormat(const SessionFrame& frame)
   const auto extension = frame.scan.extension().u8string();
   if (extension == ".pcd") return InputFormat::Pcd;
   if (extension == ".npy") return InputFormat::Numpy;
-  if (extension == ".bin" && (frame.dataset == "kitti-raw" || frame.dataset == "kitti-odometry" ||
+  if (extension == ".bin" && (frame.dataset == "kitti" || frame.dataset == "kitti-raw" || frame.dataset == "kitti-odometry" ||
                               frame.dataset == "boreas-objects-v1")) {
     return InputFormat::KittiXyzi;
   }

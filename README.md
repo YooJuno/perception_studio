@@ -431,6 +431,24 @@ Ubuntu CPU에서 `mini_val` 81프레임을 실행해 공식 mAP 26.56%·NDS 32.7
 
 `--iterations`를 생략하면 원본 설정의 24 epoch를 실행한다. 출력은 옵티마이저 상태를 포함한 `trained.pth`, 매 갱신의 손실·학습률, 파라미터 해시와 입력 출처다. 재평가는 체크포인트·학습 기록·준비 데이터의 연결을 확인한다. CPU에서 4회 갱신에 33.35초가 걸렸고, 재평가 mAP 25.51%·NDS 31.17%로 원본 가중치보다 낮았다. 이는 제한한 학습 경로의 실행 검증이며 전체 학습이나 성능 향상 결과가 아니다.
 
+## MonoIA 원본 추론 — CVPR 2026
+
+`tools/monoia_inference.py`는 MonoIA 원본 리비전 `69d6ee30ca5e44848727387dd44af6d56d62c24f`와 공식 KITTI Val 체크포인트·내부 보정 임베딩을 확인한 뒤 저자의 전처리·모델·후처리를 실행한다. 현재 공개 설정은 KITTI이며 nuScenes·Waymo 설정은 원저자가 아직 공개하지 않았다. [MonoIA 원본](https://github.com/alanzhangcs/MonoIA) · [공식 가중치](https://huggingface.co/zhihao406/MonoIA/tree/e9c56d4f474bda66de8926f9dae8008c656addf7)
+
+별도 Python 3.9 환경에서 PyTorch `2.4.1`·torchvision `0.19.1`·NumPy `1.26.4`·Pillow `9.5.0`·SciPy·scikit-image·scikit-learn·OpenCV·numba·PyYAML·tqdm을 사용한다. CPU는 저자가 제공한 `ms_deform_attn_core_pytorch`를 호출한다. 원본의 명시적 CUDA 텐서 이동과 사용하지 않는 손실 생성은 CPU 입력 장치로 연결하고, CUDA 전용 평가기는 추론에서 불러오지 않는다. CUDA 모드는 저자의 확장 빌드가 필요하다. 원저자 체크아웃은 수정하지 않는다.
+
+```sh
+"$monoia_python" tools/monoia_inference.py --upstream "$monoia_checkout" \
+  --checkpoint "$monoia_kitti_val_weights" --dataset-root "$kitti_object_root" \
+  --split val --device cpu --output ./monoia-kitti-review
+./build/perception_studio vision --session ./monoia-kitti-review --session-frame 1 \
+  --scene ./monoia-kitti-review/scenes/000008.json
+```
+
+KITTI 형식의 `ImageSets/{test,val}.txt`, `{testing,training}/image_2`, `calib`를 사용하며 `val`은 대응 `label_2`도 필요하다. `--frame`을 반복해 같은 분할의 특정 프레임만 고를 수 있다. 원본 KITTI 검출 파일, 전체 정밀도의 `detections.json`, 프레임별 forward 시간과 LiDAR 좌표계 `SceneSnapshot`을 저장한다. 대응 XYZI 파일이 있으면 실제 스캔을 참조하는 `frames.jsonl`도 내보낸다. 촬영 시간이 없는 KITTI object 데이터는 `unspecified`와 0을 미기록 시간으로 표시하며, 시계열 매핑용 시각으로 만들지 않는다. 선택한 원본 영상·보정·라벨·표시용 스캔과 코드·가중치의 SHA-256을 기록한다.
+
+원본의 불확실성 가중 `score`는 1을 넘을 수 있다. KITTI 파일과 `detections.json`에는 그대로 보존하고, 0–1 범위의 값만 장면의 `confidence`에 넣는다. 공개 KITTI 3프레임의 CPU 실행에서 첫 프레임의 박스 7개를 확인했다. 전체 KITTI AP와 CUDA 실행은 아직 검증하지 않았다. `--official-evaluation`은 CUDA에서 제공한 `val.txt` 전체를 저자의 KITTI 평가기로 처리하며 사용한 분할 해시와 샘플 수를 남긴다.
+
 ## 외부 연구 모델과 비교
 
 Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게, 준비된 nuScenes의 **sample token**으로 모델 결과와 원본 프레임을 매칭한다.
