@@ -412,6 +412,25 @@ CPU 모드는 저자의 PyTorch attention 경로를 사용한다. GPU 실행은 
 
 Ubuntu CPU에서 `mini_val` 81프레임을 실행해 공식 mAP 26.56%·NDS 32.79%를 얻었다. 8스레드에서 forward 평균은 1.85초, p95는 1.90초였다. 앱에서 첫 프레임의 검출 박스와 같은 프레임의 실측 LiDAR 34,752점을 함께 확인했다. CUDA 실행과 전체 `val` 평가는 후속 검증이다.
 
+원본 학습 경로도 CPU/CUDA를 선택해 실행할 수 있다. `--include-training`은 공식 `mini_train` 323프레임·8개 씬과 `mini_val` 81프레임·2개 씬이 겹치지 않는지 검사하고, 양쪽 영상·시간 연결·CAN bus·주석 해시를 저장한다. 원본 데이터 증강·모델·손실·AdamW·학습률 스케줄과 MMCV runner를 사용한다. CPU에서는 MMCV scatter가 추가한 차원을 제거하고 GridMask의 명시적 CUDA 이동을 입력 장치로 연결한다. 원저자 체크아웃은 수정하지 않는다.
+
+```sh
+"$bevformer_python" tools/bevformer_inference.py prepare \
+  --upstream "$bevformer_checkout" --checkpoint "$bevformer_weights" \
+  --dataset-root "$nuscenes_mini" --canbus-root "$canbus_root" \
+  --include-training --output ./bevformer-training-inputs
+"$bevformer_python" tools/bevformer_inference.py train \
+  --upstream "$bevformer_checkout" --checkpoint "$bevformer_weights" \
+  --prepared ./bevformer-training-inputs --device cpu --iterations 4 --output ./bevformer-finetune
+"$bevformer_python" tools/bevformer_inference.py run \
+  --upstream "$bevformer_checkout" --checkpoint "$bevformer_weights" \
+  --prepared ./bevformer-training-inputs --trained-run ./bevformer-finetune \
+  --recording "$prepared_mini_val" --evaluation-python "$evaluation_python" \
+  --device cpu --output ./bevformer-finetune-evaluation
+```
+
+`--iterations`를 생략하면 원본 설정의 24 epoch를 실행한다. 출력은 옵티마이저 상태를 포함한 `trained.pth`, 매 갱신의 손실·학습률, 파라미터 해시와 입력 출처다. 재평가는 체크포인트·학습 기록·준비 데이터의 연결을 확인한다. CPU에서 4회 갱신에 33.35초가 걸렸고, 재평가 mAP 25.51%·NDS 31.17%로 원본 가중치보다 낮았다. 이는 제한한 학습 경로의 실행 검증이며 전체 학습이나 성능 향상 결과가 아니다.
+
 ## 외부 연구 모델과 비교
 
 Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게, 준비된 nuScenes의 **sample token**으로 모델 결과와 원본 프레임을 매칭한다.

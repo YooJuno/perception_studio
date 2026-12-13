@@ -3,11 +3,36 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.bevformer_inference import audit_infos
+from tools.bevformer_inference import audit_infos, audit_training_split
 from tools.perception_data import CAMERAS
 
 
 class BevformerInputTests(unittest.TestCase):
+    def test_training_and_validation_must_be_complete_disjoint_scenes(self):
+        with TemporaryDirectory() as directory:
+            image = Path(directory) / "camera.jpg"
+            image.write_bytes(b"camera fixture")
+            def scene(name):
+                return [{"token": name + str(i), "scene_token": name, "frame_idx": i, "timestamp": i + 1,
+                         "prev": name + "0" if i else "", "next": "" if i else name + "1",
+                         "can_bus": [0., 0., 0., 1.] + [0.] * 14,
+                         "cams": {camera: {"data_path": str(image)} for camera in CAMERAS}} for i in range(2)]
+            train, validation = scene("training"), scene("validation")
+            train_tokens = {row["token"] for row in train}
+            validation_tokens = {row["token"] for row in validation}
+            result = audit_training_split(train, validation, train_tokens, validation_tokens)
+            self.assertEqual(result["training"]["split"], "mini_train")
+            self.assertEqual(result["evaluation"]["split"], "mini_val")
+            with self.assertRaisesRegex(ValueError, "complete mini_train"):
+                audit_training_split(train[:1], validation, train_tokens, validation_tokens)
+            with self.assertRaisesRegex(ValueError, "different nuScenes scenes"):
+                audit_training_split(validation, validation, validation_tokens, validation_tokens)
+            copied_scene = copy.deepcopy(train)
+            for row in copied_scene:
+                row["scene_token"] = "validation"
+            with self.assertRaisesRegex(ValueError, "different nuScenes scenes"):
+                audit_training_split(copied_scene, validation, train_tokens, validation_tokens)
+
     def test_temporal_input_requires_complete_scenes_cameras_and_recorded_motion(self):
         with TemporaryDirectory() as directory:
             image = Path(directory) / "camera.jpg"
