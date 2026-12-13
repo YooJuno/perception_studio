@@ -5,10 +5,101 @@ from pathlib import Path
 
 from tools.fusion_comparison import (LCF3D_REPOSITORY, LCF3D_REVISION, attach_official_evaluation, compare,
                                      predictions, read_existing_comparison, read_lcf3d_run, read_recording_submission,
-                                     read_recording_submissions, sha256, summarize_report, write_json)
+                                     read_recording_submissions, retain_official_evaluation, sha256, summarize_report,
+                                     write_json)
+
+
+def scored_comparison(mode):
+    pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+    frame = {"frame": "scan", "sample_token": "sample", "scene": "scene-0103", "timestamp_ns": 123,
+             "timestamp_domain": "nuscenes_unix", "world_from_lidar": pose}
+    source = {"sha256": "1" * 64, "meta": {"use_lidar": mode != "camera", "use_camera": mode != "lidar"}}
+    official = {"release": "v1.0-mini", "split": "mini_val", "samples": 1,
+                "prepared_manifest_sha256": "recording-digest", "detectors": {mode: {
+                    "mean_ap": .25, "nd_score": .32, "submission": deepcopy(source), "metrics_sha256": "2" * 64,
+                    "evaluator": {"package": "nuscenes-devkit", "version": "1.2.0", "config": "detection_cvpr_2019"}}}}
+    report = {"type": "CameraLidarDetectionComparison", "schema_version": 1, "dataset": "nuscenes",
+              "release": "v1.0-mini", "coordinates": "lidar_flu", "units": "meters", "summary": {"frames": 1},
+              "sources": {mode: mode}, "frames": {"scan": {**frame, mode: {}}},
+              "provenance": {"submission": source, "official_evaluation": official}}
+    plan = {"release": "v1.0-mini", "samples": [{"sample_token": "sample"}], "prepared_sha256": "recording-digest"}
+    return report, [frame], plan
 
 
 class FusionComparisonTests(unittest.TestCase):
+    def test_adding_another_sensor_retains_only_verified_existing_scores(self):
+        for previous_mode, added_mode in (("camera", "lidar"), ("lidar", "fusion"), ("fusion", "camera")):
+            with self.subTest(previous=previous_mode, added=added_mode), tempfile.TemporaryDirectory() as temp:
+                report, frames, plan = scored_comparison(previous_mode)
+                path = Path(temp) / "report.json"
+                write_json(path, report)
+                original = path.read_bytes()
+                origins = {previous_mode: deepcopy(report["provenance"]["submission"]), added_mode: {
+                    "sha256": "3" * 64, "meta": {"use_lidar": added_mode != "camera", "use_camera": added_mode != "lidar"}}}
+                current = {"submissions": origins}
+                retain_official_evaluation(path, frames, plan, (added_mode, previous_mode), current)
+                self.assertEqual(current["official_evaluation"], report["provenance"]["official_evaluation"])
+                self.assertNotIn(added_mode, current["official_evaluation"]["detectors"])
+                self.assertEqual(current["submissions"], origins)
+                self.assertEqual(path.read_bytes(), original)
+
+    def test_retained_scores_reject_changed_prediction_frame_or_evaluation(self):
+        report, frames, plan = scored_comparison("camera")
+        origins = {"camera": report["provenance"]["submission"],
+                   "lidar": {"sha256": "3" * 64, "meta": {"use_lidar": True, "use_camera": False}}}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "report.json"
+            changes = (
+                ("prediction", "same prediction files"), ("modality", "same prediction files"),
+                ("time", "does not match the recording"), ("pose", "does not match the recording"),
+                ("scope", "Earlier official scores do not match"), ("split", "Earlier official scores do not match"),
+                ("score", "earlier official score is invalid"), ("association", "does not match its imported"),
+                ("missing_source", "provenance of each imported prediction"),
+            )
+            for change, reason in changes:
+                with self.subTest(change=change):
+                    path = Path(temp) / f"{change}.json"
+                    previous, current = deepcopy(report), {"submissions": deepcopy(origins)}
+                    evaluation = previous["provenance"]["official_evaluation"]
+                    score = evaluation["detectors"]["camera"]
+                    if change == "prediction": current["submissions"]["camera"]["sha256"] = "4" * 64
+                    if change == "modality": current["submissions"]["camera"]["meta"]["use_external"] = True
+                    if change == "time": previous["frames"]["scan"]["timestamp_ns"] = 124
+                    if change == "pose": previous["frames"]["scan"]["world_from_lidar"][3] = 1
+                    if change == "scope": evaluation["prepared_manifest_sha256"] = "different-recording"
+                    if change == "split": evaluation["split"] = "val"
+                    if change == "score": score["mean_ap"] = 1.1
+                    if change == "association": score["submission"]["sha256"] = "5" * 64
+                    if change == "missing_source": previous["provenance"].pop("submission")
+                    write_json(path, previous)
+                    with self.assertRaisesRegex(ValueError, reason):
+                        retain_official_evaluation(path, frames, plan, ("camera", "lidar"), current)
+                    self.assertNotIn("official_evaluation", current)
+
+    def test_legacy_score_binding_uses_the_previous_source_before_retaining(self):
+        report, frames, plan = scored_comparison("camera")
+        evaluation = report["provenance"]["official_evaluation"]
+        evaluation.pop("release")
+        evaluation.pop("prepared_manifest_sha256")
+        evaluation["detectors"]["camera"].pop("submission")
+        origins = {"camera": deepcopy(report["provenance"]["submission"]),
+                   "lidar": {"sha256": "3" * 64, "meta": {"use_lidar": True, "use_camera": False}}}
+        with tempfile.TemporaryDirectory() as temp:
+            path = Path(temp) / "report.json"
+            write_json(path, report)
+            current = {"submissions": deepcopy(origins)}
+            retain_official_evaluation(path, frames, plan, ("camera", "lidar"), current)
+            self.assertEqual(current["official_evaluation"]["detectors"]["camera"]["submission"], origins["camera"])
+            current = {"submissions": deepcopy(origins)}
+            current["submissions"]["camera"]["sha256"] = "4" * 64
+            with self.assertRaisesRegex(ValueError, "same prediction files"):
+                retain_official_evaluation(path, frames, plan, ("camera", "lidar"), current)
+            report["provenance"].pop("official_evaluation")
+            path = Path(temp) / "unscored.json"
+            write_json(path, report)
+            retain_official_evaluation(path, frames, plan, ("camera", "lidar"), current)
+            self.assertNotIn("official_evaluation", current)
+
     def test_official_scores_require_the_same_recording_submission_and_artifact_hash(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)

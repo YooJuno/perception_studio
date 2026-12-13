@@ -473,9 +473,11 @@ void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& f
 {
   auto report = ReadFusionReport(file);
   auto results = FindFusionResults(*report, state.frame);
+  const auto selected = EffectiveSource(state);
+  const bool keep_source = SelectedDetector(state.results, selected) && SelectedDetector(results, selected);
   ClearIssueReview(state);
   if (results) {
-    state.source = results->lidar ? ComparisonSource::Lidar
+    state.source = keep_source ? selected : results->lidar ? ComparisonSource::Lidar
                  : results->fusion ? ComparisonSource::Fusion
                  : results->camera ? ComparisonSource::Camera : ComparisonSource::Dataset;
   }
@@ -509,7 +511,8 @@ void StartPreviewReport(CameraLidarPreview& state, const std::filesystem::path& 
     report_job.Start(state.session->manifest, reports_root, input.parent_path());
   } else {
     if (comparison.empty()) single_submission = input;
-    report_job.StartSubmission(state.session->manifest, reports_root, input, comparison);
+    report_job.StartSubmission(state.session->manifest, reports_root, input, comparison,
+                              comparison.empty() ? std::filesystem::path{} : state.results_file);
   }
   state.pending_single_submission = std::move(single_submission);
   state.results_error.clear();

@@ -37,7 +37,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 **Open results…**는 카메라 단독, LiDAR 단독 또는 카메라·LiDAR를 사용한 표준 nuScenes 검출 JSON도 연다. 전체 검증 분할 결과에서 현재 녹화의 샘플 토큰을 찾아 가져오므로 Mini만 따로 잘라낼 필요가 없다. 모든 녹화 샘플의 결과가 필요하며, 검출이 없는 프레임은 빈 배열로 표시한다. 가져온 파일의 이름과 SHA-256은 보고서에 기록된다. [nuScenes 검출 JSON 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md#results-format)
 
-검출 JSON을 열고 **Compare another…**에서 다른 센서 조합의 결과를 고르면, 같은 샘플과 공식 주석으로 두 모델을 비교한다. **Recovered**는 LiDAR 단독 결과에 없고 카메라·LiDAR 결과에 있는 공식 객체이며, **Newly missed**는 그 반대다. CLI에서는 `--submission`을 두 번 지정한다.
+검출 JSON을 열고 **Compare another…**에서 다른 센서 조합의 결과를 고르면, 같은 샘플과 공식 주석으로 두 모델을 비교한다. 이미 연결한 공식 점수와 선택한 검출 모델을 유지한다. 원본 예측 파일·센서 조합이나 녹화가 바뀌면 기존 점수를 가져오지 않고 현재 보고서를 유지한다. **Recovered**는 LiDAR 단독 결과에 없고 카메라·LiDAR 결과에 있는 공식 객체이며, **Newly missed**는 그 반대다. CLI에서는 `--submission`을 두 번 지정한다.
 
 **Report summary**에서 같은 기준으로 씬과 객체 클래스별 일치·오검출·누락을 본다. LiDAR 단독과 카메라·LiDAR 결과를 함께 열면 같은 프레임의 공식 주석 ID로 융합이 새로 찾은 객체와 융합에서 새로 놓친 객체를 집계한다. Studio의 저장된 Tiny LiDAR 기준선은 차량·버스·트럭·보행자·자전거 다섯 클래스를 출력하며, 이 보고서의 주석 범위는 nuScenes 검출 클래스 전체다.
 
@@ -49,6 +49,10 @@ Studio Python으로 준비 녹화를 검사하고 공식 주석부터 열 수 �
 .venv/bin/python tools/fusion_comparison.py "$prepared_recording" --output ./fusion-inputs
 .venv/bin/python tools/fusion_comparison.py "$prepared_recording" --submission ./results_nusc.json \
   --output ./submission-review
+# 점수를 연결한 단일 모델 보고서에서 비교 확장
+.venv/bin/python tools/fusion_comparison.py "$prepared_recording" \
+  --submission ./camera-results.json --submission ./lidar-results.json \
+  --retain-scores-from ./scored-review/report.json --output ./paired-review
 ```
 
 융합 추론은 원저자의 CUDA 환경과 공개 가중치를 사용한다. LCF3D 체크아웃은 `a288fdf1d60366b5f4fe4a8d4e93fd1be48b6080`으로 맞춘다. 카메라는 nuScenes Faster R-CNN, LiDAR는 nuScenes PointPillars FPN `fca299c1`, 보완 단계는 nuScenes Frustum PointNet 가중치를 사용한다. [LCF3D 실행 환경과 가중치](https://github.com/CarloSgaravatti/LCF3D/tree/a288fdf1d60366b5f4fe4a8d4e93fd1be48b6080)

@@ -20,10 +20,11 @@ void FusionReportJob::Start(const fs::path& manifest, const fs::path& reports_ro
 }
 
 void FusionReportJob::StartSubmission(const fs::path& manifest, const fs::path& reports_root,
-                                      const fs::path& submission, const fs::path& comparison)
+                                      const fs::path& submission, const fs::path& comparison, const fs::path& current_report)
 {
   std::vector<std::string> options{"--submission", submission.u8string()};
   if (!comparison.empty()) options.insert(options.end(), {"--submission", comparison.u8string()});
+  if (!current_report.empty()) options.insert(options.end(), {"--retain-scores-from", current_report.u8string()});
   StartReport(manifest, reports_root, options);
 }
 

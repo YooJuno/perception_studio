@@ -216,11 +216,7 @@ def read_recording_submissions(paths, sample_tokens):
     return submissions, sources, provenance
 
 
-def attach_official_evaluation(directories, modes, provenance, plan):
-    expected_split = {"v1.0-mini": "mini_val", "v1.0-trainval": "val"}[plan["release"]]
-    sample_count = len(plan["samples"])
-    scope = {"release": plan["release"], "split": expected_split, "samples": sample_count,
-             "prepared_manifest_sha256": plan["prepared_sha256"]}
+def submission_identities(modes, provenance):
     if not isinstance(provenance, dict):
         raise ValueError("The report needs the provenance of each imported prediction source")
     origins = provenance.get("submissions")
@@ -231,6 +227,15 @@ def attach_official_evaluation(directories, modes, provenance, plan):
     identities = {mode: {"sha256": origin["sha256"], "meta": origin["meta"]} for mode, origin in origins.items()}
     if any(detector_mode(identity["meta"]) != mode for mode, identity in identities.items()):
         raise ValueError("The reported modalities do not match each imported prediction source")
+    return identities
+
+
+def attach_official_evaluation(directories, modes, provenance, plan):
+    expected_split = {"v1.0-mini": "mini_val", "v1.0-trainval": "val"}[plan["release"]]
+    sample_count = len(plan["samples"])
+    scope = {"release": plan["release"], "split": expected_split, "samples": sample_count,
+             "prepared_manifest_sha256": plan["prepared_sha256"]}
+    identities = submission_identities(modes, provenance)
     detectors = {}
     for directory in directories:
         record = read_json(directory / "provenance.json")
@@ -442,6 +447,23 @@ def read_existing_comparison(path, frames, release):
     return report, modes
 
 
+def retain_official_evaluation(path, frames, plan, modes, provenance):
+    previous, previous_modes = read_existing_comparison(path, frames, plan["release"])
+    previous_provenance = previous.get("provenance", {})
+    if not isinstance(previous_provenance, dict):
+        raise ValueError("The earlier report needs valid prediction provenance")
+    if "official_evaluation" not in previous_provenance:
+        return
+    earlier = submission_identities(previous_modes, previous_provenance)
+    current = submission_identities(modes, provenance)
+    if any(current.get(mode) != identity for mode, identity in earlier.items()):
+        raise ValueError("Keep the same prediction files when retaining their official scores")
+    # Validate legacy associations against the earlier sources before copying any scores.
+    attach_official_evaluation([], previous_modes, previous_provenance, plan)
+    provenance["official_evaluation"] = previous_provenance["official_evaluation"]
+    attach_official_evaluation([], modes, provenance, plan)
+
+
 def build_report(args):
     frames, plan = comparison_input(args)
     release = plan["release"]
@@ -489,6 +511,8 @@ def build_report(args):
               "match_policy": "Greedy same-class matching by descending prediction confidence with a strict 2 m horizontal "
                               "center distance. Both sides use class ranges. Reference boxes require LiDAR or radar returns. "
                               "Counts are per-frame diagnostics; the official evaluator applies additional ignore rules."}
+    if args.retain_scores_from:
+        retain_official_evaluation(args.retain_scores_from, frames, plan, modes, provenance)
     if args.official_evaluation:
         attach_official_evaluation(args.official_evaluation, modes, provenance, plan)
     return report, plan
@@ -508,6 +532,8 @@ def main():
                         help="Standard nuScenes detection JSON; repeat once to compare different camera/LiDAR sensor modes")
     source.add_argument("--existing-report", type=Path, help="Copy a comparison report and attach verified metrics")
     source.add_argument("--lidar-labels", type=Path, action="append", help="Saved Studio LiDAR prediction labels directory; repeat for disjoint scenes")
+    parser.add_argument("--retain-scores-from", type=Path,
+                        help="Earlier report for the same recording and predictions; keep its scores when adding a second submission")
     parser.add_argument("--official-evaluation", type=Path, action="append",
                         help="Verified official score directory for a standard submission in the report; repeat for the other detector")
     args = parser.parse_args()
@@ -516,6 +542,8 @@ def main():
             raise ValueError("Choose a confidence between 0 and 1")
         if args.submission and len(args.submission) > 2:
             raise ValueError("Choose at most two nuScenes prediction files")
+        if args.retain_scores_from and len(args.submission or ()) != 2:
+            raise ValueError("Retaining scores requires two submissions that include the earlier prediction source")
         if args.existing_report and not args.official_evaluation:
             raise ValueError("Provide at least one official evaluation to attach to the existing report")
         if args.official_evaluation and len(args.official_evaluation) > (2 if args.existing_report else len(args.submission or ())):

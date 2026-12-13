@@ -13,7 +13,8 @@ public:
   void Start(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
              const std::filesystem::path& lcf3d_run = {});
   void StartSubmission(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
-                       const std::filesystem::path& submission, const std::filesystem::path& comparison = {});
+                       const std::filesystem::path& submission, const std::filesystem::path& comparison = {},
+                       const std::filesystem::path& current_report = {});
   void StartEvaluation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                        const std::filesystem::path& current_report, const std::filesystem::path& evaluation_directory);
   bool Active() const;
