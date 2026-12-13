@@ -469,6 +469,24 @@ KITTI 형식의 `ImageSets/{test,val}.txt`, `{testing,training}/image_2`, `calib
 
 NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필요하다. 지도 입력 변환은 원본 MMDetection3D 환경에서 실행하며 원본 nuScenes map expansion v1.3도 필요하다. 소스·데이터 리비전, 공식 24 epoch 가중치 해시, 학습·검증 씬 분리, 영상·보정 행렬·출력 파일을 검사해 `provenance.json`에 남긴다. 실제 Mini 404프레임에서 위성 조각 404장과 거리뷰 2,190장을 생성했다. 학습 분할의 거리뷰 234개 결측은 그대로 유지하며 검증 81프레임은 6개 뷰가 모두 있다. 이 단계는 원본 모델용 입력 준비이며 MapTRv2+Geo의 CUDA 추론·학습·벡터 AP 검증은 아직 수행하지 않았다.
 
+## Occ3D 정답 데이터 준비와 검수
+
+`tools/occ3d_inputs.py`는 Occ3D의 Mini 404프레임을 추출하고 원본 nuScenes의 LiDAR 시각·ego pose와 6카메라 촬영 시각·보정·영상 이름을 대조한다. XYZ 200×200×16 격자, 0.4m voxel, 18개 의미 클래스와 LiDAR·카메라 가시성 마스크를 검사한다. [Occ3D 원본 설명](https://github.com/Tsinghua-MARS-Lab/Occ3D)
+
+원저자 Drive의 다운로드 한도로 인해 현재 입력은 공개 [재배포본](https://huggingface.co/datasets/RoyYao233/occ3d-nuscenes-transfer/tree/b679e0ace1dc03d0a86737cb73fa790df03a0ad5)을 사용한다. 리비전·파일 크기·SHA-256을 고정했으며, 원저자 아카이브의 체크섬과 일치하는지는 확인하지 못했다. `provenance.json`은 재배포 출처를 명시하고 모든 입력·출력 해시를 저장한다. 학습·추론 결과로 간주하지 않는다.
+
+```sh
+.venv/bin/python tools/occ3d_inputs.py fetch --source ./occ3d-downloads
+.venv/bin/python tools/occ3d_inputs.py prepare --source ./occ3d-downloads \
+  --dataset-root "$nuscenes_mini" --output ./occ3d-mini
+.venv/bin/python tools/occ3d_inputs.py scene --source ./occ3d-mini \
+  --recording "$prepared_recording" --sample "$sample_token" --output ./occupancy-labels.json
+./build/perception_studio vision --session "$prepared_recording" --session-frame "$frame_number" \
+  --scene ./occupancy-labels.json
+```
+
+`scene`은 선택한 녹화 프레임과 정답의 시각·자세·해시가 같은 경우만 내보낸다. 카메라에서 관측된 occupied voxel을 최대 40,000개까지 희소 표시하며 free·미관측 voxel은 화면에서 생략한다. 실제 Mini 첫 검증 프레임에서는 정답 voxel 12,601개를 앱에서 확인했다. 화면에는 **Dataset labels**로 표시한다. 원본 404개 정답 NPZ와 전체 가시성 마스크는 그대로 보존하며, Occupancy 모델의 CUDA 추론·학습·mIoU 검증은 아직 남아 있다.
+
 ## 외부 연구 모델과 비교
 
 Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게, 준비된 nuScenes의 **sample token**으로 모델 결과와 원본 프레임을 매칭한다.

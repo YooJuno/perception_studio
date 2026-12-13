@@ -378,7 +378,8 @@ function(perception_vision_mapping_controls source)
   perception_change(${source} [=[  if(kind=="scene"||raw_prepared) {
     if(!u.work_points_error.empty())]=] [=[  if(kind=="scene"||raw_prepared) {
     const auto model=Field(report.value("provenance",Json::object()),"model_id");
-    if(!model.empty())ImGui::TextDisabled("%s",model.c_str());
+    if(Field(report,"source")=="ground_truth")ImGui::TextDisabled("Dataset labels");
+    else if(!model.empty())ImGui::TextDisabled("%s",model.c_str());
     if(!u.work_points_error.empty())]=])
   perception_change(${source} [=[  if(u.work_image.handle&&kind!="empty"&&(!has_session||report.value("processed_frames",0)>0)) {
     const bool grid_preview=has_grid&&Field(workspace,"preview_kind")!="frame";
