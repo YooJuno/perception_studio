@@ -485,7 +485,30 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
   --scene ./occupancy-labels.json
 ```
 
-`scene`은 선택한 녹화 프레임과 정답의 시각·자세·해시가 같은 경우만 내보낸다. 카메라에서 관측된 occupied voxel을 최대 40,000개까지 희소 표시하며 free·미관측 voxel은 화면에서 생략한다. 실제 Mini 첫 검증 프레임에서는 정답 voxel 12,601개를 앱에서 확인했다. 화면에는 **Dataset labels**로 표시한다. 원본 404개 정답 NPZ와 전체 가시성 마스크는 그대로 보존하며, Occupancy 모델의 CUDA 추론·학습·mIoU 검증은 아직 남아 있다.
+`scene`은 선택한 녹화 프레임과 정답의 시각·자세·해시가 같은 경우만 내보낸다. 카메라에서 관측된 occupied voxel을 최대 40,000개까지 희소 표시하며 free·미관측 voxel은 화면에서 생략한다. 실제 Mini 첫 검증 프레임에서는 정답 voxel 12,601개를 앱에서 확인했다. 화면에는 **Dataset labels**로 표시한다. 원본 404개 정답 NPZ와 전체 가시성 마스크는 그대로 보존한다.
+
+## 원본 Occupancy 추론과 진행 중 결과 검수
+
+`tools/cvt_occ_inference.py`는 [CVT-Occ 원본](https://github.com/Tsinghua-MARS-Lab/CVT-Occ/tree/42c1d4e49d5f170840e991db1c3d73f56791d53f)의 **BEVFormer occupancy 기준선**을 실행한다. 최신 모델을 재현했다는 의미는 아니다. 원본 config `projects/configs/cvtocc/bevformer_nuscenes.py`, ResNet101 DCNv2, 6층 encoder, 7프레임 시간 이력, 200×200×16 출력과 원본 전처리를 사용한다. [공식 24 epoch 가중치](https://drive.google.com/uc?id=1x81JjFIALkVq_U6ZVUaTkVedyH5rTrjQ)의 SHA-256은 `ee78c17c93c90e662109c002fdb145206008c482a9432cc0bf78692f9cd600ed`이며 63,251,664개 파라미터를 strict load한다.
+
+검증 환경은 Python 3.8.20, Torch 1.10.0+cu113, torchvision 0.11.1+cu113, mmcv-full 1.4.0, mmdet 2.22.0, mmdet3d 0.17.1, mmsegmentation 0.14.1, detectron2 0.6, NumPy 1.19.5, numba 0.48.0, SciPy 1.10.1이다. MMDetection3D는 원본 `f1107977dfd26155fc1f83779ee6535d2468f449`, detectron2는 `d1e04565d3bec8719335b88be9e9b961bf3ec464`에서 빌드했다. CPU에서는 저자의 PyTorch attention 경로와 DCNv2 CPU 구현을 사용한다. 선택한 원본 모듈만 import해 무관한 SOLOFusion 의존성을 건너뛰고, MMCV CPU scatter의 영상 차원 및 원본 평가기의 사용하지 않는 CUDA 임시 할당만 맞춘다. 원본 저장소는 수정하지 않는다. CUDA 실행과 CPU/CUDA 수치 일치는 아직 검증하지 않았다.
+
+```sh
+"$occ_python" tools/cvt_occ_inference.py prepare --upstream "$cvt_occ_checkout" \
+  --checkpoint "$bevformer_occ_24ep_weights" --labels ./occ3d-mini \
+  --dataset-root "$nuscenes_mini" --canbus-root "$canbus_root" --output ./occ-original-inputs
+"$occ_python" tools/cvt_occ_inference.py run --upstream "$cvt_occ_checkout" \
+  --checkpoint "$bevformer_occ_24ep_weights" --labels ./occ3d-mini \
+  --prepared ./occ-original-inputs --device cpu --output ./occ-evaluation
+# 중단한 경우 같은 명령에 --resume 추가. 입력·가중치·런타임과 이전 예측 해시가 같아야 한다.
+.venv/bin/python tools/occupancy_review.py --run ./occ-evaluation --prepared ./occ-original-inputs \
+  --labels ./occ3d-mini --recording "$prepared_recording" --output ./occ-review --watch
+./build/perception_studio vision --occupancy-review ./occ-review
+```
+
+공식 Mini 학습 323프레임·검증 81프레임의 씬 분리와 입력 해시를 검사한다. 원본 모델의 시간 특징을 저장해 재개하며, 실제 첫 2프레임에서 중단·재개와 연속 실행의 예측 및 원본 confusion matrix가 완전히 일치했다. 첫 실제 프레임의 mIoU는 35.05%이며 **전체 81프레임 점수는 평가 완료 후 별도로 기록한다**. `--max-frames`로 제한한 실행도 전체 검증으로 표시하지 않는다. 원본 평가기의 카메라 가시성 마스크와 free 제외 mIoU를 사용하고, 검수 도구가 NumPy로 모든 관측 voxel의 confusion matrix를 독립 대조한다.
+
+Vision 메뉴의 **Occupancy review**에서 원본 6카메라, 같은 좌표의 예측·정답·오류, 클래스별 IoU를 전환한다. 실행 중 완료한 프레임은 자동 갱신하며 이전 프레임을 선택하면 자동 추적을 멈춘다. 화면은 위에서 본 표시용 투영이고 점수는 3D 전체 격자로 계산한다. 미관측 voxel은 오류·정답으로 만들지 않는다. 원본 가중치·dense 예측·정답 마스크는 보존한다. 학습, CUDA 및 전체 nuScenes validation 평가는 후속 검증이다.
 
 ## 외부 연구 모델과 비교
 

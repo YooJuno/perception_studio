@@ -8,6 +8,7 @@
 #include "perception/session_quality.hpp"
 #include "loop_maps.hpp"
 #include "navsim_review_ui.hpp"
+#include "occupancy_review_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "session_review_bundle.hpp"
 
@@ -227,6 +228,11 @@ int Run(std::vector<std::string> args)
     args.erase(args.begin() + 1, args.begin() + 3);
   }
 
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--occupancy-review") {
+    if (args.size() < 3) throw std::runtime_error("--occupancy-review needs an exported review folder");
+    perception::OpenOccupancyReview(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
   if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--map-session") {
     return perception::MapPreparedSession(args);
   }
