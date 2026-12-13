@@ -60,23 +60,24 @@ struct ReviewScene {
   double delta;
   std::optional<BranchDetails> branch;
   bool recorded{};
+  bool has_camera = true;
 };
 
 struct PlanningRow {
   std::string label;
   std::size_t frames{}, episodes{};
-  std::array<std::array<double, 2>, std::size(PlanningModels)> errors{};
+  std::vector<std::array<double, 2>> errors;
 };
 
 struct StationaryDrift {
   std::size_t frames{};
   double threshold_m{};
-  std::array<std::size_t, std::size(PlanningModels)> above{};
-  std::array<double, std::size(PlanningModels)> p95{};
+  std::vector<std::size_t> above;
+  std::vector<double> p95;
 };
 
 struct PlanningTable {
-  std::array<const char*, std::size(PlanningModels)> headers{};
+  std::vector<std::string> headers;
   std::vector<PlanningRow> rows;
   std::optional<StationaryDrift> stationary;
 };
@@ -87,6 +88,7 @@ std::vector<ReviewScene> scenes;
 PlanningTable planning;
 std::size_t selected{};
 bool show{}, camera_only{}, preview_dirty{}, show_scores{};
+ImVec2 review_viewport_size{};
 std::string error;
 std::unique_ptr<studio::render::Renderer> renderer;
 studio::render::Texture preview;
@@ -98,14 +100,31 @@ PlanningTable ReadPlanningScores(const fs::path& file)
   if (report.at("protocol") != "recorded_pose_open_loop")
     throw std::runtime_error("Expected a recorded trajectory comparison");
   const auto& models = report.at("models");
-  const auto& model_set = models.contains(MotionModels[1].first) ? MotionModels : PlanningModels;
+  std::vector<std::pair<std::string, std::string>> model_set;
+  if (report.contains("model_order")) {
+    const auto& order = report.at("model_order");
+    if (!order.is_array() || order.empty() || order.size() > 8)
+      throw std::runtime_error("Expected one to eight recorded trajectory models");
+    for (const auto& id : order) {
+      const auto key = id.get<std::string>();
+      const auto label = models.at(key).at("display_name").get<std::string>();
+      if (key.empty() || label.empty() || std::any_of(model_set.begin(), model_set.end(), [&](const auto& row) {
+            return row.first == key;
+          })) throw std::runtime_error("Invalid or repeated recorded trajectory model");
+      model_set.emplace_back(key, label);
+    }
+  } else {
+    const auto& defaults = models.contains(MotionModels[1].first) ? MotionModels : PlanningModels;
+    model_set.assign(std::begin(defaults), std::end(defaults));
+  }
   const auto& baseline = models.at(model_set[0].first);
   PlanningTable result;
-  for (std::size_t i = 0; i < result.headers.size(); ++i) result.headers[i] = model_set[i].second;
+  for (const auto& [key, label] : model_set) result.headers.push_back(label);
   auto add_row = [&](const char* label, const char* motion) {
     const auto& baseline_row = motion ? baseline.at("by_motion").at(motion) : baseline;
     PlanningRow row{label, baseline_row.at("frames").get<std::size_t>(),
                     baseline_row.value("episodes", std::size_t{0})};
+    row.errors.resize(model_set.size());
     for (std::size_t i = 0; i < row.errors.size(); ++i) {
       const auto& model = models.at(model_set[i].first);
       const auto& scores = motion ? model.at("by_motion").at(motion) : model;
@@ -124,6 +143,8 @@ PlanningTable ReadPlanningScores(const fs::path& file)
   }
   if (const auto data = baseline.find("stationary_drift"); data != baseline.end() && !data->is_null()) {
     StationaryDrift drift;
+    drift.above.resize(model_set.size());
+    drift.p95.resize(model_set.size());
     drift.frames = data->at("frames").get<std::size_t>();
     drift.threshold_m = data->at("threshold_m").get<double>();
     if (!drift.frames || !std::isfinite(drift.threshold_m) || drift.threshold_m <= 0.)
@@ -144,20 +165,23 @@ PlanningTable ReadPlanningScores(const fs::path& file)
 void DrawPlanningScores()
 {
   ImGui::TextUnformatted("ADE / FDE (m)");
-  if (!ImGui::BeginTable("##PlanningScores", 3 + planning.headers.size(),
+  const bool episodes = std::any_of(planning.rows.begin(), planning.rows.end(), [](const auto& row) { return row.episodes; });
+  if (!ImGui::BeginTable("##PlanningScores", (episodes ? 3 : 2) + planning.headers.size(),
                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) return;
-  ImGui::TableSetupColumn("Motion");
+  ImGui::TableSetupColumn(planning.rows.size() == 1 ? "Scope" : "Motion");
   ImGui::TableSetupColumn("Frames");
-  ImGui::TableSetupColumn("Episodes");
-  for (const auto* header : planning.headers) ImGui::TableSetupColumn(header);
+  if (episodes) ImGui::TableSetupColumn("Episodes");
+  for (const auto& header : planning.headers) ImGui::TableSetupColumn(header.c_str());
   ImGui::TableHeadersRow();
   for (const auto& row : planning.rows) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn(); ImGui::TextUnformatted(row.label.c_str());
     ImGui::TableNextColumn(); ImGui::Text("%zu", row.frames);
-    ImGui::TableNextColumn();
-    if (row.episodes) ImGui::Text("%zu", row.episodes);
-    else ImGui::TextUnformatted("–");
+    if (episodes) {
+      ImGui::TableNextColumn();
+      if (row.episodes) ImGui::Text("%zu", row.episodes);
+      else ImGui::TextUnformatted("–");
+    }
     for (const auto& [ade, fde] : row.errors) {
       ImGui::TableNextColumn(); ImGui::Text("%.2f / %.2f", ade, fde);
     }
@@ -169,7 +193,7 @@ void DrawPlanningScores()
     ImGui::Text("Stationary drift above %.2f m  |  %zu frames", drift.threshold_m, drift.frames);
     if (ImGui::BeginTable("##StationaryDrift", planning.headers.size(),
                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerV)) {
-      for (const auto* header : planning.headers) ImGui::TableSetupColumn(header);
+      for (const auto& header : planning.headers) ImGui::TableSetupColumn(header.c_str());
       ImGui::TableHeadersRow();
       ImGui::TableNextRow();
       for (std::size_t i = 0; i < drift.above.size(); ++i) {
@@ -187,15 +211,16 @@ ReviewScene ReadScene(const fs::path& directory)
   const auto report = nlohmann::json::parse(source);
   const auto token = report.at("token").get<std::string>();
   const double delta = report.at("delta").get<double>();
+  const bool has_camera = report.value("camera_available", true);
   if (token.empty() || !std::isfinite(delta) || !fs::is_regular_file(directory / "review.png") ||
-      !fs::is_regular_file(directory / "front.png")) {
-    throw std::runtime_error("Expected an exported trajectory review with two preview images");
+      (has_camera && !fs::is_regular_file(directory / "front.png"))) {
+    throw std::runtime_error("Expected an exported trajectory review with its available preview images");
   }
   if (report.value("protocol", std::string{}) == "recorded_pose_open_loop") {
     const auto drive = report.at("scene").get<std::string>();
     const auto event = report.at("event").get<std::string>();
     if (drive.empty() || event.empty()) throw std::runtime_error("Invalid recorded trajectory case");
-    return {directory, token, event + " · " + drive + " · " + token, -delta, std::nullopt, true};
+    return {directory, token, event + " · " + drive + " · " + token, -delta, std::nullopt, true, has_camera};
   }
   const auto stage = report.at("stage").get<std::string>();
   const auto map = report.at("map").get<std::string>();
@@ -282,7 +307,8 @@ void DrawBranch(const BranchDetails& branch)
 
 void UploadPreview()
 {
-  const auto path = scenes.at(selected).directory / (camera_only ? "front.png" : "review.png");
+  const auto& scene = scenes.at(selected);
+  const auto path = scene.directory / (camera_only && scene.has_camera ? "front.png" : "review.png");
   std::ifstream source(path, std::ios::binary);
   const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(source), {}};
   if (bytes.empty()) throw std::runtime_error("Cannot read " + path.filename().u8string());
@@ -352,27 +378,50 @@ void DrawNavsimReview()
   }
   if (!show) return;
   const auto* viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_FirstUseEver, {.5f, .5f});
-  ImGui::SetNextWindowSize({std::min(1240.f, viewport->WorkSize.x * .94f),
-                           std::min(780.f, viewport->WorkSize.y * .92f)}, ImGuiCond_FirstUseEver);
+  const auto size = viewport->WorkSize;
+  const bool viewport_changed = size.x != review_viewport_size.x || size.y != review_viewport_size.y;
+  const ImVec2 limit{std::max(1.f, size.x - 24.f), std::max(1.f, size.y - 24.f)};
+  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, limit);
+  ImGui::SetNextWindowPos(viewport->GetWorkCenter(), viewport_changed ? ImGuiCond_Always : ImGuiCond_FirstUseEver, {.5f, .5f});
+  ImGui::SetNextWindowSize({std::min(1240.f, limit.x), std::min(780.f, limit.y)},
+                          viewport_changed ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
+  review_viewport_size = size;
   const char* title = !planning.rows.empty() || (!scenes.empty() && scenes[selected].recorded) ?
     "Recorded trajectory review###TrajectoryReview" :
     scenes.empty() ? "Trajectory review###TrajectoryReview" : "NAVSIM review###TrajectoryReview";
   if (ImGui::Begin(title, &show)) {
+    const bool compact_scores = planning.rows.size() == 1 && !scenes.empty();
     if (ImGui::Button("Open review folder") && !picker.Active()) {
       try { picker.OpenDirectory(root.empty() ? fs::current_path() : root); }
       catch (const std::exception& problem) { error = problem.what(); }
     }
-    if (!planning.rows.empty() && !scenes.empty()) {
+    if (!compact_scores && !planning.rows.empty() && !scenes.empty()) {
       ImGui::SameLine();
       if (ImGui::Button(show_scores ? "View cases" : "View scores")) show_scores = !show_scores;
     }
-    if (show_scores) {
+    if (compact_scores) {
+      DrawPlanningScores();
+      ImGui::Separator();
+    }
+    if (show_scores && !compact_scores) {
       DrawPlanningScores();
       if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
     } else if (!scenes.empty()) {
-      ImGui::SameLine();
-      if (ImGui::Checkbox("Original camera", &camera_only)) preview_dirty = true;
+      if (scenes[selected].has_camera) {
+        if (!compact_scores) ImGui::SameLine();
+        if (ImGui::Checkbox("Original camera", &camera_only)) preview_dirty = true;
+      }
+      if (scenes.size() > 1) {
+        ImGui::BeginDisabled(selected == 0);
+        if (ImGui::Button("Previous case")) { --selected; preview_dirty = true; }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::BeginDisabled(selected + 1 >= scenes.size());
+        if (ImGui::Button("Next case")) { ++selected; preview_dirty = true; }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::TextDisabled("%zu / %zu", selected + 1, scenes.size());
+      }
       if (scenes.size() == 1) ImGui::TextUnformatted(scenes.front().label.c_str());
       else ImGui::SetNextItemWidth(-FLT_MIN);
       if (scenes.size() > 1 && ImGui::BeginCombo("##NAVSIMScene", scenes[selected].label.c_str())) {
@@ -385,6 +434,8 @@ void DrawNavsimReview()
           ImGui::PopID();
         }
         ImGui::EndCombo();
+      } else if (scenes.size() > 1) {
+        ImGui::SetItemTooltip("%s", scenes[selected].label.c_str());
       }
       if (scenes[selected].branch) DrawBranch(*scenes[selected].branch);
       if (std::exchange(preview_dirty, false)) {

@@ -92,7 +92,9 @@ python3 -m venv .venv-nuscenes-eval
 | Perception Engineer | 멀티카메라 3D 검출의 BEV·Perspective View 비교, 시간 정보와 장면 표현 실험, 벡터 지도·3D Occupancy 예측. LiDAR 검수 라벨을 카메라 모델 학습에 연결. [공고](https://www.wanted.co.kr/wd/401193) |
 | E2E/VLA Engineer | 인식 인코더와 플래너 공동학습, 모방학습·강화학습, 폐루프 평가, 언어 추론과 주행 궤적 연결, GPU 추론 최적화. [공고](https://www.wanted.co.kr/wd/401192) |
 
-현재 `main`의 기능 기준점은 `cc9fbef`. nuScenes 원본 가져오기, 카메라 보정·시간 검사, CenterPoint 검출, 트랙 ID 병합·보간·재평가, 승인 라벨 묶음 내보내기까지 완료. Mini 두 씬 788스캔에서 검증용 수정 후 ID 변경이 각각 14 → 13회, 16 → 15회로 줄었고, 묶음은 Vision·LiDAR와 Python 로더에서 다시 읽었다. Boreas 다중 세션 정합과 NAVSIM warmup 220개 및 NAVhard 3개 그룹 평가도 재현했다. 멀티카메라 모델의 본격 학습, 폐루프 정책 학습, VLA 학습은 후속 작업이다. [검증 내역](docs/ROADMAP.md)
+LiDAR 라벨 작업의 재현 기준점은 `cc9fbef`. nuScenes 원본 가져오기, 카메라 보정·시간 검사, CenterPoint 검출, 트랙 ID 병합·보간·재평가, 승인 라벨 묶음 내보내기를 검증했다. Mini 두 씬 788스캔에서 검증용 수정 후 ID 변경이 각각 14 → 13회, 16 → 15회로 줄었고, 묶음은 Vision·LiDAR와 Python 로더에서 다시 읽었다. Boreas 다중 세션 정합과 NAVSIM warmup 220개 및 NAVhard 3개 그룹 평가도 재현했다.
+
+이후 원본 BEVFormer Mini 평가·짧은 학습·학습 전후 모델 비교, CVPR 2026 MonoIA KITTI 추론, SpatialRetrievalAD 지도 입력 준비, NAVSIM 원본 차량 상태 모방학습·저장 모델 재검증을 추가했다. 멀티카메라 모델의 본격 학습, 지도·Occupancy 모델 CUDA 실행, 카메라 인코더와 플래너 공동학습, 폐루프/RL·VLA 학습은 후속 작업이다. [검증 내역](docs/ROADMAP.md)
 
 ### 다음 작업의 입출력과 완료 기준
 
@@ -549,6 +551,28 @@ Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져�
 ```
 
 외부 연구 모델의 추론·학습은 각 공식 환경에서 실행하고 결과를 가져온다. 이 앱에서 직접 실행하는 학습 모델은 기존 Vision·LiDAR 모듈이 제공하는 모델이며, CenterPoint를 이용한 카메라 라벨 후보 생성을 실제 KITTI에서 확인했다. ADE/FDE는 기록 기반 오프라인 궤적 오차다.
+
+## NAVSIM 원본 모방학습 기준선
+
+`tools/navsim_training.py`는 고정한 NAVSIM 원본 `EgoStatusMLPAgent`, feature·target builder, Lightning 모듈과 Adam·L1 손실로 학습한다. 원본 train/validation 목록에 속하는 로그만 사용하고, 같은 원본 주행의 다른 구간이 두 분할에 섞이는 경우도 거부한다. 카메라 인코더를 사용하지 않는 차량 상태 기반 기준선이다. [원본 모델](https://github.com/autonomousvision/navsim/blob/0a380a9063d7162ec93d0f51e9990ebac585f720/navsim/agents/ego_status_mlp_agent.py)
+
+Python 3.9에서 검증한 CPU 의존성은 `tools/requirements/navsim-cpu.txt`에 고정했다. `pip install -r tools/requirements/navsim-cpu.txt --extra-index-url https://download.pytorch.org/whl/cpu`로 별도 환경에 설치한다. CUDA는 원본 NAVSIM 환경의 PyTorch 2.0.1을 사용하고 `--device cuda:0`으로 선택한다. 아래 준비 도구는 원본 OpenScene Mini 메타데이터와 nuPlan 지도 약 1.5 GB를 내려받아 SHA-256·아카이브 경로·CRC를 확인한다. 이 기준선은 카메라·LiDAR 영상이 필요하지 않다.
+
+```sh
+.venv/bin/python tools/navsim_training_data.py --cache ./navsim-downloads --output ./navsim-mini
+"$navsim_python" tools/navsim_training.py --logs ./navsim-mini/navsim_logs/mini \
+  --sensors ./navsim-mini/sensor_blobs/mini --maps ./navsim-mini/nuplan-maps-v1.0 \
+  --epochs 100 --device cpu --output ./navsim-training
+"$navsim_python" tools/navsim_training.py --logs ./navsim-mini/navsim_logs/mini \
+  --sensors ./navsim-mini/sensor_blobs/mini --maps ./navsim-mini/nuplan-maps-v1.0 \
+  --verify-run ./navsim-training --device cpu --output ./navsim-checkpoint-check
+"$navsim_python" tools/navsim_training_review.py ./navsim-checkpoint-check --output ./navsim-training-review
+./build/perception_studio vision --trajectory-review ./navsim-training-review/comparison.json
+```
+
+실제 Mini의 학습 로그 44개·2,482장면, 검증 로그 10개·533장면에서 원본 설정의 100 epoch·3,900회 갱신을 실행했다. CPU 8스레드의 학습 시간은 약 74.6초이며 데이터 준비와 평가 시간은 제외했다. 검증 ADE/FDE는 원본 등속 기준 1.07/2.54m, 학습한 EgoStatusMLP 0.51/1.33m다. `trained.ckpt`에 옵티마이저도 저장하고, 체크포인트를 다시 읽어 원본 로그에서 검증 533개 궤적 모두를 오차 없이 재현했다. 이 수치는 저장 궤적의 4초 위치 오차이며 EPDMS나 폐루프 성능으로 집계하지 않는다. 카메라 인코더 공동학습·RL·VLA는 별도 후속 범위다.
+
+학습 전후 파라미터 해시·전체 손실·로그/지도 해시·분할 토큰·검증 예측을 저장한다. 검수 내보내기는 악화가 큰 사례와 남은 큰 오차 사례를 선택하고 원본 지도의 객체·기록 궤적·등속·모델 궤적을 함께 표시한다. 앱에서 전체 점수와 사례를 함께 보고 **Previous case / Next case**로 이동한다. 실제 카메라 영상이 없는 검수에는 카메라 전환을 표시하지 않는다. 이전의 세 모델 궤적 비교와 NAVSIM 반응형 장면 검수도 같은 창에서 연다.
 
 ## NAVSIM v2 평가
 
