@@ -31,15 +31,15 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 ### nuScenes 3D 검출 비교
 
-**Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 프레임을 넘기며 **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 영상 위에는 **Camera only**, **LiDAR points**, **3D boxes**, **Points + boxes** 중 표시할 내용을 고른다. 같은 녹화의 검토 창을 다시 열면 비교 보고서와 선택한 검출 결과를 계속 볼 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
+**Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 프레임을 넘기며 **Camera only**, **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 결과 선택에는 가져온 센서 조합만 표시한다. 영상 위에는 **Image only**, **LiDAR points**, **3D boxes**, **Points + boxes** 중 표시할 내용을 고른다. 같은 녹화의 검토 창을 다시 열면 비교 보고서와 선택한 검출 결과를 계속 볼 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
 
 앱에서 가져온 nuScenes 녹화는 **Load dataset labels**로 공식 주석을 바로 열 수 있다. 저장된 LCF3D 실행 폴더가 있으면 같은 **Open results…**에서 `provenance.json`을 선택한다. 앱이 예측·평가 파일의 해시와 녹화의 센서 메타데이터를 확인한 뒤 비교 보고서를 만들고 연다. 이 변환은 CPU에서 실행되며, 생성된 보고서는 Perception Studio 데이터 폴더의 `fusion-reports` 아래에 보관된다.
 
-**Open results…**는 LiDAR 단독 또는 카메라·LiDAR를 사용한 표준 nuScenes 검출 JSON도 연다. 전체 검증 분할 결과에서 현재 녹화의 샘플 토큰을 찾아 가져오므로 Mini만 따로 잘라낼 필요가 없다. 모든 녹화 샘플의 결과가 필요하며, 검출이 없는 프레임은 빈 배열로 표시한다. 가져온 파일의 이름과 SHA-256은 보고서에 기록된다. [nuScenes 검출 JSON 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md#results-format)
+**Open results…**는 카메라 단독, LiDAR 단독 또는 카메라·LiDAR를 사용한 표준 nuScenes 검출 JSON도 연다. 전체 검증 분할 결과에서 현재 녹화의 샘플 토큰을 찾아 가져오므로 Mini만 따로 잘라낼 필요가 없다. 모든 녹화 샘플의 결과가 필요하며, 검출이 없는 프레임은 빈 배열로 표시한다. 가져온 파일의 이름과 SHA-256은 보고서에 기록된다. [nuScenes 검출 JSON 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md#results-format)
 
 검출 JSON을 열고 **Compare another…**에서 다른 센서 조합의 결과를 고르면, 같은 샘플과 공식 주석으로 두 모델을 비교한다. **Recovered**는 LiDAR 단독 결과에 없고 카메라·LiDAR 결과에 있는 공식 객체이며, **Newly missed**는 그 반대다. CLI에서는 `--submission`을 두 번 지정한다.
 
-**Report summary**에서 같은 기준으로 씬과 객체 클래스별 일치·오검출·누락을 본다. 두 모델 결과가 모두 있으면 같은 프레임의 공식 주석 ID로 융합이 새로 찾은 객체와 융합에서 새로 놓친 객체를 집계한다. Studio의 저장된 Tiny LiDAR 기준선은 차량·버스·트럭·보행자·자전거 다섯 클래스를 출력하며, 이 보고서의 주석 범위는 nuScenes 검출 클래스 전체다.
+**Report summary**에서 같은 기준으로 씬과 객체 클래스별 일치·오검출·누락을 본다. LiDAR 단독과 카메라·LiDAR 결과를 함께 열면 같은 프레임의 공식 주석 ID로 융합이 새로 찾은 객체와 융합에서 새로 놓친 객체를 집계한다. Studio의 저장된 Tiny LiDAR 기준선은 차량·버스·트럭·보행자·자전거 다섯 클래스를 출력하며, 이 보고서의 주석 범위는 nuScenes 검출 클래스 전체다.
 
 전체·씬별·객체 종류별 오검출이나 누락 숫자를 누르면 첫 사례가 열리고, 관련 박스가 강조된다. 현재 카메라에 관련 객체가 없으면 박스가 보이는 카메라로 자동 전환한다. **Previous issue / Next issue**로 같은 조건의 프레임을 넘기고 **Clear filter**로 전체 결과로 돌아간다. 융합 비교의 **Recovered**와 **Newly missed** 숫자도 해당 공식 주석을 여는 데 쓸 수 있다.
 
@@ -404,7 +404,7 @@ BEVFormer-Tiny는 ECCV 2022 모델의 비교 기준선으로 사용한다. `tool
   --evaluation-python "$evaluation_python" --device cpu --output ./bevformer-mini-val
 ```
 
-CPU 모드는 저자의 PyTorch attention 경로를 사용한다. GPU 실행은 `--device cuda:0`으로 선택한다. 입력 변환은 평가 프레임 전체와 씬 연결·6카메라·CAN bus를 검사하고 원본 표·영상·가중치의 SHA-256을 남긴다. 실행 결과에는 `results_nusc.json`, 프레임별 forward 시간·평균·p95, CUDA 메모리 사용량, 실행 장치·라이브러리 버전과 공식 mAP·NDS를 저장한다. 처음 5프레임은 시간 요약에서 제외하며 영상 읽기와 평가 시간은 forward 시간에 포함하지 않는다. 결과 JSON은 아래 연구 모델 가져오기로 3D 씬을 만들어 검토한다.
+CPU 모드는 저자의 PyTorch attention 경로를 사용한다. GPU 실행은 `--device cuda:0`으로 선택한다. 입력 변환은 평가 프레임 전체와 씬 연결·6카메라·CAN bus를 검사하고 원본 표·영상·가중치의 SHA-256을 남긴다. 실행 결과에는 `results_nusc.json`, 프레임별 forward 시간·평균·p95, CUDA 메모리 사용량, 실행 장치·라이브러리 버전과 공식 mAP·NDS를 저장한다. 처음 5프레임은 시간 요약에서 제외하며 영상 읽기와 평가 시간은 forward 시간에 포함하지 않는다. 결과의 `results_nusc.json`은 **Camera + LiDAR → Open results…**에서 바로 열 수 있다. 프레임을 이동하며 카메라 단독 검출과 공식 주석·실측 LiDAR를 함께 보고, 누락·오검출 숫자에서 해당 사례로 이동한다. 같은 화면에서 `evaluation/provenance.json`을 열면 공식 mAP·NDS가 보고서에 추가된다. **Compare another…**로 LiDAR 단독 또는 카메라·LiDAR 결과를 나란히 비교한다.
 
 Ubuntu CPU에서 `mini_val` 81프레임을 실행해 공식 mAP 26.56%·NDS 32.79%를 얻었다. 8스레드에서 forward 평균은 1.85초, p95는 1.90초였다. 앱에서 첫 프레임의 검출 박스와 같은 프레임의 실측 LiDAR 34,752점을 함께 확인했다. CUDA 실행과 전체 `val` 평가는 후속 검증이다.
 

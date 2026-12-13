@@ -25,6 +25,7 @@ struct FusionResults {
   FusionSource dataset;
   std::optional<FusionDetectionResult> lidar, fusion;
   double match_distance_m{};
+  std::optional<FusionDetectionResult> camera;
 };
 
 struct FusionSummaryCounts {
@@ -40,6 +41,7 @@ struct FusionSummaryRow {
   std::size_t reference_boxes{};
   std::optional<FusionSummaryCounts> lidar, fusion;
   std::optional<FusionSummaryChanges> changes;
+  std::optional<FusionSummaryCounts> camera;
 };
 
 struct FusionOfficialScores {
@@ -50,6 +52,7 @@ struct FusionOfficialEvaluation {
   std::string split;
   std::size_t samples{};
   std::optional<FusionOfficialScores> lidar, fusion;
+  std::optional<FusionOfficialScores> camera;
 };
 
 struct FusionSummary {
@@ -60,7 +63,7 @@ struct FusionSummary {
 };
 
 enum class FusionIssueKind { Missed, FalsePositive, Recovered, NewlyMissed };
-enum class FusionDetector { Lidar, Fusion };
+enum class FusionDetector { Lidar, Fusion, Camera };
 
 struct FusionIssueFilter {
   FusionIssueKind kind{};
@@ -75,6 +78,7 @@ bool IsNuScenesOfficialEvaluation(const std::filesystem::path& path);
 std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path);
 std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame);
 const FusionSummary* GetFusionSummary(const FusionReport& report);
+const FusionDetectionResult* FindFusionDetector(const FusionResults& results, FusionDetector detector);
 std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const FusionIssueFilter& filter);
 std::vector<std::size_t> FindFusionIssueFrames(const FusionReport& report, const PreparedSession& session,
                                               const FusionIssueFilter& filter);

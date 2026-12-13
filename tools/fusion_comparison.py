@@ -179,13 +179,23 @@ def read_nuscenes_submission(path, sample_tokens):
     return {"meta": meta, "results": results}, provenance
 
 
+DETECTOR_MODALITIES = {"lidar": (True, False), "fusion": (True, True), "camera": (False, True)}
+
+
+def detector_mode(meta):
+    if (not isinstance(meta, dict) or meta.get("use_radar", False) is not False
+            or meta.get("use_map", False) is not False):
+        return None
+    return next((mode for mode, (lidar, camera) in DETECTOR_MODALITIES.items()
+                 if meta.get("use_lidar") is lidar and meta.get("use_camera") is camera), None)
+
+
 def read_recording_submission(path, sample_tokens):
     submission, provenance = read_nuscenes_submission(path, sample_tokens)
     meta = submission["meta"]
-    if (meta.get("use_lidar") is not True or type(meta.get("use_camera")) is not bool
-            or meta.get("use_radar", False) is not False or meta.get("use_map", False) is not False):
-        raise ValueError("Choose nuScenes predictions that use LiDAR with optional camera input (no radar or map input)")
-    mode = "fusion" if meta["use_camera"] else "lidar"
+    mode = detector_mode(meta)
+    if mode is None:
+        raise ValueError("Choose nuScenes predictions that use camera, LiDAR, or both (no radar or map input)")
     return mode, {"results": submission["results"]}, provenance
 
 
@@ -198,7 +208,7 @@ def read_recording_submissions(paths, sample_tokens):
     for path in paths:
         mode, submission, provenance = read_recording_submission(path, sample_tokens)
         if mode in submissions:
-            raise ValueError("To compare two files, choose one LiDAR-only and one camera + LiDAR submission")
+            raise ValueError("To compare two files, choose different sensor modes: camera, LiDAR, or camera + LiDAR")
         submissions[mode] = submission
         sources[mode] = path.stem
         origins[mode] = provenance["submission"]
@@ -219,8 +229,7 @@ def attach_official_evaluation(directories, modes, provenance, plan):
     if not isinstance(origins, dict) or origins.keys() != set(modes) or not origins:
         raise ValueError("The report needs the provenance of each imported prediction source")
     identities = {mode: {"sha256": origin["sha256"], "meta": origin["meta"]} for mode, origin in origins.items()}
-    if any(not isinstance(identity["meta"], dict) or identity["meta"].get("use_lidar") is not True
-           or identity["meta"].get("use_camera") is not (mode == "fusion") for mode, identity in identities.items()):
+    if any(detector_mode(identity["meta"]) != mode for mode, identity in identities.items()):
         raise ValueError("The reported modalities do not match each imported prediction source")
     detectors = {}
     for directory in directories:
@@ -420,7 +429,7 @@ def read_existing_comparison(path, frames, release):
             or not isinstance(summary, dict) or type(summary.get("frames")) is not int or summary["frames"] != len(frames)):
         raise ValueError("The comparison report must cover every selected recording frame")
     sources = report["sources"]
-    modes = tuple(mode for mode in ("lidar", "fusion") if mode in sources)
+    modes = tuple(mode for mode in DETECTOR_MODALITIES if mode in sources)
     for frame in frames:
         row = rows[frame["frame"]]
         keys = ("sample_token", "scene", "timestamp_ns", "timestamp_domain")
@@ -472,7 +481,7 @@ def build_report(args):
             row["lidar"] = compare(frame, saved_lidar_boxes(frame, saved), annotations, args.score)
         rows[frame["frame"]] = row
 
-    modes = tuple(mode for mode in ("lidar", "fusion") if mode in sources)
+    modes = tuple(mode for mode in DETECTOR_MODALITIES if mode in sources)
     report = {"type": "CameraLidarDetectionComparison", "schema_version": 1, "dataset": "nuscenes",
               "release": release, "coordinates": "lidar_flu", "units": "meters", "match_distance_m": MATCH_DISTANCE_M,
               "score_threshold": args.score, "sources": sources, "provenance": provenance, "frames": rows,
@@ -496,7 +505,7 @@ def main():
     source = parser.add_mutually_exclusive_group()
     source.add_argument("--lcf3d-run", type=Path, help="Directory published by the original LCF3D runner")
     source.add_argument("--submission", type=Path, action="append",
-                        help="Standard nuScenes detection JSON; repeat once to compare LiDAR and camera + LiDAR")
+                        help="Standard nuScenes detection JSON; repeat once to compare different camera/LiDAR sensor modes")
     source.add_argument("--existing-report", type=Path, help="Copy a comparison report and attach verified metrics")
     source.add_argument("--lidar-labels", type=Path, action="append", help="Saved Studio LiDAR prediction labels directory; repeat for disjoint scenes")
     parser.add_argument("--official-evaluation", type=Path, action="append",

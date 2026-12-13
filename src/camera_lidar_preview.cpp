@@ -39,10 +39,10 @@ struct ProjectedBox {
   const char* outcome{};
 };
 
-enum class ComparisonSource { Lidar, Fusion, Dataset };
+enum class ComparisonSource { Lidar, Fusion, Camera, Dataset };
 
 constexpr ComparisonSource ComparisonSources[]{ComparisonSource::Lidar, ComparisonSource::Fusion,
-                                                ComparisonSource::Dataset};
+                                                ComparisonSource::Camera, ComparisonSource::Dataset};
 constexpr ImU32 FalsePositiveColor = IM_COL32(255, 103, 94, 255);
 constexpr ImU32 MissedColor = IM_COL32(255, 196, 73, 255);
 
@@ -58,6 +58,7 @@ const char* SourceLabel(ComparisonSource source)
   switch (source) {
     case ComparisonSource::Lidar: return "LiDAR only";
     case ComparisonSource::Fusion: return "Camera + LiDAR";
+    case ComparisonSource::Camera: return "Camera only";
     case ComparisonSource::Dataset: return "Dataset labels";
   }
   return "Dataset labels";
@@ -68,6 +69,7 @@ ImU32 SourceColor(ComparisonSource source)
   switch (source) {
     case ComparisonSource::Lidar: return IM_COL32(83, 190, 255, 255);
     case ComparisonSource::Fusion: return IM_COL32(233, 151, 255, 255);
+    case ComparisonSource::Camera: return IM_COL32(94, 224, 210, 255);
     case ComparisonSource::Dataset: return IM_COL32(104, 230, 154, 255);
   }
   return IM_COL32_WHITE;
@@ -166,7 +168,7 @@ void DrawPreviewLayers(CameraLidarPreview& state)
   };
   static constexpr char points_and_boxes_label[] = "Points + boxes";
   constexpr LayerChoice layers[]{
-    {"Camera only", false, false},
+    {"Image only", false, false},
     {"LiDAR points", true, false},
     {"3D boxes", false, true},
     {points_and_boxes_label, true, true},
@@ -192,19 +194,51 @@ void DrawPreviewLayers(CameraLidarPreview& state)
   }
 }
 
+ComparisonSource DetectorSource(FusionDetector detector)
+{
+  switch (detector) {
+    case FusionDetector::Lidar: return ComparisonSource::Lidar;
+    case FusionDetector::Fusion: return ComparisonSource::Fusion;
+    case FusionDetector::Camera: return ComparisonSource::Camera;
+  }
+  return ComparisonSource::Dataset;
+}
+
+FusionDetector SourceDetector(ComparisonSource source)
+{
+  switch (source) {
+    case ComparisonSource::Lidar: return FusionDetector::Lidar;
+    case ComparisonSource::Fusion: return FusionDetector::Fusion;
+    case ComparisonSource::Camera: return FusionDetector::Camera;
+    case ComparisonSource::Dataset: break;
+  }
+  throw std::logic_error("Dataset labels are not detector predictions.");
+}
+
+const std::optional<FusionSummaryCounts>& SourceCounts(const FusionSummaryRow& row, ComparisonSource source)
+{
+  switch (source) {
+    case ComparisonSource::Lidar: return row.lidar;
+    case ComparisonSource::Fusion: return row.fusion;
+    case ComparisonSource::Camera: return row.camera;
+    case ComparisonSource::Dataset: break;
+  }
+  static const std::optional<FusionSummaryCounts> empty;
+  return empty;
+}
+
 const FusionDetectionResult* SelectedDetector(const std::optional<FusionResults>& results, ComparisonSource source)
 {
   if (!results || source == ComparisonSource::Dataset) return nullptr;
-  const auto& result = source == ComparisonSource::Lidar ? results->lidar : results->fusion;
-  return result ? &*result : nullptr;
+  return FindFusionDetector(*results, SourceDetector(source));
 }
 
 ComparisonSource EffectiveSource(const CameraLidarPreview& state)
 {
   if (!state.issue) return state.source;
   const auto& filter = state.issue->filter;
-  return filter.kind == FusionIssueKind::Recovered || filter.kind == FusionIssueKind::NewlyMissed ||
-         filter.detector == FusionDetector::Fusion ? ComparisonSource::Fusion : ComparisonSource::Lidar;
+  return filter.kind == FusionIssueKind::Recovered || filter.kind == FusionIssueKind::NewlyMissed
+      ? ComparisonSource::Fusion : DetectorSource(filter.detector);
 }
 
 bool AvailableCamera(const SessionCamera& camera)
@@ -442,7 +476,8 @@ void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& f
   ClearIssueReview(state);
   if (results) {
     state.source = results->lidar ? ComparisonSource::Lidar
-                 : results->fusion ? ComparisonSource::Fusion : ComparisonSource::Dataset;
+                 : results->fusion ? ComparisonSource::Fusion
+                 : results->camera ? ComparisonSource::Camera : ComparisonSource::Dataset;
   }
   state.report = std::move(report);
   state.results = std::move(results);
@@ -593,6 +628,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     const auto effective_source = EffectiveSource(state);
     if (ImGui::BeginCombo("##DetectionSource", SourceLabel(effective_source))) {
       for (const auto source : ComparisonSources) {
+        if (source != ComparisonSource::Dataset && !SelectedDetector(state.results, source)) continue;
         if (ImGui::Selectable(SourceLabel(source), source == effective_source) && source != effective_source) {
           ClearIssueReview(state);
           state.source = source;
@@ -666,7 +702,7 @@ bool IssueLink(const char* value, FusionIssueKind kind, FusionDetector detector,
     ImGui::SetItemTooltip("%s\nOpen the matching frames in %s.", explanation, scope);
   } else {
     ImGui::SetItemTooltip("%s for %s in %s. Open the matching frames.", IssueLabel(kind),
-                          detector == FusionDetector::Lidar ? "LiDAR only" : "Camera + LiDAR", scope);
+                          SourceLabel(DetectorSource(detector)), scope);
   }
   ImGui::PopID();
   ImGui::PopID();
@@ -675,17 +711,18 @@ bool IssueLink(const char* value, FusionIssueKind kind, FusionDetector detector,
 
 std::optional<FusionIssueFilter> DrawSummaryTable(const char* id, const char* label,
                                                  const std::vector<FusionSummaryRow>& rows, bool by_scene,
-                                                 ComparisonSource source, bool both, bool changes)
+                                                 ComparisonSource source,
+                                                 const std::vector<ComparisonSource>& comparison, bool changes)
 {
   const bool detection = source != ComparisonSource::Dataset;
-  const int columns = (both ? 3 : detection ? 4 : 2) + (changes ? 2 : 0);
+  const bool both = !comparison.empty();
+  const int columns = (both ? 1 + static_cast<int>(comparison.size()) : detection ? 4 : 2) + (changes ? 2 : 0);
   const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp;
   if (!ImGui::BeginTable(id, columns, flags)) return std::nullopt;
 
   ImGui::TableSetupColumn(label);
   if (both) {
-    ImGui::TableSetupColumn("LiDAR only");
-    ImGui::TableSetupColumn("Camera + LiDAR");
+    for (const auto mode : comparison) ImGui::TableSetupColumn(SourceLabel(mode));
   } else if (detection) {
     ImGui::TableSetupColumn("Matched");
     ImGui::TableSetupColumn("False positives");
@@ -742,11 +779,10 @@ std::optional<FusionIssueFilter> DrawSummaryTable(const char* id, const char* la
     };
 
     if (both) {
-      detector(row.lidar, FusionDetector::Lidar);
-      detector(row.fusion, FusionDetector::Fusion);
+      for (const auto mode : comparison) detector(SourceCounts(row, mode), SourceDetector(mode));
     } else if (detection) {
-      const auto& count = source == ComparisonSource::Fusion ? row.fusion : row.lidar;
-      const auto mode = source == ComparisonSource::Fusion ? FusionDetector::Fusion : FusionDetector::Lidar;
+      const auto& count = SourceCounts(row, source);
+      const auto mode = SourceDetector(source);
       number(count ? std::optional<std::size_t>(count->matched) : std::nullopt);
       issue_number(count ? std::optional<std::size_t>(count->false_positives) : std::nullopt,
                    FusionIssueKind::FalsePositive, mode);
@@ -770,7 +806,8 @@ void DrawOfficialMetrics(const FusionOfficialEvaluation& official)
 {
   ImGui::TextWrapped("nuScenes devkit %s   ·   %zu sample%s", official.split.c_str(), official.samples,
                      official.samples == 1 ? "" : "s");
-  const bool paired = official.lidar && official.fusion;
+  const bool paired = static_cast<int>(official.lidar.has_value()) + static_cast<int>(official.fusion.has_value()) +
+                      static_cast<int>(official.camera.has_value()) > 1;
   const auto draw_scores = [paired](ComparisonSource source, const FusionOfficialScores& scores) {
     char label[96];
     std::snprintf(label, sizeof(label), "%s   mAP %.2f%%   NDS %.2f%%", SourceLabel(source),
@@ -780,6 +817,7 @@ void DrawOfficialMetrics(const FusionOfficialEvaluation& official)
   };
   if (official.lidar) draw_scores(ComparisonSource::Lidar, *official.lidar);
   if (official.fusion) draw_scores(ComparisonSource::Fusion, *official.fusion);
+  if (official.camera) draw_scores(ComparisonSource::Camera, *official.camera);
 }
 
 void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
@@ -791,11 +829,16 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
   }
 
   const auto& overall = summary.overall;
-  const auto active = EffectiveSource(state) == ComparisonSource::Fusion && overall.fusion ? ComparisonSource::Fusion
-                    : overall.lidar ? ComparisonSource::Lidar
-                    : overall.fusion ? ComparisonSource::Fusion : ComparisonSource::Dataset;
+  std::vector<ComparisonSource> comparison;
+  for (const auto source : ComparisonSources) {
+    if (SourceCounts(overall, source)) comparison.push_back(source);
+  }
+  const auto selected = EffectiveSource(state);
+  const auto active = SourceCounts(overall, selected) ? selected
+                    : !comparison.empty() ? comparison.front() : ComparisonSource::Dataset;
   const float width = ImGui::GetContentRegionAvail().x;
-  const bool both = overall.lidar && overall.fusion && width >= 510.f;
+  if (comparison.size() < 2 || width < 510.f) comparison.clear();
+  const bool both = !comparison.empty();
   const bool changes = overall.changes && width >= 550.f;
   std::optional<FusionIssueFilter> request;
   const auto total_link = [&](std::size_t count, const char* suffix, FusionIssueKind kind, FusionDetector detector,
@@ -824,11 +867,10 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
       ImGui::TextUnformatted("/");
       total_link(count.missed, "", FusionIssueKind::Missed, mode, true, 3.f);
     };
-    detector_total(*overall.lidar, ComparisonSource::Lidar, FusionDetector::Lidar);
-    detector_total(*overall.fusion, ComparisonSource::Fusion, FusionDetector::Fusion);
+    for (const auto source : comparison) detector_total(*SourceCounts(overall, source), source, SourceDetector(source));
   } else if (active != ComparisonSource::Dataset) {
-    const auto& count = active == ComparisonSource::Fusion ? *overall.fusion : *overall.lidar;
-    const auto mode = active == ComparisonSource::Fusion ? FusionDetector::Fusion : FusionDetector::Lidar;
+    const auto& count = *SourceCounts(overall, active);
+    const auto mode = SourceDetector(active);
     ImGui::TextWrapped("%s   %zu matched", SourceLabel(active), count.matched);
     total_link(count.false_positives, count.false_positives == 1 ? " false positive" : " false positives",
                FusionIssueKind::FalsePositive, mode, true);
@@ -840,11 +882,11 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
   }
   if (summary.official) DrawOfficialMetrics(*summary.official);
   ImGui::SeparatorText("Scenes");
-  if (auto picked = DrawSummaryTable("##FusionSummaryScenes", "Scene", summary.by_scene, true, active, both, changes)) {
+  if (auto picked = DrawSummaryTable("##FusionSummaryScenes", "Scene", summary.by_scene, true, active, comparison, changes)) {
     request = std::move(picked);
   }
   ImGui::SeparatorText("Object classes");
-  if (auto picked = DrawSummaryTable("##FusionSummaryClasses", "Class", summary.by_class, false, active, both, changes)) {
+  if (auto picked = DrawSummaryTable("##FusionSummaryClasses", "Class", summary.by_class, false, active, comparison, changes)) {
     request = std::move(picked);
   }
   ImGui::EndChild();

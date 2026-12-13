@@ -53,6 +53,7 @@ FusionSummaryRow ReadSummaryRow(const Json& row, std::string label)
   if (!counts.is_object()) throw std::runtime_error("Expected detector counts in the detection summary.");
   result.lidar = ReadSummaryCounts(counts, "lidar", result.reference_boxes);
   result.fusion = ReadSummaryCounts(counts, "fusion", result.reference_boxes);
+  result.camera = ReadSummaryCounts(counts, "camera", result.reference_boxes);
   if (const auto changes = row.find("paired_changes"); changes != row.end()) {
     const FusionSummaryChanges paired{ReadCount(*changes, "recovered"), ReadCount(*changes, "newly_missed")};
     if (!result.lidar || !result.fusion || paired.recovered > result.lidar->missed ||
@@ -111,8 +112,9 @@ std::optional<FusionOfficialEvaluation> ReadOfficialEvaluation(const Json& repor
       (attached && count != summary.frames)) return std::nullopt;
   FusionOfficialEvaluation result{name, static_cast<std::size_t>(count),
       summary.overall.lidar ? ReadOfficialScores(*scores, "lidar") : std::nullopt,
-      summary.overall.fusion ? ReadOfficialScores(*scores, "fusion") : std::nullopt};
-  return result.lidar || result.fusion ? std::make_optional(std::move(result)) : std::nullopt;
+      summary.overall.fusion ? ReadOfficialScores(*scores, "fusion") : std::nullopt,
+      summary.overall.camera ? ReadOfficialScores(*scores, "camera") : std::nullopt};
+  return result.lidar || result.fusion || result.camera ? std::make_optional(std::move(result)) : std::nullopt;
 }
 
 std::optional<FusionSummary> ReadSummary(const Json& report)
@@ -125,12 +127,14 @@ std::optional<FusionSummary> ReadSummary(const Json& report)
   const auto& sources = report.at("sources");
   const bool has_lidar = !sources.value("lidar", "").empty();
   const bool has_fusion = !sources.value("fusion", "").empty();
+  const bool has_camera = !sources.value("camera", "").empty();
   const auto covers = [](const Json& frame, const char* mode, bool expected) {
     const auto found = frame.find(mode);
     return expected ? found != frame.end() && found->is_object() : found == frame.end();
   };
   if (!std::all_of(captures.begin(), captures.end(), [&](const auto& frame) {
-        return covers(frame, "lidar", has_lidar) && covers(frame, "fusion", has_fusion);
+        return covers(frame, "lidar", has_lidar) && covers(frame, "fusion", has_fusion) &&
+               covers(frame, "camera", has_camera);
       }))
     throw std::runtime_error("The summary detectors do not cover the same recorded frames.");
 
@@ -138,6 +142,7 @@ std::optional<FusionSummary> ReadSummary(const Json& report)
                         ReadSummaryRows(found->at("by_class")), {}};
   const auto matches_sources = [&](const FusionSummaryRow& row) {
     return row.lidar.has_value() == has_lidar && row.fusion.has_value() == has_fusion &&
+           row.camera.has_value() == has_camera &&
            row.changes.has_value() == (has_lidar && has_fusion);
   };
   if (!matches_sources(summary.overall) || !std::all_of(summary.by_scene.begin(), summary.by_scene.end(), matches_sources) ||
@@ -296,7 +301,19 @@ std::optional<FusionResults> FindFusionResults(const FusionReport& report, const
   for (const auto& box : result.dataset.boxes) annotations.emplace(box.box.id, &box.box);
   result.lidar = ReadDetection("lidar", sources, row, annotations);
   result.fusion = ReadDetection("fusion", sources, row, annotations);
+  result.camera = ReadDetection("camera", sources, row, annotations);
   return result;
+}
+
+const FusionDetectionResult* FindFusionDetector(const FusionResults& results, FusionDetector detector)
+{
+  const std::optional<FusionDetectionResult>* source = nullptr;
+  switch (detector) {
+    case FusionDetector::Lidar: source = &results.lidar; break;
+    case FusionDetector::Fusion: source = &results.fusion; break;
+    case FusionDetector::Camera: source = &results.camera; break;
+  }
+  return source && *source ? &**source : nullptr;
 }
 
 std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const FusionIssueFilter& filter)
@@ -304,7 +321,7 @@ std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const Fusi
   const auto matches = [&](const ReviewBox& box) {
     return filter.class_name.empty() || box.label == filter.class_name;
   };
-  const auto& detector = filter.detector == FusionDetector::Fusion ? results.fusion : results.lidar;
+  const auto* detector = FindFusionDetector(results, filter.detector);
   std::vector<FusionBox> issues;
   if (filter.kind == FusionIssueKind::FalsePositive) {
     if (!detector) return issues;

@@ -114,10 +114,71 @@ class FusionComparisonTests(unittest.TestCase):
             self.assertEqual(sources, {"lidar": "LiDAR", "fusion": "Fusion"})
             self.assertEqual(provenance["submissions"]["fusion"]["sha256"], sha256(fusion))
             self.assertEqual(provenance["submissions"]["lidar"]["sha256"], sha256(lidar))
-            with self.assertRaisesRegex(ValueError, "one LiDAR-only and one camera"):
+            with self.assertRaisesRegex(ValueError, "different sensor modes"):
                 read_recording_submissions([lidar, duplicate], {"sample"})
             with self.assertRaisesRegex(ValueError, "two different"):
                 read_recording_submissions([lidar, lidar], {"sample"})
+
+    def test_camera_only_submission_and_each_sensor_pair_keep_source_identity(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            paths = {}
+            for mode, lidar, camera in (("camera", False, True), ("lidar", True, False), ("fusion", True, True)):
+                path = paths[mode] = root / f"{mode}.json"
+                meta = {"use_lidar": lidar, "use_camera": camera, "use_external": True}
+                write_json(path, {"meta": meta, "results": {"sample": [], "extra": []}})
+                detected, result, origin = read_recording_submission(path, {"sample"})
+                self.assertEqual(detected, mode)
+                self.assertEqual(result["results"], {"sample": []})
+                self.assertEqual(origin["submission"]["meta"], meta)
+                self.assertEqual(origin["submission"]["sha256"], sha256(path))
+            for pair in (("camera", "lidar"), ("camera", "fusion"), ("lidar", "fusion")):
+                with self.subTest(pair=pair):
+                    results, sources, origin = read_recording_submissions([paths[mode] for mode in pair], {"sample"})
+                    self.assertEqual(set(results), set(pair))
+                    self.assertEqual(sources, {mode: mode for mode in pair})
+                    self.assertEqual(set(origin["submissions"]), set(pair))
+
+    def test_camera_official_evaluation_requires_the_camera_source(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            metrics = root / "metrics_summary.json"
+            write_json(metrics, {"mean_ap": .2656, "nd_score": .3279})
+            source = {"sha256": "camera-predictions", "meta": {"use_lidar": False, "use_camera": True}}
+            plan = {"release": "v1.0-mini", "samples": [None] * 81, "prepared_sha256": "recording-digest"}
+            write_json(root / "provenance.json", {"type": "NuScenesOfficialDetectionMetrics", "schema_version": 1,
+                "submission": source, "dataset": {"version": "v1.0-mini", "split": "mini_val", "samples": 81,
+                "prepared_manifest_sha256": plan["prepared_sha256"]},
+                "evaluator": {"package": "nuscenes-devkit", "version": "1.2.0", "config": "detection_cvpr_2019"},
+                "artifacts": {metrics.name: sha256(metrics)}})
+            provenance = {"submission": source}
+            attach_official_evaluation([root], ("camera",), provenance, plan)
+            self.assertEqual(provenance["official_evaluation"]["detectors"]["camera"]["mean_ap"], .2656)
+            with self.assertRaisesRegex(ValueError, "modalities do not match"):
+                attach_official_evaluation([root], ("fusion",), {"submission": source}, plan)
+
+    def test_camera_report_can_be_reopened_without_fusion_recovery_counts(self):
+        pose = [1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1]
+        frame = {"frame": "scan", "sample_token": "sample", "scene": "scene-0103", "timestamp_ns": 123,
+                 "timestamp_domain": "nuscenes_unix", "world_from_lidar": pose}
+        label = {"id": "car", "class_name": "car"}
+        for modes in (("camera",), ("camera", "lidar")):
+            rows = {"scan": {**frame, "dataset": [label], "camera": {"boxes": [], "missed_ids": ["car"]}}}
+            if "lidar" in modes:
+                rows["scan"]["lidar"] = {"boxes": [], "missed_ids": []}
+            summary = summarize_report(rows, modes)
+            self.assertEqual(summary["detection_counts"]["camera"], {"matched": 0, "false_positives": 0, "missed": 1})
+            self.assertNotIn("paired_changes", summary)
+            self.assertNotIn("paired_changes", summary["by_class"][0])
+            report = {"type": "CameraLidarDetectionComparison", "schema_version": 1, "dataset": "nuscenes",
+                      "release": "v1.0-mini", "coordinates": "lidar_flu", "units": "meters", "frames": rows,
+                      "summary": summary, "sources": {mode: mode for mode in modes}}
+            with tempfile.TemporaryDirectory() as temp:
+                path = Path(temp) / "report.json"
+                write_json(path, report)
+                actual, detected = read_existing_comparison(path, [frame], "v1.0-mini")
+                self.assertEqual(actual, report)
+                self.assertEqual(set(detected), set(modes))
 
     def test_standard_submission_selects_recorded_samples_and_keeps_exact_source_hash(self):
         with tempfile.TemporaryDirectory() as temp:
@@ -146,9 +207,12 @@ class FusionComparisonTests(unittest.TestCase):
                 ('{"meta":{"use_lidar":true,"use_camera":false},"results":{"other":[]}}', "missing 1 recorded"),
                 ('{"meta":{"use_lidar":true,"use_camera":false},"results":{"sample":{}}}', "prediction array"),
                 ('{"meta":{"use_lidar":true,"use_camera":false},"results":{"sample":[],"sample":[]}}', "prediction array"),
-                ('{"meta":{"use_lidar":false,"use_camera":true},"results":{"sample":[]}}', "use LiDAR"),
-                ('{"meta":{"use_lidar":true,"use_camera":0},"results":{"sample":[]}}', "use LiDAR"),
-                ('{"meta":{"use_lidar":true,"use_camera":false,"use_radar":true},"results":{"sample":[]}}', "use LiDAR"),
+                ('{"meta":{"use_lidar":false,"use_camera":false},"results":{"sample":[]}}', "use camera"),
+                ('{"meta":{"use_lidar":1,"use_camera":true},"results":{"sample":[]}}', "use camera"),
+                ('{"meta":{"use_lidar":true,"use_camera":0},"results":{"sample":[]}}', "use camera"),
+                ('{"meta":{"use_camera":true},"results":{"sample":[]}}', "use camera"),
+                ('{"meta":{"use_lidar":false,"use_camera":true,"use_map":true},"results":{"sample":[]}}', "use camera"),
+                ('{"meta":{"use_lidar":true,"use_camera":false,"use_radar":true},"results":{"sample":[]}}', "use camera"),
             ):
                 with self.subTest(reason=reason, text=text):
                     path.write_text(text, encoding="utf-8")
