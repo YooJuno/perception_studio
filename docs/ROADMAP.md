@@ -8,6 +8,7 @@
 
 | 기능 | 구현·검증 범위 |
 | --- | --- |
+| CVPR 2026 SpatialRetrievalAD 지도 추론과 ablation | 원본 MapTRv2+Geo 24 epoch 가중치의 41,969,312개 파라미터 strict load. Mini-val 2씬·81프레임에서 원본 Chamfer mAP는 지리 입력 사용 89.94%, 같은 가중치에서 지리 입력 제거 14.10%. 원본 PyTorch pooling CPU 경로, 실제 재개·연속 출력 일치. 앱에 실제 LiDAR 점군과 score 0.5 이상 BEV 벡터 표시. 별도 카메라 전용 학습·전체 validation·CUDA 검증과 구분. [결과](experiments/maptrv2-geo-mini-val.json) |
 | Dataset lab | 강건 정합, sparse bundle adjustment, TSDF 메쉬, SIFT/ORB·원본 SuperPoint/LightGlue와 RGB-D 센서 보정. 소형 NeRF RGB/RGB-D와 Gaussian Splatting CPU 학습·저장 가중치 렌더, 분리 촬영 평가, 동일 픽셀 비교와 NeRF 밀도 메쉬 추출. 원본 3DGS 입력과 평가 카메라 내보내기. BOP 전체 꼭짓점 MSSD·MSPD·ADD·ADI를 원본과 대조. 작업 취소, 도구별 최근 결과, 결과 묶음 내보내기와 이동 후 재열기. [범위·사용법](DATASET_LAB.md) |
 | 산업용 3D 시점 비교·누적 | RGB-D 결과에 마스크의 관측점·CAD 표본 저장, 정합한 점군의 CAD 표본 관측률·잔차 비교. XYZ-IBD 네 촬영에서 단일·센서 제외·전체 센서 합의의 가상 TCP 오차를 BOP 주석으로 채점. 고정 14개 BOP 입력 다운로드, CPU/CUDA 실행 선택과 센서별 결과 재검토. |
 | 주행 데이터와 센서 정합 | KITTI Raw 연속 주행과 nuScenes 키프레임 준비 도구. 카메라·LiDAR 보정 행렬, 프레임 시간, ego pose 저장. KITTI 주행에서 카메라 투영 확인. |
@@ -64,7 +65,6 @@
 
 ## 진행 중
 
-- **CVPR 2026 SpatialRetrievalAD 지도 모델:** 저자의 MapTRv2+Geo 24 epoch 가중치 41,969,312개 파라미터를 strict load. 원본 offline 벡터 변환기에 맞춰 입력 누락 오류 해결. 실제 첫 프레임에서 50개 벡터 생성, score 0.5 이상 6개와 실제 LiDAR 34,752점을 앱에서 확인. 원저자 PyTorch pooling으로 CPU 실행하며 실제 2프레임의 재개·연속 출력 일치. Mini-val 81프레임의 원본 Chamfer AP와 동일 가중치에서 지리 입력을 끈 ablation 평가 진행 중. 별도 카메라 전용 학습이나 CUDA 수치 일치로 간주하지 않는다. [원본 실행 안내](../README.md#spatialretrievalad-원본-지도-추론)
 
 - **원본 Occupancy 모델 평가와 실시간 검수:** CVT-Occ의 BEVFormer occupancy 24 epoch 기준선 63,251,664개 파라미터를 strict load하고 실제 Mini 카메라로 200×200×16 예측 생성. 첫 프레임 camera-visible nonfree mIoU 35.05%. 실제 첫 2프레임의 시간 특징 저장·재개 결과가 연속 실행과 예측·원본 confusion matrix까지 일치. 공식 Mini-val 81프레임 전체 CPU 평가는 진행 중이며 부분 점수를 전체 성능으로 간주하지 않는다. 앱에 예측·정답·오류, 원본 6카메라, 클래스별 IoU와 새 결과 자동 갱신을 연결. 원본 구현·가중치 고정 및 데이터 재배포 출처는 [실행 안내](../README.md#원본-occupancy-추론과-진행-중-결과-검수)에 기록. CUDA·학습·최신 Occupancy 모델과의 비교는 남아 있다.
 

@@ -488,9 +488,9 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 ./build/perception_studio vision --session "$prepared_recording" --session-frame 1 --scene ./map-scene.json
 ```
 
-실제 첫 프레임에서 원본 벡터 50개를 생성했고 앱의 실제 LiDAR 34,752점 위에 표시했다. 화면은 기본 score 0.5 이상인 6개 벡터를 보여주며, `--min-score 0`으로 전체 표시를 선택할 수 있다. 원본 예측과 AP 평가는 항상 필터 없이 유지한다. 실제 첫 2프레임에서 중단·재개와 연속 실행의 모든 원본 tensor 및 벡터 값이 정확히 일치했다. 공식 Mini-val 2씬·81프레임 전체 추론·평가는 진행 중이며, 부분 실행에서 AP를 만들지 않는다. Mini-val은 전체 nuScenes validation의 일부이며 전체 벤치마크 결과로 간주하지 않는다.
+실제 첫 프레임에서 원본 벡터 50개를 생성했고 앱의 실제 LiDAR 34,752점 위에 표시했다. 화면은 기본 score 0.5 이상인 6개 벡터를 보여주며, `--min-score 0`으로 전체 표시를 선택할 수 있다. 원본 예측과 AP 평가는 항상 필터 없이 유지한다. 실제 첫 2프레임에서 중단·재개와 연속 실행의 모든 원본 tensor 및 벡터 값이 정확히 일치했다. 공식 Mini-val 2씬·81프레임 전체의 원본 Chamfer mAP는 **89.94%**이며 divider 95.19%·ped_crossing 98.15%·boundary 76.47%다. 부분 실행에서는 AP를 만들지 않는다. Mini-val은 전체 nuScenes validation의 일부이며 전체 벤치마크 결과로 간주하지 않는다.
 
-`--without-retrieval`은 **같은 가중치**에서 저자의 `use_streetview`·`use_satellite` 스위치를 끄는 ablation이다. 동일 입력·보정·분할·가중치를 유지하고 보고서에 조건을 명시한다. 별도로 학습한 카메라 전용 모델 성능으로 해석하지 않는다. 이 비교의 81프레임 평가도 진행 중이다. 학습과 원본 CUDA 검증은 후속 작업이다.
+`--without-retrieval`은 **같은 가중치**에서 저자의 `use_streetview`·`use_satellite` 스위치를 끄는 ablation이다. 동일 입력·보정·분할·가중치를 유지하고 보고서에 조건을 명시한다. 별도로 학습한 카메라 전용 모델 성능으로 해석하지 않는다. 같은 81프레임의 mAP는 **14.10%**였다. 두 실행의 씬·시각·가중치·영상 해시와 생성된 정답 파일이 같은지 확인했다. [결과·해시·조건](docs/experiments/maptrv2-geo-mini-val.json) 학습과 원본 CUDA 검증은 후속 작업이다.
 
 ## Occ3D 정답 데이터 준비와 검수
 

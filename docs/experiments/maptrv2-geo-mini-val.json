@@ -1,0 +1,94 @@
+{
+  "type": "PublishedMapAblation",
+  "schema_version": 1,
+  "date": "2026-12-13",
+  "protocol": "same_checkpoint_retrieval_ablation",
+  "source": {
+    "repository": "https://github.com/SpatialRetrievalAD/Online-Mapping",
+    "revision": "cc463405f514159a2afd0056090cdd0e5237d4df",
+    "config": "projects/configs/maptrv2_geo/maptrv2_nusc_r50_24ep_geo.py",
+    "checkpoint_sha256": "0fce0c51b913d8851fee5b45e55ed58cc50cddbdc7fca9bee16ee9097db647b5"
+  },
+  "scope": {
+    "version": "v1.0-mini",
+    "split": "mini_val",
+    "samples": 81,
+    "scenes": 2,
+    "camera_images": 486,
+    "can_bus_frames": 81,
+    "geography": {
+      "samples": 81,
+      "streetview_cameras": 486,
+      "missing_streetview_cameras": 0,
+      "satellite_samples": 81
+    },
+    "vector_annotations": {
+      "divider": 465,
+      "ped_crossing": 76,
+      "boundary": 287,
+      "centerline": 531
+    }
+  },
+  "prepared_inputs_sha256": "27ebe122c57cd00c373177abd4d3b3e1b778b42262dc6ecafce5c7c2621974c2",
+  "geography_sha256": "30b1dc03b0bc6a4dc235ad2751aecd2e334edb8ea590ad863f7914d011a951d7",
+  "ground_truth_sha256": "a8e423d687b77608301dbce10ccf7a2b965f697875f29f4c69f4f3a2f90f5a95",
+  "evaluation": "Original author Chamfer AP at 0.5, 1.0, 1.5 m, averaged across three map classes; all 50 raw vectors/frame",
+  "conditions": {
+    "retrieval_enabled": {
+      "metrics": {
+        "NuscMap_chamfer/divider_AP": 0.9519078731536865,
+        "NuscMap_chamfer/ped_crossing_AP": 0.9815468986829122,
+        "NuscMap_chamfer/boundary_AP": 0.7647206783294678,
+        "NuscMap_chamfer/mAP": 0.8993918167220222,
+        "NuscMap_chamfer/divider_AP_thr_0.5": 0.8987071514129639,
+        "NuscMap_chamfer/divider_AP_thr_1.0": 0.972053050994873,
+        "NuscMap_chamfer/divider_AP_thr_1.5": 0.9849634170532227,
+        "NuscMap_chamfer/ped_crossing_AP_thr_0.5": 0.9449780583381653,
+        "NuscMap_chamfer/ped_crossing_AP_thr_1.0": 0.9996626377105713,
+        "NuscMap_chamfer/ped_crossing_AP_thr_1.5": 1.0,
+        "NuscMap_chamfer/boundary_AP_thr_0.5": 0.5481308698654175,
+        "NuscMap_chamfer/boundary_AP_thr_1.0": 0.8270736932754517,
+        "NuscMap_chamfer/boundary_AP_thr_1.5": 0.9189574718475342
+      },
+      "forward_ms": {
+        "mean": 7411.423926052138,
+        "p95": 10866.826297755324,
+        "samples": 76
+      },
+      "provenance_sha256": "e2761bb49d7942c219d876a133426f1acf9f51237be619bc6aa1d547b01192d3",
+      "evaluation_sha256": "3b60a4c0e5a32bc3e28c53dccd640a8473423a309154cb22c3f5c3c38c986d29",
+      "predictions_sha256": "5ef7480038b08c068656c57440557a9315a1574d00f80be6007d131755f9f959"
+    },
+    "retrieval_disabled": {
+      "metrics": {
+        "NuscMap_chamfer/divider_AP": 0.1250305436551571,
+        "NuscMap_chamfer/ped_crossing_AP": 0.1422293564925591,
+        "NuscMap_chamfer/boundary_AP": 0.15574824282278618,
+        "NuscMap_chamfer/mAP": 0.14100271432350078,
+        "NuscMap_chamfer/divider_AP_thr_0.5": 0.018910277634859085,
+        "NuscMap_chamfer/divider_AP_thr_1.0": 0.133163720369339,
+        "NuscMap_chamfer/divider_AP_thr_1.5": 0.2230176329612732,
+        "NuscMap_chamfer/ped_crossing_AP_thr_0.5": 0.022845575585961342,
+        "NuscMap_chamfer/ped_crossing_AP_thr_1.0": 0.18728609383106232,
+        "NuscMap_chamfer/ped_crossing_AP_thr_1.5": 0.2165564000606537,
+        "NuscMap_chamfer/boundary_AP_thr_0.5": 0.008084832690656185,
+        "NuscMap_chamfer/boundary_AP_thr_1.0": 0.14599256217479706,
+        "NuscMap_chamfer/boundary_AP_thr_1.5": 0.3131673336029053
+      },
+      "forward_ms": {
+        "mean": 5108.7215464203355,
+        "p95": 6984.554287992069,
+        "samples": 76
+      },
+      "provenance_sha256": "3cb07119de2edb0609f0c493f972e14be913943010a3fab9756a32ff63b58592",
+      "evaluation_sha256": "ffc75db90c881ca6febcb6e5147a955269fb8c7c84cf2871864ac4fa72ddaa74",
+      "predictions_sha256": "4c8516d0b89edda3e8746edcf5d29c56d756ecec9336c45be76e952cb989b844"
+    }
+  },
+  "limits": [
+    "Mini-val is two scenes of full nuScenes validation, not the full benchmark.",
+    "Retrieval disabled uses the same Geo-trained checkpoint, not a separately trained camera-only baseline.",
+    "Author PyTorch QuickCumsum CPU reference and original model; CPU/CUDA numerical parity unverified.",
+    "Forward timings were recorded under concurrent CPU jobs, not an isolated latency benchmark."
+  ]
+}
