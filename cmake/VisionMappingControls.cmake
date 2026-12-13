@@ -375,6 +375,11 @@ function(perception_vision_mapping_controls source)
     else if(u.work_recorded_points)ImGui::TextDisabled("LiDAR scan / %zu points",u.work_recorded_points);
     else if(u.work_scene.points.empty()&&!u.work_scene.lines.empty())ImGui::TextDisabled("Annotations only / no matching LiDAR scan");
   }]=])
+  perception_change(${source} [=[  if(kind=="scene"||raw_prepared) {
+    if(!u.work_points_error.empty())]=] [=[  if(kind=="scene"||raw_prepared) {
+    const auto model=Field(report.value("provenance",Json::object()),"model_id");
+    if(!model.empty())ImGui::TextDisabled("%s",model.c_str());
+    if(!u.work_points_error.empty())]=])
   perception_change(${source} [=[  if(u.work_image.handle&&kind!="empty"&&(!has_session||report.value("processed_frames",0)>0)) {
     const bool grid_preview=has_grid&&Field(workspace,"preview_kind")!="frame";
     if(kind!="occupancy_grid"&&ImGui::SmallButton(u.work_show_preview?"Show 3D map":grid_preview?"Show grid preview":"Show frame preview"))

@@ -388,6 +388,26 @@ dataset_root="$HOME/Library/Application Support/Perception Studio/datasets"
   --output "$dataset_root/prepared-boreas-continuous-59s"
 ```
 
+## BEVFormer-Tiny 원본 평가
+
+BEVFormer-Tiny는 ECCV 2022 모델의 비교 기준선으로 사용한다. `tools/bevformer_inference.py`는 원본 리비전 `846fb5bcf0ff746f4f50dfa436c7ccbf7e3122bd`와 공식 24 epoch 체크포인트를 확인한 뒤, 저자의 변환기·모델·출력 변환을 사용한다. 현재 실행 범위는 nuScenes Mini의 공식 `mini_val` 2개 씬·81프레임이다. [BEVFormer 원본](https://github.com/fundamentalvision/BEVFormer/tree/846fb5bcf0ff746f4f50dfa436c7ccbf7e3122bd)
+
+모델 전용 Python 3.8 환경에는 PyTorch `1.9.1+cu111`, torchvision `0.10.1+cu111`, mmcv-full `1.4.0`, mmdet `2.14.0`, mmdet3d `0.17.1`, mmsegmentation `0.14.1`, NumPy `1.19.5`, numba `0.48.0`을 사용한다. 공식 평가기는 Studio 도구를 실행할 수 있는 Python 3.10 이상과 `nuscenes-devkit==1.2.0`·`ijson` 환경에서 실행한다. CAN bus 확장은 `canbus_root/can_bus/`에 둔다. [원본 설치 안내](https://github.com/fundamentalvision/BEVFormer/blob/846fb5bcf0ff746f4f50dfa436c7ccbf7e3122bd/docs/install.md) · [CAN bus 데이터](https://www.nuscenes.org/tutorials/can_bus_tutorial.html)
+
+```sh
+"$bevformer_python" tools/bevformer_inference.py prepare \
+  --upstream "$bevformer_checkout" --checkpoint "$bevformer_weights" \
+  --dataset-root "$nuscenes_mini" --canbus-root "$canbus_root" --output ./bevformer-inputs
+"$bevformer_python" tools/bevformer_inference.py run \
+  --upstream "$bevformer_checkout" --checkpoint "$bevformer_weights" \
+  --prepared ./bevformer-inputs --recording "$prepared_mini_val" \
+  --evaluation-python "$evaluation_python" --device cpu --output ./bevformer-mini-val
+```
+
+CPU 모드는 저자의 PyTorch attention 경로를 사용한다. GPU 실행은 `--device cuda:0`으로 선택한다. 입력 변환은 평가 프레임 전체와 씬 연결·6카메라·CAN bus를 검사하고 원본 표·영상·가중치의 SHA-256을 남긴다. 실행 결과에는 `results_nusc.json`, 프레임별 forward 시간·평균·p95, CUDA 메모리 사용량, 실행 장치·라이브러리 버전과 공식 mAP·NDS를 저장한다. 처음 5프레임은 시간 요약에서 제외하며 영상 읽기와 평가 시간은 forward 시간에 포함하지 않는다. 결과 JSON은 아래 연구 모델 가져오기로 3D 씬을 만들어 검토한다.
+
+Ubuntu CPU에서 `mini_val` 81프레임을 실행해 공식 mAP 26.56%·NDS 32.79%를 얻었다. 8스레드에서 forward 평균은 1.85초, p95는 1.90초였다. 앱에서 첫 프레임의 검출 박스와 같은 프레임의 실측 LiDAR 34,752점을 함께 확인했다. CUDA 실행과 전체 `val` 평가는 후속 검증이다.
+
 ## 외부 연구 모델과 비교
 
 Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게, 준비된 nuScenes의 **sample token**으로 모델 결과와 원본 프레임을 매칭한다.
