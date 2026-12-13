@@ -449,6 +449,24 @@ KITTI 형식의 `ImageSets/{test,val}.txt`, `{testing,training}/image_2`, `calib
 
 원본의 불확실성 가중 `score`는 1을 넘을 수 있다. KITTI 파일과 `detections.json`에는 그대로 보존하고, 0–1 범위의 값만 장면의 `confidence`에 넣는다. 공개 KITTI 3프레임의 CPU 실행에서 첫 프레임의 박스 7개를 확인했다. 전체 KITTI AP와 CUDA 실행은 아직 검증하지 않았다. `--official-evaluation`은 CUDA에서 제공한 `val.txt` 전체를 저자의 KITTI 평가기로 처리하며 사용한 분할 해시와 샘플 수를 남긴다.
 
+## SpatialRetrievalAD 지도 입력 준비
+
+`tools/spatial_retrieval_inputs.py`는 원저자의 NuGeo SDK와 MapTRv2+Geo 변환기를 수정 없이 실행한다. 데이터는 고정된 Hugging Face 리비전에서 Mini에 필요한 위성 지도 4장과 파노라마 116장만 내려받는다. 공개 메타데이터와 영상의 SHA-256을 확인하고, 새 출력 폴더에서 거리뷰·위성 조각을 생성한다. [원본 지도 모델](https://github.com/SpatialRetrievalAD/Online-Mapping/tree/cc463405f514159a2afd0056090cdd0e5237d4df) · [원본 SDK](https://github.com/SpatialRetrievalAD/SpatialRetrievalAD-Dataset-Devkit/tree/2e772f42a2dd7cd9866fa8b685f85ab67c6cecef) · [지리 데이터](https://huggingface.co/datasets/SpatialRetrievalAD/nuScenes-Geography-Data/tree/8dd272d343c8da0f9d713d1d4d78a8b47dad7f4d)
+
+```sh
+"$nuscenes_python" tools/spatial_retrieval_inputs.py fetch \
+  --dataset-root "$nuscenes_mini" --assets ./nugeo-assets
+"$nuscenes_python" tools/spatial_retrieval_inputs.py geography \
+  --dataset-root "$nuscenes_mini" --assets ./nugeo-assets \
+  --devkit "$nugeo_checkout" --output ./nugeo-prepared
+"$maptr_python" tools/spatial_retrieval_inputs.py mapping \
+  --dataset-root "$nuscenes_mini" --geography ./nugeo-prepared --devkit "$nugeo_checkout" \
+  --upstream "$spatial_mapping_checkout" --checkpoint "$maptrv2_geo_24ep_weights" \
+  --canbus-root "$canbus_root" --output ./maptrv2-geo-inputs
+```
+
+NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필요하다. 지도 입력 변환은 원본 MMDetection3D 환경에서 실행하며 원본 nuScenes map expansion v1.3도 필요하다. 소스·데이터 리비전, 공식 24 epoch 가중치 해시, 학습·검증 씬 분리, 영상·보정 행렬·출력 파일을 검사해 `provenance.json`에 남긴다. 실제 Mini 404프레임에서 위성 조각 404장과 거리뷰 2,190장을 생성했다. 학습 분할의 거리뷰 234개 결측은 그대로 유지하며 검증 81프레임은 6개 뷰가 모두 있다. 이 단계는 원본 모델용 입력 준비이며 MapTRv2+Geo의 CUDA 추론·학습·벡터 AP 검증은 아직 수행하지 않았다.
+
 ## 외부 연구 모델과 비교
 
 Vision의 3D 작업 공간에서 연구 모델의 결과를 검토할 수 있게, 준비된 nuScenes의 **sample token**으로 모델 결과와 원본 프레임을 매칭한다.
