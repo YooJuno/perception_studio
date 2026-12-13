@@ -1,0 +1,97 @@
+{
+  "schema_version": 1,
+  "type": "BEVFormerOccMiniValExperiment",
+  "scope": {
+    "version": "v1.0-mini",
+    "split": "mini_val",
+    "samples": 81,
+    "scenes": 2,
+    "camera_images": 486,
+    "can_bus_frames": 81
+  },
+  "status": "complete",
+  "samples": 81,
+  "complete_split": true,
+  "miou_nonfree": 0.33809641454691797,
+  "class_iou": {
+    "others": 0.44771110216136395,
+    "barrier": null,
+    "bicycle": 0.15625,
+    "bus": 0.3965826330532213,
+    "car": 0.4736419024530288,
+    "construction_vehicle": null,
+    "motorcycle": 0.2064516129032258,
+    "pedestrian": 0.24910122233762083,
+    "traffic_cone": 0.21428571428571427,
+    "trailer": null,
+    "truck": 0.26672056445685727,
+    "driveable_surface": 0.7548249084165835,
+    "other_flat": 0.0,
+    "sidewalk": 0.4653952174795373,
+    "terrain": 0.37451675752751945,
+    "manmade": 0.4580599062942134,
+    "vegetation": 0.26980826228796606,
+    "free": 0.8938385886270718
+  },
+  "camera_visible_voxels": 10536444,
+  "count_matrix_axes": [
+    "prediction",
+    "ground_truth"
+  ],
+  "original_metrics": {
+    "others IoU": 44.77,
+    "bicycle IoU": 15.62,
+    "bus IoU": 39.66,
+    "car IoU": 47.36,
+    "motorcycle IoU": 20.65,
+    "pedestrian IoU": 24.91,
+    "traffic_cone IoU": 21.43,
+    "truck IoU": 26.67,
+    "driveable_surface IoU": 75.48,
+    "other_flat IoU": 0.0,
+    "sidewalk IoU": 46.54,
+    "terrain IoU": 37.45,
+    "manmade IoU": 45.81,
+    "vegetation IoU": 26.98,
+    "free IoU": 89.38,
+    "mIoU of non free": 33.81,
+    "mIoU without MOTORCYCLE(waymo)": 33.81
+  },
+  "artifacts": {
+    "evaluation_sha256": "37afb90d7e0266a077aea8afead3037d46773f56ac844e0861b30bc9d3c255bc",
+    "provenance_sha256": "04681128a7e5ab8662023bd924d6aaf6b0cd5c6a1ffbd2fde164ab07da916d4c",
+    "original_metrics_sha256": "6dc1783ff40dcf8bc2dc4fef2b36c081229266ffe2c98db6c5bd1238923591ec"
+  },
+  "limitations": [
+    "Original CVT-Occ repository BEVFormer occupancy baseline; not the latest model.",
+    "Mini-val only, not full nuScenes validation.",
+    "CPU execution; CUDA and CPU/CUDA parity unverified.",
+    "Occ3D labels from explicitly recorded third-party redistribution; original archive checksum parity unverified."
+  ],
+  "source": {
+    "repository": "https://github.com/Tsinghua-MARS-Lab/CVT-Occ",
+    "revision": "42c1d4e49d5f170840e991db1c3d73f56791d53f",
+    "config": "projects/configs/cvtocc/bevformer_nuscenes.py",
+    "config_sha256": "b77cad0c34eb8921ee83384b030143f1504a109884eeae0344a141a7c43769fb",
+    "checkpoint": {
+      "url": "https://drive.google.com/uc?id=1x81JjFIALkVq_U6ZVUaTkVedyH5rTrjQ",
+      "sha256": "ee78c17c93c90e662109c002fdb145206008c482a9432cc0bf78692f9cd600ed"
+    }
+  },
+  "runtime": {
+    "python": "3.8.20",
+    "torch": "1.10.0+cu113",
+    "mmcv": "1.4.0",
+    "mmdet": "2.22.0",
+    "mmdet3d": "0.17.1",
+    "device": "cpu",
+    "threads": 8,
+    "adapters": [
+      "Import selected original modules; skip unused SOLOFusion dependencies",
+      "Remove MMCV CPU scatter image singleton",
+      "Original metric's unused CUDA zeros allocated on CPU"
+    ]
+  },
+  "prepared_sha256": "8dd9acd1b12a3ad8b1f0541564f09079eddfdeb6990fe28ce59342841b8e97b7",
+  "labels_sha256": "3933984d62271a8346b383987b3c9f836b3909fee5242673eff1093216cffada"
+}

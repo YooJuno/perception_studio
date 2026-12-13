@@ -1,4 +1,4 @@
-"""Train the original NAVSIM EgoStatusMLP and evaluate held-out recorded trajectories."""
+"""Train original NAVSIM agents and evaluate held-out recorded trajectories."""
 
 import argparse
 import hashlib
@@ -26,6 +26,31 @@ REVISION = "0a380a9063d7162ec93d0f51e9990ebac585f720"
 UPSTREAM = Path(__file__).resolve().parents[1] / "modules/navsim"
 CONFIG = UPSTREAM / "navsim/planning/script/config"
 OFFSETS_NS = np.arange(1, 9, dtype=np.int64) * 500_000_000
+
+
+def camera_agent(args):
+    return getattr(args, "agent", "ego-status-mlp") == "latent-transfuser"
+
+
+def agent_config(args):
+    from omegaconf import OmegaConf
+    config = OmegaConf.load(CONFIG / ("common/agent/transfuser_agent.yaml" if camera_agent(args) else "common/agent/ego_status_mlp_agent.yaml"))
+    if camera_agent(args):
+        config.config.latent = True
+    return config
+
+
+def branch_hash(agent, needle):
+    digest = hashlib.sha256()
+    found = False
+    for name, value in agent.named_parameters():
+        if needle in name:
+            found = True
+            digest.update(name.encode())
+            digest.update(value.detach().cpu().contiguous().numpy().tobytes())
+    if not found:
+        raise ValueError("The original joint agent is missing its " + needle + " parameters")
+    return digest.hexdigest()
 
 
 def split_logs(available, official):
@@ -75,15 +100,35 @@ def source_inputs(args):
     maps = {str(path.relative_to(args.maps)): sha256(path) for path in args.maps.rglob("*") if path.is_file()}
     if not (args.maps / "nuplan-maps-v1.0.json").is_file() or not any(name.endswith(".gpkg") for name in maps):
         raise ValueError("Use the extracted official nuPlan maps directory")
-    return {"source": {"repository": REPOSITORY, "revision": REVISION,
-                       "agent_config_sha256": sha256(CONFIG / "common/agent/ego_status_mlp_agent.yaml"),
+    record = {"source": {"repository": REPOSITORY, "revision": REVISION,
+                       "agent_config_sha256": sha256(CONFIG / ("common/agent/transfuser_agent.yaml" if camera_agent(args) else "common/agent/ego_status_mlp_agent.yaml")),
                        "training_config_sha256": sha256(CONFIG / "training/default_training.yaml"),
                        "split_config_sha256": sha256(official_path)},
             "dataset": {"logs": str(args.logs), "sensor_root": str(args.sensors), "maps": str(args.maps),
                         **selected, "log_sha256": {name: sha256(files[name]) for name in used}, "map_sha256": maps}}
+    if camera_agent(args):
+        sensor_record = args.logs.parent.parent / "provenance.json"
+        sensors = json.loads(sensor_record.read_text())
+        if sensors.get("type") != "NavsimMiniCameraTrainingInputs":
+            raise ValueError("Prepare the audited original Mini training/validation camera inputs first")
+        camera_hashes = {}
+        for name, checksum in sensors["artifacts"].items():
+            path = (sensor_record.parent / name).resolve()
+            path.relative_to(sensor_record.parent.resolve())
+            if sha256(path) != checksum:
+                raise ValueError("An original training camera or metadata recording changed")
+            if name.startswith("sensor_blobs/mini/"):
+                relative = path.relative_to(args.sensors.resolve())
+                camera_hashes[str(relative)] = checksum
+        if not camera_hashes:
+            raise ValueError("The joint camera agent requires real original front images")
+        record["source"]["agent_settings"] = {"latent": True}
+        record["dataset"]["sensor_sha256"] = camera_hashes
+        record["dataset"]["sensor_provenance_sha256"] = sha256(sensor_record)
+    return record
 
 
-def evaluate(agent, data, loader, device, directory):
+def evaluate(agent, data, loader, device, directory, model_name="EgoStatusMLP"):
     import torch
     from navsim.agents.constant_velocity_agent import ConstantVelocityAgent
 
@@ -107,7 +152,7 @@ def evaluate(agent, data, loader, device, directory):
             output.write(json.dumps(row, allow_nan=False, separators=(",", ":")) + "\n")
     result = {"type": "NavsimHeldOutTrajectoryErrors", "schema_version": 1,
               "scope": "Held-out original recordings; displacement errors, no closed-loop or EPDMS scoring",
-              "EgoStatusMLP": trajectory_errors(model, targets), "ConstantVelocity": trajectory_errors(baseline, targets)}
+              model_name: trajectory_errors(model, targets), "ConstantVelocity": trajectory_errors(baseline, targets)}
     write_json(directory / "summary.json", result)
     return result
 
@@ -132,11 +177,15 @@ def train(args, stage):
         raise ValueError("Choose CPU or an available CUDA device")
     torch.set_num_threads(args.threads)
     pl.seed_everything(0, workers=True)
-    agent = instantiate(OmegaConf.load(CONFIG / "common/agent/ego_status_mlp_agent.yaml"))
+    agent = instantiate(agent_config(args))
+    model_name = "LatentTransFuser" if camera_agent(args) else "EgoStatusMLP"
     if args.checkpoint:
         agent._checkpoint_path = str(args.checkpoint)
         agent.initialize()
         record["initial_checkpoint"] = {"path": str(args.checkpoint), "sha256": sha256(args.checkpoint)}
+        if camera_agent(args) and record["initial_checkpoint"]["sha256"] == "d08e97ba6beb937412697d619171553041622859e026a06935a2e0e118e6309d":
+            record["initial_checkpoint"].update(repository="autonomousvision/navsim_baselines",
+                revision="a068068540abdc32dd6985830ae8463a7ac2f9d2", file="ltf/ltf_seed_0.ckpt")
     cfg = OmegaConf.load(CONFIG / "training/default_training.yaml")
     cfg.output_dir = str(stage)
     cfg.train_logs = record["dataset"]["train_logs"]
@@ -156,18 +205,38 @@ def train(args, stage):
         raise ValueError("Original loaders did not produce disjoint nonempty train/validation scenes")
     write_json(stage / "splits.json", {"train": sorted(train_tokens), "validation": sorted(val_tokens),
                                        "logs": {key: record["dataset"][key] for key in ("train_logs", "val_logs", "excluded_logs")}})
-    train_loader = DataLoader(train_data, batch_size=64, num_workers=0, shuffle=True)
-    val_loader = DataLoader(val_data, batch_size=64, num_workers=0, shuffle=False)
+    batch_size = args.batch_size or (4 if camera_agent(args) else 64)
+    train_loader = DataLoader(train_data, batch_size=batch_size, num_workers=0, shuffle=True)
+    val_loader = DataLoader(val_data, batch_size=batch_size, num_workers=0, shuffle=False)
     before = parameter_hash(agent)
+    if camera_agent(args):
+        # Preserve the exact pre-update model, including a supplied original checkpoint.
+        torch.save({"state_dict": agent.state_dict()}, str(stage / "initial.ckpt"))
+    branches = ("image_encoder", "_trajectory_head") if camera_agent(args) else ()
+    before_branches = {name: branch_hash(agent, name) for name in branches}
     agent.to(device)
     initial = stage / "initial-validation"
     initial.mkdir()
     with torch.random.fork_rng(devices=[]):
-        initial_scores = evaluate(agent, val_data, val_loader, device, initial)
+        initial_scores = evaluate(agent, val_data, val_loader, device, initial, model_name)
     lightning = AgentLightningModule(agent=agent)
     losses = []
 
     class RecordLoss(pl.Callback):
+        gradients = None
+
+        def on_before_optimizer_step(self, trainer, module, optimizer):
+            if not branches:
+                return
+            values = {}
+            for branch in branches:
+                norms = [float(parameter.grad.detach().norm()) ** 2 for name, parameter in module.agent.named_parameters()
+                         if branch in name and parameter.grad is not None]
+                values[branch] = float(np.sqrt(sum(norms)))
+                if not np.isfinite(values[branch]) or values[branch] <= 0:
+                    raise ValueError("The original joint loss did not produce a finite nonzero " + branch + " gradient")
+            self.gradients = values
+
         def on_train_batch_end(self, trainer, module, outputs, batch, batch_idx):
             loss = outputs["loss"] if isinstance(outputs, dict) else outputs
             value = float(loss.detach().cpu())
@@ -175,40 +244,59 @@ def train(args, stage):
                 raise ValueError("The original training loss became nonfinite")
             losses.append({"step": trainer.global_step, "epoch": trainer.current_epoch, "loss": value,
                            "lr": trainer.optimizers[0].param_groups[0]["lr"]})
+            if self.gradients:
+                losses[-1]["gradient_l2"] = self.gradients
 
     params = OmegaConf.to_container(cfg.trainer.params, resolve=True)
     params.update(max_epochs=args.epochs, accelerator=device.type, devices=[device.index or 0] if device.type == "cuda" else 1,
                   strategy="auto", precision="16-mixed" if device.type == "cuda" else "32-true",
                   default_root_dir=str(stage), enable_progress_bar=False)
-    trainer = pl.Trainer(**params, callbacks=agent.get_training_callbacks() + [RecordLoss()])
+    if args.max_steps:
+        params["max_steps"] = args.max_steps
+    callbacks = agent.get_training_callbacks()
+    if camera_agent(args):
+        # Original visualization callback unconditionally requires a LiDAR feature absent in the latent camera-only agent.
+        callbacks = [callback for callback in callbacks if callback.__class__.__name__ != "TransfuserCallback"]
+    trainer = pl.Trainer(**params, callbacks=callbacks + [RecordLoss()])
     started = time.monotonic()
     trainer.fit(lightning, train_dataloaders=train_loader, val_dataloaders=val_loader)
     elapsed = time.monotonic() - started
     after = parameter_hash(agent)
+    completed_epochs = sum(sum(row["epoch"] == epoch for row in losses) == len(train_loader)
+                           for epoch in {row["epoch"] for row in losses})
+    after_branches = {name: branch_hash(agent, name) for name in branches}
+    if any(before_branches[name] == after_branches[name] for name in branches):
+        raise ValueError("The original optimizer did not update both camera encoder and trajectory head")
     if not losses or before == after:
         raise ValueError("The original optimizer did not update model parameters")
     trainer.save_checkpoint(str(stage / "trained.ckpt"))
     final = stage / "trained-validation"
     final.mkdir()
-    final_scores = evaluate(agent.to(device), val_data, val_loader, device, final)
+    final_scores = evaluate(agent.to(device), val_data, val_loader, device, final, model_name)
     # Verify that the published checkpoint, not only the live module, reproduces the validation predictions.
-    reloaded = instantiate(OmegaConf.load(CONFIG / "common/agent/ego_status_mlp_agent.yaml"))
+    reloaded = instantiate(agent_config(args))
     reloaded._checkpoint_path = str(stage / "trained.ckpt")
     reloaded.initialize()
     if parameter_hash(reloaded) != after:
         raise ValueError("The saved checkpoint did not preserve the trained parameters")
-    write_json(stage / "training.json", {"epochs": args.epochs, "optimizer_steps": trainer.global_step, "seconds": elapsed,
+    write_json(stage / "training.json", {"epochs": completed_epochs, "configured_max_epochs": args.epochs,
+                                        "optimizer_steps": trainer.global_step, "seconds": elapsed,
                                         "initial_parameter_sha256": before, "trained_parameter_sha256": after, "losses": losses,
-                                        "initial_validation": initial_scores, "trained_validation": final_scores})
-    record.update(type="NavsimOriginalTraining", schema_version=1, agent="EgoStatusMLPAgent",
-                  scope="Original available train/val log subsets; vehicle-state imitation baseline, no camera encoder or RL",
+                                        "initial_validation": initial_scores, "trained_validation": final_scores,
+                                        "branch_parameters": {name: {"initial_sha256": before_branches[name], "trained_sha256": after_branches[name]} for name in branches}})
+    record.update(type="NavsimOriginalTraining", schema_version=1, agent="LatentTransFuser" if camera_agent(args) else "EgoStatusMLPAgent",
+                  scope=("Original camera encoder and planner joint imitation on disjoint Mini recordings; bounded training, no closed-loop/RL"
+                         if camera_agent(args) else "Original available train/val log subsets; vehicle-state imitation baseline, no camera encoder or RL"),
                   runtime={"python": platform.python_version(), "torch": torch.__version__, "lightning": pl.__version__,
                            "nuplan": importlib.metadata.version("nuplan-devkit"), "device": str(device), "threads": args.threads},
-                  training={"seed": 0, "epochs": args.epochs, "optimizer_steps": trainer.global_step,
+                  training={"seed": 0, "epochs": completed_epochs, "configured_max_epochs": args.epochs,
+                            "optimizer_steps": trainer.global_step,
                             "training_samples": len(train_tokens), "validation_samples": len(val_tokens),
-                            "batch_size": 64, "data_workers": 0, "precision": params["precision"]},
+                            "batch_size": batch_size, "data_workers": 0, "precision": params["precision"]},
                   artifacts={str(path.relative_to(stage)): sha256(path) for path in stage.rglob("*")
                              if path.is_file() and "training_cache" not in path.parts})
+    if camera_agent(args):
+        record["runtime"]["adapters"] = ["Omit original visualization-only callback requiring a missing LiDAR feature"]
     return record
 
 
@@ -219,7 +307,7 @@ def verify(args, stage):
     if (previous.get("type") != "NavsimOriginalTraining" or previous.get("schema_version") != 1
             or previous.get("source") != actual["source"]
             or any(previous["dataset"].get(key) != actual["dataset"][key]
-                   for key in ("train_logs", "val_logs", "log_sha256", "map_sha256"))):
+                   for key in ("train_logs", "val_logs", "log_sha256", "map_sha256", *(["sensor_sha256"] if camera_agent(args) else [])))):
         raise ValueError("The trained model belongs to a different original source or recorded dataset")
     for name, checksum in previous["artifacts"].items():
         path = (run / name).resolve()
@@ -239,7 +327,7 @@ def verify(args, stage):
     if device.type not in ("cpu", "cuda") or (device.type == "cuda" and not torch.cuda.is_available()):
         raise ValueError("Choose CPU or an available CUDA device")
     torch.set_num_threads(args.threads)
-    agent = instantiate(OmegaConf.load(CONFIG / "common/agent/ego_status_mlp_agent.yaml"))
+    agent = instantiate(agent_config(args))
     agent._checkpoint_path = str(run / "trained.ckpt")
     agent.initialize()
     training = json.loads((run / "training.json").read_text())
@@ -252,7 +340,9 @@ def verify(args, stage):
     scenes.scene_frames_dicts = dict(sorted(scenes.scene_frames_dicts.items()))
     data = Dataset(scene_loader=scenes, feature_builders=agent.get_feature_builders(),
                    target_builders=agent.get_target_builders())
-    scores = evaluate(agent.to(device), data, DataLoader(data, batch_size=64, num_workers=0, shuffle=False), device, stage)
+    batch_size = previous["training"]["batch_size"]
+    scores = evaluate(agent.to(device), data, DataLoader(data, batch_size=batch_size, num_workers=0, shuffle=False), device, stage,
+                      "LatentTransFuser" if camera_agent(args) else "EgoStatusMLP")
     def rows(path):
         values = [json.loads(line) for line in path.read_text().splitlines() if line.strip()]
         result = {row["token"]: row for row in values}
@@ -282,7 +372,10 @@ def main():
     parser.add_argument("--logs", type=Path, required=True, help="Original OpenScene Mini or trainval pickle directory")
     parser.add_argument("--sensors", type=Path, required=True, help="Original sensor root; EgoStatusMLP uses no sensor images")
     parser.add_argument("--maps", type=Path, required=True, help="Extracted official nuplan-maps-v1.0 directory")
-    parser.add_argument("--checkpoint", type=Path, help="Optional original EgoStatusMLP checkpoint to fine-tune")
+    parser.add_argument("--checkpoint", type=Path, help="Optional original checkpoint for the selected agent to fine-tune")
+    parser.add_argument("--agent", choices=("ego-status-mlp", "latent-transfuser"), default=None)
+    parser.add_argument("--batch-size", type=int, help="Defaults to 64 for state-only, 4 for joint camera training")
+    parser.add_argument("--max-steps", type=int, help="Bounded original optimizer update count; no convergence claim")
     parser.add_argument("--verify-run", type=Path, help="Reload a saved run and reproduce every validation trajectory from raw logs")
     parser.add_argument("--epochs", type=int, default=100)
     parser.add_argument("--threads", type=int, default=8)
@@ -293,8 +386,13 @@ def main():
         for key, value in vars(args).items():
             if isinstance(value, Path):
                 setattr(args, key, value.absolute())
+        if args.agent is None:
+            previous_agent = json.loads((args.verify_run / "provenance.json").read_text())["agent"] if args.verify_run else "EgoStatusMLPAgent"
+            args.agent = "latent-transfuser" if previous_agent == "LatentTransFuser" else "ego-status-mlp"
         if args.epochs <= 0 or args.threads <= 0:
             raise ValueError("Choose positive training epochs and CPU thread counts")
+        if (args.batch_size is not None and args.batch_size < 1) or (args.max_steps is not None and args.max_steps < 1):
+            raise ValueError("Use positive batch sizes and optimizer update counts")
         if args.verify_run and args.checkpoint:
             raise ValueError("Checkpoint verification uses the trained.ckpt in its original run")
         if os.path.lexists(args.output):

@@ -94,7 +94,7 @@ python3 -m venv .venv-nuscenes-eval
 
 LiDAR 라벨 작업의 재현 기준점은 `cc9fbef`. nuScenes 원본 가져오기, 카메라 보정·시간 검사, CenterPoint 검출, 트랙 ID 병합·보간·재평가, 승인 라벨 묶음 내보내기를 검증했다. Mini 두 씬 788스캔에서 검증용 수정 후 ID 변경이 각각 14 → 13회, 16 → 15회로 줄었고, 묶음은 Vision·LiDAR와 Python 로더에서 다시 읽었다. Boreas 다중 세션 정합과 NAVSIM warmup 220개 및 NAVhard 3개 그룹 평가도 재현했다.
 
-이후 원본 BEVFormer Mini 평가·짧은 학습·학습 전후 모델 비교, CVPR 2026 MonoIA KITTI 추론, SpatialRetrievalAD 지도 입력 준비, NAVSIM 원본 차량 상태 모방학습·저장 모델 재검증을 추가했다. 멀티카메라 모델의 본격 학습, 지도·Occupancy 모델 CUDA 실행, 카메라 인코더와 플래너 공동학습, 폐루프/RL·VLA 학습은 후속 작업이다. [검증 내역](docs/ROADMAP.md)
+이후 원본 BEVFormer Mini 평가·짧은 학습·학습 전후 모델 비교, CVPR 2026 MonoIA KITTI 추론, SpatialRetrievalAD 지도 평가, 원본 Occupancy Mini-val 평가, NAVSIM 원본 차량 상태·카메라 공동학습과 저장 모델 재검증을 추가했다. 카메라 공동학습은 8회 갱신의 제한 실행이며 본격 학습, 지도·Occupancy 모델 CUDA 실행, 폐루프/RL·VLA 학습은 후속 작업이다. [검증 내역](docs/ROADMAP.md)
 
 ### 다음 작업의 입출력과 완료 기준
 
@@ -529,7 +529,7 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 ./build/perception_studio vision --occupancy-review ./occ-review
 ```
 
-공식 Mini 학습 323프레임·검증 81프레임의 씬 분리와 입력 해시를 검사한다. 원본 모델의 시간 특징을 저장해 재개하며, 실제 첫 2프레임에서 중단·재개와 연속 실행의 예측 및 원본 confusion matrix가 완전히 일치했다. 첫 실제 프레임의 mIoU는 35.05%이며 **전체 81프레임 점수는 평가 완료 후 별도로 기록한다**. `--max-frames`로 제한한 실행도 전체 검증으로 표시하지 않는다. 원본 평가기의 카메라 가시성 마스크와 free 제외 mIoU를 사용하고, 검수 도구가 NumPy로 모든 관측 voxel의 confusion matrix를 독립 대조한다.
+공식 Mini 학습 323프레임·검증 81프레임의 씬 분리와 입력 해시를 검사한다. 원본 모델의 시간 특징을 저장해 재개하며, 실제 첫 2프레임에서 중단·재개와 연속 실행의 예측 및 원본 confusion matrix가 완전히 일치했다. **전체 Mini-val 2씬·81프레임의 camera-visible nonfree mIoU는 33.81%**다. 원본 평가기의 카메라 가시성 마스크와 free 제외 mIoU를 사용하고, 검수 도구가 NumPy로 관측 voxel 10,536,444개의 confusion matrix를 독립 대조했다. `--max-frames`로 제한한 실행은 전체 검증으로 표시하지 않는다. [전체 결과와 해시](docs/experiments/bevformer-occ-mini-val.json)
 
 Vision 메뉴의 **Occupancy review**에서 원본 6카메라, 같은 좌표의 예측·정답·오류, 클래스별 IoU를 전환한다. 실행 중 완료한 프레임은 자동 갱신하며 이전 프레임을 선택하면 자동 추적을 멈춘다. 화면은 위에서 본 표시용 투영이고 점수는 3D 전체 격자로 계산한다. 미관측 voxel은 오류·정답으로 만들지 않는다. 원본 가중치·dense 예측·정답 마스크는 보존한다. 학습, CUDA 및 전체 nuScenes validation 평가는 후속 검증이다.
 
@@ -634,9 +634,32 @@ Python 3.9에서 검증한 CPU 의존성은 `tools/requirements/navsim-cpu.txt`�
 ./build/perception_studio vision --trajectory-review ./navsim-training-review/comparison.json
 ```
 
-실제 Mini의 학습 로그 44개·2,482장면, 검증 로그 10개·533장면에서 원본 설정의 100 epoch·3,900회 갱신을 실행했다. CPU 8스레드의 학습 시간은 약 74.6초이며 데이터 준비와 평가 시간은 제외했다. 검증 ADE/FDE는 원본 등속 기준 1.07/2.54m, 학습한 EgoStatusMLP 0.51/1.33m다. `trained.ckpt`에 옵티마이저도 저장하고, 체크포인트를 다시 읽어 원본 로그에서 검증 533개 궤적 모두를 오차 없이 재현했다. 이 수치는 저장 궤적의 4초 위치 오차이며 EPDMS나 폐루프 성능으로 집계하지 않는다. 카메라 인코더 공동학습·RL·VLA는 별도 후속 범위다.
+실제 Mini의 학습 로그 44개·2,482장면, 검증 로그 10개·533장면에서 원본 설정의 100 epoch·3,900회 갱신을 실행했다. CPU 8스레드의 학습 시간은 약 74.6초이며 데이터 준비와 평가 시간은 제외했다. 검증 ADE/FDE는 원본 등속 기준 1.07/2.54m, 학습한 EgoStatusMLP 0.51/1.33m다. `trained.ckpt`에 옵티마이저도 저장하고, 체크포인트를 다시 읽어 원본 로그에서 검증 533개 궤적 모두를 오차 없이 재현했다. 이 수치는 저장 궤적의 4초 위치 오차이며 EPDMS나 폐루프 성능으로 집계하지 않는다. 카메라 공동학습은 아래의 별도 원본 모델 실행이며 RL·VLA는 후속 범위다.
 
 학습 전후 파라미터 해시·전체 손실·로그/지도 해시·분할 토큰·검증 예측을 저장한다. 검수 내보내기는 악화가 큰 사례와 남은 큰 오차 사례를 선택하고 원본 지도의 객체·기록 궤적·등속·모델 궤적을 함께 표시한다. 앱에서 전체 점수와 사례를 함께 보고 **Previous case / Next case**로 이동한다. 실제 카메라 영상이 없는 검수에는 카메라 전환을 표시하지 않는다. 이전의 세 모델 궤적 비교와 NAVSIM 반응형 장면 검수도 같은 창에서 연다.
+
+## NAVSIM 원본 카메라·플래너 공동학습
+
+`tools/navsim_training_cameras.py`는 고정된 OpenScene 원본 아카이브의 크기·SHA-256을 확인하고 서로 다른 학습·검증 기록의 실제 전방 영상 4,554장을 준비한다. `--agent latent-transfuser`는 같은 고정 NAVSIM의 원본 이미지 전처리·Latent TransFuser·손실·Adam을 사용한다. 실제 LiDAR를 입력하지 않는 구성이다. 카메라 전용 모드에서 존재하지 않는 LiDAR 특징을 요구하는 원본 표시용 callback만 제외한다. [원본 모델](https://github.com/autonomousvision/navsim/tree/0a380a9063d7162ec93d0f51e9990ebac585f720/navsim/agents/transfuser)
+
+```sh
+"$navsim_python" tools/navsim_training_cameras.py --inputs ./navsim-mini \
+  --cache ./navsim-camera-downloads --output ./navsim-mini-cameras
+"$navsim_python" tools/navsim_training.py --agent latent-transfuser \
+  --logs ./navsim-mini-cameras/navsim_logs/mini --sensors ./navsim-mini-cameras/sensor_blobs/mini \
+  --maps ./navsim-mini/nuplan-maps-v1.0 --checkpoint "$latent_transfuser_checkpoint" \
+  --batch-size 4 --max-steps 8 --device cpu --output ./navsim-joint-training
+"$navsim_python" tools/navsim_training.py \
+  --logs ./navsim-mini-cameras/navsim_logs/mini --sensors ./navsim-mini-cameras/sensor_blobs/mini \
+  --maps ./navsim-mini/nuplan-maps-v1.0 --verify-run ./navsim-joint-training \
+  --device cpu --output ./navsim-joint-check
+"$navsim_python" tools/navsim_training_review.py ./navsim-joint-training --output ./navsim-joint-review
+./build/perception_studio vision --trajectory-review ./navsim-joint-review
+```
+
+검증 실행은 원본 학습 57장면·다른 기록의 검증 51장면이며 **8회 갱신, 완료한 epoch는 0**이다. 공개 `autonomousvision/navsim_baselines`의 `ltf/ltf_seed_0.ckpt`에서 시작했고 가중치 리비전·SHA-256을 기록했다. 영상 인코더와 궤적 헤드 모두 매 갱신에서 유한한 0이 아닌 gradient를 받았고 실제 파라미터 해시가 바뀌었다. 전체 검증 ADE/FDE는 초기 **0.762/1.865m → 추가 학습 후 1.327/2.895m**로 악화됐으며 등속은 2.161/5.007m다. 성능 향상이나 완전한 원본 학습으로 집계하지 않는다. 공개 가중치의 전체 사전학습 기록과 이번 검증 기록의 중복 여부는 별도로 입증하지 않았다. 저장 모델 재실행으로 검증 51개 예측이 최대 차이 0으로 재현됐으며 기존 EgoStatusMLP의 533개 예측 재현도 유지했다. [결과와 해시](docs/experiments/navsim-mini-joint-training.json)
+
+학습 검수 화면은 등속·학습 전·후 점수와 같은 장면의 궤적을 비교한다. **Camera input**으로 모델에 실제 입력한 원본 crop/stitch/resize 영상을 확인한다. 갱신 후 악화된 사례를 우선 선택하며 다른 장면·카메라 전환과 640px·1280px 창을 실제 앱에서 확인했다. EPDMS·폐루프·RL·VLA와 원본 CUDA 검증은 별도 범위다.
 
 ## NAVSIM v2 평가
 

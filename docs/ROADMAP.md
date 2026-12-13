@@ -46,6 +46,7 @@
 | KITTI 정차·재출발 추가 검증 | 0018·0051·0084의 전체 1,091프레임을 추가해 9개 주행에서 2,063프레임 평가. 3초 ADE는 등속 1.83m, 움직임만 3.17m, 움직임과 카메라 4.30m. 재출발 5개 구간 79프레임에서는 1.69m, 1.49m, 2.97m. |
 | NAVSIM 입력 검증 | 원본 NAVSIM v2를 서브모듈로 고정. 두 단계의 토큰과 rear-axle 좌표·시간·heading 검사, 원본 Trajectory 형식 생성. 원본 PDM 제어기로 합성 직선·곡선 추종 검증. |
 | NAVSIM 원본 모방학습과 저장 모델 검증 | OpenScene Mini의 원본 분할에서 학습 44로그·2,482장면, 검증 10로그·533장면 분리. 원본 EgoStatusMLP·feature/target·Lightning·Adam·L1으로 CPU 100 epoch·3,900회 갱신. 4초 ADE/FDE는 등속 1.07/2.54m, 모델 0.51/1.33m. 저장한 체크포인트로 원본 로그에서 533개 예측을 정확히 재현. 원본 지도·객체와 실패 사례 12개를 앱에서 검수. 카메라 공동학습·폐루프/RL·VLA와 구분. |
+| NAVSIM 원본 카메라·플래너 공동학습 | 원본 Latent TransFuser 전처리·모델·손실·Adam으로 학습 57장면·별도 기록의 검증 51장면, CPU 8회 갱신. 영상 인코더·궤적 헤드의 실제 gradient와 파라미터 변경 확인. 공개 가중치 ADE/FDE 0.762/1.865m → 1.327/2.895m로 악화. 저장 모델의 51개 예측 정확 재현, 원본 카메라 입력·학습 전후 궤적·악화 사례를 앱에서 검수. 전체 학습·EPDMS·RL·VLA와 구분. [결과](experiments/navsim-mini-joint-training.json) |
 | NAVSIM v2 공식 warmup | 220개 모두 공식 평가. EPDMS는 등속 0.185, EgoStatusMLP 0.133, 전방 카메라를 두 단계에 사용한 Latent TransFuser 0.274. 누락된 원본 전방 영상은 공식 OpenScene 아카이브에서 확보. |
 | 공개 NAVhard 그룹 평가와 앱 검수 | 원본 두 시점과 연결된 후속 장면을 단위로 데이터 준비, 두 단계 추론 및 공식 평가. 라스베이거스·피츠버그·보스턴 세 그룹 66개에서 EPDMS는 등속 0.418, EgoStatusMLP 0.152, Latent TransFuser 0.145. 원본 전방 영상·BEV 궤적·감점 내역을 Vision의 NAVSIM 검수 창에서 확인. |
 | NAVhard 후속 장면의 가중치 검수 | 3개 모델에서 후속 장면 60개의 공식 가중치와 EPDMS 기여도를 추출해 기존 채점 결과와 일치 확인. Latent TransFuser의 보스턴 후속 장면 하나는 가중치 99.97%, 장면 점수 0.375, EPDMS 손실 0.104. 앱에서 모델별 하위 점수와 연결된 1단계 장면 확인. |
@@ -66,7 +67,7 @@
 ## 진행 중
 
 
-- **원본 Occupancy 모델 평가와 실시간 검수:** CVT-Occ의 BEVFormer occupancy 24 epoch 기준선 63,251,664개 파라미터를 strict load하고 실제 Mini 카메라로 200×200×16 예측 생성. 첫 프레임 camera-visible nonfree mIoU 35.05%. 실제 첫 2프레임의 시간 특징 저장·재개 결과가 연속 실행과 예측·원본 confusion matrix까지 일치. 공식 Mini-val 81프레임 전체 CPU 평가는 진행 중이며 부분 점수를 전체 성능으로 간주하지 않는다. 앱에 예측·정답·오류, 원본 6카메라, 클래스별 IoU와 새 결과 자동 갱신을 연결. 원본 구현·가중치 고정 및 데이터 재배포 출처는 [실행 안내](../README.md#원본-occupancy-추론과-진행-중-결과-검수)에 기록. CUDA·학습·최신 Occupancy 모델과의 비교는 남아 있다.
+- **원본 Occupancy 모델 평가와 실시간 검수:** CVT-Occ의 BEVFormer occupancy 24 epoch 기준선 63,251,664개 파라미터를 strict load하고 실제 Mini 카메라로 200×200×16 예측 생성. 전체 Mini-val 2씬·81프레임 camera-visible nonfree mIoU 33.81%. 실제 첫 2프레임의 시간 특징 저장·재개 결과가 연속 실행과 예측·원본 confusion matrix까지 일치. 관측 voxel 10,536,444개의 confusion matrix를 독립 대조했다. [전체 결과](experiments/bevformer-occ-mini-val.json). 앱에 예측·정답·오류, 원본 6카메라, 클래스별 IoU와 새 결과 자동 갱신을 연결. 원본 구현·가중치 고정 및 데이터 재배포 출처는 [실행 안내](../README.md#원본-occupancy-추론과-진행-중-결과-검수)에 기록. CUDA·학습·최신 Occupancy 모델과의 비교는 남아 있다.
 
 | 우선순위 | 작업 | 완료 기준 |
 | --- | --- | --- |

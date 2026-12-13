@@ -409,7 +409,7 @@ void DrawNavsimReview()
     } else if (!scenes.empty()) {
       if (scenes[selected].has_camera) {
         if (!compact_scores) ImGui::SameLine();
-        if (ImGui::Checkbox("Original camera", &camera_only)) preview_dirty = true;
+        if (ImGui::Checkbox("Camera input", &camera_only)) preview_dirty = true;
       }
       if (scenes.size() > 1) {
         ImGui::BeginDisabled(selected == 0);

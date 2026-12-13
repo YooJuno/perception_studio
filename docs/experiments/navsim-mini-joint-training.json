@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "type": "NAVSIMOriginalJointMiniExperiment",
+  "scope": "Original camera encoder and planner joint imitation on disjoint Mini recordings; bounded training, no closed-loop/RL",
+  "source": {
+    "repository": "https://github.com/autonomousvision/navsim",
+    "revision": "0a380a9063d7162ec93d0f51e9990ebac585f720",
+    "agent_config_sha256": "b2a38f3073cdb9ec281f2ff900589e658508ff72cbe72c6542e7d9bca7973b65",
+    "training_config_sha256": "5589b98078cec6191a0f9a0a32282fa3df0721ca9ea9409bed0dc0ce80e62fe1",
+    "split_config_sha256": "3c2182f5ed60442710f34d8ce6bab5b4eae9a38ae5ac3f5615e470aa4c6cd150",
+    "agent_settings": {
+      "latent": true
+    }
+  },
+  "initial_checkpoint": {
+    "sha256": "d08e97ba6beb937412697d619171553041622859e026a06935a2e0e118e6309d",
+    "repository": "autonomousvision/navsim_baselines",
+    "revision": "a068068540abdc32dd6985830ae8463a7ac2f9d2",
+    "file": "ltf/ltf_seed_0.ckpt"
+  },
+  "training": {
+    "seed": 0,
+    "epochs": 0,
+    "configured_max_epochs": 100,
+    "optimizer_steps": 8,
+    "training_samples": 57,
+    "validation_samples": 51,
+    "batch_size": 4,
+    "data_workers": 0,
+    "precision": "32-true"
+  },
+  "runtime": {
+    "python": "3.9.25",
+    "torch": "2.0.1+cpu",
+    "lightning": "2.2.1",
+    "nuplan": "1.2.0",
+    "device": "cpu",
+    "threads": 4,
+    "adapters": [
+      "Omit original visualization-only callback requiring a missing LiDAR feature"
+    ]
+  },
+  "split": {
+    "train_logs": [
+      "2021.10.01.19.16.42_veh-28_02011_02410"
+    ],
+    "val_logs": [
+      "2021.10.05.07.10.04_veh-52_01442_01802"
+    ]
+  },
+  "input_receipt_sha256": "a1d8d334611024a99c7d5bb868f8bad8d473454efe037af885dc362f0eb08c1e",
+  "before": {
+    "type": "NavsimHeldOutTrajectoryErrors",
+    "schema_version": 1,
+    "scope": "Held-out original recordings; displacement errors, no closed-loop or EPDMS scoring",
+    "LatentTransFuser": {
+      "samples": 51,
+      "ade_m": 0.761625441550871,
+      "fde_m": 1.8647168369974614,
+      "mean_heading_error_rad": 0.04640096280285537
+    },
+    "ConstantVelocity": {
+      "samples": 51,
+      "ade_m": 2.160736248617662,
+      "fde_m": 5.007436034834938,
+      "mean_heading_error_rad": 0.14816894045031664
+    }
+  },
+  "after": {
+    "type": "NavsimHeldOutTrajectoryErrors",
+    "schema_version": 1,
+    "scope": "Held-out original recordings; displacement errors, no closed-loop or EPDMS scoring",
+    "LatentTransFuser": {
+      "samples": 51,
+      "ade_m": 1.3267948782028112,
+      "fde_m": 2.8952508045208325,
+      "mean_heading_error_rad": 0.06575874701961713
+    },
+    "ConstantVelocity": {
+      "samples": 51,
+      "ade_m": 2.160736248617662,
+      "fde_m": 5.007436034834938,
+      "mean_heading_error_rad": 0.14816894045031664
+    }
+  },
+  "branch_parameters": {
+    "image_encoder": {
+      "initial_sha256": "6e85ce40598e7a7d4d2a4448220aa0cc4bed5bb42474a8d2287a9f34624c0aaf",
+      "trained_sha256": "76bda10bba6cbec741405aeae32173ea34c1018ef191acd3a05baa1171046c8f"
+    },
+    "_trajectory_head": {
+      "initial_sha256": "b29616ded3204a1fbe663e3cbec17a700cd3bf8b69be551fca50a2f6dce5f6f0",
+      "trained_sha256": "6947f205dbdb16c5bf087daa42e9ff618e73bfbe280395b9919a105b43a84f67"
+    }
+  },
+  "gradient_l2_by_step": [
+    {
+      "step": 1,
+      "branches": {
+        "image_encoder": 114.98120201020114,
+        "_trajectory_head": 31.282011748686962
+      }
+    },
+    {
+      "step": 2,
+      "branches": {
+        "image_encoder": 129.7776581975786,
+        "_trajectory_head": 43.51795759858119
+      }
+    },
+    {
+      "step": 3,
+      "branches": {
+        "image_encoder": 147.49134075078044,
+        "_trajectory_head": 103.63803375085249
+      }
+    },
+    {
+      "step": 4,
+      "branches": {
+        "image_encoder": 109.76423284191017,
+        "_trajectory_head": 88.48320593238587
+      }
+    },
+    {
+      "step": 5,
+      "branches": {
+        "image_encoder": 133.41084869352738,
+        "_trajectory_head": 101.63129376718472
+      }
+    },
+    {
+      "step": 6,
+      "branches": {
+        "image_encoder": 153.59400253610946,
+        "_trajectory_head": 23.653542126689036
+      }
+    },
+    {
+      "step": 7,
+      "branches": {
+        "image_encoder": 147.71987698354374,
+        "_trajectory_head": 38.961412686478525
+      }
+    },
+    {
+      "step": 8,
+      "branches": {
+        "image_encoder": 174.43032649795305,
+        "_trajectory_head": 67.32803954715021
+      }
+    }
+  ],
+  "verification": {
+    "validation_samples": 51,
+    "max_absolute_difference": 0.0,
+    "checkpoint_sha256": "4ae8f37ed1b485fdf0d4f6ba9266d6f3e78c7f4019055736ff72649a8ffdfd00"
+  },
+  "artifacts": {
+    "training_provenance_sha256": "413aa1aabac0536a44784be2627cb66fcfe45c7e648520b59aa6ab8852461576",
+    "training_json_sha256": "d8d1f940d86e88fac3d23e27abfb1007f50f5abe22daeb06741d90e499cf55ec",
+    "initial_predictions_sha256": "e99f2f4de7abd04d7c6cd61cb3bbfb3079921094026a02699f53c628563575a3",
+    "trained_predictions_sha256": "30d0a66c40cc7dff3bd87dbba4cbe013514e7d1dde8e2d42bddf3d8861872163",
+    "verification_provenance_sha256": "7d1202fc6685356e4c3e1e645757184b400d15b0d223b32d21fdcf72576e9bb5"
+  },
+  "limitations": [
+    "Eight updates, zero complete epochs; not a full training schedule.",
+    "Recorded-pose ADE/FDE only; no EPDMS or closed-loop/RL/VLA claim.",
+    "Published checkpoint pretraining log overlap not independently established.",
+    "Physical CUDA execution unverified."
+  ]
+}
