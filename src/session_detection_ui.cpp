@@ -9,12 +9,16 @@
 #include <lidar_viewer/learned_detector.hpp>
 #include <lidar_viewer/platform.hpp>
 #include <lidar_viewer/training_job.hpp>
+#include <openssl/sha.h>
 
 #include <algorithm>
 #include <chrono>
 #include <cstdlib>
 #include <fstream>
 #include <iterator>
+#include <iomanip>
+#include <set>
+#include <sstream>
 #include <stdexcept>
 #include <unordered_map>
 #include <utility>
@@ -49,27 +53,17 @@ struct DetectionDialog {
   std::shared_ptr<const PreparedSession> session;
   std::size_t frame{}, model{};
   float score = .35f;
-  bool show{}, sweeps{}, running{}, cancelled{};
+  bool show{}, sweeps{}, running{}, cancelled{}, all_scenes{};
   double next_log_poll{};
   fs::path job, python_root;
   std::map<std::string_view, DetectorModelInstallation> installations;
   std::optional<DetectionRun> result;
   std::string error, progress;
-};
-
-struct DetectionScratch {
-  fs::path path;
-  void Clean() {
-    if (path.empty()) return;
-    std::error_code error;
-    fs::remove_all(path, error);
-    path.clear();
-  }
-  ~DetectionScratch() { Clean(); }
+  json queue;
+  ImVec2 viewport_size{};
 };
 
 DetectionDialog dialog;
-DetectionScratch scratch;
 lidar_viewer::TrainingJob worker;
 
 const std::string& Scene() { return dialog.session->frames.at(dialog.frame).scene; }
@@ -160,23 +154,59 @@ void OpenSavedRun(const fs::path& directory)
   }
 }
 
+fs::path QueueDirectory(const fs::path& cache)
+{
+  const auto name = fs::weakly_canonical(dialog.session->manifest).u8string();
+  unsigned char digest[SHA256_DIGEST_LENGTH];
+  SHA256(reinterpret_cast<const unsigned char*>(name.data()), name.size(), digest);
+  std::ostringstream key;
+  for (int i = 0; i < 12; ++i) key << std::hex << std::setw(2) << std::setfill('0') << static_cast<int>(digest[i]);
+  return cache / "queues" / key.str();
+}
+
+void ReadQueue()
+{
+  const auto path = dialog.job / "queue.json";
+  if (!fs::is_regular_file(path)) return;
+  if (fs::file_size(path) > 8 * 1024 * 1024) throw std::runtime_error("The scene queue report is too large.");
+  std::ifstream stream(path);
+  auto report = json::parse(stream);
+  if (report.at("type") != "SceneProcessingQueue" || report.at("schema_version") != 1 ||
+      fs::weakly_canonical(fs::u8path(report.at("request").at("recording").get<std::string>())) !=
+          fs::weakly_canonical(dialog.session->manifest.parent_path())) {
+    throw std::runtime_error("The processing queue belongs to another recording.");
+  }
+  for (const auto& job : report.at("jobs")) {
+    const auto status = job.at("status").get<std::string>();
+    if (job.at("scene") == Scene() && job.at("stage") == "camera_labels" &&
+        (status == "complete" || status == "cached") && job.contains("output")) {
+      dialog.result = ReadRun(fs::u8path(job.at("output").get<std::string>()) / "result");
+    }
+  }
+  dialog.queue = std::move(report);
+}
+
 void StartDetection(const fs::path& directory)
 {
-  fs::create_directories(directory);
-  const auto stamp = std::chrono::duration_cast<std::chrono::nanoseconds>(
-    std::chrono::system_clock::now().time_since_epoch()).count();
-  dialog.job = directory / (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
-  if (!fs::create_directory(dialog.job)) throw std::runtime_error("Cannot create a separate detection run.");
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "nuscenes_detection.py";
+  dialog.job = QueueDirectory(directory);
+  fs::create_directories(dialog.job);
+  const auto script = fs::u8path(PERCEPTION_TOOLS) / "session_queue.py";
   const auto runner = lidar_viewer::ExecutablePath();
   if (!fs::is_regular_file(script) || runner.empty()) throw std::runtime_error("The detection helper is missing from this build.");
   std::vector<std::string> command{Python().u8string(), "-u", script.u8string(),
-    dialog.session->manifest.parent_path().u8string(), "--scene", Scene(), "--model", models[dialog.model].id,
-    "--score", std::to_string(dialog.score), "--output", dialog.job.u8string(),
-    "--runner", runner.u8string(), "--python-root", dialog.python_root.u8string()};
+    dialog.session->manifest.parent_path().u8string(), "--model", models[dialog.model].id,
+    "--score", std::to_string(dialog.score), "--queue", dialog.job.u8string(),
+    "--runner", runner.u8string(), "--python-root", dialog.python_root.u8string(),
+    "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string()};
+  std::set<std::string> scenes;
+  if (dialog.all_scenes) {
+    for (const auto& frame : dialog.session->frames) scenes.insert(frame.scene);
+  } else scenes.insert(Scene());
+  for (const auto& scene : scenes) command.insert(command.end(), {"--scene", scene});
   if (dialog.sweeps) command.emplace_back("--sweeps");
-  scratch.path = dialog.job / ".staging";
   worker.StartCommand(command, dialog.job / "run.log");
+  dialog.result.reset();
+  dialog.queue = {};
   dialog.running = true;
   dialog.cancelled = false;
   dialog.next_log_poll = 0.;
@@ -186,7 +216,13 @@ void StartDetection(const fs::path& directory)
 
 void PollDetection()
 {
-  if (!dialog.running) return;
+  if (!dialog.running) {
+    if (!dialog.job.empty() && dialog.next_log_poll <= ImGui::GetTime()) {
+      ReadQueue();
+      dialog.next_log_poll = ImGui::GetTime() + .5;
+    }
+    return;
+  }
   worker.Poll();
   if (worker.Running()) {
     if (dialog.next_log_poll <= ImGui::GetTime()) {
@@ -199,13 +235,14 @@ void PollDetection()
         if (dialog.progress.rfind("Running objects / ", 0) == 0) dialog.progress = "Loading the detector…";
       }
       dialog.next_log_poll = ImGui::GetTime() + .25;
+      ReadQueue();
     }
     return;
   }
   dialog.running = false;
-  scratch.Clean();
+  ReadQueue();
   if (dialog.cancelled) {
-    dialog.progress = "Detection cancelled.";
+    dialog.progress = "Stopped. Completed steps are saved; run again to resume.";
     return;
   }
   if (worker.ExitCode().value_or(1) != 0) {
@@ -213,9 +250,40 @@ void PollDetection()
     if (dialog.error.empty()) dialog.error = "The detector exited before producing results.";
     return;
   }
-  auto result = ReadRun(dialog.job / "result");
-  if (!result) throw std::runtime_error("The detector did not publish a matching scene report.");
-  dialog.result = std::move(result);
+  if (dialog.queue.is_null() || dialog.queue.value("status", "") != "complete")
+    throw std::runtime_error("The scene queue did not finish every selected step.");
+}
+
+void DrawQueue()
+{
+  if (dialog.queue.is_null() || !dialog.queue.contains("jobs")) return;
+  const auto& jobs = dialog.queue.at("jobs");
+  std::size_t completed{}, reused{};
+  for (const auto& job : jobs) {
+    const auto status = job.at("status").get<std::string>();
+    completed += status == "complete" || status == "cached";
+    reused += status == "cached";
+  }
+  ImGui::Text("%zu / %zu steps complete  ·  %zu reused", completed, jobs.size(), reused);
+  if (!ImGui::BeginTable("Scene processing steps", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+      ImGuiTableFlags_SizingStretchProp, {0.f, std::min(170.f, ImGui::GetFrameHeightWithSpacing() * (jobs.size() + 1))})) return;
+  ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthFixed, 95.f);
+  ImGui::TableSetupColumn("Step", ImGuiTableColumnFlags_WidthStretch);
+  ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 85.f);
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableHeadersRow();
+  for (const auto& job : jobs) {
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(job.at("scene").get_ref<const std::string&>().c_str());
+    ImGui::TableNextColumn();
+    ImGui::TextWrapped("%s", job.at("name").get_ref<const std::string&>().c_str());
+    ImGui::TableNextColumn();
+    const auto state = job.at("status").get<std::string>();
+    ImGui::TextUnformatted(state == "cached" ? "Reused" : state == "complete" ? "Done" :
+        state == "pending" ? "Waiting" : state == "running" ? (dialog.running ? "Running" : "Unfinished") :
+        state == "cancelled" ? "Stopped" : state == "outdated" ? "Changed" : "Failed");
+  }
+  ImGui::EndTable();
 }
 
 void ReviewFrame(std::size_t frame, const DetectionRun& run)
@@ -227,7 +295,7 @@ void ReviewFrame(std::size_t frame, const DetectionRun& run)
 
 void DrawRun(const DetectionRun& run)
 {
-  ImGui::SeparatorText("Latest result");
+  ImGui::SeparatorText("Saved scene result");
   const auto model = std::find_if(std::begin(models), std::end(models), [&](const auto& item) {
     return run.model == item.id;
   });
@@ -310,14 +378,27 @@ void DrawSceneDetection(const fs::path& cache)
   if (!dialog.session) return;
   const auto directory = cache / Scene();
   if (std::exchange(dialog.show, false)) {
-    ImGui::OpenPopup("Scene detection");
+    ImGui::OpenPopup("Scene processing");
     try {
-      if (!cache.empty()) OpenSavedRun(directory);
+      if (!cache.empty()) {
+        dialog.job = QueueDirectory(cache);
+        ReadQueue();
+        if (!dialog.result) OpenSavedRun(directory);
+      }
       dialog.python_root = lidar_viewer::ProjectResourcePath("python");
       dialog.installations = lidar_viewer::LearnedDetector::ModelInstallations(dialog.python_root);
       for (std::size_t index = 0; index < std::size(models); ++index) {
         if (Installed(index)) { dialog.model = index; break; }
       }
+      if (!dialog.queue.is_null() && dialog.queue.contains("request")) {
+        const auto& request = dialog.queue.at("request");
+        const auto& settings = request.at("settings");
+        for (std::size_t index = 0; index < std::size(models); ++index)
+          if (settings.at("model") == models[index].id && Installed(index)) dialog.model = index;
+        dialog.score = settings.at("score").get<float>();
+        dialog.sweeps = settings.at("sweeps").get<bool>();
+        dialog.all_scenes = request.at("scenes").size() > 1;
+      } else dialog.sweeps = true;
     } catch (const std::exception& error) {
       dialog.error = error.what();
     }
@@ -325,13 +406,22 @@ void DrawSceneDetection(const fs::path& cache)
   const auto* viewport = ImGui::GetMainViewport();
   const float available_width = std::max(1.f, viewport->WorkSize.x - 24.f);
   const float available_height = std::max(1.f, viewport->WorkSize.y - 24.f);
-  ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
+  const bool resized = dialog.viewport_size.x != viewport->WorkSize.x || dialog.viewport_size.y != viewport->WorkSize.y;
+  dialog.viewport_size = viewport->WorkSize;
+  ImGui::SetNextWindowPos(viewport->GetCenter(), resized ? ImGuiCond_Always : ImGuiCond_Appearing, {.5f, .5f});
   ImGui::SetNextWindowSizeConstraints({std::min(495.f, available_width), 0.f},
                                       {std::min(570.f, available_width), available_height});
-  if (!ImGui::BeginPopupModal("Scene detection", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!ImGui::BeginPopupModal("Scene processing", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  const auto position = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
+  const auto left = viewport->WorkPos.x + 12.f, top = viewport->WorkPos.y + 12.f;
+  ImGui::SetWindowPos({std::clamp(position.x, left, std::max(left, left + available_width - size.x)),
+                       std::clamp(position.y, top, std::max(top, top + available_height - size.y))});
   try {
     PollDetection();
-    ImGui::TextUnformatted(Scene().c_str());
+    std::set<std::string> input_scenes;
+    for (const auto& frame : dialog.session->frames) input_scenes.insert(frame.scene);
+    ImGui::Text("nuScenes · %zu scenes · %zu keyframes", input_scenes.size(), dialog.session->frames.size());
+    ImGui::TextDisabled("Current scene: %s", Scene().c_str());
     ImGui::BeginDisabled(dialog.running);
     const float label_width = ImGui::CalcTextSize("Minimum score").x + ImGui::GetStyle().ItemInnerSpacing.x;
     const float input_width = std::clamp(ImGui::GetContentRegionAvail().x - label_width, 1.f, 245.f);
@@ -348,17 +438,18 @@ void DrawSceneDetection(const fs::path& cache)
     ImGui::SetNextItemWidth(input_width);
     ImGui::SliderFloat("Minimum score", &dialog.score, .10f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     ImGui::Checkbox("Track at full LiDAR rate", &dialog.sweeps);
+    ImGui::Checkbox("Process all scenes in this recording", &dialog.all_scenes);
     ImGui::EndDisabled();
     if (dialog.running) {
       ImGui::BeginDisabled(dialog.cancelled);
-      if (ImGui::Button("Cancel detection")) { dialog.cancelled = true; worker.Cancel(); }
+      if (ImGui::Button("Stop processing")) { dialog.cancelled = true; worker.Cancel(); }
       ImGui::EndDisabled();
       ImGui::TextWrapped("%s", dialog.cancelled ? "Cancelling…" : dialog.progress.empty() ?
-                         "Starting the native detector…" : dialog.progress.c_str());
+                         "Checking scene inputs…" : dialog.progress.c_str());
     } else {
       ImGui::BeginDisabled(!Installed(dialog.model) || cache.empty());
-      if (PrimaryAction("Run detection")) {
-        try { StartDetection(directory); }
+      if (PrimaryAction("Update results")) {
+        try { StartDetection(cache); }
         catch (const std::exception& error) { dialog.error = error.what(); }
       }
       ImGui::EndDisabled();
@@ -366,6 +457,7 @@ void DrawSceneDetection(const fs::path& cache)
       if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
       if (dialog.cancelled) ImGui::TextDisabled("%s", dialog.progress.c_str());
     }
+    DrawQueue();
     if (!dialog.running && dialog.result) DrawRun(*dialog.result);
   } catch (const std::exception& error) {
     dialog.error = error.what();

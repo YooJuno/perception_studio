@@ -1,0 +1,81 @@
+{
+  "type": "SceneQueueValidation",
+  "scenes": [
+    "scene-0103",
+    "scene-0916"
+  ],
+  "scans": 788,
+  "keyframes": 81,
+  "camera_views": 486,
+  "camera_candidates": 1337,
+  "same_inputs_cached_steps": 6,
+  "calibration_change_cached_steps": 4,
+  "calibration_change_rebuilt_steps": [
+    "scene-0103/inputs",
+    "scene-0103/camera_labels"
+  ],
+  "reprojected_camera_label_files_changed": 40,
+  "detector_outputs_and_other_scene_preserved": true,
+  "restored_inputs_cached_steps": 6,
+  "recording_manifest_sha256": "a4d4e0872ecdef63132f5cd935a166116d265dd54b3860191a0781e206f9e394",
+  "provider": "CPUExecutionProvider",
+  "schema_version": 1,
+  "date": "2026-12-14",
+  "detector": {
+    "model": "CenterPoint tiny v4.1",
+    "minimum_score": 0.35,
+    "tracking": "studio:3:0.8",
+    "module_revision": "4f1ebe2d675c9b261c58448a661d0de4859f88fa",
+    "weights_sha256": {
+      "pts_backbone_neck_head.onnx": "9bb0b634f3664bd098ce7d6a3d8a9fb7cc8d9b8252b27f302c71e43316bab551",
+      "pts_voxel_encoder.onnx": "2c53465715c1fd2e9dc5727ef3fca74f4cdf0538f74286b0946e219d0ca5693b"
+    }
+  },
+  "checks": {
+    "ctest": {
+      "passed": 43,
+      "failed": 0
+    },
+    "queue_regressions": {
+      "passed": 10,
+      "failed": 0
+    },
+    "native_ui": {
+      "window_sizes": [
+        [
+          1280,
+          720
+        ],
+        [
+          640,
+          640
+        ]
+      ],
+      "opened_camera_review": true,
+      "update_results_cached_steps": 6,
+      "saved_approval_revision_preserved": true
+    }
+  },
+  "source_sha256": {
+    "tools/session_queue.py": "d731835fe130fcbd871f3cceb3ec9b1c47f5c770dba6a9838caf9106d61b87a7",
+    "tools/nuscenes_detection.py": "db0ca8602ee8e048793292ae51840622479ec39c5e3194635280043047053d0e",
+    "tools/session_runs.py": "0c56dac689d378abb2fbd7bb2c4c13d3f08fc29778103ed8c743862fe5627b1e",
+    "src/session_detection_ui.cpp": "2d8f2257b870abae4a50251b1055c6c0ca1371b16350579b6d894cbb6df43d4a",
+    "tests/test_session_queue.py": "42bee88e9aeb7cac3b0fa355f68585b93afd6703830d5be137a4bbba79e91ceb"
+  },
+  "artifacts_sha256": {
+    "baseline.json": "82b4310239821c4cc0f279c244e0d1147c10771cd30b68a2e34f50ca61d57ceb",
+    "reused.json": "6035c353dd1a775da017398493bb5df65ef902e586e253f7264c0fa3d7641664",
+    "recalibrated.json": "2f6af51630f524475331d114feadd5500fe2727021741daba18ab90c5ee8426d",
+    "restored.json": "1d64bf30cd2815cef89612f32fb516ba900839f84fd02639f8da1f270499455f",
+    "complete.log": "6e9cbccf08c695a54e651d9d1aeb2b9cdb0e9f96dc88e64a7dda08606dada51d",
+    "reuse-validation.log": "688712978201120ae493f6a0cc5387c9cef2f0f5acbd41a6594f9b2a39e81624",
+    "ctest.log": "22a015ff294a1f7bdba8d4e8de527a6270e40fe4397222f72a967dd3d46032f6"
+  },
+  "remaining": [
+    "Mapping and approved-label training-export adapters are not yet connected to this queue.",
+    "Scene input changes are checked when Update results is invoked.",
+    "Execution history and prior artifact versions are persisted on disk; a UI history selector remains.",
+    "This run used CPU; CUDA validation remains."
+  ]
+}

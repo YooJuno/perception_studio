@@ -67,13 +67,17 @@ def stats(samples, limit):
             "max_ms": round(max(samples) / 1e6, 3), "above_limit": sum(s > limit for s in samples)}
 
 
-def inventory(recording, versions, artifacts, max_skew_ns):
+def inventory(recording, versions, artifacts, max_skew_ns, *, scenes=None):
     file_hash.cache_clear()
     groups = defaultdict(list)
     for frame in records(recording / "frames.jsonl"):
+        if scenes is not None and frame["scene"] not in scenes:
+            continue
         groups[frame["scene"]].append(frame)
     if not groups:
         raise ValueError("The recording has no sessions")
+    if scenes is not None and groups.keys() != set(scenes):
+        raise ValueError("A selected scene is missing from the recording")
     if set(versions) - set(VERSIONS):
         raise ValueError("Unknown stage version")
     if set(artifacts) - groups.keys():

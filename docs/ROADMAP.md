@@ -2,12 +2,13 @@
 
 현재 개발·평가 범위는 공개 데이터셋이다. 실제 로봇 연결·운용·실기 검증을 완료 조건으로 삼지 않는다.
 
-2026-12-13 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Perception Studio에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
+2026-12-14 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Perception Studio에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
 
 ## 완료
 
 | 기능 | 구현·검증 범위 |
 | --- | --- |
+| nuScenes 씬 처리 큐와 변경분 갱신 | 입력 검사·원본 LiDAR 검출·카메라 라벨과 트랙 검수를 씬별로 실행하고 완료 단계 재사용. 실제 Mini-val 788스캔·81키프레임에서 같은 입력은 6단계 전부 재사용. 첫 씬의 전방 카메라 보정 변경은 입력 검사와 라벨만 갱신했고, 투영 라벨 40개 변경·검출 및 다른 씬 보존을 확인. 중단·실패 재개, 결과 해시 검사, 승인 리비전 보존, 앱의 갱신과 카메라 검수·640px 배치 검증. [결과](experiments/scene-queue-mini-val.json) |
 | CVPR 2026 SpatialRetrievalAD 지도 추론과 ablation | 원본 MapTRv2+Geo 24 epoch 가중치의 41,969,312개 파라미터 strict load. Mini-val 2씬·81프레임에서 원본 Chamfer mAP는 지리 입력 사용 89.94%, 같은 가중치에서 지리 입력 제거 14.10%. 원본 PyTorch pooling CPU 경로, 실제 재개·연속 출력 일치. 앱에 실제 LiDAR 점군과 score 0.5 이상 BEV 벡터 표시. 별도 카메라 전용 학습·전체 validation·CUDA 검증과 구분. [결과](experiments/maptrv2-geo-mini-val.json) |
 | Dataset lab | 강건 정합, sparse bundle adjustment, TSDF 메쉬, SIFT/ORB·원본 SuperPoint/LightGlue와 RGB-D 센서 보정. 소형 NeRF RGB/RGB-D와 Gaussian Splatting CPU 학습·저장 가중치 렌더, 분리 촬영 평가, 동일 픽셀 비교와 NeRF 밀도 메쉬 추출. 원본 3DGS 입력과 평가 카메라 내보내기. BOP 전체 꼭짓점 MSSD·MSPD·ADD·ADI를 원본과 대조. 작업 취소, 도구별 최근 결과, 결과 묶음 내보내기와 이동 후 재열기. [범위·사용법](DATASET_LAB.md) |
 | 산업용 3D 시점 비교·누적 | RGB-D 결과에 마스크의 관측점·CAD 표본 저장, 정합한 점군의 CAD 표본 관측률·잔차 비교. XYZ-IBD 네 촬영에서 단일·센서 제외·전체 센서 합의의 가상 TCP 오차를 BOP 주석으로 채점. 고정 14개 BOP 입력 다운로드, CPU/CUDA 실행 선택과 센서별 결과 재검토. |
@@ -82,7 +83,7 @@ KITTI 도심·주거 도로 각 120프레임에서 카메라 네 대와 LiDAR의
 | P1 | **정밀 ego pose와 다중 세션 지도**. 독립 LIO/융합 백엔드, GNSS/RTK 요인, IMU·LiDAR deskew 및 시간 보정. 재방문 후보, 수동 loop 승인, 오프라인 pose graph 최적화. | 같은 경로를 재방문한 주행을 하나의 지도에 정합. 기준 pose가 있는 구간의 ATE/RPE와 GNSS 단절 구간 drift, 최적화 전후 오차를 함께 비교. |
 | P1 | **오프라인 객체 점군과 가림 처리**. 검수된 트랙으로 여러 프레임의 객체별 점군을 분할하고, 가림·미관측 구간을 분리해 정적 씬을 합성. | 가림 전후 위치·점군 품질과 라벨 수정량, 동적 점 제거율과 정적 점 보존율 비교. |
 | P1 | **도로 구조와 학습용 라벨**. 도로 경계·차선·노면 표시·주행 가능 영역의 벡터·BEV·3D occupancy 출력. 실제 촬영 시각에 맞춰 ego motion을 보상하고 라벨을 카메라에 투영. | 지도 정답에 대한 벡터 AP·mIoU, 카메라 재투영 품질과 가려짐 구간을 기록. 검토된 프레임을 VLM·E2E 학습용으로 내보내기. |
-| P1 | **변경분 자동 재실행**. 현재 영향 분석을 앱의 실행 기록·작업 큐와 연결. | 보정·pose·지도·모델 갱신 시 필요한 씬 및 단계만 선택하고, 실패 후 다시 실행해도 동일한 산출물 버전을 복구. |
+| P1 | **지도·학습 내보내기의 변경분 처리**. nuScenes 검출·라벨 큐에 지도 재구성과 승인 라벨 학습 묶음을 연결. | 보정·pose·지도·모델 갱신 시 관련 산출물만 갱신. 저장한 실행 이력과 이전 결과 버전을 앱에서 선택해 재열기. |
 | P2 | **멀티뷰 3D 인식 학습 실험**. 멀티카메라 BEV 및 perspective-view 검출 비교. Backbone·scene representation·시간 정보 유무에 따른 ablation. | 동일 nuScenes validation에서 NDS/mAP, 벡터 AP 또는 occupancy mIoU, p95 지연과 메모리 기록. 모델별 오차를 Studio에서 같은 씬으로 열 수 있음. |
 | P2 | **E2E 공동학습과 closed-loop**. 카메라 인코더와 planner 공동학습, 모방학습 후 planner 손실 및 RL 효과 검증. 후보 궤적과 안전 감독, 추론 경량화 비교. | 고정된 시뮬레이터 시나리오에서 충돌·진행률·승차감과 end-to-end 지연 비교. 실차 적용은 별도 평가 단계. |
 | P2 | **VLA와 World Model 실험**. 장면 설명·행동 근거 데이터, action token/head, 느린 의미 추론과 빠른 주행 계획의 주기 분리. 미래 장면 표현을 사용한 경우와 사용하지 않은 경우를 비교. | 언어 입력과 미래 장면 예측의 효과를 동일 시나리오에서 분리 측정. 궤적·근거·실패 사례를 같은 씬으로 재생. |

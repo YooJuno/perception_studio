@@ -84,6 +84,25 @@ python3 -m venv .venv-nuscenes-eval
 
 **nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교를 구현했다.** 공식 객체 박스로 이동 객체 점 제거율과 정지 객체 점 보존율을 확인할 수 있다. 검수 수정본과 점 단위 참조를 사용하면 더 넓은 범위에서 품질을 비교할 수 있다. 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 카메라 모델용 CUDA 환경 준비는 같은 컴퓨터에서 병행할 수 있다.
 
+### 씬 처리 큐와 변경분 갱신
+
+nuScenes 녹화를 열고 **Vision → Scene detection…**에서 모델과 처리 범위를 고른 뒤 **Update results**를 누른다. 현재 씬 또는 녹화의 모든 씬을 순서대로 처리하며, 입력 검사·LiDAR 검출·카메라 라벨과 트랙 검수 생성의 상태를 표시한다. **Stop processing**으로 중지하고 같은 버튼으로 다시 실행하면 완료한 단계부터 재사용한다. 앱을 다시 열어도 이전 처리 상태와 결과를 읽는다.
+
+재사용 여부는 스캔·영상·보정·시각·ego pose, 모델 가중치와 실행 환경, 원본 코드 및 결과 파일의 내용 해시로 결정한다. 카메라 보정만 바꾸면 검출은 재사용하고 카메라 투영과 라벨을 갱신한다. LiDAR 입력이나 모델이 바뀌면 검출과 연결된 라벨을 다시 처리한다. 중간에 입력이 바뀐 경우 해당 결과를 완료로 표시하기 전에 알려준다. 기존 결과와 사용자가 저장한 검수 리비전은 별도 버전에 남는다.
+
+```sh
+.venv/bin/python tools/session_queue.py "$prepared_recording" \
+  --queue ./scene-processing --scene scene-0103 --scene scene-0916 \
+  --model tiny --score .35 --sweeps --runner ./build/perception_studio \
+  --python-root ./modules/lidar/python --detector-config "$detector_config"
+# 같은 명령으로 변경분 갱신과 중단 후 재개.
+./build/perception_studio vision --session "$prepared_recording" --session-review detection
+```
+
+`detector_config`는 앱의 검출기 설정 파일이다. Linux 기본 경로는 `~/.config/lidar_viewer/detector.cfg`다. 큐는 원본 녹화 바깥 폴더에 둔다. `queue.json`에 현재 작업, `history/`에 실행 이력, `artifacts/`에 버전별 결과를 저장한다. 한 큐는 한 작업자가 처리하며, 원본 LiDAR 모델과 기존 nuScenes 투영·평가기·트랙 검수 도구를 그대로 호출한다. 현재 연결한 단계는 입력 검사, LiDAR 검출, 카메라 라벨·트랙 검수 생성이다. 지도 재구성과 승인 라벨의 학습 묶음 내보내기는 기존 검수 화면에서 이어간다.
+
+Mini-val 두 씬의 실제 788스캔·81키프레임·486개 카메라 영상으로 검증했다. 같은 입력에서는 6단계 모두 재사용하고, 첫 씬의 전방 카메라 보정만 바꾸면 해당 씬의 입력 검사와 라벨만 갱신했다. 실제 투영 라벨 40개가 바뀌었고, LiDAR 검출·다른 씬·저장한 승인 리비전은 유지됐다. 앱의 **Update results**, 카메라 검수 재열기와 640px 창 배치도 확인했다. [실험 기록](docs/experiments/scene-queue-mini-val.json)
+
 ### 모티프드라이브 공고와 프로젝트 범위
 
 | 공고 | Perception Studio에서 구현할 흐름 |

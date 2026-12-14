@@ -3,6 +3,7 @@
 import argparse
 from collections import Counter, defaultdict
 import csv
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -111,7 +112,34 @@ def review_cases(output, frames):
     return sorted(cases, key=lambda case: -(case["missed"] + case["false_positives"]))
 
 
-def detect(recording, scene, model, score, sweeps, output, runner, python_root=None):
+def native_hashes(directory):
+    return {p.relative_to(directory).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+            for p in sorted(directory.rglob("*")) if p.is_file()}
+
+
+def scan_hashes(manifest):
+    with manifest.open(encoding="utf-8") as stream:
+        rows = list(csv.DictReader(stream, delimiter="\t"))
+    return {row["cloud"]: hashlib.sha256(Path(row["cloud"]).read_bytes()).hexdigest() for row in rows}
+
+
+def reuse_native(source, destination, manifest, scene, model, score, sweeps):
+    report = json.loads((source / "summary.json").read_text(encoding="utf-8"))
+    if (report.get("type") != "NuScenesNativeDetection" or report.get("version") != 1
+            or any(report.get(k) != v for k, v in {"scene": scene, "model": model, "score": score, "sweeps": sweeps}.items())
+            or (source / "scans.tsv").read_bytes() != manifest.read_bytes()
+            or scan_hashes(manifest) != report.get("scan_sha256")
+            or native_hashes(source / "native") != report.get("native_sha256")):
+        raise ValueError("The saved native inference differs from the selected scans, model or settings")
+    shutil.copytree(source / "native", destination)
+    if native_hashes(destination) != report["native_sha256"]:
+        raise ValueError("The saved native results changed while copying")
+
+
+def detect(recording, scene, model, score, sweeps, output, runner, python_root=None, *,
+           native_only=False, native_source=None):
+    if native_only and native_source is not None:
+        raise ValueError("Choose native inference or camera-label refresh")
     if model not in DETECTORS or not CANDIDATE_MIN <= score <= 1:
         raise ValueError(f"Choose a detector and a score between {CANDIDATE_MIN} and 1")
     if not re.fullmatch(r"scene-[0-9]{4}", scene):
@@ -128,18 +156,31 @@ def detect(recording, scene, model, score, sweeps, output, runner, python_root=N
         root, release, frames = read_scene(recording, scene)
         manifest = staging / "scans.tsv"
         scan_count, dataset = prepare_scans(root, release, scene, frames, not sweeps, manifest)
+        tracking = [DEFAULT_TRACKING] if sweeps else []
+        arguments = SimpleNamespace(runner=runner, studio_runner=True, python_root=python_root,
+                                    score=score, track=tracking)
+        native = staging / "native"
+        if native_source is None:
+            run_backend(arguments, "objects", model, native, manifest)
+        else:
+            print("Reusing verified LiDAR inference…", flush=True)
+            reuse_native(native_source, native, manifest, scene, model, score, sweeps)
+
+        if native_only:
+            result = {"type": "NuScenesNativeDetection", "version": 1,
+                      "manifest": str(recording / "frames.jsonl"), "release": release,
+                      "scene": scene, "model": model, "score": score, "sweeps": sweeps,
+                      "scans": scan_count, "native_sha256": native_hashes(native), "scan_sha256": scan_hashes(manifest)}
+            (staging / "summary.json").write_text(json.dumps(result, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            staging.rename(completed)
+            return result
+
+        print("Projecting the detection boxes onto the calibrated cameras…", flush=True)
         projection_input = staging / "projection"
         projection_input.mkdir()
         with (projection_input / "frames.jsonl").open("x", encoding="utf-8") as stream:
             for frame in frames:
                 stream.write(json.dumps(frame, allow_nan=False) + "\n")
-        tracking = [DEFAULT_TRACKING] if sweeps else []
-        arguments = SimpleNamespace(runner=runner, studio_runner=True, python_root=python_root,
-                                    score=score, track=tracking)
-        native = staging / "native"
-        run_backend(arguments, "objects", model, native, manifest)
-
-        print("Projecting the detection boxes onto the calibrated cameras…", flush=True)
         labels = project(projection_input, native, staging / "labels", model, 50_000_000, score, False,
                          run_manifest=manifest, exclude_ego_vehicles=True, filter_snapshot=True)
         shutil.rmtree(projection_input)
@@ -175,6 +216,9 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--python-root", type=Path)
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--native-only", action="store_true", help="Save reusable original LiDAR inference")
+    modes.add_argument("--native-source", type=Path, help="Reproject a verified native-only run without repeating inference")
     args = parser.parse_args()
 
     def cancel(_number, _frame):
@@ -183,7 +227,7 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     try:
         detect(args.recording, args.scene, args.model, args.score, args.sweeps, args.output,
-               args.runner, args.python_root)
+               args.runner, args.python_root, native_only=args.native_only, native_source=args.native_source)
     except KeyboardInterrupt:
         parser.exit(130, "Detection cancelled.\n")
     except (OSError, RuntimeError, ValueError, KeyError, TypeError) as error:
