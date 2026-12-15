@@ -40,9 +40,28 @@ def occlusion_review(sequences):
                 retained=sum(not e["switched"] for e in events), events=events)
 
 
+def crossings(sequences):
+    """Score the same annotated view changes for every model, including unobserved ends."""
+    events = []
+    for entries in sequences.values():
+        for (i, t, a, first), (j, u, b, last) in zip(entries, entries[1:]):
+            if j != i+1 or not 0 < u-t <= 750_000_000 or a is None or b is None or a["camera"] == b["camera"]:
+                continue
+            missing = first is None or last is None
+            events.append(dict(before=i, index=j, old_camera=a["camera"], camera=b["camera"],
+                               old_uv=a["uv"], uv=b["uv"], old_id=first, id=last,
+                               switched=not missing and first != last))
+    events.sort(key=lambda e: (not e["switched"], e["id"] is not None, e["old_id"] is None, e["index"]))
+    missing = sum(e["old_id"] is None or e["id"] is None for e in events)
+    switched = sum(e["switched"] for e in events)
+    return dict(total=len(events), retained=len(events)-missing-switched, switched=switched,
+                missing=missing, events=events)
+
+
 def evaluate(frames, method, radius, endpoint_labels=None):
     from trackeval.metrics import CLEAR, Identity
     sequences = defaultdict(list)
+    transitions = defaultdict(list)
     config = {"THRESHOLD": .5, "PRINT_CONFIG": False}
     clear, identity = CLEAR(config), Identity(config)
     results, identities = {}, {}
@@ -70,6 +89,7 @@ def evaluate(frames, method, radius, endpoint_labels=None):
                 return group
             gt, tracks = subset("gt", f["gt"]), subset("tracker", f[method])
             observed = {}
+            matched_views = {}
             parked_count += sum(o["kind"] == "car" and o["parked"] for o in gt)
             sim = np.zeros((len(gt), len(tracks)))
             if gt and tracks:
@@ -87,6 +107,8 @@ def evaluate(frames, method, radius, endpoint_labels=None):
                     ident = track["id"]
                     cam = track["views"][0]["camera"] if track["views"] else None
                     previous[token] = ident
+                    for view in track["views"]:
+                        matched_views[token, view["camera"]] = ident
                     if cam is not None:
                         observed[token] = (ident, cam)
                         if endpoint_labels is not None:
@@ -121,6 +143,10 @@ def evaluate(frames, method, radius, endpoint_labels=None):
                     last[token] = (index, ident, cam, gt[i]["parked"], gt[i]["xy"])
             for obj in gt:
                 token = obj["id"]
+                if "reference" in obj and obj["visibility"] in ("3", "4"):
+                    ref = obj["reference"]
+                    matched_id = matched_views.get((token, ref["camera"])) if ref else None
+                    transitions[name, token].append((index, f["timestamp_ns"], ref, matched_id))
                 sequences[name, token].append((index, obj.get("visibility"), observed.get(token)))
             data["similarity_scores"].append(sim)
         for label, lookup in ids.items():
@@ -132,7 +158,7 @@ def evaluate(frames, method, radius, endpoint_labels=None):
             raise ValueError("Track event review differs from TrackEval")
     clr = clear.combine_sequences(results)
     ids = identity.combine_sequences(identities)
-    return dict(occlusion=occlusion_review(sequences), moving_pairs=moving_pairs, false_stops=false_stops, median_position_m=float(np.median(errors)) if errors else None,
+    return dict(crossings=crossings(transitions), occlusion=occlusion_review(sequences), moving_pairs=moving_pairs, false_stops=false_stops, median_position_m=float(np.median(errors)) if errors else None,
                 median_parked_mps=float(np.median(speeds)) if speeds else None,
                 idf1=float(ids["IDF1"]), switches=int(clr["IDSW"]), matched=int(clr["CLR_TP"]),
                 missed=int(clr["CLR_FN"]), false_positives=int(clr["CLR_FP"]),

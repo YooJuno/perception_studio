@@ -1,5 +1,6 @@
 #include "surround_tracking_ui.hpp"
 #include "surround_review.hpp"
+#include "surround_crossings.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
 #include "nuscenes_import_ui.hpp"
@@ -41,7 +42,7 @@ Json report;
 fs::path reportFile;
 bool axisMode{};
 bool can_mode{}, visible{}, requested{}, near_only{true}, playing{};
-enum class EventGroup { Tracking, Parked, Occlusion, Relink };
+enum class EventGroup { Tracking, Parked, Occlusion, Relink, Crossing };
 EventGroup selectedGroup{};
 const char* model = "kf";
 int frame{}, camera{}, event_index{-1};
@@ -91,6 +92,7 @@ void Load(const fs::path& file)
         transfers += transfer;
         kept += transfer && !changed;
       }
+      if (scores.contains("crossings")) surround::ValidateCrossings(scores.at("crossings"), frames);
       if (scores.contains("links")) {
         const auto& links = scores.at("links");
         int consistent = 0, conflict = 0, unscored = 0;
@@ -249,7 +251,8 @@ struct Captions {
 };
 
 void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
-                int slot, float width, float height, ImU32 color, const char* filter = nullptr)
+                int slot, float width, float height, ImU32 color, const char* filter = nullptr,
+                const Json* reference = nullptr)
 {
   const auto& c = row.at("cameras").at(channel);
   const auto file = raw / fs::u8path(c.at("image").get<std::string>());
@@ -275,7 +278,7 @@ void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
   draw->PushClipRect(start, ImGui::GetItemRectMax(), true);
   for (const auto& t : row.at(filter ? filter : model)) {
     const auto id = t.at("id").get<int>();
-    if (selected >= 0 && selected != id) continue;
+    if ((reference || selected >= 0) && selected != id) continue;
     const auto& ego = row.at("ego");
     const auto& xy = t.at("xy");
     if (selected < 0 && std::hypot(xy.at(0).get<double>() - ego.at(0).get<double>(),
@@ -295,9 +298,19 @@ void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
                 t.at("kind").get<std::string>() + " #" + std::to_string(id), color, true);
     }
   }
+  if (reference) {
+    const auto uv = reference->get<std::array<float,2>>();
+    const ImVec2 point{start.x + uv[0]*tex.width*scale, start.y + uv[1]*tex.height*scale};
+    draw->AddCircle(point, 7.f, dark, 24, 4.f);
+    draw->AddCircle(point, 7.f, IM_COL32_WHITE, 24, 2.f);
+    if (selected < 0) {
+      const float x = uv[0]*tex.width, y = uv[1]*tex.height;
+      focus = {x-150, y-110, x+150, y+110};
+    }
+  }
   draw->PopClipRect();
   const float spare = height - tex.height * scale - ImGui::GetStyle().ItemSpacing.y;
-  if (selected >= 0 && spare >= 100 && focus[2] > focus[0] && focus[3] > focus[1]) {
+  if ((selected >= 0 || reference) && spare >= 100 && focus[2] > focus[0] && focus[3] > focus[1]) {
     // A second view of the same texture keeps distant objects readable without changing aspect.
     const float w = std::min(width, spare * 1.65f);
     const float zoom = std::min(w / (focus[2]-focus[0]), spare / (focus[3]-focus[1])) * .85f;
@@ -367,15 +380,23 @@ void Scores(const Json& scores)
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     if (ImGui::Selectable(names[i], std::string_view(model) == methods[i], ImGuiSelectableFlags_SpanAllColumns)) {
+      if (selectedGroup == EventGroup::Crossing && event_index >= 0 && s.contains("crossings"))
+        event_index = surround::FindCrossing(s.at("crossings").at("events"),
+            scores.at(model).at("crossings").at("events").at(event_index));
+      else event_index = -1;
       model = methods[i];
-      event_index = -1;
     }
     if (i == 5) ImGui::SetItemTooltip("Offline Fusion KF. Reconnects fragments using motion in both directions and camera appearance.");
     if (i == 4) ImGui::SetItemTooltip("Fusion KF with soft velocity correction for cars whose positions remain close.");
     ImGui::TableNextColumn(); ImGui::Text("%.1f%%", 100*s.at("idf1").get<double>());
     ImGui::TableNextColumn(); ImGui::Text("%d", s.at("switches").get<int>());
-    ImGui::TableNextColumn(); ImGui::Text(compact ? "%d/%d" : "%d / %d kept", s.at("retained").get<int>(), s.at("handoffs").get<int>());
-    ImGui::SetItemTooltip("Same ID when the highest-confidence camera changed on consecutive matched frames.");
+    ImGui::TableNextColumn();
+    const auto& changes = s.contains("crossings") ? s.at("crossings") : s;
+    ImGui::Text(compact ? "%d/%d" : "%d / %d kept", changes.at("retained").get<int>(),
+                changes.at(s.contains("crossings") ? "total" : "handoffs").get<int>());
+    ImGui::SetItemTooltip("%s", s.contains("crossings")
+      ? "Same ID in both reference views. Includes missed observations. Click a model to compare the same crossing."
+      : "Same ID when the highest-confidence camera changed on consecutive matched frames.");
     ImGui::TableNextColumn(); ImGui::Text("%d", s.at("missed").get<int>());
     ImGui::TableNextColumn(); ImGui::Text("%d", s.at("false_positives").get<int>());
   }
@@ -449,9 +470,35 @@ void Review(const fs::path& raw)
       return;
     }
   };
-  ImGui::BeginDisabled(result.at("handoffs") == 0);
-  if (ImGui::Button("Next view change")) next(true);
-  ImGui::EndDisabled();
+  if (result.contains("crossings")) {
+    const auto& cases = result.at("crossings").at("events");
+    ImGui::BeginDisabled(cases.empty());
+    const auto advance = [&](bool missing_only) {
+      const int count = int(cases.size());
+      for (int step = 1; step <= count; ++step) {
+        const int pos = ((selectedGroup == EventGroup::Crossing ? event_index : -1) + step) % count;
+        const auto& entry = cases.at(pos);
+        if (missing_only && !entry.at("old_id").is_null() && !entry.at("id").is_null()) continue;
+        event_index = pos;
+        selectedGroup = EventGroup::Crossing;
+        frame = entry.at("index").get<int>();
+        camera = entry.at("camera").get<int>();
+        playing = false;
+        break;
+      }
+    };
+    if (ImGui::Button("Next view change")) advance(false);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Reference center changes camera at 60%% or higher visibility. ID switches first, then missing observations.");
+    if (selectedGroup == EventGroup::Crossing && event_index >= 0 && result.at("crossings").at("missing") != 0) {
+      SameLineIfFits("Next missing");
+      if (ImGui::Button("Next missing")) advance(true);
+    }
+  } else {
+    ImGui::BeginDisabled(result.at("handoffs") == 0);
+    if (ImGui::Button("Next view change")) next(true);
+    ImGui::EndDisabled();
+  }
   SameLineIfFits("Next ID switch");
   ImGui::BeginDisabled(result.at("switches") == 0);
   if (ImGui::Button("Next ID switch")) next(false);
@@ -494,13 +541,20 @@ void Review(const fs::path& raw)
     const bool parked = selectedGroup == EventGroup::Parked;
     const bool occluded = selectedGroup == EventGroup::Occlusion;
     const bool joining = selectedGroup == EventGroup::Relink;
-    const auto& event = (parked ? result.at("drift") : occluded ? result.at("occlusion").at("events") :
+    const bool crossing = selectedGroup == EventGroup::Crossing;
+    const auto& event = (crossing ? result.at("crossings").at("events") : parked ? result.at("drift") : occluded ? result.at("occlusion").at("events") :
                          joining ? result.at("links").at("events") : events).at(event_index);
     const auto& prior = frames.at(event.at("before").get<int>());
-    const auto& current = frames.at(frame);
+    const auto& current = frames.at(event.at("index").get<int>());
     const bool changed = !parked && event.at("switched").get<bool>();
-    const auto color = changed || parked || (joining && event.at("same") != true) ? amber : aqua;
-    if (joining) {
+    const bool missing = crossing && (event.at("old_id").is_null() || event.at("id").is_null());
+    const auto color = changed || missing || parked || (joining && event.at("same") != true) ? amber : aqua;
+    if (crossing) {
+      const auto& stats = result.at("crossings");
+      ImGui::TextWrapped("%s   ·   %d kept, %d switched, %d missing   ·   White ring = projected label center",
+          missing ? "Missing view" : changed ? "ID switched" : "ID kept", stats.at("retained").get<int>(),
+          stats.at("switched").get<int>(), stats.at("missing").get<int>());
+    } else if (joining) {
       const auto& same = event.at("same");
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s   ·   KF #%d + #%d   ·   Linked #%d   ·   %.2f s",
           same.is_null() ? "Unscored" : same == true ? "Same reference ID" : "Conflicting reference IDs",
@@ -527,7 +581,8 @@ void Review(const fs::path& raw)
     for (int i = 0; i < 2; ++i) {
       const auto& view = i ? current : prior;
       const auto& channel = event.at(i ? "camera" : "old_camera");
-      const auto id = event.at(i ? "id" : "old_id").get<int>();
+      const auto& identity = event.at(i ? "id" : "old_id");
+      const int id = identity.is_null() ? -1 : identity.get<int>();
       if (i && wide) ImGui::SetCursorPos({start.x + w + 12, start.y});
       if (channel.is_null()) {
         ImGui::Text("Track #%d · Predicted position only", id);
@@ -535,10 +590,12 @@ void Review(const fs::path& raw)
         DrawTopView(view, std::min(w, h));
       } else {
         const int cam = channel.get<int>();
-        ImGui::Text("%s   ·   %s   ·   #%d", view.at("scene").get_ref<const std::string&>().c_str(),
-          view.at("cameras").at(cam).at("name").get_ref<const std::string&>().c_str(), id);
+        ImGui::Text("%s   ·   %s   ·   %s", view.at("scene").get_ref<const std::string&>().c_str(),
+          view.at("cameras").at(cam).at("name").get_ref<const std::string&>().c_str(),
+          id < 0 ? "No match" : ("#" + std::to_string(id)).c_str());
         if (i && wide) ImGui::SetCursorPosX(start.x + w + 12);
-        DrawCamera(raw, view, cam, id, i, w, h, i ? color : aqua);
+        DrawCamera(raw, view, cam, id, i, w, h, i ? color : aqua, nullptr,
+                   crossing ? &event.at(i ? "uv" : "old_uv") : nullptr);
       }
     }
     return;

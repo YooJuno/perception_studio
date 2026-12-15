@@ -1,0 +1,131 @@
+{
+  "dataset": "nuScenes Mini",
+  "views": 6,
+  "criteria": "Two consecutive labels at >=60% scene visibility within 750 ms. Project the 3D center and maximize normalized image margin. Require a matched observation from the selected camera at each end. Missing includes one or both ends.",
+  "PoseTracking": {
+    "frames": 394,
+    "trackeval": "1.3.0",
+    "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+    "15": {
+      "depth_kf": {
+        "total": 281,
+        "retained": 209,
+        "switched": 12,
+        "missing": 60
+      },
+      "bicycle": {
+        "total": 281,
+        "retained": 206,
+        "switched": 15,
+        "missing": 60
+      },
+      "four": {
+        "total": 281,
+        "retained": 207,
+        "switched": 16,
+        "missing": 58
+      }
+    },
+    "30": {
+      "depth_kf": {
+        "total": 572,
+        "retained": 334,
+        "switched": 43,
+        "missing": 195
+      },
+      "bicycle": {
+        "total": 572,
+        "retained": 320,
+        "switched": 52,
+        "missing": 200
+      },
+      "four": {
+        "total": 572,
+        "retained": 323,
+        "switched": 50,
+        "missing": 199
+      }
+    }
+  },
+  "SurroundTracking": {
+    "frames": 404,
+    "trackeval": "1.3.0",
+    "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+    "15": {
+      "kf": {
+        "total": 287,
+        "retained": 120,
+        "switched": 18,
+        "missing": 149
+      },
+      "ekf": {
+        "total": 287,
+        "retained": 122,
+        "switched": 19,
+        "missing": 146
+      },
+      "depth_kf": {
+        "total": 287,
+        "retained": 211,
+        "switched": 15,
+        "missing": 61
+      },
+      "depth_ekf": {
+        "total": 287,
+        "retained": 204,
+        "switched": 22,
+        "missing": 61
+      },
+      "depth_stop": {
+        "total": 287,
+        "retained": 209,
+        "switched": 14,
+        "missing": 64
+      },
+      "depth_link": {
+        "total": 287,
+        "retained": 211,
+        "switched": 15,
+        "missing": 61
+      }
+    },
+    "30": {
+      "kf": {
+        "total": 589,
+        "retained": 162,
+        "switched": 26,
+        "missing": 401
+      },
+      "ekf": {
+        "total": 589,
+        "retained": 167,
+        "switched": 25,
+        "missing": 397
+      },
+      "depth_kf": {
+        "total": 589,
+        "retained": 345,
+        "switched": 47,
+        "missing": 197
+      },
+      "depth_ekf": {
+        "total": 589,
+        "retained": 337,
+        "switched": 56,
+        "missing": 196
+      },
+      "depth_stop": {
+        "total": 589,
+        "retained": 346,
+        "switched": 38,
+        "missing": 205
+      },
+      "depth_link": {
+        "total": 589,
+        "retained": 345,
+        "switched": 47,
+        "missing": 197
+      }
+    }
+  }
+}

@@ -16,6 +16,7 @@
 | 구현·측정 | SegFormer 분할과 LiDAR 점유 격자 | [6개 카메라의 도로 관측과 장애물](experiments/surround-semantics.json), [404프레임의 lidarseg 대응](experiments/surround-lidarseg-all.json). 클래스별 누락·과검출 검수 |
 | 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. |
 | 구현·측정 | CAN 휠 오도메트리와 카메라·LiDAR 추적 결합 | [394프레임](experiments/surround-pose-tracking.json)에서 센서 시각별 보정, 기록 위치와 ID 성능 비교, 누적 위치 오차 분리 |
+| 구현·측정 | 카메라 전환 중 ID 유지·변경·누락 | [동일 구간 모델 비교](experiments/surround-crossings.json). 주석 기반 15 m 전환 287건, CAN 공통 구간 281건. 양쪽 관측에 실패한 사례도 포함 |
 | 구현·측정 | 가시성 변화에 따른 ID 복구 | [가림 구간](experiments/surround-visibility.json)의 이전·이후 카메라 영상과 실제 관측 ID 비교. 누락 건수 별도 집계 |
 | 구현·측정 | 카메라와 점군으로 추적 누락 구간 검수 | [앞뒤 실측을 이용한 오프라인 복원](experiments/nuscenes-gap-reconstruction.json). 검수본 44건 중 ID 변경 후보 2건. 채점 가능 36건에서 20 cm 이내 대응점 475/808개 → 565/808개. |
 | 구현·측정 | Fusion Link 오프라인 ID 연결 | [기존 KF와 연결 후 비교](experiments/surround-relink.json). 30 m 범위에서 정답 ID가 다른 연결 1건, 판정 불가 3건 |

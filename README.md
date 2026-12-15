@@ -265,7 +265,9 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Fusion Link · 오프라인 | 72.9% | 100 | 339 | 0.23 m | 0.70 m/s |
 
 - **입력** — YOLOX-s 검출, 보정값, 기록된 차량 자세. Camera는 상자 하단의 평지 투영, Fusion은 상자 안의 LiDAR 깊이 군집과 물체 폭을 이용한 중심 추정. 지지가 부족한 경우 기존 투영 사용. 노란 점은 추정에 쓴 반사점, 회색은 검출이 끊긴 동안의 예측 위치.
-- **검수** — Next view change는 연속 프레임의 대표 카메라 전환, Next ID switch는 ID 변경, Parked car drift는 주차 차량 라벨에 연속 대응한 동일 ID의 추정 속도가 0.5 m/s를 넘는 장면. Position error and timing에서 지연 및 오차 확인.
+- **카메라 전환** — Next view change에서 전후 영상을 열고 모델 행을 바꾸면 같은 대상을 비교. Next missing으로 한쪽 이상에서 대응을 놓친 장면 확인. 흰 원은 3D 라벨 중심을 투영한 위치. 이전 보고서는 Run again으로 갱신.
+- **[전환 평가](docs/experiments/surround-crossings.json)** — 750 ms 이내 연속 라벨의 가시성이 모두 60% 이상일 때, 중심과 영상 가장자리 사이의 정규화 여유가 가장 큰 카메라가 바뀐 경우를 집계. 가시성은 장면 단위이며 카메라별 가림이나 촬영 시차에 따른 물체 이동은 별도 보정하지 않음. 양쪽 지정 영상에서 같은 ID가 관측돼야 유지로 인정. 15 m 이내 287건에서 Camera KF는 유지 120·변경 18·미대응 149건, Fusion KF는 유지 211·변경 15·미대응 61건.
+- **검수** — Next ID switch는 ID 변경, Parked car drift는 주차 차량 라벨에 연속 대응한 동일 ID의 추정 속도가 0.5 m/s를 넘는 장면. Position error and timing에서 지연 및 오차 확인.
 - **평가** — 추적 완료 후에만 정답 사용. 같은 종류·수평 거리 2 m 이내에서 TrackEval 1.3.0의 CLEAR와 Identity로 대응. 추적기마다 대응 표본 수가 다르며 nuScenes 공식 순위용 점수와 별도. Fusion Stop은 위치 변화가 작은 차량의 속도를 0 쪽으로 보정. 30 m에서 실제 변위 기준 속도 1 m/s 초과인 연속 관측 421쌍 중 2쌍을 0.5 m/s 이하로 추정.
 
 **CPU 처리 시간** · Tracking → Sensors → Profile CPU에서 Run serial과 Run auto로 OpenCV 병렬 처리 끔·자동 비교. 모델 준비와 1회 예열 후 10개 씬의 첫 3프레임씩 총 30묶음 측정. 각 묶음은 6장 읽기와 디코딩, 캐시 없는 YOLOX-s 순차 추론, LiDAR 읽기·투영, Fusion KF. 영상 표시와 사후 평가 시간 제외. Copy report는 입력 및 가중치 해시와 측정 환경을 포함한 JSON 복사.
@@ -330,9 +332,9 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 | 15 m 이내 · Fusion KF | IDF1 ↑ | ID 변경 ↓ | 카메라 전환 시 ID 유지 | 누락 ↓ |
 | --- | ---: | ---: | ---: | ---: |
-| 기록 위치 | 72.4% | 82 | 253/274 | 327 |
-| CAN 자전거 모델 | 69.1% | 123 | 239/269 | 333 |
-| CAN 4륜 모델 | 69.4% | 120 | 238/269 | 332 |
+| 기록 위치 | 72.4% | 82 | 209/281 | 327 |
+| CAN 자전거 모델 | 69.1% | 123 | 206/281 | 333 |
+| CAN 4륜 모델 | 69.4% | 120 | 207/281 | 332 |
 
 **도로와 차량 운동** · [SegFormer B0](https://huggingface.co/nvidia/segformer-b0-finetuned-cityscapes-768-768)의 19개 클래스 마스크와 높이 0.22–2.3 m의 LiDAR 점으로 [선택 프레임 격자](docs/experiments/surround-semantics.json) 생성. 비상업 연구·평가용 모델. 도로 관측은 통행 안전을 보장하지 않음. [nuScenes CAN](https://www.nuscenes.org/tutorials/can_bus_tutorial.html) [공개 미러](https://huggingface.co/datasets/mitanshu17/Nuscenes)에서 781 MB 다운로드. 조향 보정값과 바퀴별 RPM을 사용해 첫 자세에서 적분. 두 모델 모두 미끄럼 없는 평면 운동을 가정. 축간 거리 2.59 m, 윤거 1.51 m, 반지름 0.30 m, 조향비 15는 실험 기본값. [전진 기어 10개 씬, 394개 자세](docs/experiments/vehicle-motion.json).
 

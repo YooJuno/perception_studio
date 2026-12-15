@@ -16,7 +16,7 @@ if __package__:
     from .surround_depth import load_scan
     from .fusion_comparison import CATEGORY, nusc
     from .nuscenes_download import install_lock
-    from .surround_observations import detect_all, observations
+    from .surround_observations import detect_all, observations, nusc_frames
     from .surround_filter import Tracker
     from .tracking_evaluation import TRACK_EVAL, scoring_python
 else:
@@ -24,7 +24,7 @@ else:
     from surround_depth import load_scan
     from fusion_comparison import CATEGORY, nusc
     from nuscenes_download import install_lock
-    from surround_observations import detect_all, observations
+    from surround_observations import detect_all, observations, nusc_frames
     from surround_filter import Tracker
     from tracking_evaluation import TRACK_EVAL, scoring_python
 
@@ -75,6 +75,22 @@ def frame_metadata(frame, root):
     return row
 
 
+def reference_view(center, projections):
+    """Choose the calibrated view with the most image margin, independently of detections."""
+    best = None
+    margin = 0.
+    for i, (projection, (width, height)) in enumerate(projections):
+        x, y, z = projection @ [*center, 1.]
+        if z <= 0:
+            continue
+        u, v = x/z/width, y/z/height
+        score = min(u, v, 1-u, 1-v)
+        if score > margin:
+            best = dict(camera=i, uv=[float(u), float(v)])
+            margin = score
+    return best
+
+
 def attach_labels(rows, root):
     tables = root / "v1.0-mini"
     categories = nusc._index(nusc._records(tables / "category.json"), "token", "category")
@@ -83,14 +99,27 @@ def attach_labels(rows, root):
     attributes = {(a["sample_token"], a["instance_token"]):
                   (bool(parked_tags.intersection(a["attribute_tokens"])), a["visibility_token"])
                   for a in nusc._records(tables / "sample_annotation.json")}
-    for row in rows:
+    # Read calibration only after inference. CAN and recorded-pose variants use identical references.
+    by_sample = {r["sample"]: r for r in rows}
+    for frame in nusc_frames(root, "v1.0-mini", None, None):
+        row = by_sample.pop(frame["sample_token"], None)
+        if row is None:
+            continue
+        if [c["camera_id"] for c in frame["cameras"]] != [c["name"] for c in row["cameras"]]:
+            raise ValueError("Camera order changed during scoring")
+        lidar_from_world = np.linalg.inv(frame["world_from_lidar"])
+        projections = [(np.asarray(c["K"]) @ np.asarray(c["T_camera_source"])[:3] @ lidar_from_world,
+                        c["image_size"]) for c in frame["cameras"]]
         row["gt"] = []
         for a in labels.get(row["sample"], ()):
             name = CATEGORY.get(a.category_name)
             if name in ("car", "pedestrian"):
                 parked, visibility = attributes[row["sample"], a.instance_token]
                 row["gt"].append(dict(id=a.instance_token, kind="person" if name == "pedestrian" else name,
-                                      xy=a.translation[:2], parked=parked, visibility=visibility))
+                                      xy=a.translation[:2], parked=parked, visibility=visibility,
+                                      reference=reference_view(a.translation, projections)))
+    if by_sample:
+        raise ValueError("Missing reference camera poses")
 
 
 def evaluate(rows, root, runtime, output, weights):
