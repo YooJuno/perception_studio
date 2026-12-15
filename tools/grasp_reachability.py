@@ -211,6 +211,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--fixture", nargs=5, type=float, default=[.5, 0., 1., 0., .16],
                         metavar=("X", "Y", "Z", "YAW_DEG", "TOOL_M"))
+    parser.add_argument("--equipment", nargs=6, action="append", type=float, metavar=("X", "Y", "Z", "SX", "SY", "SZ"))
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     if not args.worker:
@@ -221,13 +222,17 @@ def main():
     base = mount(*args.fixture)
     data, digest = read(args.input)
     model = pinned_checkout(args.cache / "menagerie", REPO, REV, ("universal_robots_ur5e",))
-    arm = Arm(model / "universal_robots_ur5e/ur5e.xml")
+    from grasp_workcell import layout
+    cell = layout(args.equipment, args.fixture[-1])
+    arm = Arm(model / "universal_robots_ur5e/ur5e.xml", cell)
     result = evaluate(arm, parts(args.input, data), base, args.fixture[-1])
     result.update(type="GraspReachability", schema_version=1, source_sha256=digest, fixture=args.fixture,
                   base_from_world=base.tolist(), robot="UR5e", menagerie_revision=REV, packages=PACKAGES,
                   approach_m=.05, sample_count=STEPS + 1, max_joint_step_deg=math.degrees(MAX_STEP),
                   retreat=dict(axis="base_z", sample_count=RETREAT_STEPS, spacing_m=SPACING_M),
                   joint_limits_rad=arm.limits.tolist())
+    if cell:
+        result["workcell"] = cell
     raw = json.dumps(result, separators=(",", ":"), allow_nan=False)
     if len(raw) > 16_000_000:
         raise ValueError("Report too large, run a single part")

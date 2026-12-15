@@ -6,11 +6,44 @@ import unittest
 
 import numpy as np
 
+from tools.grasp_workcell import layout
 from tools.grasp_arm import Arm, flange_target, mount, wrap_near
 from tools.grasp_reachability import checked_pose, read
 
 
 class GraspReachTest(unittest.TestCase):
+    def test_equipment_layout(self):
+        self.assertIsNone(layout(None, .16))
+        post = [.48, .16, .28, .12, .08, .56]
+        cell = layout([post], .16)
+        self.assertEqual(cell["tool_size_m"], [.08, .12, .16])
+        self.assertEqual(cell["boxes_m"], [post])
+        for invalid in [[post] * 5, [post[:-1]], [post[:-1] + [0]], [[np.inf] + post[1:]], [[3.1] + post[1:]]]:
+            with self.assertRaises(ValueError):
+                layout(invalid, .16)
+
+    def test_contact_excludes_only_the_colliding_branch(self):
+        arm = Arm.__new__(Arm)
+        arm.limits = np.tile([-3., 3.], (6, 1))
+        arm.home = np.zeros(6)
+        arm.ik = lambda pose: [np.zeros(6), np.full(6, .5)]
+        witness = {"box": 1, "link": "tool"}
+        arm.configuration = lambda pose, q: (witness if q[0] == 0 else (q, 0., 0., np.zeros((7, 3))))
+        result = arm.solve(np.eye(4), .05)
+        self.assertEqual(result["status"], "reachable")
+        self.assertNotIn("contact", result)
+        self.assertTrue(all(sample["joints_deg"][0] > 0 for sample in result["samples"]))
+        arm.ik = lambda pose: [np.zeros(6)]
+        arm.configuration = lambda pose, q: (witness if pose[2, 3] > .02 else (q, 0., 0., np.zeros((7, 3))))
+        result = arm.check(np.eye(4), .02, .16, .05)
+        self.assertEqual(result["retreat"]["reasons"], ["equipment"])
+        self.assertEqual(result["retreat"]["contact"], witness)
+        arm.configuration = lambda pose, q: witness
+        result = arm.check(np.eye(4), .02, .16, .05)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["contact"], witness)
+        self.assertNotIn("retreat", result)
+
     def test_frame_and_symmetric_jaws(self):
         base = mount(.5, 0, 1, 90, .16)
         np.testing.assert_allclose(base @ [.1, .2, .7, 1], [.7, .1, .3, 1])

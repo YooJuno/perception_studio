@@ -3,6 +3,11 @@ import math
 
 import numpy as np
 
+if __package__:
+    from .grasp_workcell import compile_cell, equipment_contact
+else:
+    from grasp_workcell import compile_cell, equipment_contact
+
 MAX_STEP = math.radians(12)
 STEPS = 5
 RETREAT_STEPS = 10
@@ -35,12 +40,12 @@ def wrap_near(q, previous, limits):
 
 
 class Arm:
-    def __init__(self, xml):
+    def __init__(self, xml, cell=None):
         import mujoco as mj
         from ur_analytic_ik import ur5e
         self.ik = ur5e.inverse_kinematics
         self.mj = mj
-        m = self.m = mj.MjModel.from_xml_path(str(xml))
+        m = self.m = compile_cell(xml, cell)
         self.d = mj.MjData(m)
         self.site = m.site("attachment_site").id
         self.floor_geoms = np.flatnonzero(m.geom_group == 3)
@@ -71,7 +76,7 @@ class Arm:
                 return "singular"
             d.qpos[:] += dq
         if d.ncon:
-            return "self_contact"
+            return equipment_contact(m, d) or "self_contact"
         ids = self.floor_geoms
         axis_z = np.abs(d.geom_xmat[ids, 8])
         radius, half = m.geom_size[ids, :2].T
@@ -97,7 +102,7 @@ class Arm:
             pose = goal.copy()
             pose[:3, 3] += step * offset
             solutions = np.asarray(self.ik(pose), dtype=float).reshape(-1, 6)
-            following, reasons = {}, set()
+            following, reasons, contact = {}, set(), None
             for raw in solutions:
                 if not np.isfinite(raw).all():
                     continue
@@ -106,6 +111,10 @@ class Arm:
                     reasons.add("discontinuous")
                     continue
                 config = self.configuration(pose, raw)
+                if isinstance(config, dict):
+                    contact = contact or config
+                    reasons.add("equipment")
+                    continue
                 if isinstance(config, str):
                     reasons.add(config)
                     continue
@@ -126,7 +135,7 @@ class Arm:
             if not following:
                 path, _ = min(frontier, key=lambda item: np.linalg.norm(item[1] - self.home))
                 return dict(status="blocked", passed_samples=len(path), reasons=sorted(reasons) or ["no_ik"],
-                            samples=path[::-1] if backward else path)
+                            samples=path[::-1] if backward else path, **({"contact": contact} if contact else {}))
             frontier = list(following.values())
         path, _ = min(frontier, key=lambda item: np.linalg.norm(item[1] - self.home))
         return dict(status="reachable", passed_samples=len(path), samples=path[::-1] if backward else path, reasons=[])
@@ -146,4 +155,6 @@ class Arm:
             else:
                 if result["passed_samples"] == best["passed_samples"]:
                     best["reasons"] = sorted(set(best["reasons"] + result["reasons"]))
+                    if "contact" in result and "contact" not in best:
+                        best["contact"] = result["contact"]
         return best

@@ -10,6 +10,7 @@ import numpy as np
 
 from grasp_reachability import parts, read, REV, REPO
 from research_source import pinned_checkout
+from grasp_workcell import compile_cell, layout
 
 
 def require(condition, message):
@@ -17,10 +18,45 @@ def require(condition, message):
         raise ValueError(message)
 
 
-def audit(model, source, fingerprint, report):
+def check_contacts(model, data, report):
+    counts = Counter()
+    for path in report["paths"]:
+        for name, segment in (("approach", path), ("retreat", path.get("retreat"))):
+            if not segment:
+                continue
+            require(("equipment" in segment["reasons"]) == ("contact" in segment), "Missing equipment contact")
+            if "contact" not in segment:
+                continue
+            hit = segment["contact"]
+            require(segment["status"] == "blocked", "Contact on accepted path")
+            data.qpos[:] = np.radians(hit["joints_deg"])
+            mujoco.mj_forward(model, data)
+            site = data.site("attachment_site")
+            tip = site.xpos + site.xmat.reshape(3, 3)[:, 2] * report["fixture"][4]
+            require(np.max(np.abs(np.vstack([data.xanchor, site.xpos, tip]) - hit["links_m"])) < 2e-6,
+                    "Incorrect rejected pose")
+            fixture = model.geom("equipment_" + str(hit["box"])).id
+            for contact in data.contact:
+                if fixture not in contact.geom:
+                    continue
+                moving = contact.geom[0] if contact.geom[1] == fixture else contact.geom[1]
+                link = "tool" if moving == model.geom("tool_envelope").id else model.body(model.geom_bodyid[moving]).name
+                if link == hit["link"] and np.linalg.norm(contact.pos - hit["point_m"]) < 1e-4:
+                    counts[name] += 1
+                    break
+            else:
+                raise ValueError("Equipment contact did not reproduce")
+    return dict(counts)
+
+
+def audit(xml, source, fingerprint, report):
     require(report["source_sha256"] == fingerprint and report["menagerie_revision"] == REV, "Wrong source")
-    data = mujoco.MjData(model)
     x, y, z, yaw, tool = report["fixture"]
+    cell = layout(report.get("workcell", {}).get("boxes_m"), tool)
+    require(cell == report.get("workcell"), "Invalid equipment setup")
+    model = compile_cell(xml, cell)
+    data = mujoco.MjData(model)
+    contacts = check_contacts(model, data, report)
     c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     rotation = np.array([[c, s, 0], [s, -c, 0], [0, 0, -1]])
     checks, worst_mm, worst_deg = 0, 0., 0.
@@ -91,7 +127,13 @@ def audit(model, source, fingerprint, report):
             data.qpos[:] = q
             mujoco.mj_forward(model, data)
             site = data.site("attachment_site")
-            require(data.ncon == 0, "Self contact")
+            require(data.ncon == 0, "Unexpected contact")
+            if cell:
+                tool_geom = data.geom("tool_envelope")
+                actual_tip = tool_geom.xpos + tool_geom.xmat.reshape(3, 3)[:, 2] * tool * .5
+                require(np.linalg.norm(actual_tip - data.site("attachment_site").xpos
+                                       - data.site("attachment_site").xmat.reshape(3, 3)[:, 2] * tool) < 1e-7,
+                        "Incorrect tool envelope")
             axes = site.xmat.reshape(3, 3)
             actual = site.xpos + axes[:, 2] * tool
             displacement = j + 1 - len(samples)
@@ -105,7 +147,24 @@ def audit(model, source, fingerprint, report):
     if "retry_summary" in report:
         require(all(recovered[k] == report["retry_summary"][k] for k in ("reachable", "both")),
                 "Inconsistent approach retry totals")
-    return dict(retry=dict(recovered), fixture=report["fixture"], counts=report["summary"], paired_opening_clear_blocked=dict(failed),
+    paired = {}
+    for label in ("first", "with_alternatives"):
+        clear = approach = lifted = 0
+        for trial in report["rows"]:
+            if trial["policy"] != "paired_opening":
+                continue
+            pick = trial.get("retry", trial) if label == "with_alternatives" else trial
+            if pick["outcome"] != "clear":
+                continue
+            clear += 1
+            path = report["paths"][pick["path"]]
+            approach += int(path["status"] == "reachable")
+            lifted += int(path.get("retreat", {}).get("status") == "reachable")
+        paired[label] = dict(sensor=clear, approach=approach, retreat=lifted if report.get("retreat") else None)
+    require(paired["first"]["approach"] == report["summary"]["paired_opening"]["both"], "Incorrect count")
+    return dict(**(dict(workcell=cell, rejected_contacts=contacts) if cell else {}),
+                paired_opening_passes=paired, retry=dict(recovered), fixture=report["fixture"],
+                counts=report["summary"], paired_opening_clear_blocked=dict(failed),
                 checks=checks, retreat_checks=retreat_checks, worst_tip_mm=round(worst_mm, 6), worst_axis_deg=round(worst_deg, 6))
 
 
@@ -116,7 +175,7 @@ if __name__ == "__main__":
     parser.add_argument("reports", nargs="+", type=Path)
     args = parser.parse_args()
     root = pinned_checkout(args.cache / "menagerie", REPO, REV, ("universal_robots_ur5e",))
-    model = mujoco.MjModel.from_xml_path(str(root / "universal_robots_ur5e/ur5e.xml"))
+    xml = root / "universal_robots_ur5e/ur5e.xml"
     study, digest = read(args.source)
-    results = [audit(model, parts(args.source, study), digest, read(file)[0]) for file in args.reports]
+    results = [audit(xml, parts(args.source, study), digest, read(file)[0]) for file in args.reports]
     print(json.dumps(dict(source_sha256=digest, menagerie_revision=REV, results=results), indent=2))

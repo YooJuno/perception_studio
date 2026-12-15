@@ -37,7 +37,7 @@ public:
                   const std::filesystem::path& checkpoint, int captures);
   void StartGraspReview(const std::filesystem::path& cache, const std::filesystem::path& dataset, int instance = 2);
   void StartGraspReach(const std::filesystem::path& cache, const std::filesystem::path& report,
-                       const std::array<float, 5>& fixture);
+                       const std::array<float, 5>& fixture, const std::vector<std::array<float, 6>>& equipment);
   bool Active() const;
   std::optional<std::filesystem::path> Poll();
   void Cancel();

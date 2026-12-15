@@ -1,4 +1,5 @@
 #include "grasp_validation.hpp"
+#include "grasp_workcell.hpp"
 
 #include <stdexcept>
 
@@ -39,6 +40,25 @@ json Example()
 
 int main(int argc, char** argv)
 {
+  if (!workcell::Read(json::object()).empty()) throw std::runtime_error("Unexpected equipment");
+  const json scene = {{"fixture", {.5, 0, 1, 0, .16}}, {"workcell", {
+      {"frame", "robot_base"}, {"tool_size_m", {.08, .12, .16}}, {"boxes_m", {{.48, .16, .28, .12, .08, .56}}}}}};
+  const auto boxes = workcell::Read(scene);
+  const json hit = {{"box", 0u}, {"link", "tool"}, {"links_m", json(8, json::array({0.,0.,0.}))},
+                    {"point_m", {0.,0.,0.}}, {"joints_deg", {0,0,0,0,0,0}}};
+  json segment = {{"status", "blocked"}, {"reasons", {"equipment"}}, {"contact", hit}};
+  workcell::Validate(segment, boxes);
+  if (!workcell::Contact(json{{"retreat", segment}})) throw std::runtime_error("Missing retreat collision");
+  for (unsigned i = 0; i < 4; ++i) {
+    auto altered = segment;
+    if (i == 0) altered["contact"]["box"] = 1u;
+    if (i == 1) altered["status"] = "reachable";
+    if (i == 2) altered.erase("contact");
+    if (i == 3) altered["contact"]["links_m"] = json::array();
+    try { workcell::Validate(altered, boxes); }
+    catch (const std::exception&) { continue; }
+    throw std::runtime_error("Accepted an invalid equipment contact");
+  }
   const auto fixture = Example();
   ValidateGraspFolds(fixture);
   auto wrong = fixture;

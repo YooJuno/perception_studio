@@ -517,7 +517,7 @@ bool DrawGraspReview(const fs::path& cache)
           InspectPick(*reach.selected);
           show_arm = true;
         }
-        worker.StartGraspReach(cache, source_path, reach.fixture);
+        worker.StartGraspReach(cache, source_path, reach.fixture, reach.equipment);
       }
     }
     if (report.contains("sensor_validation") && !show_arm) SameLineIfFits("Inspect candidates   Part 20");
@@ -538,7 +538,7 @@ bool DrawGraspReview(const fs::path& cache)
             else {
               error.clear();
               running_arm = true;
-              worker.StartGraspReach(cache, source_path, reach.fixture);
+              worker.StartGraspReach(cache, source_path, reach.fixture, reach.equipment);
             }
           }
           SameLineIfFits("Virtual UR5e");

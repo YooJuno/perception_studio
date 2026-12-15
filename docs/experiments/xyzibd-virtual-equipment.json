@@ -1,0 +1,164 @@
+{
+  "source_sha256": "e02e3cac97c462567dbde4b6289b8b03993d57bdf83619e7ff052aa5bdbf4c61",
+  "menagerie_revision": "c78175e250ba36b0c131b8886bdce64eb77bb22a",
+  "results": [
+    {
+      "paired_opening_passes": {
+        "first": {
+          "sensor": 315,
+          "approach": 315,
+          "retreat": 313
+        },
+        "with_alternatives": {
+          "sensor": 315,
+          "approach": 315,
+          "retreat": 313
+        }
+      },
+      "retry": {},
+      "fixture": [
+        0.5,
+        0.0,
+        1.0,
+        0.0,
+        0.16
+      ],
+      "counts": {
+        "source": {
+          "total": 1008,
+          "selected": 596,
+          "clear": 204,
+          "endpoint": 596,
+          "approach": 596,
+          "both": 204
+        },
+        "source_opening": {
+          "total": 1008,
+          "selected": 800,
+          "clear": 291,
+          "endpoint": 800,
+          "approach": 800,
+          "both": 291
+        },
+        "paired_depth": {
+          "total": 1008,
+          "selected": 349,
+          "clear": 181,
+          "endpoint": 349,
+          "approach": 349,
+          "both": 181
+        },
+        "paired_opening": {
+          "total": 1008,
+          "selected": 570,
+          "clear": 315,
+          "endpoint": 570,
+          "approach": 570,
+          "both": 315
+        }
+      },
+      "paired_opening_clear_blocked": {},
+      "checks": 37005,
+      "retreat_checks": 23115,
+      "worst_tip_mm": 0.012715,
+      "worst_axis_deg": 0.000108
+    },
+    {
+      "workcell": {
+        "frame": "robot_base",
+        "boxes_m": [
+          [
+            0.48,
+            0.16,
+            0.28,
+            0.12,
+            0.08,
+            0.56
+          ],
+          [
+            0.5,
+            0.0,
+            0.82,
+            0.5,
+            0.3,
+            0.05
+          ]
+        ],
+        "tool_size_m": [
+          0.08,
+          0.12,
+          0.16
+        ]
+      },
+      "rejected_contacts": {
+        "approach": 239,
+        "retreat": 2
+      },
+      "paired_opening_passes": {
+        "first": {
+          "sensor": 315,
+          "approach": 259,
+          "retreat": 255
+        },
+        "with_alternatives": {
+          "sensor": 310,
+          "approach": 268,
+          "retreat": 264
+        }
+      },
+      "retry": {
+        "reachable": 27,
+        "both": 9
+      },
+      "fixture": [
+        0.5,
+        0.0,
+        1.0,
+        0.0,
+        0.16
+      ],
+      "counts": {
+        "source": {
+          "total": 1008,
+          "selected": 596,
+          "clear": 204,
+          "endpoint": 506,
+          "approach": 502,
+          "both": 164
+        },
+        "source_opening": {
+          "total": 1008,
+          "selected": 800,
+          "clear": 291,
+          "endpoint": 682,
+          "approach": 666,
+          "both": 239
+        },
+        "paired_depth": {
+          "total": 1008,
+          "selected": 349,
+          "clear": 181,
+          "endpoint": 282,
+          "approach": 276,
+          "both": 146
+        },
+        "paired_opening": {
+          "total": 1008,
+          "selected": 570,
+          "clear": 315,
+          "endpoint": 465,
+          "approach": 453,
+          "both": 259
+        }
+      },
+      "paired_opening_clear_blocked": {
+        "endpoint": 48,
+        "approach": 8
+      },
+      "checks": 30790,
+      "retreat_checks": 19132,
+      "worst_tip_mm": 0.014414,
+      "worst_axis_deg": 0.000121
+    }
+  ]
+}
