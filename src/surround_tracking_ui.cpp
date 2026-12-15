@@ -1,0 +1,503 @@
+#include "surround_tracking_ui.hpp"
+#include "fusion_report_job.hpp"
+#include "industrial_image.hpp"
+#include "nuscenes_import_ui.hpp"
+#include "perception/workspace.hpp"
+#include "scene.hpp"
+
+#include <imgui.h>
+#include <nlohmann/json.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <memory>
+#include <stdexcept>
+#include <utility>
+
+namespace perception {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+constexpr ImU32 aqua = IM_COL32(68, 231, 214, 255);
+constexpr ImU32 amber = IM_COL32(255, 176, 72, 255);
+constexpr ImU32 muted = IM_COL32(159, 177, 198, 255);
+constexpr ImU32 dark = IM_COL32(12, 22, 31, 245);
+
+struct CameraImage {
+  fs::path file;
+  studio::render::Texture texture;
+};
+
+FusionReportJob job;
+std::unique_ptr<studio::render::Renderer> renderer;
+std::array<CameraImage, 2> images;
+Json report;
+bool visible{}, requested{}, turning{}, near_only{true}, playing{}, parked{};
+int frame{}, camera{}, event_index{-1};
+double last_step{};
+std::string error;
+
+void Load(const fs::path& file)
+{
+  if (fs::file_size(file) > 96 * 1024 * 1024) throw std::runtime_error("Surround tracking report too large.");
+  std::ifstream input(file);
+  auto data = Json::parse(input);
+  const auto& frames = data.at("frames");
+  if (data.at("type") != "SurroundTracking" || data.at("schema_version") != 1 ||
+      !frames.is_array() || frames.empty() || frames.size() > 404)
+    throw std::runtime_error("Expected a nuScenes Mini tracking report.");
+  for (const auto* radius : {"15", "30"}) {
+    for (const auto* method : {"kf", "ekf"}) {
+      const auto& scores = data.at("metrics").at(radius).at(method);
+      const auto idf = scores.at("idf1").get<double>();
+      if (!(idf >= 0. && idf <= 1.) || !scores.at("events").is_array())
+        throw std::runtime_error("Invalid surround tracking metrics.");
+      for (auto field : {"matched", "switches", "missed", "false_positives", "handoffs", "retained"})
+        if (scores.at(field).get<int>() < 0) throw std::runtime_error("Invalid tracking count.");
+      int switches = 0, transfers = 0, kept = 0;
+      for (const auto& event : scores.at("events")) {
+        const int before = event.at("before").get<int>(), after = event.at("index").get<int>();
+        const bool changed = event.at("switched").get<bool>(), transfer = event.at("transfer").get<bool>();
+        if (before < 0 || before >= after || after >= int(frames.size()) ||
+            frames.at(before).at("scene") != frames.at(after).at("scene") ||
+            changed != (event.at("old_id") != event.at("id")) ||
+            (transfer && (after != before + 1 || event.at("old_camera") == event.at("camera"))))
+          throw std::runtime_error("Invalid surround tracking event.");
+        switches += changed;
+        transfers += transfer;
+        kept += transfer && !changed;
+      }
+      if (scores.contains("drift")) {
+        if (!scores.at("drift").is_array() || scores.at("drift").size() != scores.at("parked_drift").get<std::size_t>() ||
+            scores.at("parked_pairs").get<std::size_t>() < scores.at("drift").size())
+          throw std::runtime_error("Invalid parked vehicle counts.");
+        for (const auto& item : scores.at("drift")) {
+          const auto i = item.at("index").get<std::size_t>();
+          if (i == 0 || i >= frames.size() || item.at("before") != i-1 || item.at("speed").get<double>() <= .5 ||
+              item.at("old_id") != item.at("id") || frames.at(i).at("scene") != frames.at(i-1).at("scene"))
+            throw std::runtime_error("Invalid parked vehicle event.");
+        }
+      }
+      if (scores.at("switches") != switches || scores.at("handoffs") != transfers || scores.at("retained") != kept)
+        throw std::runtime_error("Tracking events disagree with the scores.");
+    }
+  }
+  for (const auto& row : frames) {
+    if (!row.at("scene").is_string() || !row.at("timestamp_ns").is_number_integer())
+      throw std::runtime_error("Invalid surround frame.");
+    for (const auto* model : {"kf", "ekf"}) {
+      if (!row.at(model).is_array()) throw std::runtime_error("Missing tracks.");
+      for (const auto& t : row.at(model)) {
+        if (!t.at("id").is_number_integer() || !t.at("coasting").is_boolean() ||
+            !t.at("views").is_array() || !t.at("trail").is_array() ||
+            (t.at("kind") != "car" && t.at("kind") != "person"))
+          throw std::runtime_error("Invalid surround track.");
+        (void)t.at("xy").get<std::array<double, 2>>();
+        for (const auto& point : t.at("trail")) (void)point.get<std::array<double, 2>>();
+        for (const auto& view : t.at("views")) {
+          const auto box = view.at("box").get<std::array<float, 4>>();
+          if (view.at("camera").get<std::size_t>() >= 6 || !(box[0] >= 0 && box[0] < box[2] && box[2] <= 1600 &&
+                box[1] >= 0 && box[1] < box[3] && box[3] <= 900))
+            throw std::runtime_error("Invalid nuScenes camera detection.");
+        }
+      }
+    }
+    if (!row.at("cameras").is_array() || row.at("cameras").size() != 6) throw std::runtime_error("Missing camera views.");
+    for (const auto& view : row.at("cameras")) {
+      if (!view.at("name").is_string()) throw std::runtime_error("Invalid camera name.");
+      const auto path = fs::u8path(view.at("image").get<std::string>());
+      if (path.has_root_path() || path.empty() || *path.begin() != "samples" ||
+          std::find(path.begin(), path.end(), "..") != path.end() || path.extension() != ".jpg")
+        throw std::runtime_error("Expected a relative nuScenes sample image.");
+    }
+  }
+  int first = 0;
+  // Start with established tracks visible in front, even when the first view is empty.
+  int best = 0;
+  const auto& rows = data.at("frames");
+  for (int i = 0; i < int(rows.size()); ++i) {
+    const auto& row = rows.at(i);
+    int people = 0, cars = 0;
+    const auto ego = row.at("ego").get<std::array<double, 3>>();
+    for (const auto& t : row.at("kf")) {
+      const auto p = t.at("xy").get<std::array<double, 2>>();
+      if (t.at("hits").get<int>() < 3 || std::hypot(p[0]-ego[0], p[1]-ego[1]) > 15.) continue;
+      for (const auto& v : t.at("views")) {
+        if (v.at("camera") == 0) (t.at("kind") == "car" ? cars : people)++;
+      }
+    }
+    const int score = std::min(people, 3) + std::min(cars, 3);
+    if (score > best) { best = score; first = i; }
+  }
+  report = std::move(data);
+  event_index = -1;
+  frame = first;
+  camera = 0;
+  images = {};
+  playing = false;
+  error.clear();
+}
+
+void Latest(const fs::path& runs)
+{
+  std::error_code ec;
+  std::vector<std::pair<fs::file_time_type, fs::path>> results;
+  for (const auto& entry : fs::directory_iterator(runs, ec)) {
+    const auto file = entry.path() / "result" / "report.json";
+    const auto time = fs::last_write_time(file, ec);
+    if (!ec) results.emplace_back(time, file);
+  }
+  std::sort(results.rbegin(), results.rend());
+  for (const auto& item : results) {
+    try { Load(item.second); return; }
+    catch (const std::exception& problem) { error = problem.what(); }
+  }
+}
+
+struct Captions {
+  std::vector<std::pair<ImVec2, ImVec2>> used;
+
+  void Add(ImDrawList* draw, ImVec2 anchor, const std::string& text, ImU32 color, bool above)
+  {
+    const auto size = ImGui::CalcTextSize(text.c_str());
+    const auto start = ImGui::GetItemRectMin(), end = ImGui::GetItemRectMax();
+    const float w = size.x + 10, h = size.y + 4;
+    if (w > end.x-start.x || h > end.y-start.y) return;
+    const float x = std::clamp(anchor.x - (above ? w*.5f : -3.f), start.x, end.x - w);
+    for (int lane : {0, 1, 2, -1, -2}) {
+      const float y = std::clamp(anchor.y - (above ? h+1 : h*.5f) - lane*(h+2), start.y, end.y-h);
+      if (std::any_of(used.begin(), used.end(), [&](const auto& r) {
+        return x < r.second.x+1 && x+w+1 > r.first.x && y < r.second.y+1 && y+h+1 > r.first.y;
+      })) continue;
+      used.push_back({{x,y}, {x+w,y+h}});
+      if (lane) draw->AddLine(anchor, {std::clamp(anchor.x, x, x+w), y+h*.5f}, color);
+      draw->AddRectFilled({x,y}, {x+w,y+h}, dark, 3);
+      draw->AddText({x+5,y+2}, color, text.c_str());
+      break;
+    }
+  }
+};
+
+const char* Model() { return turning ? "ekf" : "kf"; }
+
+void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
+                int slot, float width, float height, ImU32 color)
+{
+  const auto& c = row.at("cameras").at(channel);
+  const auto file = raw / fs::u8path(c.at("image").get<std::string>());
+  auto& cache = images.at(slot);
+  if (file != cache.file) {
+    const auto src = industrial::ReadImage(file, cv::IMREAD_COLOR);
+    if (src.empty()) throw std::runtime_error("Camera image missing. Restore nuScenes Mini.");
+    cv::Mat rgba;
+    cv::cvtColor(src, rgba, cv::COLOR_BGR2RGBA);
+    if (!renderer) renderer = studio::render::CreateOpenGLRenderer();
+    cache.texture = renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows, slot);
+    cache.file = file;
+  }
+  const auto& tex = cache.texture;
+  const float scale = std::min(width / tex.width, height / tex.height);
+  const auto x0 = ImGui::GetCursorPosX();
+  ImGui::SetCursorPosX(x0 + (width - tex.width * scale) * .5f);
+  std::array<float, 4> focus{};
+  ImGui::Image(ImTextureID(tex.handle), {scale * tex.width, scale * tex.height});
+  auto* draw = ImGui::GetWindowDrawList();
+  const auto start = ImGui::GetItemRectMin();
+  Captions names;
+  draw->PushClipRect(start, ImGui::GetItemRectMax(), true);
+  for (const auto& t : row.at(Model())) {
+    const auto id = t.at("id").get<int>();
+    if (selected >= 0 && selected != id) continue;
+    const auto& ego = row.at("ego");
+    const auto& xy = t.at("xy");
+    if (selected < 0 && std::hypot(xy.at(0).get<double>() - ego.at(0).get<double>(),
+                                   xy.at(1).get<double>() - ego.at(1).get<double>()) > (near_only ? 15 : 30)) continue;
+    for (const auto& view : t.at("views")) {
+      if (view.at("camera") != channel) continue;
+      const auto box = view.at("box").get<std::array<float, 4>>();
+      focus = box;
+      const ImVec2 a{start.x + box[0]*scale, start.y + box[1]*scale};
+      draw->AddRect(a, {start.x + box[2]*scale, start.y + box[3]*scale}, color, 2, 0, 2);
+      names.Add(draw, {start.x + (box[0]+box[2])*.5f*scale, a.y},
+                t.at("kind").get<std::string>() + " #" + std::to_string(id), color, true);
+    }
+  }
+  draw->PopClipRect();
+  const float spare = height - tex.height * scale - ImGui::GetStyle().ItemSpacing.y;
+  if (selected >= 0 && spare >= 100 && focus[2] > focus[0] && focus[3] > focus[1]) {
+    // A second view of the same texture keeps distant objects readable without changing aspect.
+    const float w = std::min(width, spare * 1.65f);
+    const float zoom = std::min(w / (focus[2]-focus[0]), spare / (focus[3]-focus[1])) * .85f;
+    const float dx = w / (zoom * tex.width), dy = spare / (zoom * tex.height);
+    if (dx <= 1 && dy <= 1) {
+      const float u = std::clamp((focus[0]+focus[2])/(2*tex.width) - dx/2, 0.f, 1.f-dx);
+      const float v = std::clamp((focus[1]+focus[3])/(2*tex.height) - dy/2, 0.f, 1.f-dy);
+      ImGui::SetCursorPosX(x0 + (width - w) * .5f);
+      ImGui::Image(ImTextureID(tex.handle), {w,spare}, {u,v}, {u+dx,v+dy});
+    }
+  }
+}
+
+void DrawTopView(const Json& row, float side)
+{
+  ImGui::InvisibleButton("##Tracks", {side, side});
+  const auto origin = ImGui::GetItemRectMin();
+  const auto end = ImGui::GetItemRectMax();
+  const ImVec2 center{origin.x + side/2, origin.y + side/2};
+  const auto ego = row.at("ego").get<std::array<double, 3>>();
+  const float radius = near_only ? 15.f : 30.f;
+  const float scale = .46f * side / radius;
+  const auto point = [&](const Json& xy) {
+    const double x = xy.at(0).get<double>() - ego[0], y = xy.at(1).get<double>() - ego[1];
+    return ImVec2{center.x + float(x*std::sin(ego[2]) - y*std::cos(ego[2])) * scale,
+                  center.y - float(x*std::cos(ego[2]) + y*std::sin(ego[2])) * scale};
+  };
+  auto* draw = ImGui::GetWindowDrawList();
+  Captions names;
+  draw->PushClipRect(origin, end, true);
+  draw->AddRectFilled(origin, end, dark, 6.f);
+  for (int ring = 1; ring <= 3; ++ring)
+    draw->AddCircle(center, ring * radius * scale / 3.f, IM_COL32(49, 68, 83, 255), 72);
+  draw->AddTriangleFilled({center.x, center.y-10}, {center.x-6, center.y+6}, {center.x+6, center.y+6}, IM_COL32_WHITE);
+  for (const auto& t : row.at(Model())) {
+    const auto p = point(t.at("xy"));
+    if (std::hypot(p.x-center.x, p.y-center.y) > radius*scale) continue;
+    const auto color = t.at("coasting").get<bool>() ? muted : aqua;
+    ImVec2 prev = p;
+    for (const auto& xy : t.at("trail")) {
+      const auto current = point(xy);
+      if (&xy != &t.at("trail").front()) draw->AddLine(prev, current, color, 1.5f);
+      prev = current;
+    }
+    if (t.at("coasting").get<bool>()) draw->AddLine(prev, p, muted);
+    draw->AddCircleFilled(p, 4.f, color);
+    names.Add(draw, p, std::to_string(t.at("id").get<int>()), color, false);
+  }
+  draw->AddText({origin.x+8, origin.y+6}, muted, near_only ? "15 m" : "30 m");
+  draw->PopClipRect();
+}
+
+
+void Scores(const Json& scores)
+{
+  if (!ImGui::BeginTable("##TrackingScores", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) return;
+  const bool compact = ImGui::GetContentRegionAvail().x < 6 * ImGui::CalcTextSize("False positives  ").x;
+  for (auto name : {"Model", "IDF1", compact ? "IDSW" : "ID switches",
+                    compact ? "Kept" : "View changes", "Missed", compact ? "FP" : "False positives"})
+    ImGui::TableSetupColumn(name);
+  ImGui::TableHeadersRow();
+  for (int i = 0; i < 2; ++i) {
+    const auto& s = scores.at(i ? "ekf" : "kf");
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    if (ImGui::Selectable(compact ? (i ? "EKF" : "KF") : (i ? "EKF · Turn" : "KF · Linear"), turning == bool(i))) {
+      turning = i;
+      event_index = -1;
+    }
+    ImGui::TableNextColumn(); ImGui::Text("%.1f%%", 100*s.at("idf1").get<double>());
+    ImGui::TableNextColumn(); ImGui::Text("%d", s.at("switches").get<int>());
+    ImGui::TableNextColumn(); ImGui::Text(compact ? "%d/%d" : "%d / %d kept", s.at("retained").get<int>(), s.at("handoffs").get<int>());
+    ImGui::SetItemTooltip("Same ID when the highest-confidence camera changed on consecutive matched frames.");
+    ImGui::TableNextColumn(); ImGui::Text("%d", s.at("missed").get<int>());
+    ImGui::TableNextColumn(); ImGui::Text("%d", s.at("false_positives").get<int>());
+  }
+  ImGui::EndTable();
+}
+
+void Review(const fs::path& raw)
+{
+  const auto& frames = report.at("frames");
+  const int count = static_cast<int>(frames.size());
+  SameLineIfFits("Near · 15 m");
+  ImGui::SetNextItemWidth(138);
+  if (ImGui::BeginCombo("##Radius", near_only ? "Near · 15 m" : "Full · 30 m")) {
+    if (ImGui::Selectable("Near · 15 m", near_only)) { near_only = true; event_index = -1; }
+    if (ImGui::Selectable("Full · 30 m", !near_only)) { near_only = false; event_index = -1; }
+    ImGui::EndCombo();
+  }
+  SameLineIfFits("nuScenes Mini · 404 frames · 6 cameras");
+  ImGui::TextDisabled("nuScenes Mini · %d frames · 6 cameras", count);
+  const auto& metrics = report.at("metrics").at(near_only ? "15" : "30");
+  Scores(metrics);
+  const auto& result = metrics.at(Model());
+  const auto& events = result.at("events");
+  auto next = [&](bool change) {
+    const int n = int(events.size());
+    for (int i = 1; i <= n; ++i) {
+      const int pos = ((parked ? -1 : event_index) + i) % n;
+      const auto& item = events.at(pos);
+      if (!item.at(change ? "transfer" : "switched").get<bool>()) continue;
+      parked = false;
+      event_index = pos;
+      frame = item.at("index").get<int>();
+      camera = item.at("camera").is_null() ? 0 : item.at("camera").get<int>();
+      playing = false;
+      return;
+    }
+  };
+  ImGui::BeginDisabled(result.at("handoffs") == 0);
+  if (ImGui::Button("Next view change")) next(true);
+  ImGui::EndDisabled();
+  SameLineIfFits("Next ID switch");
+  ImGui::BeginDisabled(result.at("switches") == 0);
+  if (ImGui::Button("Next ID switch")) next(false);
+  ImGui::EndDisabled();
+  if (result.contains("drift") && !result.at("drift").empty()) {
+    SameLineIfFits("Parked car drift");
+    if (ImGui::Button("Parked car drift")) {
+      const auto& drifts = result.at("drift");
+      event_index = parked ? (event_index+1) % int(drifts.size()) : 0;
+      parked = true;
+      playing = false;
+      const auto& issue = drifts.at(event_index);
+      frame = issue.at("index").get<int>();
+      camera = issue.at("camera").get<int>();
+    }
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      ImGui::SetTooltip("Tracks matched to parked labels, highest speed first. Check for incorrect matches.");
+  }
+  if (event_index >= 0) {
+    SameLineIfFits("Back to scene");
+    if (ImGui::Button("Back to scene")) event_index = -1;
+  }
+  if (event_index >= 0) {
+    const auto& event = (parked ? result.at("drift") : events).at(event_index);
+    const auto& prior = frames.at(event.at("before").get<int>());
+    const auto& current = frames.at(frame);
+    const bool changed = !parked && event.at("switched").get<bool>();
+    const auto color = changed || parked ? amber : aqua;
+    if (parked) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color),
+        "Parked label   ·   Track speed %.2f m/s   ·   %d/%d pairs above 0.5 m/s",
+        event.at("speed").get<double>(), result.at("parked_drift").get<int>(), result.at("parked_pairs").get<int>());
+    else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s   ·   #%d to #%d   ·   %.2f s",
+        changed ? "ID switched" : "ID kept", event.at("old_id").get<int>(), event.at("id").get<int>(),
+        (current.at("timestamp_ns").get<long long>() - prior.at("timestamp_ns").get<long long>()) * 1.e-9);
+    const auto area = ImGui::GetContentRegionAvail();
+    const bool wide = area.x > 820;
+    const float w = wide ? (area.x - 12.f)/2 : area.x;
+    const float h = (wide ? area.y : area.y/2) - ImGui::GetTextLineHeightWithSpacing() - 12.f;
+    if (h < 1) return;
+    const auto start = ImGui::GetCursorPos();
+    for (int i = 0; i < 2; ++i) {
+      const auto& view = i ? current : prior;
+      const auto& channel = event.at(i ? "camera" : "old_camera");
+      const auto id = event.at(i ? "id" : "old_id").get<int>();
+      if (i && wide) ImGui::SetCursorPos({start.x + w + 12, start.y});
+      if (channel.is_null()) {
+        ImGui::Text("Track #%d · Predicted position only", id);
+        if (i && wide) ImGui::SetCursorPosX(start.x + w + 12);
+        DrawTopView(view, std::min(w, h));
+      } else {
+        const int cam = channel.get<int>();
+        ImGui::Text("%s   ·   %s   ·   #%d", view.at("scene").get_ref<const std::string&>().c_str(),
+          view.at("cameras").at(cam).at("name").get_ref<const std::string&>().c_str(), id);
+        if (i && wide) ImGui::SetCursorPosX(start.x + w + 12);
+        DrawCamera(raw, view, cam, id, i, w, h, i ? color : aqua);
+      }
+    }
+    return;
+  }
+
+  if (playing && frame+1 < count) {
+    const auto dt = (frames.at(frame+1).at("timestamp_ns").get<long long>() -
+                     frames.at(frame).at("timestamp_ns").get<long long>()) * 1.e-9;
+    if (ImGui::GetTime() - last_step >= std::clamp(dt, .02, 1.)) {
+      if (frames.at(frame+1).at("scene") != frames.at(frame).at("scene")) playing = false;
+      else ++frame;
+      last_step = ImGui::GetTime();
+    }
+  }
+  if (frame+1 == count) playing = false;
+  if (ImGui::GetItemRectMax().x + ImGui::GetStyle().ItemSpacing.x + 202.f <=
+      ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x) ImGui::SameLine();
+  const auto& cameras = frames.at(frame).at("cameras");
+  ImGui::SetNextItemWidth(202);
+  if (ImGui::BeginCombo("##Channel", cameras.at(camera).at("name").get_ref<const std::string&>().c_str())) {
+    for (int i = 0; i < 6; ++i)
+      if (ImGui::Selectable(cameras.at(i).at("name").get_ref<const std::string&>().c_str(), camera == i)) camera = i;
+    ImGui::EndCombo();
+  }
+  if (ImGui::Button(playing ? "Pause" : "Play")) {
+    if (frame+1 == count) frame = 0;
+    else if (frames.at(frame+1).at("scene") != frames.at(frame).at("scene")) ++frame;
+    playing = !playing;
+    last_step = ImGui::GetTime();
+  }
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(-1);
+  int number = frame + 1;
+  if (ImGui::SliderInt("##Frame", &number, 1, count, "Frame %d", ImGuiSliderFlags_AlwaysClamp)) {
+    frame = number-1;
+    playing = false;
+  }
+  const auto& row = frames.at(frame);
+  ImGui::TextWrapped("%s   ·   %s   ·   Gray tracks are predictions during missed detections.",
+                     row.at("scene").get_ref<const std::string&>().c_str(), turning ? "EKF" : "KF");
+  const auto area = ImGui::GetContentRegionAvail();
+  if (area.x <= 1 || area.y <= 1) return;
+  const bool wide = area.x > 800.f;
+  const float side = wide ? std::min(area.y, area.x * .35f) : std::min(area.x, area.y * .48f);
+  const auto start = ImGui::GetCursorPos();
+  DrawCamera(raw, row, camera, -1, 0, wide ? area.x - side - 10 : area.x, wide ? area.y : side, aqua);
+  if (wide) ImGui::SetCursorPos({start.x + area.x - side, start.y});
+  DrawTopView(row, side);
+}
+}
+
+void OpenSurroundTracking() { visible = requested = true; }
+
+void DrawSurroundTracking(const fs::path& home)
+{
+  try {
+    if (const auto file = job.Poll()) Load(*file);
+    if (requested && !home.empty() && report.is_null()) Latest(home / "surround-tracking" / "runs");
+  } catch (const std::exception& problem) { error = problem.what(); }
+  if (!visible) return;
+  const auto* viewport = ImGui::GetMainViewport();
+  const auto size = viewport->WorkSize;
+  const ImVec2 limit{std::max(1.f, size.x-24), std::max(1.f, size.y-24)};
+  ImGui::SetNextWindowSizeConstraints({0,0}, limit);
+  if (std::exchange(requested, false)) {
+    ImGui::SetNextWindowFocus();
+    ImGui::SetNextWindowCollapsed(false);
+    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f,.5f});
+    ImGui::SetNextWindowSize({std::min(limit.x, 1360.f), std::min(limit.y, 780.f)});
+  }
+  if (ImGui::Begin("Surround tracking", &visible)) {
+    const auto raw = home / "datasets/nuscenes-mini/raw";
+    std::error_code ec;
+    if (job.Active()) {
+      ImGui::TextUnformatted("Tracking vehicles and pedestrians…");
+      ImGui::SameLine();
+      if (ImGui::Button("Stop")) job.Cancel();
+    } else if (!fs::is_regular_file(raw / "v1.0-mini/scene.json", ec)) {
+      if (ImGui::Button("Download nuScenes Mini…")) OpenNuScenesMiniDownload();
+    } else if (ImGui::Button(report.is_null() ? "Track nuScenes Mini" : "Run again")) {
+      try { job.StartSurroundTracking(home); error.clear(); }
+      catch (const std::exception& problem) { error = problem.what(); }
+    }
+    ImGui::SetItemTooltip("YOLOX-s and TrackEval are installed on first use. Uses recorded ego poses and camera calibration.");
+    if (report.is_null())
+      ImGui::TextWrapped("Compare linear and turning motion on six cameras. Inspect ID changes between views.");
+    else {
+      try { Review(raw); }
+      catch (const std::exception& problem) { error = problem.what(); playing = false; }
+    }
+    if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+  }
+  ImGui::End();
+  if (!visible) { playing = false; job.Cancel(); }
+}
+
+void ReleaseSurroundTracking()
+{
+  job.Cancel();
+  images = {};
+  renderer.reset();
+  playing = false;
+}
+}

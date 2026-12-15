@@ -23,6 +23,7 @@ public:
   void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                             const std::filesystem::path& predictions, const std::filesystem::path& reference,
                             const std::string& model);
+  void StartSurroundTracking(const std::filesystem::path& home);
   void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                                const std::filesystem::path& report);
   void StartSensorFeedback(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,

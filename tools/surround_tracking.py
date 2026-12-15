@@ -1,0 +1,99 @@
+"""Reproducible multi-camera KF and EKF comparison on nuScenes Mini."""
+import argparse
+from collections import defaultdict
+import json
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+
+if __package__:
+    from .fusion_comparison import CATEGORY, nusc
+    from .nuscenes_download import install_lock
+    from .surround_observations import detect_all, observations
+    from .surround_filter import Tracker
+    from .tracking_evaluation import TRACK_EVAL, scoring_python
+else:
+    from fusion_comparison import CATEGORY, nusc
+    from nuscenes_download import install_lock
+    from surround_observations import detect_all, observations
+    from surround_filter import Tracker
+    from tracking_evaluation import TRACK_EVAL, scoring_python
+
+
+def track(frames, root):
+    groups = defaultdict(list)
+    for frame in frames:
+        groups[frame["scene"]].append(frame)
+    output = []
+    for scene, group in groups.items():
+        models = dict(kf=Tracker(False), ekf=Tracker(True))
+        for frame in group:
+            ego = np.asarray(frame["world_from_ego"])
+            sensors = frame["cameras"]
+            time = frame["timestamp_ns"]
+            if len(sensors) != 6 or len({c["camera_id"] for c in sensors}) != 6 or any(
+                    abs(c["timestamp_ns"] - time) > 100_000_000 for c in sensors):
+                raise ValueError("Expected six distinct camera views within 100 ms of the keyframe")
+            objects = observations(frame)
+            cameras = [dict(name=c["camera_id"], image=str(Path(c["image"]).relative_to(root).as_posix()),
+                            offset_ms=(c["timestamp_ns"]-time)/1e6) for c in sensors]
+            row = dict(frame=frame["frame"], scene=scene, sample=frame["sample_token"], timestamp_ns=time,
+                       ego=[*ego[:2, 3], np.arctan2(ego[1, 0], ego[0, 0])], cameras=cameras)
+            for name, model in models.items():
+                row[name] = model.step((time - group[0]["timestamp_ns"])*1.e-9, objects)
+            output.append(row)
+    if not output:
+        raise ValueError("No camera keyframes available")
+    return output
+
+
+def evaluate(rows, root, runtime, output, weights):
+    tables = root / "v1.0-mini"
+    categories = nusc._index(nusc._records(tables / "category.json"), "token", "category")
+    labels = nusc._load_annotations(tables, {r["sample"] for r in rows}, categories)
+    parked_tags = {a["token"] for a in nusc._records(tables / "attribute.json") if a["name"] == "vehicle.parked"}
+    parked = {(a["sample_token"], a["instance_token"]) for a in nusc._records(tables / "sample_annotation.json")
+              if parked_tags.intersection(a["attribute_tokens"])}
+    for row in rows:
+        row["gt"] = []
+        for a in labels.get(row["sample"], ()):
+            name = CATEGORY.get(a.category_name)
+            if name in ("car", "pedestrian"):
+                row["gt"].append(dict(id=a.instance_token, kind="person" if name == "pedestrian" else name,
+                                      xy=a.translation[:2], parked=(row["sample"], a.instance_token) in parked))
+    data = dict(type="SurroundTracking", schema_version=1, dataset="nuScenes Mini", frames=rows,
+                weights=weights, detector="YOLOX-s", trackeval=TRACK_EVAL, gate_m=2.,
+                max_skew_ms=max(abs(c["offset_ms"]) for r in rows for c in r["cameras"]))
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as folder:
+        stage = Path(folder) / "result"
+        stage.mkdir()
+        report = stage / "report.json"
+        report.write_text(json.dumps(data, allow_nan=False))
+        subprocess.run([str(scoring_python(runtime)), "-IBu", str(Path(__file__).with_name("surround_metrics.py")),
+                        str(report)], check=True)
+        stage.rename(output)
+
+
+def run(home, output):
+    root = home / "datasets/nuscenes-mini/raw"
+    cache = home / "surround-tracking"
+    if not (root / "v1.0-mini/scene.json").is_file():
+        raise ValueError("Download nuScenes Mini before starting surround tracking")
+    cache.mkdir(parents=True, exist_ok=True)
+    with install_lock(cache / ".lock"):
+        cv2.setNumThreads(5)
+        frames, weights = detect_all(cache, root)
+        rows = track(frames, root)
+        evaluate(rows, root, home / "tracking-evaluations" / ("trackeval-" + TRACK_EVAL), output, weights)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("home", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    run(args.home, args.output)

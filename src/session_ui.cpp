@@ -14,6 +14,7 @@
 #include "camera_lidar_preview.hpp"
 #include "vector_map_review_ui.hpp"
 #include "navsim_review_ui.hpp"
+#include "surround_tracking_ui.hpp"
 #include "waymax_review_ui.hpp"
 #include "stride_review_ui.hpp"
 #include "drivema_review_ui.hpp"
@@ -802,6 +803,7 @@ void DrawSessionMenu(bool busy)
 {
   const bool available = !busy && !picker.Active() && !loading.valid();
   DrawDrivingExamples(available);
+  if (ImGui::MenuItem("Surround tracking…", nullptr, false, available)) OpenSurroundTracking();
   const bool recording_menu = active_session && ImGui::BeginMenu("Recording", available);
   if (!active_session || recording_menu) {
     if (active_session) {
@@ -873,6 +875,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 {
   PollFilePicker();
   const auto datasets = DrivingDatasets();
+  DrawSurroundTracking(datasets.parent_path());
   DrawNavsimReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "trajectory-reviews");
   if (current == Workspace::Vision) {
     DrawVectorMapReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "vector-map-reviews");

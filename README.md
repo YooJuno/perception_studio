@@ -2,7 +2,7 @@
 
 공개 데이터셋으로 카메라·LiDAR 인식, 매핑, 산업용 3D 비전을 연구하는 도구. 현재 범위는 저장된 데이터셋의 재생·분석·학습 입력 준비이며, 실제 로봇 연결이나 실기 검증을 요구하지 않는다.
 
-[공개 예제로 시작](#공개-예제로-시작하기) · [다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
+[공개 예제로 시작](#공개-예제로-시작하기) · [다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [스트라드비젼 서라운드 추적](#스트라드비젼-서라운드-추적) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](docs/ROADMAP.md)
 
 - **Vision**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
 - **LiDAR**의 점군 재생, 지면 분리, 객체 검출·추적, ROI, LiDAR/IMU 매핑
@@ -18,6 +18,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 | 작업 | Tools 메뉴 |
 | --- | --- |
 | 예제 열기·가져오기 | Driving examples |
+| 카메라 6대의 차량·보행자 추적과 ID 비교 | Surround tracking |
 | 프레임 이동·카메라 투영·시각 동기화 검사 | Recording |
 | 재방문 검색·루프 승인·궤적 평가 | Mapping and odometry |
 | 씬 검출·3D 박스 수정 | Detection and labels |
@@ -235,6 +236,27 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | 3. 도로 구조와 학습 데이터 | nuScenes 도로 벡터·BEV 마스크·카메라 투영, 승인 학습 묶음과 씬별 갱신, MapTR 벡터 AP와 오류 검수. 다음은 전체 validation·CUDA 확인과 재구성 지도 버전 관리. [도로 구조 라벨](#nuscenes-도로-구조-라벨) · [Occ3D](https://github.com/Tsinghua-MARS-Lab/Occ3D) |
 | 4. 멀티카메라 모델 | CUDA에서 원본 체크포인트로 동일 nuScenes validation을 먼저 평가. mAP·NDS·지연·메모리를 기록한 뒤 공식 라벨 학습과 LiDAR 후보 라벨을 추가한 학습을 비교. [BEVFormer](https://github.com/fundamentalvision/BEVFormer) · [DETR3D](https://github.com/WangYueFt/detr3d) |
 | 5–6. E2E·VLA·World Model | NAVSIM 기준선·단기 카메라 공동학습, Alpamayo 궤적과 설명 검수. 다음은 반응형 시뮬레이터의 폐루프·RL 비교, 언어 입력과 미래 장면 표현 효과 비교. [NAVSIM v2 평가](#navsim-v2-평가) · [모티프드라이브 E2E/VLA 공고](https://www.wanted.co.kr/wd/401192) |
+
+### 스트라드비젼 서라운드 추적
+
+[Algorithm Engineer 공고](https://stradvision.career.greetinghr.com/ko/o/166953)의 주행·주차 인식 과제 중 카메라 간 객체 추적과 성능 평가. 도심 주행 중 카메라가 바뀌거나 검출이 잠시 끊겨도 같은 차와 보행자의 ID가 유지되는지 확인한다.
+
+1. **Tools → Surround tracking…**에서 nuScenes Mini 다운로드 후 **Track nuScenes Mini** 선택. 첫 실행 시 YOLOX-s와 TrackEval 설치. 이후 마지막 결과 자동 열기.
+2. **Near · 15 m** 또는 **Full · 30 m**에서 **KF**(등속 직선)와 **EKF**(회전율 추정) 행 선택. 영상과 조감도에서 같은 번호로 물체 확인. 회색은 검출이 끊긴 동안의 예측 위치.
+3. **Next view change**로 대표 카메라 전환, **Next ID switch**로 ID 변경 전후 비교. **Parked car drift**는 주차 라벨과 연결된 트랙 중 추정 속도가 0.5 m/s를 넘는 사례를 빠른 순서로 표시.
+
+nuScenes Mini 10개 씬, 404개 시점, 영상 2,424장. [전체 측정값](docs/experiments/surround-tracking.json)
+
+| 거리 | 추적기 | IDF1 ↑ | ID 변경 ↓ | 카메라 전환 시 ID 유지 |
+| --- | --- | ---: | ---: | ---: |
+| 15 m | KF | 47.7% | 117 | 147/176 |
+| 15 m | EKF | 46.3% | 144 | 147/180 |
+| 30 m | KF | 28.9% | 352 | 216/257 |
+| 30 m | EKF | 28.1% | 391 | 217/262 |
+
+- **입력** — 카메라 영상, 보정값, 기록된 차량 자세. 검출 상자 하단 중앙을 평지에 투영해 위치 추정. LiDAR 점군과 정답 라벨은 추적 입력에서 제외.
+- **평가** — 추적 후 같은 종류의 정답과 수평 거리 2 m 이내에서 대응. TrackEval 1.3.0의 CLEAR와 Identity 사용. 두 시점 모두 관측되고 정답에 대응한 연속 프레임에서 최고 신뢰도 카메라가 바뀐 횟수를 추적기별로 집계. nuScenes 공식 점수와 별도.
+- **해석** — 15 m KF에서 연속 두 시점 모두 같은 ID로 주차 차량 라벨에 대응한 209쌍 중 184쌍의 추정 속도가 0.5 m/s 초과. 거리 추정과 인접 차량 오대응을 점검하기 위한 수치. 실제 주차 기동 성능은 별도 검증 필요.
 
 ### 씨메스로보틱스 3D Vision
 

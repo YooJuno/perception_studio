@@ -1,0 +1,79 @@
+{
+  "type": "SurroundTracking",
+  "schema_version": 1,
+  "dataset": "nuScenes Mini",
+  "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+  "detector": "YOLOX-s",
+  "trackeval": "1.3.0",
+  "gate_m": 2.0,
+  "max_skew_ms": 48.349,
+  "metrics": {
+    "15": {
+      "kf": {
+        "idf1": 0.47655373569665693,
+        "switches": 117,
+        "matched": 1220,
+        "missed": 988,
+        "false_positives": 1029,
+        "handoffs": 176,
+        "retained": 147,
+        "parked_boxes": 524,
+        "parked_pairs": 209,
+        "parked_drift": 184
+      },
+      "ekf": {
+        "idf1": 0.4633707865168539,
+        "switches": 144,
+        "matched": 1217,
+        "missed": 991,
+        "false_positives": 1025,
+        "handoffs": 180,
+        "retained": 147,
+        "parked_boxes": 524,
+        "parked_pairs": 181,
+        "parked_drift": 161
+      }
+    },
+    "30": {
+      "kf": {
+        "idf1": 0.2888981288981289,
+        "switches": 352,
+        "matched": 2216,
+        "missed": 4574,
+        "false_positives": 3019,
+        "handoffs": 257,
+        "retained": 216,
+        "parked_boxes": 2136,
+        "parked_pairs": 422,
+        "parked_drift": 375
+      },
+      "ekf": {
+        "idf1": 0.28096149047658653,
+        "switches": 391,
+        "matched": 2203,
+        "missed": 4587,
+        "false_positives": 3030,
+        "handoffs": 262,
+        "retained": 217,
+        "parked_boxes": 2136,
+        "parked_pairs": 378,
+        "parked_drift": 342
+      }
+    }
+  },
+  "frames": 404,
+  "images": 2424,
+  "scenes": [
+    "scene-0061",
+    "scene-0103",
+    "scene-0553",
+    "scene-0655",
+    "scene-0757",
+    "scene-0796",
+    "scene-0916",
+    "scene-1077",
+    "scene-1094",
+    "scene-1100"
+  ],
+  "report_sha256": "1d185955f5512077c01b2f0bd23d91c80d340e07831f0e4f518d08b8b6e9432b"
+}

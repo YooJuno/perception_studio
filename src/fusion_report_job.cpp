@@ -48,6 +48,12 @@ void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::p
     "--model", model, "--cache", (reports_root / "upstream").u8string()}, "vector_map_review.py");
 }
 
+void FusionReportJob::StartSurroundTracking(const fs::path& home)
+{
+  if (home.empty()) throw std::runtime_error("Perception Studio data directory unavailable.");
+  StartReport(home, home / "surround-tracking" / "runs", {}, "surround_tracking.py");
+}
+
 void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs::path& reports_root,
                                               const fs::path& report)
 {
