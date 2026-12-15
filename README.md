@@ -247,7 +247,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Tracking → CAN motion | Track nuScenes Mini | 같은 카메라·LiDAR KF에서 기록 위치, 자전거, 4륜 전환. Vehicle settings는 Vehicle motion 탭과 공유 |
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
-| Parking video | First 120 또는 Run 1,870 frames | 지하주차장 연속 영상과 휠·IMU 기록. Paint markings와 VPS-Net 전환, 구획 ID 재연결과 점유 판정 변화 확인 |
+| Parking video | Data 1 또는 Data 3 → First 120 또는 전체 실행 | 지하주차장 영상과 휠·IMU. Single frame, Multi-frame, VPS-Net 비교. Next inferred로 보완된 구획 확인 |
 | Vehicle motion | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
 
 **추적** · nuScenes Mini 10개 씬, 404개 시점, 영상 2,424장. [30 m 포함 전체 측정값](docs/experiments/surround-tracking.json)
@@ -259,6 +259,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Camera EKF | 46.3% | 144 | 991 | 1.08 m | 1.25 m/s |
 | Fusion EKF | 70.1% | 136 | 341 | 0.24 m | 0.67 m/s |
 | Fusion Stop | 70.8% | 113 | 336 | 0.22 m | 0.05 m/s |
+| Fusion Link · 오프라인 | 72.9% | 100 | 339 | 0.23 m | 0.70 m/s |
 
 - **입력** — YOLOX-s 검출, 보정값, 기록된 차량 자세. Camera는 상자 하단의 평지 투영, Fusion은 상자 안의 LiDAR 깊이 군집과 물체 폭을 이용한 중심 추정. 지지가 부족한 경우 기존 투영 사용. 노란 점은 추정에 쓴 반사점, 회색은 검출이 끊긴 동안의 예측 위치.
 - **검수** — Next view change는 연속 프레임의 대표 카메라 전환, Next ID switch는 ID 변경, Parked car drift는 주차 차량 라벨에 연속 대응한 동일 ID의 추정 속도가 0.5 m/s를 넘는 장면. Position error and timing에서 지연 및 오차 확인.
@@ -267,6 +268,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 **가림 전후 ID** · Tracking → After occlusion에서 ID가 바뀐 사례부터 전후 영상과 확대 화면 확인. [nuScenes Mini 가시성별 결과](docs/experiments/surround-visibility.json). 동일 씬·거리 안에서 같은 객체의 주석이 연속되고, 가시성이 60% 이상에서 0–40% 구간을 거쳐 60% 이상으로 돌아온 경우만 포함. 양 끝에서 실제로 관측해 정답과 연결한 경우만 ID 유지 여부를 비교. 예측만 이어진 프레임은 제외.
 
 15 m 이내 404프레임에서 가림 구간 27건. Fusion KF는 직전에 24건, 양쪽에서 21건을 관측했고 17건에서 같은 ID를 유지. Camera KF는 각각 12건, 7건, 3건. 가시성 라벨은 사후 평가에만 사용.
+
+**끊긴 ID 연결** · Tracking → Fusion Link → Review links. 같은 씬에서 최대 3초 간격으로 분리된 Fusion KF 궤적을 양방향 속도 예측과 영상 색 분포로 대조. 이후 장면까지 사용하며 관측 위치와 누락 수는 그대로 유지. [30 m 이내](docs/experiments/surround-relink.json) ID 변경 477 → 461회, 가림 전후 ID 유지 35 → 39건(양쪽 관측 64건). 연결 전 KF 기준으로 정답 ID 일치 16건, 불일치 1건, 판정 불가 3건. 불일치부터 양쪽 카메라로 검수.
 
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
@@ -277,13 +280,16 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 [DMPR-PS](https://github.com/Teoge/DMPR-PS)는 검출한 입구에 직각으로 구획을 가정. [VPS-Net](https://github.com/weili1457355863/VPS-Net)은 원본 YOLOv3 검출기와 67°·90°·129° 분류로 구획 방향을 추정. 대응된 2,153개 구획의 각도 오차는 모두 10° 이내. 점유 판정은 두 방식 모두 VPS-Net의 분류기를 사용. 정답과 연결된 구획에서 자차 등 제외 후 상태를 채점하므로 검출기에 따라 분모가 다름.
 
-**연속 주차 영상** · [ParkRecon3D](https://huggingface.co/datasets/pipa83165/ParkRecon3D) data3의 지하주차장 BEV 약 188초, 휠·IMU, 구획 주석. 원본 ZIP에서 필요한 범위 약 480 MB만 받아 SHA-256 확인. 원본 중심부 1,260 × 1,260 px을 600 × 600 px로 변환. 두 끝점이 화면 안에 있는 입구를 대상으로 각 점의 오차가 0.4 m 이내인 경우만 일대일 대응. 참조점 번호 오류 4프레임은 재생만 지원.
+**연속 주차 영상** · [ParkRecon3D](https://huggingface.co/datasets/pipa83165/ParkRecon3D)의 지하주차장 합성 영상, 휠 속도, IMU. 선택한 녹화의 필요한 부분만 내려받아 SHA-256 확인. 중앙 1,260 × 1,260 px을 600 × 600 px로 변환. 화면에 두 끝점이 모두 있는 입구를 각 끝점 오차 0.4 m 이내에서 일대일 대응.
 
-- **Paint markings**는 T자·ㄱ자 도색 방향, 폭과 평행 조건을 이용한 Studio 검출기. **VPS-Net**은 위 사진 평가와 같은 모델과 가중치 사용.
-- 휠 속도(km/h 가정)와 IMU 각속도로 영상 이동량을 예측하고 양방향 광류와 RANSAC으로 정합. 영상 정합이 실패하거나 센서 예측과 0.28 m 넘게 어긋나면 Wheel + IMU 표시. 둘 다 사용할 수 없거나 영상 간격이 200 ms를 넘으면 연결 종료. 같은 ID를 160–500 ms 간격으로 다시 관측하면 + 표시. ID와 점유 변화는 모델 출력이며 이 영상에서 정답으로 검증한 항목은 입구 위치뿐.
-- 휠과 IMU는 50 ms 이내 가장 가까운 값만 표시. 후진 휠 신호는 첫 영상 이전에 종료. 후진 주차 영상 성능은 미검증. 첫 120프레임은 도색 검출 조건 조정에 사용해 이후 구간을 별도 집계.
-- [121–1,870프레임](docs/experiments/parking-sequence.json)에서 도색 검출은 정밀도 85.4%, 재현율 45.1%. VPS-Net은 각각 64.9%, 5.3%. 정답 입구 6,547건 기준. 다른 주차장으로 일반화할 때 인식 누락이 많아 수동 검수 필요.
-- 휠·IMU 보정으로 구획 추적 초기화 1,055회 → 71회. 간격 140 ms 이하인 인접 프레임에서 양 끝점이 각각 0.7 m 이내로 유일하게 대응하고 양쪽 모두 검출된 구획만 비교. 도색 검출 2,615쌍 중 같은 ID로 이어진 구간 1,341쌍 → 2,527쌍. 지속 ID 정답이 없어 위치를 이용한 연속성 참고값으로만 사용.
+| [평가 구간](docs/experiments/parking-temporal.json) | 정답 입구 | 단일 프레임 정밀도 / 재현율 | 여러 프레임 정밀도 / 재현율 |
+| --- | ---: | ---: | ---: |
+| Data 1 전체 · 1,426프레임 · 147초 · 385 MB | 5,732 | 69.4% / 25.2% | 79.6% / 39.6% |
+| Data 3 중 121–1,870프레임 · 전체 188초 · 480 MB | 6,547 | 85.4% / 45.1% | 93.6% / 64.1% |
+
+- **Single frame**은 T자·ㄱ자 도색 방향, 폭, 평행 조건으로 검출. **Multi-frame**은 앞뒤 영상을 정합해 5개 이상 프레임에서 지지받은 입구를 추정. 현재 프레임 단독 근거가 약하면 ~ 표시. **VPS-Net**은 주차 사진과 같은 가중치 사용.
+- [이동 보정](docs/experiments/parking-sequence.json)은 휠 속도(km/h 가정)와 IMU 각속도, 양방향 광류와 RANSAC 사용. 센서는 50 ms 이내 값만 대응. 영상 간격 200 ms 초과 또는 이동 보정 실패 시 추적 초기화. 160–500 ms 간격으로 다시 관측한 ID에 + 표시.
+- Data 3의 첫 120프레임에서 검출 조건 조정. 나머지 구간과 Data 1은 고정 설정으로 검증. Data 3의 참조점 번호 오류 4프레임은 채점 제외. 구획 ID·점유 변화는 진단용. 두 영상 모두 네 휠이 동시에 후진인 프레임은 없음.
 
 **자차 운동과 추적** · [동일한 394프레임 비교](docs/experiments/surround-pose-tracking.json). 카메라 6대와 LiDAR의 개별 시각에 휠 속도·조향각을 적분해 센서 간 시차를 보정. 구간 밖이거나 200 ms를 넘는 CAN 공백을 포함하는 데이터는 제외. CAN 추적기는 고정 센서 보정값과 바퀴 궤적만 사용. 추적 결과를 평가할 때 각 시점 차량 기준으로 정렬하고, 자차의 누적 위치 오차는 첫 시점만 정렬해 별도 표시.
 

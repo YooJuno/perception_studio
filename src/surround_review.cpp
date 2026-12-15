@@ -109,7 +109,9 @@ struct Review {
 };
 
 Review road{"surround-semantics", "SurroundSemantics"};
-Review sequence{"parking-sequences", "ParkingSequence"};
+Review garage3{"parking-sequences", "ParkingSequence"};
+Review garage1{"parking-sequences/data1", "ParkingSequence"};
+bool firstRecording{};
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
 bool useVps{};
@@ -453,6 +455,17 @@ void Slots(const fs::path &home)
 
 void ParkingVideo(const fs::path &home)
 {
+  ImGui::SetNextItemWidth(195);
+  if (ImGui::BeginCombo("##Recording", firstRecording ? "Data 1 · 147 s" : "Data 3 · 188 s")) {
+    if (ImGui::Selectable("Data 1 · 147 s", firstRecording))
+      firstRecording = true;
+    if (ImGui::Selectable("Data 3 · 188 s", !firstRecording))
+      firstRecording = false;
+    ImGui::EndCombo();
+  }
+  auto &sequence = firstRecording ? garage1 : garage3;
+  sequence.Latest(home);
+  SameLineIfFits("Run 1,870 frames");
   if (sequence.job.Active()) {
     static std::string progress;
     static double updated{};
@@ -462,26 +475,28 @@ void ParkingVideo(const fs::path &home)
     }
     sequence.Start("", progress.empty() ? "Preparing ParkRecon3D…" : progress.c_str());
   } else {
-    if (sequence.Start("Run 1,870 frames", ""))
-      sequence.job.StartParkingSequence(home, false);
+    if (sequence.Start(firstRecording ? "Run 1,426 frames" : "Run 1,870 frames", ""))
+      sequence.job.StartParkingSequence(home, false, firstRecording);
     SameLineIfFits("First 120");
     if (!sequence.report.is_null() && sequence.report.value("quick", false)) {
       if (ImGui::Button("Full results")) {
         sequence.scanned = false;
         sequence.Latest(home);
         if (sequence.report.value("quick", false))
-          sequence.error = "No full results yet. Choose Run 1,870 frames.";
+          sequence.error = "Run the full recording first.";
       }
     } else if (!sequence.job.Active() && ImGui::Button("First 120")) {
       sequence.error.clear();
-      sequence.job.StartParkingSequence(home, true);
+      sequence.job.StartParkingSequence(home, true, firstRecording);
     }
   }
   if (sequence.report.is_null()) {
-    ImGui::TextWrapped("ParkRecon3D · Underground parking, 188 s. Track slot entrances with VPS-Net or line markings. First use downloads 480 MB of video and sensor data plus missing VPS-Net files.");
+    ImGui::TextWrapped("ParkRecon3D · Track parking entrances from a single frame or a sequence. "
+                      "First use downloads %d MB of video and sensor data plus missing VPS-Net files.",
+                      firstRecording ? 385 : 480);
     return;
   }
-  SequenceView(home / "parking-sequences/images", sequence.report, sequence.index, Photo);
+  SequenceView(home / sequence.folder / "images", sequence.report, sequence.index, Photo);
 }
 
 void Trajectories(const Json &sample)
@@ -588,7 +603,7 @@ void VehicleSettings()
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &sequence, &motion, &road}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -617,13 +632,13 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
   };
   page("Road and obstacles", road, [&] { Road(home, tracking, frame, camera); });
   page("Parking slots", useVps ? vps : dmpr, [&] { Slots(home); });
-  page("Parking video", sequence, [&] { ParkingVideo(home); });
+  page("Parking video", firstRecording ? garage1 : garage3, [&] { ParkingVideo(home); });
   page("Vehicle motion", motion, [&] { Motion(home); });
 }
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &sequence, &motion, &road})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road})
     panel->job.Cancel();
 }
 

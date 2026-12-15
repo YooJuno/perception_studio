@@ -70,11 +70,12 @@ void FusionReportJob::StartParking(const fs::path& home, ParkingSet samples, boo
   StartReport(root, root / folder, options, "surround_runtime.py");
 }
 
-void FusionReportJob::StartParkingSequence(const fs::path& home, bool quick)
+void FusionReportJob::StartParkingSequence(const fs::path& home, bool quick, bool firstRecording)
 {
-  std::vector<std::string> args{"--task","sequence"};
+  std::vector<std::string> args{"--task","sequence","--recording",firstRecording ? "data1" : "data3"};
+  const auto folder = home / (firstRecording ? "parking-sequences/data1" : "parking-sequences");
   if (quick) args.emplace_back("--quick");
-  StartReport(home, home / "parking-sequences" / (quick ? "samples" : "runs"), args, "surround_runtime.py");
+  StartReport(home, folder / (quick ? "samples" : "runs"), args, "surround_runtime.py");
 }
 
 void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4>& geometry, bool tracking)

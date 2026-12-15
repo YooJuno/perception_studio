@@ -40,7 +40,7 @@ def occlusion_review(sequences):
                 retained=sum(not e["switched"] for e in events), events=events)
 
 
-def evaluate(frames, method, radius):
+def evaluate(frames, method, radius, endpoint_labels=None):
     from trackeval.metrics import CLEAR, Identity
     sequences = defaultdict(list)
     config = {"THRESHOLD": .5, "PRINT_CONFIG": False}
@@ -89,6 +89,8 @@ def evaluate(frames, method, radius):
                     previous[token] = ident
                     if cam is not None:
                         observed[token] = (ident, cam)
+                        if endpoint_labels is not None:
+                            endpoint_labels[index, ident] = token
                     errors.append(float(d[i, j]))
                     if token in last:
                         before, old_id, old_cam, was_parked, old_center = last[token]
@@ -139,10 +141,43 @@ def evaluate(frames, method, radius):
                 drift=sorted(drift, key=lambda event: -event["speed"]))
 
 
+def review_links(frames, radius, endpoint_labels):
+    # Assess links against KF matches prior to relabeling, so ID continuity cannot
+    # influence which reference object is chosen at a contested endpoint.
+    last, events = {}, []
+    for index, row in enumerate(frames):
+        for track in row["depth_link"]:
+            if not track["views"]:
+                continue
+            key = row["scene"], track["id"]
+            source = track["source_id"]
+            camera = track["views"][0]["camera"]
+            near = np.linalg.norm(np.subtract(track["xy"], row["ego"][:2])) <= radius
+            if key in last:
+                before, old, prev_cam, prev_near = last[key]
+                if old != source and near and prev_near:
+                    a, b = endpoint_labels.get((before,old)), endpoint_labels.get((index,source))
+                    same = None if a is None or b is None else a == b
+                    events.append(dict(index=index,before=before,id=track["id"],old_id=track["id"],
+                                       old_camera=prev_cam,camera=camera,source=source,prior=old,
+                                       same=same,switched=False))
+            last[key] = index,source,camera,near
+    events.sort(key=lambda e: (e["same"] is not False, e["same"] is None, e["index"]))
+    return dict(events=events, consistent=sum(e["same"] is True for e in events),
+                conflict=sum(e["same"] is False for e in events), unscored=sum(e["same"] is None for e in events))
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     data = json.loads(path.read_text())
     methods = (("depth_kf", "bicycle", "four") if data["type"] == "PoseTracking" else
                ("kf", "ekf", "depth_kf", "depth_ekf", "depth_stop"))
-    data["metrics"] = {str(r): {m: evaluate(data["frames"], m, r) for m in methods} for r in (15, 30)}
+    data["metrics"] = {}
+    for radius in (15,30):
+        labels = {}
+        scores = {m: evaluate(data["frames"],m,radius,labels if m=="depth_kf" else None) for m in methods}
+        if "depth_link" in data["frames"][0]:
+            scores["depth_link"] = evaluate(data["frames"],"depth_link",radius)
+            scores["depth_link"]["links"] = review_links(data["frames"],radius,labels)
+        data["metrics"][str(radius)] = scores
     path.write_text(json.dumps(data, allow_nan=False, separators=(",", ":")))

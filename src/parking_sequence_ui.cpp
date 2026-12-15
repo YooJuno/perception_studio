@@ -51,7 +51,11 @@ void Entrance(const Json &corners, ImU32 color, ImVec2 origin, float side, std::
 int SequenceStart(const Json &report)
 {
   const auto &frames = report.at("frames");
-  if (frames.size() != (report.at("quick").get<bool>() ? 120 : 1870))
+  const auto recording = report.value("recording", "data3");
+  const bool temporal = report.at("metrics").contains("temporal");
+  if ((recording != "data1" && recording != "data3") || frames.size() != (report.at("quick").get<bool>() ? 120
+                                                                          : recording == "data1" ? 1426
+                                                                                                 : 1870))
     throw std::runtime_error("Incomplete ParkRecon3D sequence.");
   long long previous = 0;
   int first = 0, best = 0;
@@ -61,14 +65,16 @@ int SequenceStart(const Json &report)
     if (stamp <= previous)
       throw std::runtime_error("Invalid AVM timestamp.");
     previous = stamp;
-    for (bool lines : {true, false}) {
-      const auto &boxes = row.at(lines ? "markings" : "detected");
-      const auto &pairs = row.at(lines ? "marking_pairs" : "pairs");
+    for (int model = 0; model < (temporal ? 3 : 2); ++model) {
+      const auto &boxes = row.at(model == 0 ? "markings" : model == 1 ? "detected" : "temporal");
+      const auto &pairs = row.at(model == 0 ? "marking_pairs" : model == 1 ? "pairs" : "temporal_pairs");
       if (!boxes.is_array() || pairs.is_null() != row.at("truth").is_null() ||
           (!pairs.is_null() && !pairs.is_array()))
         throw std::runtime_error("Invalid parking annotation.");
       for (const auto &obj : boxes) {
         (void)obj.at("polygon").get<std::array<std::array<float, 2>, 4>>();
+        if (model == 2 && (!obj.at("inferred").is_boolean() || obj.at("support").get<int>() < 5))
+          throw std::runtime_error("Invalid support for parking track.");
         if (obj.at("id").get<int>() < 1)
           throw std::runtime_error("Invalid parking track.");
       }
@@ -91,7 +97,13 @@ int SequenceStart(const Json &report)
 
 void SequenceView(const std::filesystem::path &images, const Json &report, int &index, PhotoRenderer photo)
 {
-  static bool playing{}, lines = true, showTruth = true;
+  static bool playing{}, showTruth = true;
+  static int preferred = 0;
+  static const Json *previous = nullptr;
+  if (previous != &report) {
+    playing = false;
+    previous = &report;
+  }
   static double tick{};
   static int lastFrame = -1;
   if (ImGui::GetFrameCount() != lastFrame + 1)
@@ -101,17 +113,28 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   const int count = int(frames.size());
   index = std::clamp(index, 0, count - 1);
   auto stamp = [&](int i) { return frames.at(i).at("timestamp_ns").get<long long>(); };
-  if (ImGui::RadioButton("Paint markings", lines))
-    lines = true;
+  const auto &stats = report.at("metrics");
+  const bool available = stats.contains("temporal");
+  if (available) {
+    if (ImGui::RadioButton("Multi-frame", preferred == 0))
+      preferred = 0;
+    ImGui::SetItemTooltip(
+        "Offline. Combines line markings seen in at least five frames, including later frames.");
+    ImGui::SameLine();
+  }
+  if (ImGui::RadioButton("Single frame", preferred == 1 || (!available && preferred == 0)))
+    preferred = 1;
+  ImGui::SetItemTooltip("T and L paint markings in this image.");
   ImGui::SameLine();
-  if (ImGui::RadioButton("VPS-Net", !lines))
-    lines = false;
+  if (ImGui::RadioButton("VPS-Net", preferred == 2))
+    preferred = 2;
   SameLineIfFits("Show misses");
   ImGui::Checkbox("Show misses", &showTruth);
-  const auto &stats = report.at("metrics");
-  const auto &summary = stats.at(lines ? "markings" : "vps");
-  const char *detections = lines ? "markings" : "detected";
-  const char *pairs = lines ? "marking_pairs" : "pairs";
+  const bool temporal = available && preferred == 0;
+  const bool lines = preferred != 2;
+  const auto &summary = stats.at(temporal ? "temporal" : lines ? "markings" : "vps");
+  const char *detections = temporal ? "temporal" : lines ? "markings" : "detected";
+  const char *pairs = temporal ? "temporal_pairs" : lines ? "marking_pairs" : "pairs";
   SameLineIfFits("1234/5678 matched");
   ImGui::Text("%d / %d matched", summary.at("matched").get<int>(), summary.at("labels").get<int>());
   if (ImGui::TreeNode("Sequence scores")) {
@@ -120,8 +143,30 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
                          s.at("matched").get<int>(), s.at("predictions").get<int>(),
                          s.at("labels").get<int>(), s.at("excluded").get<int>());
     };
+    if (available && ImGui::BeginTable("##ParkingComparison", 3, ImGuiTableFlags_RowBg)) {
+      ImGui::TableSetupColumn(report.at("quick").get<bool>() ? "First 120" : "Full recording");
+      ImGui::TableSetupColumn("Precision");
+      ImGui::TableSetupColumn("Recall");
+      ImGui::TableHeadersRow();
+      auto modelRow = [&](const char *label, const Json &metric) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(label);
+        for (auto name : {"precision", "recall"}) {
+          ImGui::TableNextColumn();
+          if (metric.at(name).is_number())
+            ImGui::Text("%.1f%%", 100 * metric.at(name).get<double>());
+          else
+            ImGui::TextDisabled("n/a");
+        }
+      };
+      modelRow("Multi-frame", stats.at("temporal"));
+      modelRow("Single frame", stats.at("markings"));
+      modelRow("VPS-Net", stats.at("vps"));
+      ImGui::EndTable();
+    }
     scores("All", summary);
-    if (summary.at("precision").is_number() && summary.at("recall").is_number())
+    if (!available && summary.at("precision").is_number() && summary.at("recall").is_number())
       ImGui::Text("Precision %.1f%%   Recall %.1f%%", 100 * summary.at("precision").get<double>(),
                   100 * summary.at("recall").get<double>());
     if (summary.contains("after_preview"))
@@ -168,6 +213,10 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
     SameLineIfFits("Next match");
     advance("Next match", nullptr);
   }
+  if (temporal) {
+    SameLineIfFits("Next inferred");
+    advance("Next inferred", "inferred");
+  }
   if (summary.at("recovered") != 0) {
     SameLineIfFits("Reacquired ID");
     advance("Reacquired ID", "recovered");
@@ -213,13 +262,14 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   if (row.value("wheel_fallback", false)) {
     SameLineIfFits("Wheel + IMU");
     ImGui::TextDisabled("Wheel + IMU");
-    ImGui::SetItemTooltip("Image alignment was unreliable. Motion uses wheel readings and measured yaw rate.");
+    ImGui::SetItemTooltip(
+        "Image alignment was unreliable. Motion uses wheel readings and measured yaw rate.");
   }
   if (matches.is_null())
     ImGui::TextDisabled("Incomplete annotation. Frame excluded from scores.");
   else
-    ImGui::TextWrapped("Teal · matched    Amber · extra    %s+ · reacquired",
-                       showTruth ? "Red · missed    " : "");
+    ImGui::TextWrapped("Teal · matched    Amber · extra    %s%s+ · reacquired",
+                       showTruth ? "Red · missed    " : "", temporal ? "~ · inferred    " : "");
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x < 20 || area.y < 20)
     return;
@@ -242,6 +292,8 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   int i = 0;
   for (const auto &obj : row.at(detections)) {
     std::string caption = "#" + std::to_string(obj.at("id").get<int>());
+    if (obj.value("inferred", false))
+      caption = "~" + caption;
     if (!obj.at("state").is_null())
       caption += obj.at("state") == 0 ? " vacant" : " occupied";
     if (obj.at("recovered") == true)

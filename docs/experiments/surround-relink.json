@@ -1,0 +1,139 @@
+{
+  "type": "SurroundTracking",
+  "schema_version": 2,
+  "dataset": "nuScenes Mini",
+  "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+  "detector": "YOLOX-s",
+  "trackeval": "1.3.0",
+  "gate_m": 2.0,
+  "max_skew_ms": 48.349,
+  "timing": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "opencv": "4.11.0",
+    "scope": "Six views after detection, both filters, including scan I/O for fusion",
+    "camera_ms": {
+      "p50": 1.7657914431765676,
+      "p95": 7.163162535289301
+    },
+    "fusion_ms": {
+      "p50": 10.459833487402648,
+      "p95": 17.641910631209612
+    },
+    "stop_filter_ms": {
+      "p50": 0.9865619940683246,
+      "p95": 4.164054483408107
+    },
+    "link_scene_ms": {
+      "p50": 27.215854031965137,
+      "p95": 72.63400187948713
+    }
+  },
+  "metrics": {
+    "15": {
+      "depth_kf": {
+        "occlusion": {
+          "total": 27,
+          "observed_before": 24,
+          "observed_both": 21,
+          "retained": 17
+        },
+        "moving_pairs": 127,
+        "false_stops": 0,
+        "median_position_m": 0.234353429597638,
+        "median_parked_mps": 0.7005578556472145,
+        "idf1": 0.7104377104377104,
+        "switches": 108,
+        "matched": 1869,
+        "missed": 339,
+        "false_positives": 675,
+        "handoffs": 279,
+        "retained": 255,
+        "parked_boxes": 524,
+        "parked_pairs": 347,
+        "parked_drift": 227
+      },
+      "depth_link": {
+        "occlusion": {
+          "total": 27,
+          "observed_before": 24,
+          "observed_both": 21,
+          "retained": 18
+        },
+        "moving_pairs": 127,
+        "false_stops": 0,
+        "median_position_m": 0.234353429597638,
+        "median_parked_mps": 0.7005578556472145,
+        "idf1": 0.7293771043771043,
+        "switches": 100,
+        "matched": 1869,
+        "missed": 339,
+        "false_positives": 675,
+        "handoffs": 279,
+        "retained": 255,
+        "parked_boxes": 524,
+        "parked_pairs": 347,
+        "parked_drift": 227,
+        "links": {
+          "consistent": 6,
+          "conflict": 0,
+          "unscored": 2
+        }
+      }
+    },
+    "30": {
+      "depth_kf": {
+        "occlusion": {
+          "total": 167,
+          "observed_before": 90,
+          "observed_both": 64,
+          "retained": 35
+        },
+        "moving_pairs": 420,
+        "false_stops": 0,
+        "median_position_m": 0.331036908654321,
+        "median_parked_mps": 0.6261288500992394,
+        "idf1": 0.5271920952306854,
+        "switches": 477,
+        "matched": 4134,
+        "missed": 2656,
+        "false_positives": 1929,
+        "handoffs": 492,
+        "retained": 433,
+        "parked_boxes": 2136,
+        "parked_pairs": 852,
+        "parked_drift": 500
+      },
+      "depth_link": {
+        "occlusion": {
+          "total": 167,
+          "observed_before": 90,
+          "observed_both": 64,
+          "retained": 39
+        },
+        "moving_pairs": 420,
+        "false_stops": 0,
+        "median_position_m": 0.331036908654321,
+        "median_parked_mps": 0.6261288500992394,
+        "idf1": 0.5443087216992142,
+        "switches": 461,
+        "matched": 4134,
+        "missed": 2656,
+        "false_positives": 1929,
+        "handoffs": 492,
+        "retained": 433,
+        "parked_boxes": 2136,
+        "parked_pairs": 852,
+        "parked_drift": 500,
+        "links": {
+          "consistent": 16,
+          "conflict": 1,
+          "unscored": 3
+        }
+      }
+    }
+  },
+  "report_sha256": "6250858033e2f765416a0cbac063f3615d4c58524672572d731ef1092cd9911b",
+  "frame_count": 404,
+  "method": "Offline association of non-overlapping Fusion KF fragments in the same scene, up to 3 s. Original KF matches at the two endpoints used to score a link."
+}

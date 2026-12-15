@@ -6,8 +6,10 @@ from scipy.optimize import linear_sum_assignment
 
 if __package__:
     from .parking_markings import detect
+    from .parking_temporal import consensus
 else:
     from parking_markings import detect
+    from parking_temporal import consensus
 
 
 def motion_prior(previous, current, ppm):
@@ -146,7 +148,7 @@ def link(rows, transforms, ppm):
 
 def track(rows, images, ppm):
     prev = last = None
-    transforms, painted = [], []
+    transforms, painted, proposals = [], [], []
     for i, row in enumerate(rows):
         stamp = row["timestamp_ns"]
         image = cv2.imdecode(
@@ -169,11 +171,27 @@ def track(rows, images, ppm):
             matrix = prior
         row["reset"] = last is not None and matrix is None
         transforms.append(matrix)
-        painted.append(dict(detected=detect(image, ppm), timestamp_ns=stamp, truth=row["truth"]))
+        boxes = detect(image, ppm, threshold=0.64)
+        proposals.append(boxes)
+        painted.append(
+            dict(detected=[b for b in boxes if b["score"] > 0.79], timestamp_ns=stamp, truth=row["truth"])
+        )
         prev, last = image, stamp
         if i % 20 == 0:
             print(f"Linking {i+1}/{len(rows)}", flush=True)
+    # Keep the development preview independent of later evaluation frames.
+    temporal = []
+    for lo, hi in ((0, 120), (120, len(rows))):
+        batch = rows[lo:hi]
+        if not batch:
+            continue
+        filtered = consensus([r["timestamp_ns"] for r in batch], transforms[lo:hi], proposals[lo:hi], ppm)
+        temporal.extend(
+            dict(detected=boxes, timestamp_ns=r["timestamp_ns"], truth=r["truth"])
+            for boxes, r in zip(filtered, batch)
+        )
     results = dict(
+        temporal=link(temporal, transforms, ppm),
         vps=link(rows, transforms, ppm),
         markings=link(painted, transforms, ppm),
         wheel_fallbacks=sum(r["wheel_fallback"] for r in rows),
@@ -181,7 +199,9 @@ def track(rows, images, ppm):
         missing_wheel=sum(r["wheel"] is None for r in rows),
         missing_gyro=sum(r["gyro_z"] is None for r in rows),
     )
-    for row, other in zip(rows, painted):
+    for row, other, fused in zip(rows, painted, temporal):
+        row["temporal"] = fused["detected"]
+        row["temporal_pairs"] = fused["pairs"]
         row["markings"] = other["detected"]
         row["marking_pairs"] = other["pairs"]
     return results

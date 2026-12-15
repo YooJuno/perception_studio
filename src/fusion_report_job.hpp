@@ -25,7 +25,7 @@ public:
                             const std::string& model);
   enum class ParkingSet { Full, Quick, Slanted };
   void StartParking(const std::filesystem::path& home, ParkingSet samples, bool vps);
-  void StartParkingSequence(const std::filesystem::path& home, bool quick);
+  void StartParkingSequence(const std::filesystem::path& home, bool quick, bool firstRecording);
   std::string SurroundProgress() const;
   void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry, bool tracking = false);
   void StartSemantics(const std::filesystem::path& home, const std::string& sample);

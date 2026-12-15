@@ -38,7 +38,9 @@ FusionReportJob job;
 std::unique_ptr<studio::render::Renderer> renderer;
 std::array<CameraImage, 2> images;
 Json report;
-bool can_mode{}, visible{}, requested{}, near_only{true}, playing{}, parked{}, occluded{};
+bool can_mode{}, visible{}, requested{}, near_only{true}, playing{};
+enum class EventGroup { Tracking, Parked, Occlusion, Relink };
+EventGroup selectedGroup{};
 const char* model = "kf";
 int frame{}, camera{}, event_index{-1};
 double last_step{};
@@ -57,6 +59,7 @@ void Load(const fs::path& file)
   const bool with_depth = data.at("schema_version") == 2;
   if (with_depth) models.insert(models.end(), {"depth_kf", "depth_ekf"});
   if (with_depth && data.at("metrics").at("15").contains("depth_stop")) models.push_back("depth_stop");
+  if (with_depth && data.at("metrics").at("15").contains("depth_link")) models.push_back("depth_link");
   if (can_mode) {
     if (!with_depth) throw std::runtime_error("Expected synchronized camera, LiDAR and CAN tracks.");
     models = {"depth_kf", "bicycle", "four"};
@@ -85,6 +88,23 @@ void Load(const fs::path& file)
         switches += changed;
         transfers += transfer;
         kept += transfer && !changed;
+      }
+      if (scores.contains("links")) {
+        const auto& links = scores.at("links");
+        int consistent = 0, conflict = 0, unscored = 0;
+        if (!links.at("events").is_array()) throw std::runtime_error("Invalid track links.");
+        for (const auto& item : links.at("events")) {
+          const int i = item.at("before").get<int>(), j = item.at("index").get<int>();
+          if (i < 0 || j >= int(frames.size()) || i >= j || frames.at(i).at("scene") != frames.at(j).at("scene") ||
+              item.at("old_camera").get<std::size_t>() >= 6 || item.at("camera").get<std::size_t>() >= 6 ||
+              item.at("prior") == item.at("source") || item.at("id") != item.at("old_id"))
+            throw std::runtime_error("Invalid track link.");
+          if (item.at("same").is_null()) ++unscored;
+          else if (item.at("same").get<bool>()) ++consistent;
+          else ++conflict;
+        }
+        if (links.at("consistent") != consistent || links.at("conflict") != conflict || links.at("unscored") != unscored)
+          throw std::runtime_error("Invalid link counts.");
       }
       if (scores.contains("occlusion")) {
         const auto& stats = scores.at("occlusion");
@@ -336,8 +356,8 @@ void Scores(const Json& scores)
                     compact ? "Kept" : "View changes", "Missed", compact ? "FP" : "False positives"})
     ImGui::TableSetupColumn(name);
   ImGui::TableHeadersRow();
-  const std::array<const char*,7> methods{"kf","depth_kf","ekf","depth_ekf","depth_stop","bicycle","four"};
-  const std::array<const char*,7> names{"Camera KF",can_mode ? "Recorded" : "Fusion KF","Camera EKF","Fusion EKF","Fusion Stop","Bicycle","4-wheel"};
+  const std::array<const char*,8> methods{"kf","depth_kf","ekf","depth_ekf","depth_stop","depth_link","bicycle","four"};
+  const std::array<const char*,8> names{"Camera KF",can_mode ? "Recorded" : "Fusion KF","Camera EKF","Fusion EKF","Fusion Stop","Fusion Link","Bicycle","4-wheel"};
   for (std::size_t i = 0; i < methods.size(); ++i) {
     if (!scores.contains(methods[i])) continue;
     const auto& s = scores.at(methods[i]);
@@ -347,6 +367,7 @@ void Scores(const Json& scores)
       model = methods[i];
       event_index = -1;
     }
+    if (i == 5) ImGui::SetItemTooltip("Offline Fusion KF. Reconnects fragments using motion in both directions and camera appearance.");
     if (i == 4) ImGui::SetItemTooltip("Fusion KF with soft velocity correction for cars whose positions remain close.");
     ImGui::TableNextColumn(); ImGui::Text("%.1f%%", 100*s.at("idf1").get<double>());
     ImGui::TableNextColumn(); ImGui::Text("%d", s.at("switches").get<int>());
@@ -376,6 +397,7 @@ void Review(const fs::path& raw)
   const auto& result = metrics.at(model);
   const std::string_view filter(model);
   const bool stationary = filter == "depth_stop";
+  const bool linked = filter == "depth_link";
   const bool turning = filter == "ekf" || filter == "depth_ekf";
   const bool fused = filter != "kf" && filter != "ekf";
   if (result.contains("median_position_m") && ImGui::TreeNode("Position error and timing")) {
@@ -394,7 +416,7 @@ void Review(const fs::path& raw)
     }
     const auto& runtime = report.at("timing");
     const auto& timer = can_mode ? runtime.at(std::string(model) + "_ms")
-                                : runtime.at(stationary ? "stop_filter_ms" : fused ? "fusion_ms" : "camera_ms");
+                                : runtime.at(linked ? "link_scene_ms" : stationary ? "stop_filter_ms" : fused ? "fusion_ms" : "camera_ms");
     if (can_mode) {
       const auto& params = report.at("parameters");
       ImGui::TextWrapped("Vehicle model · %.2f m wheelbase, %.2f m track, %.3f m wheel radius, %.1f steering ratio",
@@ -406,17 +428,17 @@ void Review(const fs::path& raw)
     ImGui::TextWrapped("%s / %s   ·   p50 %.1f ms   ·   p95 %.1f ms   ·   %s",
         runtime.at("system").get_ref<const std::string&>().c_str(), runtime.at("machine").get_ref<const std::string&>().c_str(),
         timer.at("p50").get<double>(), timer.at("p95").get<double>(),
-        can_mode ? "Projection and Fusion KF only" : stationary ? "Stop filter only, excluding detection and projection" : "KF + EKF after detection");
+        can_mode ? "Projection and Fusion KF only" : linked ? "Offline linking per scene, after Fusion KF" : stationary ? "Stop filter only, excluding detection and projection" : "KF + EKF after detection");
     ImGui::TreePop();
   }
   const auto& events = result.at("events");
   auto next = [&](bool change) {
     const int n = int(events.size());
     for (int i = 1; i <= n; ++i) {
-      const int pos = ((parked || occluded ? -1 : event_index) + i) % n;
+      const int pos = ((selectedGroup != EventGroup::Tracking ? -1 : event_index) + i) % n;
       const auto& item = events.at(pos);
       if (!item.at(change ? "transfer" : "switched").get<bool>()) continue;
-      parked = occluded = false;
+      selectedGroup = EventGroup::Tracking;
       event_index = pos;
       frame = item.at("index").get<int>();
       camera = item.at("camera").is_null() ? 0 : item.at("camera").get<int>();
@@ -431,44 +453,57 @@ void Review(const fs::path& raw)
   ImGui::BeginDisabled(result.at("switches") == 0);
   if (ImGui::Button("Next ID switch")) next(false);
   ImGui::EndDisabled();
-  if (result.contains("occlusion") && !result.at("occlusion").at("events").empty()) {
-    SameLineIfFits("After occlusion");
-    if (ImGui::Button("After occlusion")) {
-      const auto& cases = result.at("occlusion").at("events");
-      event_index = occluded ? (event_index+1) % int(cases.size()) : 0;
-      parked = playing = false;
-      occluded = true;
-      frame = cases.at(event_index).at("index").get<int>();
-      camera = cases.at(event_index).at("camera").get<int>();
-    }
-    ImGui::SetItemTooltip("Visibility falls from at least 60%% to 0–40%% and returns to at least 60%%. Observed endpoints only. ID changes first.");
-  }
-  if (result.contains("drift") && !result.at("drift").empty()) {
-    SameLineIfFits("Parked car drift");
-    if (ImGui::Button("Parked car drift")) {
-      const auto& drifts = result.at("drift");
-      event_index = parked ? (event_index+1) % int(drifts.size()) : 0;
-      occluded = false;
-      parked = true;
+  auto cycle = [&](const char* label, EventGroup group, const Json& cases, const char* help) {
+    if (cases.empty()) return;
+    SameLineIfFits(label);
+    if (ImGui::Button(label)) {
+      event_index = selectedGroup == group ? (event_index+1) % int(cases.size()) : 0;
+      selectedGroup = group;
       playing = false;
-      const auto& issue = drifts.at(event_index);
-      frame = issue.at("index").get<int>();
-      camera = issue.at("camera").get<int>();
+      const auto& item = cases.at(event_index);
+      frame = item.at("index").get<int>();
+      camera = item.at("camera").get<int>();
     }
-    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
-      ImGui::SetTooltip("Tracks matched to parked labels, highest speed first. Check for incorrect matches.");
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal)) ImGui::SetTooltip("%s", help);
+  };
+  if (result.contains("links")) {
+    const auto& links = result.at("links");
+    cycle("Review links", EventGroup::Relink, links.at("events"),
+          "Conflicts first. Compare the two original Fusion KF IDs against annotated identities.");
+    if (event_index < 0) {
+      SameLineIfFits("16 consistent   1 conflict   3 unscored");
+      ImGui::TextDisabled("%d consistent   %d conflict   %d unscored",
+                           links.at("consistent").get<int>(), links.at("conflict").get<int>(),
+                           links.at("unscored").get<int>());
+    }
   }
+  if (result.contains("occlusion"))
+    cycle("After occlusion", EventGroup::Occlusion, result.at("occlusion").at("events"),
+          "Visibility falls from at least 60% to 0–40% and returns to at least 60%. Observed endpoints only. ID changes first.");
+  if (result.contains("drift"))
+    cycle("Parked car drift", EventGroup::Parked, result.at("drift"),
+          "Tracks matched to parked labels, highest speed first. Check for incorrect matches.");
   if (event_index >= 0) {
     SameLineIfFits("Back to scene");
     if (ImGui::Button("Back to scene")) event_index = -1;
   }
   if (event_index >= 0) {
-    const auto& event = (parked ? result.at("drift") : occluded ? result.at("occlusion").at("events") : events).at(event_index);
+    const bool parked = selectedGroup == EventGroup::Parked;
+    const bool occluded = selectedGroup == EventGroup::Occlusion;
+    const bool joining = selectedGroup == EventGroup::Relink;
+    const auto& event = (parked ? result.at("drift") : occluded ? result.at("occlusion").at("events") :
+                         joining ? result.at("links").at("events") : events).at(event_index);
     const auto& prior = frames.at(event.at("before").get<int>());
     const auto& current = frames.at(frame);
     const bool changed = !parked && event.at("switched").get<bool>();
-    const auto color = changed || parked ? amber : aqua;
-    if (occluded) {
+    const auto color = changed || parked || (joining && event.at("same") != true) ? amber : aqua;
+    if (joining) {
+      const auto& same = event.at("same");
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s   ·   KF #%d + #%d   ·   Linked #%d   ·   %.2f s",
+          same.is_null() ? "Unscored" : same == true ? "Same reference ID" : "Conflicting reference IDs",
+          event.at("prior").get<int>(), event.at("source").get<int>(), event.at("id").get<int>(),
+          (current.at("timestamp_ns").get<long long>() - prior.at("timestamp_ns").get<long long>()) * 1.e-9);
+    } else if (occluded) {
       const auto& stats = result.at("occlusion");
       ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s   ·   #%d to #%d   ·   %.2f s   ·   %d/%d kept",
         changed ? "ID switched" : "ID kept", event.at("old_id").get<int>(), event.at("id").get<int>(),
@@ -545,7 +580,7 @@ void Review(const fs::path& raw)
         row.at("scene").get_ref<const std::string&>().c_str(), drift.at("bicycle").get<double>(), drift.at("four").get<double>());
     ImGui::SetItemTooltip("Distance to the recorded vehicle pose after aligning the first frame of each scene.");
   } else ImGui::TextWrapped("%s   ·   %s   ·   Gray tracks are predictions.%s",
-                     row.at("scene").get_ref<const std::string&>().c_str(), stationary ? "Stop-aware KF" : turning ? "EKF" : "KF", fused ? " Yellow dots show supporting LiDAR returns." : "");
+                     row.at("scene").get_ref<const std::string&>().c_str(), linked ? "Offline linked KF" : stationary ? "Stop-aware KF" : turning ? "EKF" : "KF", fused ? " Yellow dots show supporting LiDAR returns." : "");
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x <= 1 || area.y <= 1) return;
   const bool wide = area.x > 800.f;

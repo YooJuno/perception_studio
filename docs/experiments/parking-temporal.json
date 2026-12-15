@@ -1,0 +1,169 @@
+{
+  "scope": "ParkRecon3D directed entrance pairs within 0.4 m at both ends. Counts refer to frame-level entrances, not unique parking spaces.",
+  "development": "First 120 frames of data3 used for threshold selection. Temporal voting restarts at frame 121 of each recording. Data1 evaluated with fixed settings.",
+  "mode": "Offline. Minimum five distinct frames in a +/- 0.65 s window around a candidate, 0.25 m per coordinate gate, projection up to 0.21 s beyond support.",
+  "data1": {
+    "type": "ParkingSequence",
+    "schema_version": 1,
+    "dataset": "ParkRecon3D data1",
+    "recording": "data1",
+    "revision": "f30877abb31698f2ebe6fb11c7b31d8f8c519838",
+    "detector": "VPS-Net",
+    "vps_revision": "17051d2807ceb84ab4268b6a5c1d3f78b85a291e",
+    "device": "cpu",
+    "quick": false,
+    "metrics": {
+      "temporal": {
+        "labels": 5732,
+        "matched": 2268,
+        "predictions": 2850,
+        "excluded": 0,
+        "precision": 0.7957894736842105,
+        "recall": 0.3956734124214934,
+        "tracks": 120,
+        "linked": 2730,
+        "flips": 0,
+        "recovered": 2,
+        "after_preview": {
+          "labels": 5348,
+          "matched": 2186,
+          "predictions": 2687,
+          "excluded": 0,
+          "precision": 0.8135467063639747,
+          "recall": 0.4087509349289454
+        }
+      },
+      "vps": {
+        "labels": 5732,
+        "matched": 390,
+        "predictions": 556,
+        "excluded": 0,
+        "precision": 0.7014388489208633,
+        "recall": 0.0680390788555478,
+        "tracks": 172,
+        "linked": 384,
+        "flips": 32,
+        "recovered": 96,
+        "after_preview": {
+          "labels": 5348,
+          "matched": 376,
+          "predictions": 539,
+          "excluded": 0,
+          "precision": 0.6975881261595547,
+          "recall": 0.07030665669409125
+        }
+      },
+      "markings": {
+        "labels": 5732,
+        "matched": 1445,
+        "predictions": 2083,
+        "excluded": 0,
+        "precision": 0.6937109937590015,
+        "recall": 0.25209351011863224,
+        "tracks": 479,
+        "linked": 1604,
+        "flips": 0,
+        "recovered": 145,
+        "after_preview": {
+          "labels": 5348,
+          "matched": 1390,
+          "predictions": 1958,
+          "excluded": 0,
+          "precision": 0.7099080694586313,
+          "recall": 0.2599102468212416
+        }
+      },
+      "wheel_fallbacks": 602,
+      "resets": 94,
+      "missing_wheel": 132,
+      "missing_gyro": 62
+    },
+    "report_sha256": "8dd01b2a1e7c234e64260482e45555ffef7e67171f082b812e860070bffdc52b",
+    "frame_count": 1426,
+    "duration_s": 146.908996553,
+    "reverse_frames": 0,
+    "inferred": 1260
+  },
+  "data3": {
+    "type": "ParkingSequence",
+    "schema_version": 1,
+    "dataset": "ParkRecon3D data3",
+    "recording": "data3",
+    "revision": "f30877abb31698f2ebe6fb11c7b31d8f8c519838",
+    "detector": "VPS-Net",
+    "vps_revision": "17051d2807ceb84ab4268b6a5c1d3f78b85a291e",
+    "device": "cpu",
+    "quick": false,
+    "metrics": {
+      "temporal": {
+        "labels": 6872,
+        "matched": 4400,
+        "predictions": 4731,
+        "excluded": 4,
+        "precision": 0.9300359332065102,
+        "recall": 0.640279394644936,
+        "tracks": 218,
+        "linked": 4535,
+        "flips": 0,
+        "recovered": 0,
+        "after_preview": {
+          "labels": 6547,
+          "matched": 4196,
+          "predictions": 4485,
+          "excluded": 4,
+          "precision": 0.9355629877369008,
+          "recall": 0.6409042309454712
+        }
+      },
+      "vps": {
+        "labels": 6872,
+        "matched": 357,
+        "predictions": 559,
+        "excluded": 4,
+        "precision": 0.6386404293381037,
+        "recall": 0.051949941792782305,
+        "tracks": 224,
+        "linked": 337,
+        "flips": 35,
+        "recovered": 74,
+        "after_preview": {
+          "labels": 6547,
+          "matched": 350,
+          "predictions": 539,
+          "excluded": 4,
+          "precision": 0.6493506493506493,
+          "recall": 0.053459599816709946
+        }
+      },
+      "markings": {
+        "labels": 6872,
+        "matched": 3093,
+        "predictions": 3660,
+        "excluded": 4,
+        "precision": 0.8450819672131148,
+        "recall": 0.45008731082654246,
+        "tracks": 699,
+        "linked": 2978,
+        "flips": 0,
+        "recovered": 218,
+        "after_preview": {
+          "labels": 6547,
+          "matched": 2953,
+          "predictions": 3457,
+          "excluded": 4,
+          "precision": 0.8542088516054382,
+          "recall": 0.4510462807392699
+        }
+      },
+      "wheel_fallbacks": 988,
+      "resets": 71,
+      "missing_wheel": 74,
+      "missing_gyro": 31
+    },
+    "report_sha256": "a143c422f568423e18293265bb4438aaa4e9147783dcdaa3236b43ba9a0f90b5",
+    "frame_count": 1870,
+    "duration_s": 188.278017804,
+    "reverse_frames": 0,
+    "inferred": 1724
+  }
+}

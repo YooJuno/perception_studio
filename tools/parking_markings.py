@@ -20,7 +20,7 @@ def directions():
     return result
 
 
-def detect(gray, ppm):
+def detect(gray, ppm, *, threshold=0.79):
     step = 2
     small = cv2.resize(gray, (300, 300), interpolation=cv2.INTER_AREA).astype(np.float32)
     diff = small - cv2.GaussianBlur(small, (0, 0), 3.0)
@@ -51,7 +51,7 @@ def detect(gray, ppm):
         for i, j in zip(*np.where((along > 2.05) & (along < 2.9) & (cross < 0.28))):
             rating = (strengths[i] + strengths[j]) * 0.5 - 0.25 * abs(along[i, j] - 2.4) - 0.35 * cross[i, j]
             center = (pts[i] + pts[j]) * 0.5 - 150
-            if rating > 0.79 and (center @ normal > 30) and np.linalg.norm(center) < 166:
+            if rating > threshold and (center @ normal > 30) and np.linalg.norm(center) < 166:
                 candidates.append((rating, pts[i] * step, pts[j] * step, normal))
     result = []
     centers = []

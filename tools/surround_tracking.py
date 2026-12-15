@@ -12,6 +12,7 @@ import cv2
 import numpy as np
 
 if __package__:
+    from .surround_relink import relink
     from .surround_depth import load_scan
     from .fusion_comparison import CATEGORY, nusc
     from .nuscenes_download import install_lock
@@ -19,6 +20,7 @@ if __package__:
     from .surround_filter import Tracker
     from .tracking_evaluation import TRACK_EVAL, scoring_python
 else:
+    from surround_relink import relink
     from surround_depth import load_scan
     from fusion_comparison import CATEGORY, nusc
     from nuscenes_download import install_lock
@@ -92,6 +94,7 @@ def attach_labels(rows, root):
 
 
 def evaluate(rows, root, runtime, output, weights):
+    link_time = relink(rows, root)
     attach_labels(rows, root)
     data = dict(type="SurroundTracking", schema_version=2, dataset="nuScenes Mini", frames=rows,
                 weights=weights, detector="YOLOX-s", trackeval=TRACK_EVAL, gate_m=2.,
@@ -100,6 +103,7 @@ def evaluate(rows, root, runtime, output, weights):
                           scope="Six views after detection, both filters, including scan I/O for fusion",
                           **{k: dict(zip(("p50", "p95"), np.percentile([r[k] for r in rows], [50,95])))
                              for k in ("camera_ms", "fusion_ms", "stop_filter_ms")})
+    data["timing"]["link_scene_ms"] = link_time
     score_report(data, runtime, output)
 
 

@@ -1,4 +1,4 @@
-"""ParkRecon3D data3 AVM replay. Keep network inference independent of evaluation labels."""
+"""ParkRecon3D AVM replay. Keep network inference independent of evaluation labels."""
 
 import argparse
 import hashlib
@@ -40,7 +40,38 @@ PARTS = {
         "a8e21868b131f5bdbc8bc54bb5edcd936fcc138c4888ff4aa8368cb0fc02d46c",
     ),
 }
-BASE = "data3/BEV/Data/"
+DATA1 = URL.replace("data3.zip", "data1.zip")
+RECORDINGS = {
+    "data3": (TOTAL, BEV, PARTS, 1870),
+    "data1": (
+        1643223035,
+        382097605,
+        {
+            "data1.bev": (
+                DATA1 + "?part=bev",
+                0,
+                382097605,
+                "e9bfa2cbc0939324171c1cedadf4f16f8fb68c6217fb556bf514c78fd635ca4b",
+            ),
+            "data1.tail": (
+                DATA1 + "?part=tail",
+                1640223035,
+                3000000,
+                "39426c737cb0225ca81ae9abe38353e2143d9717d176caea1fd16e1e493934ec",
+            ),
+        },
+        1426,
+    ),
+}
+
+
+def recording_root(home, recording):
+    if recording not in RECORDINGS:
+        raise ValueError("Unknown ParkRecon3D recording")
+    root = home / "parking-sequences"
+    return root if recording == "data3" else root / recording
+
+
 CROP = np.array([47, 186])
 SCALE = 600 / 1260
 PPM = 95 * SCALE
@@ -66,10 +97,10 @@ def reference(data):
     return accepted
 
 
-def analyze(home, quick):
+def analyze(home, quick, recording="data3"):
     import torch
 
-    root = home / "parking-sequences"
+    root = recording_root(home, recording)
     weights = home / "parking-vision"
     weights.mkdir(exist_ok=True)
     root.mkdir(exist_ok=True)
@@ -85,26 +116,28 @@ def analyze(home, quick):
     images.mkdir(exist_ok=True)
     rows = []
     with TemporaryDirectory(dir=root) as work:
-        prefix, tail = (acquire(root, name, PARTS, TOTAL) for name in PARTS)
+        total, bev, parts, count = RECORDINGS[recording]
+        base = f"{recording}/BEV/Data/"
+        prefix, tail = (acquire(root, name, parts, total) for name in parts)
         # Verified immutable assets are shared. Model extraction uses this run’s private directory.
         classify = load_classifier(weights, Path(work), device)
         predict = load_detector(weights, Path(work), device)
-        with prefix.open("rb") as fp, ZipFile(TestArchive(fp, tail.read_bytes(), TOTAL, BEV)) as z:
+        with prefix.open("rb") as fp, ZipFile(TestArchive(fp, tail.read_bytes(), total, bev)) as z:
 
             def samples(sensor):
-                a = np.loadtxt(io.BytesIO(z.read(f"data3/{sensor}/Data/data.csv")), delimiter=",")
+                a = np.loadtxt(io.BytesIO(z.read(f"{recording}/{sensor}/Data/data.csv")), delimiter=",")
                 if not np.isfinite(a).all() or np.any(np.diff(a[:, 0]) < 0):
                     raise ValueError("Invalid sensor timestamps")
                 return a
 
             wheel, imu = samples("Wheel"), samples("IMU")
-            times = [int(line.split(",")[0]) for line in z.read(BASE + "data.csv").decode().splitlines()]
-            if len(times) != 1870 or np.any(np.diff(times) <= 0):
+            times = [int(line.split(",")[0]) for line in z.read(base + "data.csv").decode().splitlines()]
+            if len(times) != count or np.any(np.diff(times) <= 0):
                 raise ValueError("Unexpected ParkRecon3D time series")
             if quick:
                 times = times[:120]
             for i, stamp in enumerate(times):
-                raw = z.read(BASE + f"Image/{stamp}.jpg")
+                raw = z.read(base + f"Image/{stamp}.jpg")
                 key = hashlib.sha256(raw).hexdigest()
                 record = cache / (key + ".json")
                 preview = images / f"{stamp}.jpg"
@@ -139,15 +172,17 @@ def analyze(home, quick):
                 if i % 5 == 0:
                     print(f"Parking {i+1}/{len(times)}", flush=True)
             for row in rows:
-                row["truth"] = reference(json.loads(z.read(BASE + "label/" + str(row["timestamp_ns"]) + ".json")))
+                row["truth"] = reference(
+                    json.loads(z.read(base + "label/" + str(row["timestamp_ns"]) + ".json"))
+                )
     return rows, device
 
 
-def run(home, output, quick):
-    root = home / "parking-sequences"
+def run(home, output, quick, recording="data3"):
+    root = recording_root(home, recording)
     root.mkdir(exist_ok=True, parents=True)
     with install_lock(root / ".lock"):
-        rows, device = analyze(home, quick)
+        rows, device = analyze(home, quick, recording)
         if __package__:
             from .parking_tracks import track
         else:
@@ -156,7 +191,8 @@ def run(home, output, quick):
         report = dict(
             type="ParkingSequence",
             schema_version=1,
-            dataset="ParkRecon3D data3",
+            dataset=f"ParkRecon3D {recording}",
+            recording=recording,
             revision=REVISION,
             detector="VPS-Net",
             vps_revision=VPS_REVISION,
@@ -178,5 +214,6 @@ if __name__ == "__main__":
     parser.add_argument("home", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--recording", choices=tuple(RECORDINGS), default="data3")
     args = parser.parse_args()
-    run(args.home, args.output, args.quick)
+    run(args.home, args.output, args.quick, args.recording)
