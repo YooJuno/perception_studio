@@ -145,10 +145,7 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
   const char* next_name = vision ? "LiDAR" : "Vision";
   const auto& io = ImGui::GetIO();
   bool confirm = !busy && !io.WantTextInput && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_K, false);
-  const auto draw_menu = [&] {
-    ImGui::MenuItem(vision ? "Vision" : "LiDAR", nullptr, true, false);
-    confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
-    ImGui::Separator();
+  const auto draw_tools = [&] {
     DrawSessionMenu(busy);
     if (vision && ImGui::BeginMenu("Driving models")) {
       DrawNavsimReviewMenu(busy);
@@ -165,26 +162,33 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
     }
   };
 
+  // Leave room for the viewer tabs on small windows and at large UI scales.
+  const bool compact = ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 56.f;
+  const char* current_name = vision ? "Vision" : "LiDAR";
   ImGui::BeginDisabled(busy);
-  if (vision) {
-    ImGui::SetNextWindowSizeConstraints({200.f, 0.f}, {FLT_MAX, FLT_MAX});
-    if (ImGui::BeginCombo("##VisionWorkspace", "Vision", ImGuiComboFlags_WidthFitPreview)) {
-      draw_menu();
+  ImGui::SetNextWindowSizeConstraints({compact ? 215.f : 150.f, 0.f}, {FLT_MAX, FLT_MAX});
+  const char* label = compact ? (vision ? "Vision tools" : "LiDAR tools") : current_name;
+  if (ImGui::BeginCombo("##Workspace", label, ImGuiComboFlags_WidthFitPreview)) {
+    ImGui::MenuItem(current_name, nullptr, true, false);
+    confirm |= ImGui::MenuItem(next_name, "Ctrl+Shift+K");
+    if (compact) {
+      ImGui::Separator();
+      draw_tools();
+    }
+    ImGui::EndCombo();
+  }
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("%s", busy ? "Finish the active operation before switching workspaces." :
+                      compact ? "Switch workspace or open tools" : "Switch workspace (Ctrl+Shift+K)");
+  if (!compact) {
+    ImGui::SameLine();
+    ImGui::SetNextWindowSizeConstraints({215.f, 0.f}, {FLT_MAX, FLT_MAX});
+    if (ImGui::BeginCombo("##SessionTools", "Tools", ImGuiComboFlags_WidthFitPreview)) {
+      draw_tools();
       ImGui::EndCombo();
     }
-  } else if (ImGui::Button("LiDAR##Workspace")) {
-    ImGui::OpenPopup("##PerceptionWorkspaceMenu");
   }
   ImGui::EndDisabled();
-  if (busy && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("Finish the active operation before switching workspaces.");
-  if (!busy && ImGui::IsItemHovered())
-    ImGui::SetTooltip("Switch workspace (Ctrl+Shift+K)");
-
-  if (!vision && ImGui::BeginPopup("##PerceptionWorkspaceMenu")) {
-    draw_menu();
-    ImGui::EndPopup();
-  }
   if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);
   industrial::DrawWindow();
   if (vision) DrawOccupancyReview();

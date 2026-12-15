@@ -255,6 +255,7 @@ void DrawDrivingExamples(bool available)
   const auto datasets = DrivingDatasets();
   const std::pair<const char*, std::vector<const char*>> examples[] = {
     {"KITTI · City traffic", {"prepared-city"}},
+    {"KITTI · Residential loop", {"prepared-residential-loop-07"}},
     {"KITTI · Residential", {"prepared-residential-900", "prepared-residential"}},
     {"KITTI · Highway", {"prepared-highway-900", "prepared-highway-540", "prepared-road-0042"}},
     {"nuScenes · Mini", {"nuscenes-mini/prepared"}},
@@ -690,11 +691,31 @@ std::vector<std::string> WorkspaceSessionInput(Workspace workspace)
   return SessionInput(frame, workspace, active_review_root);
 }
 
-void DrawSessionMenu(bool busy)
+namespace {
+void DrawMappingTools(bool available)
 {
-  const bool available = !busy && !picker.Active() && !loading.valid();
-  DrawDrivingExamples(available);
-  DrawDynamicMapReviewMenu(available);
+  if (!ImGui::BeginMenu("Mapping and odometry", available)) return;
+  if (active_session) {
+    const auto& active = active_session->frames.at(active_frame);
+    if (CanRunLidarResearch(active)) {
+      const auto directory = DrivingDatasets();
+      if (ImGui::MenuItem(LidarResearchLabel(active), nullptr, false, available && !directory.empty()))
+        OpenLidarResearch(active_session, active_frame, directory.parent_path() / "mapping-research");
+    }
+    const auto output = DrivingDatasets().parent_path();
+    if (ImGui::MenuItem("Evaluate trajectories...", nullptr, false, !output.empty())) {
+      OpenMappingEvaluator(active_session->frames.at(active_frame).scene, output / "odometry-evaluations");
+    }
+    if (ImGui::MenuItem("Open trajectory report…")) {
+      pick_input = PickInput::MappingReport;
+      try {
+        picker.OpenFile(active_session->manifest.parent_path());
+      } catch (const std::exception& problem) {
+        ShowMappingReportError(problem.what());
+      }
+    }
+    ImGui::Separator();
+  }
   if (ImGui::MenuItem("Open loop review...", nullptr, false, available)) {
     pick_input = PickInput::LoopReport;
     try {
@@ -706,30 +727,86 @@ void DrawSessionMenu(bool busy)
   if (ImGui::MenuItem("Open saved loop maps…", nullptr, false, available && !LoopMapsBusy())) {
     PickSavedLoopMaps(active_session ? active_session->manifest.parent_path() : std::filesystem::current_path());
   }
-  if (ImGui::MenuItem("Inspect session quality...", nullptr, false, available && !SessionQualityBusy())) {
-    try {
-      if (active_session) OpenSessionQuality(active_session);
-      else {
-        pick_input = PickInput::Quality;
-        picker.OpenFile(std::filesystem::current_path());
-      }
-    } catch (const std::exception& problem) {
-      ShowSessionQualityError(problem.what());
-    }
-  }
-  if (!active_session) return;
-  const auto& active = active_session->frames.at(active_frame);
-  if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Camera + LiDAR preview...", nullptr, false, available)) {
-    OpenCurrentCameraLidarPreview();
-  }
-  if (CanRunLidarResearch(active)) {
-    const auto directory = DrivingDatasets();
-    if (ImGui::MenuItem(LidarResearchLabel(active), nullptr, false, available && !directory.empty()))
-      OpenLidarResearch(active_session, active_frame, directory.parent_path() / "mapping-research");
-  }
+  ImGui::Separator();
+  DrawDynamicMapReviewMenu(available);
+  ImGui::EndMenu();
+}
+
+void DrawDetectionTools(bool available)
+{
+  if (!ImGui::BeginMenu("Detection and labels", available)) return;
   if (CanDetectScene(*active_session, active_frame) && ImGui::MenuItem("Scene detection...", nullptr, false, available)) {
     OpenPreparedSessionReview(SessionReview::SceneDetection);
   }
+  if (!active_review_root.empty() && ImGui::MenuItem("Review 3D labels...", nullptr, false, available)) {
+    OpenPreparedSessionReview(SessionReview::Labels);
+  }
+  if (ImGui::MenuItem("Open candidate labels folder...", nullptr, false, available)) {
+    try {
+      error.clear();
+      pending_session.reset();
+      pending_review_root = active_review_root;
+      pick_input = PickInput::Labels;
+      picker.OpenDirectory(active_review_root.empty() ? active_session->manifest.parent_path() : active_review_root);
+    } catch (const std::exception& problem) {
+      error = problem.what();
+      selected_frame = static_cast<int>(active_frame + 1);
+      show_dialog = true;
+    }
+  }
+  if (!active_review_root.empty() && ImGui::MenuItem("Close candidate labels", nullptr, false, available)) {
+    pending_review_root.clear();
+    pending_session.reset();
+    selected_frame = static_cast<int>(active_frame + 1);
+    error.clear();
+    show_dialog = true;
+  }
+  ImGui::EndMenu();
+}
+}
+
+void DrawSessionMenu(bool busy)
+{
+  const bool available = !busy && !picker.Active() && !loading.valid();
+  DrawDrivingExamples(available);
+  const bool recording_menu = active_session && ImGui::BeginMenu("Recording", available);
+  if (!active_session || recording_menu) {
+    if (active_session) {
+      const auto& active = active_session->frames.at(active_frame);
+      if (ImGui::MenuItem("Choose session frame...", nullptr, false, available)) {
+        pending_session.reset();
+        pending_review_root = active_review_root;
+        selected_frame = static_cast<int>(active_frame + 1);
+        error.clear();
+        show_dialog = true;
+      }
+      if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Camera + LiDAR preview...", nullptr, false, available)) {
+        OpenCurrentCameraLidarPreview();
+      }
+    }
+    if (ImGui::MenuItem("Inspect session quality...", nullptr, false, available && !SessionQualityBusy())) {
+      try {
+        if (active_session) OpenSessionQuality(active_session);
+        else {
+          pick_input = PickInput::Quality;
+          picker.OpenFile(std::filesystem::current_path());
+        }
+      } catch (const std::exception& problem) {
+        ShowSessionQualityError(problem.what());
+      }
+    }
+    if (active_session) {
+      ImGui::Separator();
+      if (ImGui::MenuItem("Detach session", nullptr, false, available)) {
+        DetachPreparedSession();
+      }
+      ImGui::EndMenu();
+    }
+  }
+  ImGui::Separator();
+  DrawMappingTools(available);
+  if (!active_session) return;
+  DrawDetectionTools(available);
   if (ImGui::BeginMenu("Tracks", available && !TrackReviewBusy())) {
     try {
       const auto directory = active_session->manifest.parent_path();
@@ -756,54 +833,6 @@ void DrawSessionMenu(bool busy)
       ShowTrackReviewError(problem.what());
     }
     ImGui::EndMenu();
-  }
-  if (!active_review_root.empty() && ImGui::MenuItem("Review 3D labels...", nullptr, false, available)) {
-    OpenPreparedSessionReview(SessionReview::Labels);
-  }
-  if (ImGui::MenuItem("Choose session frame...", nullptr, false, available)) {
-    pending_session.reset();
-    pending_review_root = active_review_root;
-    selected_frame = static_cast<int>(active_frame + 1);
-    error.clear();
-    show_dialog = true;
-  }
-  if (ImGui::MenuItem("Open candidate labels folder...", nullptr, false, available)) {
-    try {
-      error.clear();
-      pending_session.reset();
-      pending_review_root = active_review_root;
-      pick_input = PickInput::Labels;
-      picker.OpenDirectory(active_review_root.empty() ? active_session->manifest.parent_path() : active_review_root);
-    } catch (const std::exception& problem) {
-      error = problem.what();
-      selected_frame = static_cast<int>(active_frame + 1);
-      show_dialog = true;
-    }
-  }
-  if (!active_review_root.empty() && ImGui::MenuItem("Close candidate labels", nullptr, false, available)) {
-    pending_review_root.clear();
-    pending_session.reset();
-    selected_frame = static_cast<int>(active_frame + 1);
-    error.clear();
-    show_dialog = true;
-  }
-  if (ImGui::BeginMenu("Odometry", available)) {
-    const auto output = DrivingDatasets().parent_path();
-    if (ImGui::MenuItem("Evaluate trajectories...", nullptr, false, !output.empty())) {
-      OpenMappingEvaluator(active_session->frames.at(active_frame).scene, output / "odometry-evaluations");
-    }
-    if (ImGui::MenuItem("Open report...")) {
-      pick_input = PickInput::MappingReport;
-      try {
-        picker.OpenFile(active_session->manifest.parent_path());
-      } catch (const std::exception& problem) {
-        ShowMappingReportError(problem.what());
-      }
-    }
-    ImGui::EndMenu();
-  }
-  if (ImGui::MenuItem("Detach session", nullptr, false, available)) {
-    DetachPreparedSession();
   }
 }
 
