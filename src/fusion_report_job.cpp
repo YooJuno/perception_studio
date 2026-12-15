@@ -91,6 +91,14 @@ void FusionReportJob::StartReverseTracking(const fs::path& home, bool surround)
   StartReport(home, home / "reverse-tracking" / (surround ? "surround" : "runs"), options, "reverse_tracking.py");
 }
 
+void FusionReportJob::StartReverseManeuvers(const fs::path& home, bool surround, const fs::path& report,
+                                             float wheelbase, float steering_ratio)
+{
+  StartReport(home, home / "reverse-tracking" / (surround ? "surround" : "runs"),
+              {"--existing-report", report.u8string(), "--wheelbase", std::to_string(wheelbase),
+               "--steering-ratio", std::to_string(steering_ratio)}, "reverse_tracking.py");
+}
+
 void FusionReportJob::StartParkingGaps(const fs::path& home)
 {
   const auto root = home / "parking-gaps";

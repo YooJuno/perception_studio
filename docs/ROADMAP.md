@@ -29,6 +29,7 @@
 | 구현·측정 | 주차장 영상 단독 운동 추정 | [3,294구간 중 1,545구간 정합](experiments/parking-motion.json). 휠·IMU와 비교, 최대 속도 차이 장면 검수 |
 | 구현·측정 | 후진 중 검출과 ID 유지 | [nuScenes 전방 영상·CAN](experiments/reverse-tracking.json) 3개 씬, 후진 18프레임. 주차장 후진 장면은 전방 평가 대상이 없어 교차로·공사 구간을 포함. |
 | 구현·측정 | 후진 중 측후방 포함 6방향 추적 | [3개 씬 732장](experiments/reverse-surround.json)에서 CAN과 6개 카메라 대응, 18개 후진 프레임의 KF·EKF 및 ID 검수. 주차장 씬 4프레임에서 28건 중 18건 대응. |
+| 구현·측정 | 후진 조향과 차체 이동 범위 | [nuScenes 3개 씬](experiments/stradvision-reverse-maneuver.json)의 17건에서 직진·조향 유지·CAN 기록 재현을 비교. 1초 종점·방향 오차와 시점별 차체 윤곽을 후방 영상으로 검수. |
 | 구현·측정 | 현재까지 수신한 영상과 센서만으로 주차면 입구 추적 | [3,296프레임](experiments/parking-causal.json)에서 단일 프레임 대비 추가 대응 1,125건, 대응 누락 1,014건. 입구별 검수와 초기화 확인 |
 | 구현·일부 검증 | 직접 수집한 BEV 영상 폴더, 기어·휠·점유 정답 입력 및 후진 평가 | Data 1의 50프레임 가져오기, 무라벨 영상과 후진 분기 테스트. 실제 후진 중 주차선·점유 정답이 함께 있는 장시간 녹화 검증 필요 |
 | 장비별 검증 | [macOS 전체 CPU 처리 시간](experiments/surround-profile.json), 관측 및 추적 p50·p95와 최대 메모리 측정 | Linux·임베디드 장비에서 동일 입력으로 메모리 사용량, 지연 및 처리율 비교 필요 |

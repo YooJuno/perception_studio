@@ -14,6 +14,7 @@ if __package__:
     from .fusion_comparison import CATEGORY
     from .nuscenes_download import install_lock
     from .perception_data import nusc_transform
+    from .reverse_maneuver import attach as attach_maneuvers
     from .surround_filter import Tracker
     from .surround_observations import observations
 else:
@@ -23,6 +24,7 @@ else:
     from fusion_comparison import CATEGORY
     from nuscenes_download import install_lock
     from perception_data import nusc_transform
+    from reverse_maneuver import attach as attach_maneuvers
     from surround_filter import Tracker
     from surround_observations import observations
 
@@ -208,6 +210,23 @@ def replay(scene, frames, root, source, detector, groups=None, offset=0, total=N
     return rows
 
 
+def write_report(output, report):
+    output.parent.mkdir(exist_ok=True, parents=True)
+    with TemporaryDirectory(dir=output.parent) as work:
+        stage = Path(work) / "result"
+        stage.mkdir()
+        (stage / "report.json").write_text(json.dumps(report, allow_nan=False))
+        stage.rename(output)
+
+
+def add_maneuvers(home, output, report, wheelbase, ratio):
+    can = home / "vehicle-motion"
+    can.mkdir(parents=True, exist_ok=True)
+    with install_lock(can / ".lock"), surround_motion.archive(can) as source:
+        attach_maneuvers(report, lambda name: json.loads(source.read(name)), wheelbase=wheelbase, ratio=ratio)
+    write_report(output, report)
+
+
 def run(home, output, surround=False):
     import studio_models
 
@@ -245,12 +264,7 @@ def run(home, output, surround=False):
         revision=reverse_data.REVISION,
         weights=studio_models.MODEL_REGISTRY["yolox_s"]["artifacts"][0]["sha256"],
     )
-    output.parent.mkdir(exist_ok=True, parents=True)
-    with TemporaryDirectory(dir=output.parent) as work:
-        stage = Path(work) / "result"
-        stage.mkdir()
-        (stage / "report.json").write_text(json.dumps(report, allow_nan=False))
-        stage.rename(output)
+    write_report(output, report)
 
 
 if __name__ == "__main__":
@@ -258,5 +272,13 @@ if __name__ == "__main__":
     parser.add_argument("home", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--surround", action="store_true")
+    parser.add_argument("--existing-report", type=Path)
+    parser.add_argument("--wheelbase", type=float, default=2.59)
+    parser.add_argument("--steering-ratio", type=float, default=15.0)
     args = parser.parse_args()
-    run(args.home, args.output, args.surround)
+    if args.existing_report:
+        with args.existing_report.open("rb") as stream:
+            report = json.load(stream)
+        add_maneuvers(args.home, args.output, report, args.wheelbase, args.steering_ratio)
+    else:
+        run(args.home, args.output, args.surround)

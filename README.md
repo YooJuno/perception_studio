@@ -369,6 +369,11 @@ Data 1·3의 3,296프레임에서 네 방식의 형상 비교 16,589건을 원�
 - [6방향 결과](docs/experiments/reverse-surround.json)에서 KF 0.35는 205건 중 116건 대응, 누락 89건, 추가 60건. KF 0.15는 120건 대응, 추가 105건, ID 변경 9건. **Next ID change**로 변경 위치 확인. **0778 · Parking lot**의 후진 4프레임은 전방 단독 평가 대상이 없었고, 6방향에서는 28건 중 18건 대응.
 - [전방 단독 결과](docs/experiments/reverse-tracking.json)에서 KF와 EKF는 기준 0.35에서 각각 8/31건 대응, 추가 6건, ID 유지 3건. **KF 0.15 → Next ID change**로 공사 구간의 ID 변경 2건 확인. 빨간 원은 놓친 객체의 기준 중심. 세 장면의 진단용 결과이며 공식 nuScenes 추적 점수와 평가 방식이 다름.
 
+**후진 차체 궤적** · **Tools → Surround tracking → Vehicle motion → Reverse tracking**에서 **Compare reverse paths** 실행 후 **Maneuver paths** 선택. 저장된 카메라 추적 결과에서 1초간 차체가 지나는 범위와 기록 자세를 후방 영상 옆에 표시한다. 시간 슬라이더로 0.05초 간격 검수. **Largest endpoint error**로 현재 조향을 유지한 예측의 종점 오차가 가장 큰 사례로 이동.
+
+- **Straight**는 직진 등속, **Hold steering**은 촬영 이전 수신한 조향과 부호 속도를 1초 동안 고정한 자전거 모델. **CAN replay**는 이후 1초 동안 실제로 입력된 속도와 조향을 적분한다. 촬영 시점에서 쓰는 기어·조향·속도는 해당 시각까지의 CAN 기록만 사용. 기본 휠베이스 2.59 m와 조향비 15는 **Path settings → Update paths**로 변경.
+- [nuScenes 3개 주행](docs/experiments/stradvision-reverse-maneuver.json)의 후진 18시점 중 17건 채점. 1초 평균 종점 오차는 직진 27.0 cm, 조향 유지 27.0 cm, CAN 기록 재현 13.3 cm. 평균 방향 오차는 각각 1.96°·1.50°·0.36°. 전체 1초 동안 후진 속도를 유지한 10건은 별도 표시. 차체 윤곽은 가정한 치수로 그린 주행 검수용 표시다. [nuScenes CAN 채널 정의](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/can_bus/README.md)
+
 **주차장 관측 공백** · Vehicle motion → Parking gaps. [Dragon Lake Parking](https://zenodo.org/records/10084683) DJI 0001의 421.6초, 10,541프레임 위치 주석 약 73 MB. 5 Hz로 추린 과거 2초 위치만 KF·EKF에 주고 이후 1초·2초 위치는 채점에 사용. Hold는 마지막 위치 유지. Largest error로 두 필터 중 종점 오차가 가장 큰 구간 확인.
 
 [5,235개 구간](docs/experiments/parking-gaps.json)에서 첫 1초 변위가 양 끝 차체 방향의 반대로 각각 0.5 m를 넘으면 후진으로 분류. 차량 3대 18개 구간의 2초 뒤 평균 종점 오차는 Hold 1.277 m, KF 0.431 m, EKF 0.420 m. 구간 간격은 1초로 일부 중첩. 실제 기어 신호와 영상 검출 없이 정답 ID별 위치 예측만 비교.

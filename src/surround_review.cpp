@@ -736,8 +736,18 @@ void Motion(const fs::path &home)
         updated = ImGui::GetTime() + .5;
       }
       selected.Start("", progress.empty() ? "Preparing nuScenes…" : progress.c_str());
-    } else if (selected.Start(selected.report.is_null() ? "Track 3 drives" : "Run again", ""))
-      selected.job.StartReverseTracking(home, rig == 0);
+    } else {
+      if (selected.Start(selected.report.is_null() ? "Track 3 drives" : "Run again", ""))
+        selected.job.StartReverseTracking(home, rig == 0);
+      if (!selected.report.is_null() && !selected.job.Active()) {
+        const char* label = selected.report.contains("maneuvers") ? "Update paths" : "Compare reverse paths";
+        SameLineIfFits(label);
+        if (ImGui::Button(label))
+          selected.job.StartReverseManeuvers(home, rig == 0, selected.result / "report.json", dims[0], dims[3]);
+        ImGui::SetItemTooltip("Use saved tracks and current wheelbase and steering ratio. No repeat detector inference.");
+        VehicleSettings(true);
+      }
+    }
     if (!selected.error.empty())
       ImGui::TextWrapped("%s", selected.error.c_str());
     if (selected.report.is_null())
@@ -805,10 +815,11 @@ void Motion(const fs::path &home)
 
 const std::array<float, 4> &Geometry() { return dims; }
 
-void VehicleSettings()
+void VehicleSettings(bool path_only)
 {
-  SameLineIfFits("Vehicle settings");
-  if (ImGui::Button("Vehicle settings"))
+  const char* title = path_only ? "Path settings" : "Vehicle settings";
+  SameLineIfFits(title);
+  if (ImGui::Button(title))
     ImGui::OpenPopup("Geometry");
   if (ImGui::BeginPopup("Geometry")) {
     ImGui::TextUnformatted("Assumed geometry for the next run");
@@ -816,8 +827,10 @@ void VehicleSettings()
     ImGui::SliderFloat("Track width (m)", &dims[1], .8f, 3);
     ImGui::SliderFloat("Wheel radius (m)", &dims[2], .15f, .6f);
     ImGui::SliderFloat("Steering ratio", &dims[3], 8, 32);
-    if (ImGui::Button("Defaults"))
-      dims = {2.59f, 1.51f, .30f, 15.f};
+    if (ImGui::Button("Defaults")) {
+      if (path_only) { dims[0] = 2.59f; dims[3] = 15.f; }
+      else dims = {2.59f, 1.51f, .30f, 15.f};
+    }
     ImGui::EndPopup();
   }
 }

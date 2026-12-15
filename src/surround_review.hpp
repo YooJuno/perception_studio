@@ -10,7 +10,7 @@ void Poll();
 void VehicleAxes(const std::filesystem::path &home, const std::filesystem::path &source, const AxisCamera &photo);
 void ProfileButton(const std::filesystem::path &home, bool busy);
 const std::array<float, 4> &Geometry();
-void VehicleSettings();
+void VehicleSettings(bool path_only = false);
 void DrawTabs(const std::filesystem::path &home, const nlohmann::json &tracking, int &frame, int &camera);
 void Cancel();
 void Release();

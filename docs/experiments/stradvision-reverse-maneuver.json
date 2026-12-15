@@ -1,0 +1,66 @@
+{
+  "dataset": "nuScenes trainval scenes 0778, 0731 and 0945 with CAN bus",
+  "frames": 122,
+  "recorded_reverse": 18,
+  "scored": 17,
+  "assumed_wheelbase_m": 2.59,
+  "assumed_steering_ratio": 15,
+  "preview_seconds": 1,
+  "trajectory_interval_ms": 50,
+  "procedure": "Use CAN samples at or before camera time for straight and hold-steering forecasts. CAN replay uses later speed and steering. Compare with interpolated CAN pose. Require reverse gear and signed speed at the camera time.",
+  "validation": "Read raw CAN arrays independently. Verify timestamps, local pose interpolation, all trajectory samples and endpoint errors against complex circular-arc integration. Compare saved tracker observations byte-for-byte as JSON values.",
+  "report_sha256": "5aed493b980389dd58d0ac5b55f6c08f8463de754c687d5ba5e9422395feca8c",
+  "subsets": {
+    "all": {
+      "frames": 17,
+      "models": {
+        "straight": {
+          "mean_endpoint_m": 0.26979000350087323,
+          "mean_yaw_deg": 1.9604902734957017
+        },
+        "bicycle": {
+          "mean_endpoint_m": 0.270279540969228,
+          "mean_yaw_deg": 1.4977430372987484
+        },
+        "replay": {
+          "mean_endpoint_m": 0.13340216925935588,
+          "mean_yaw_deg": 0.3640167562290084
+        }
+      }
+    },
+    "continuous_reverse": {
+      "frames": 10,
+      "models": {
+        "straight": {
+          "mean_endpoint_m": 0.22202273736910896,
+          "mean_yaw_deg": 0.9268142600431025
+        },
+        "bicycle": {
+          "mean_endpoint_m": 0.2220011724566026,
+          "mean_yaw_deg": 0.8001848050457457
+        },
+        "replay": {
+          "mean_endpoint_m": 0.12538807446684977,
+          "mean_yaw_deg": 0.07436158384772387
+        }
+      }
+    },
+    "turning": {
+      "frames": 6,
+      "models": {
+        "straight": {
+          "mean_endpoint_m": 0.38846327760612764,
+          "mean_yaw_deg": 5.1300383326109005
+        },
+        "bicycle": {
+          "mean_endpoint_m": 0.389852729581047,
+          "mean_yaw_deg": 3.778949666767255
+        },
+        "replay": {
+          "mean_endpoint_m": 0.17561280004157662,
+          "mean_yaw_deg": 0.9268825241100446
+        }
+      }
+    }
+  }
+}

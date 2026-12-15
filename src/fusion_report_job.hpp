@@ -27,6 +27,8 @@ public:
   void StartParking(const std::filesystem::path& home, ParkingSet samples, bool vps);
   void StartGapReconstruction(const std::filesystem::path& folder, bool verify);
   void StartReverseTracking(const std::filesystem::path& home, bool surround);
+  void StartReverseManeuvers(const std::filesystem::path& home, bool surround, const std::filesystem::path& report,
+                             float wheelbase, float steering_ratio);
   void StartParkingGaps(const std::filesystem::path& home);
   void StartParkingSequence(const std::filesystem::path& home, bool quick, bool firstRecording);
   void StartVehicleQuality(const std::filesystem::path& effort, const std::string& draft_digest,

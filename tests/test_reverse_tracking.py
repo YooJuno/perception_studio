@@ -4,6 +4,45 @@ from tools.reverse_tracking import signals, evaluate, visible_labels
 from tools.reverse_data import Parts
 
 
+class ManeuverTests(unittest.TestCase):
+    def test_reverse_turn_and_causal_inputs(self):
+        from tools.reverse_maneuver import Maneuvers, path
+
+        speeds = np.full(20, -1.0)
+        angle = np.full(20, -np.pi / 6)
+        points = path(speeds, angle, 2.5)
+        self.assertAlmostEqual(points[-1, 2], np.tan(np.pi/6)/2.5)
+        self.assertLess(points[-1, 0], -.9)
+        self.assertLess(points[-1, 1], 0)
+
+        def runner(future_speed):
+            times = range(0,1_041_000,20_000)
+            pose = [
+                dict(utime=t, pos=[-t*1e-6,0,0], orientation=[1,0,0,0],
+                     vel=[-1.0 if t <= 20_000 else future_speed,0,0])
+                for t in times
+            ]
+            steering = [dict(utime=t,value=0.2 if t <= 20_000 else -.7) for t in times]
+            monitor = [dict(utime=0,gear_position=1),dict(utime=500_000,gear_position=1)]
+            return Maneuvers(pose, steering, monitor, 2.5, 15)
+
+        slower = runner(-.3).sample(20_000)
+        faster = runner(-1.2).sample(20_000)
+        self.assertEqual(slower["status"], "scored")
+        self.assertEqual(slower["bicycle"], faster["bicycle"])
+        self.assertNotEqual(slower["replay"], faster["replay"])
+        self.assertEqual(runner(-.5).sample(80_000)["status"], "reference_gap")
+
+    def test_stream_rejects_gaps_and_future_inputs(self):
+        from tools.reverse_maneuver import Stream
+
+        stream = Stream([dict(utime=100),dict(utime=200_000)])
+        self.assertIsNone(stream.previous(99, 60_000))
+        self.assertIsNone(stream.previous(199_000, 60_000))
+        self.assertIsNone(stream.interpolate([100_000], [[0],[2]]))
+        np.testing.assert_array_equal(stream.interpolate([100,200_000], [[0],[2]]), [[0],[2]])
+
+
 class ReverseTests(unittest.TestCase):
     def test_direction_requires_two_fresh_signals(self):
         monitor = [dict(utime=0, gear_position=1)]
