@@ -33,7 +33,7 @@ add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
 add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp
-  src/track_review.cpp src/fusion_results.cpp src/road_label_results.cpp src/object_gaps.cpp)
+  src/track_review.cpp src/fusion_results.cpp src/road_label_results.cpp src/object_gaps.cpp src/vehicle_returns.cpp)
 target_include_directories(perception_review_core PUBLIC include)
 target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json
   PRIVATE ${OpenCV_LIBS} OpenSSL::Crypto)

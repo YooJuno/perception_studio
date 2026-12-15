@@ -1,0 +1,117 @@
+{
+  "dataset": "nuScenes v1.0-mini scene-0655",
+  "scope": "Six frames, two starting boxes per frame. Full calibrated images before cropping. Programmatic UI review with no edits. No occlusion ground truth.",
+  "procedure": "Read original five-float scans. Independently intersect each camera ray using unnormalized LiDAR coordinates, compare return classes and 2D pixels to the native projection. A return more than 0.15 m before box entry counts as nearer. Ignore returns more than 0.15 m after box exit.",
+  "projections": 13075,
+  "maximum_pixel_difference": 6.0995001604169374e-05,
+  "observations": [
+    {
+      "track": "3",
+      "frame": "2dd1198189ec492ab30ccd3ca573ae25",
+      "start": "original",
+      "camera": "CAM_BACK_RIGHT",
+      "offset_ms": -22.07,
+      "box_depth": 555,
+      "nearer": 89
+    },
+    {
+      "track": "3",
+      "frame": "2dd1198189ec492ab30ccd3ca573ae25",
+      "start": "proposed",
+      "camera": "CAM_BACK_RIGHT",
+      "offset_ms": -22.07,
+      "box_depth": 555,
+      "nearer": 81
+    },
+    {
+      "track": "10",
+      "frame": "70e2baba09614b4db54b0c5913c41903",
+      "start": "original",
+      "camera": "CAM_FRONT_RIGHT",
+      "offset_ms": -29.83,
+      "box_depth": 440,
+      "nearer": 101
+    },
+    {
+      "track": "10",
+      "frame": "70e2baba09614b4db54b0c5913c41903",
+      "start": "proposed",
+      "camera": "CAM_FRONT_RIGHT",
+      "offset_ms": -29.83,
+      "box_depth": 424,
+      "nearer": 48
+    },
+    {
+      "track": "11",
+      "frame": "00d437419bec4cb48b8feac9a77875c8",
+      "start": "original",
+      "camera": "CAM_BACK_RIGHT",
+      "offset_ms": -22.186,
+      "box_depth": 518,
+      "nearer": 212
+    },
+    {
+      "track": "11",
+      "frame": "00d437419bec4cb48b8feac9a77875c8",
+      "start": "proposed",
+      "camera": "CAM_BACK_RIGHT",
+      "offset_ms": -22.186,
+      "box_depth": 476,
+      "nearer": 108
+    },
+    {
+      "track": "47",
+      "frame": "1fb3ae4157414fed96871a6786e28398",
+      "start": "original",
+      "camera": "CAM_BACK_LEFT",
+      "offset_ms": -2.031,
+      "box_depth": 583,
+      "nearer": 0
+    },
+    {
+      "track": "47",
+      "frame": "1fb3ae4157414fed96871a6786e28398",
+      "start": "proposed",
+      "camera": "CAM_BACK_LEFT",
+      "offset_ms": -2.031,
+      "box_depth": 585,
+      "nearer": 0
+    },
+    {
+      "track": "72",
+      "frame": "4f08ca45bdfc4f36ad2d0085dd0bb23e",
+      "start": "original",
+      "camera": "CAM_FRONT_RIGHT",
+      "offset_ms": -31.252,
+      "box_depth": 2451,
+      "nearer": 0
+    },
+    {
+      "track": "72",
+      "frame": "4f08ca45bdfc4f36ad2d0085dd0bb23e",
+      "start": "proposed",
+      "camera": "CAM_FRONT_RIGHT",
+      "offset_ms": -31.252,
+      "box_depth": 2467,
+      "nearer": 0
+    },
+    {
+      "track": "91",
+      "frame": "24b67ba2e3db4590849412a7269c20e2",
+      "start": "original",
+      "camera": "CAM_BACK_LEFT",
+      "offset_ms": -3.201,
+      "box_depth": 1793,
+      "nearer": 48
+    },
+    {
+      "track": "91",
+      "frame": "24b67ba2e3db4590849412a7269c20e2",
+      "start": "proposed",
+      "camera": "CAM_BACK_LEFT",
+      "offset_ms": -3.201,
+      "box_depth": 1480,
+      "nearer": 61
+    }
+  ]
+}

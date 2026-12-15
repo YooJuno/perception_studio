@@ -13,7 +13,10 @@
 namespace perception {
 namespace {
 struct CameraView {
-  bool requested{}, boxes{true};
+  bool requested{}, boxes{true}, lidar{};
+  std::optional<ReviewBox> projected;
+  std::size_t projected_camera{};
+  VehicleReturns returns;
   std::size_t current{};
   std::string channel;
   const SessionFrame* frame{};
@@ -57,6 +60,7 @@ bool ChooseVehicleCamera(const SessionFrame& frame, const ReviewBox& focus)
   if (&frame != view.frame || &focus != view.focus) {
     view.options = VehicleViews(frame, focus, true);
     view.channel.clear();
+    view.projected.reset();
     view.frame = &frame;
     view.focus = &focus;
   }
@@ -68,6 +72,10 @@ bool ChooseVehicleCamera(const SessionFrame& frame, const ReviewBox& focus)
     view.failed = false;
     return false;
   }
+  SameLineIfFits("LiDAR overlay");
+  if (ImGui::Checkbox("LiDAR overlay", &view.lidar) && view.lidar) view.boxes = true;
+  ImGui::SetItemTooltip("Blue points are at box depth. Red points are over 15 cm nearer.\n"
+                        "Nearer returns can indicate occlusion, timing differences or box errors.");
   view.current = 0;
   for (std::size_t i = 0; i < view.options.size(); ++i)
     if (view.options[i].channel == view.channel) view.current = i;
@@ -86,8 +94,8 @@ bool ChooseVehicleCamera(const SessionFrame& frame, const ReviewBox& focus)
   return true;
 }
 
-std::string DrawVehicleCamera(const ImVec2& size, const ReviewBox& vehicle, const ReviewBox* reference,
-                              double* load_seconds)
+VehicleCameraUse DrawVehicleCamera(const ImVec2& size, const ReviewBox& vehicle, const ReviewBox* reference,
+                              const VehicleScan& scan, double* load_seconds)
 {
   const auto& camera = view.options.at(view.current);
   if (load_seconds) *load_seconds = 0.;
@@ -103,7 +111,7 @@ std::string DrawVehicleCamera(const ImVec2& size, const ReviewBox& vehicle, cons
   if (ImGui::InvisibleButton("##VehicleImage", size)) view.boxes = !view.boxes;
   if (ImGui::IsItemHovered()) {
     ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-    ImGui::SetItemTooltip("%s   %+.1f ms relative to LiDAR\nDots mark the front face. Click to %s boxes.", camera.channel.c_str(),
+    ImGui::SetItemTooltip("%s   %+.1f ms relative to LiDAR\nDots mark the front face. Click to %s overlays.", camera.channel.c_str(),
                           camera.offset_ms, view.boxes ? "hide" : "show");
   }
   if (!view.texture.handle || view.texture.width != camera.dimensions[0] ||
@@ -127,6 +135,31 @@ std::string DrawVehicleCamera(const ImVec2& size, const ReviewBox& vehicle, cons
   draw->AddImage(ImTextureID(view.texture.handle), a, z, {float(left/w),float(top/h)},
                  {float((left+width)/w),float((top+height)/h)});
   draw->PushClipRect(a,z,true);
+  constexpr ImU32 blue = IM_COL32(72,204,255,245), coral = IM_COL32(255,97,94,255);
+  unsigned surface{}, nearer{};
+  if (view.boxes && view.lidar) {
+    const auto& box = view.projected;
+    if (!box || view.projected_camera != view.current || box->center != vehicle.center ||
+        box->size != vehicle.size || ReviewBoxOrientation(*box) != ReviewBoxOrientation(vehicle)) {
+      const auto start = std::chrono::steady_clock::now();
+      view.returns = ProjectVehicleReturns(scan, camera.geometry, vehicle);
+      view.projected = vehicle;
+      view.projected_camera = view.current;
+      if (load_seconds) *load_seconds += std::chrono::duration<double>(std::chrono::steady_clock::now()-start).count();
+    }
+    const auto paint = [&](const auto& returns, ImU32 color, float radius) {
+      unsigned count = 0;
+      for (const auto& p : returns) {
+        const auto pos = pixel(p[0],p[1]);
+        if (pos.x < a.x || pos.x >= z.x || pos.y < a.y || pos.y >= z.y) continue;
+        draw->AddCircleFilled(pos, radius, color, 6);
+        ++count;
+      }
+      return count;
+    };
+    surface = paint(view.returns.surface, blue, 1.45f);
+    nearer = paint(view.returns.nearer, coral, 2.1f);
+  }
   bool front_visible = false;
   if (view.boxes) {
     const auto outline = [&](const ReviewBox& box, ImU32 color, float stroke) {
@@ -149,7 +182,17 @@ std::string DrawVehicleCamera(const ImVec2& size, const ReviewBox& vehicle, cons
   const auto label = ImGui::CalcTextSize(text.c_str());
   draw->AddRectFilled({a.x+4,a.y+4}, {a.x+label.x+14,a.y+label.y+10}, IM_COL32(0,0,0,195),3);
   draw->AddText({a.x+9,a.y+7},IM_COL32_WHITE,text.c_str());
+  if (view.boxes && view.lidar) {
+    const auto depth = "Box depth " + std::to_string(surface);
+    const auto front = "Nearer " + std::to_string(nearer);
+    const float offset = ImGui::CalcTextSize(depth.c_str()).x + 14;
+    const float start = z.x - offset - ImGui::CalcTextSize(front.c_str()).x - 10;
+    const float y = start > a.x + label.x + 24 ? a.y + 7 : z.y - label.y - 10;
+    draw->AddRectFilled({start-6,y-3}, {z.x-4,y+label.y+3}, IM_COL32(0,0,0,220),3);
+    draw->AddText({start,y},blue,depth.c_str());
+    draw->AddText({start+offset,y},coral,front.c_str());
+  }
   draw->PopClipRect();
-  return camera.channel;
+  return {camera.channel, view.boxes && view.lidar};
 }
 }

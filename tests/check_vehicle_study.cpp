@@ -56,7 +56,7 @@ int main()
     if (a.proposed) {
       study.RecordCamera("FRONT");
       study.RecordCamera("FRONT");
-      study.RecordCamera("LEFT");
+      study.RecordCamera("LEFT",true);
     }
     study.Tick(.25,true,false);
     study.Tick(.5,false,true);
@@ -80,6 +80,7 @@ int main()
   Check(summary.at("original").at("changed")==3 && summary.at("proposed").at("changed")==0);
   Check(summary.at("original").at("camera_frames")==0 && summary.at("proposed").at("camera_frames")==3);
   Check(report.at("attempts").at(attempts[0].proposed ? 0 : 4).at("camera_channels").size()==2);
+  Check(report.at("attempts").at(attempts[0].proposed ? 0 : 4).at("overlay_channels")==nlohmann::json::array({"LEFT"}));
   Reject([&]{study.RecordCamera("FRONT");});
   Check(summary.at("original").at("edits")==3 && summary.at("proposed").at("edits")==6);
   Check(summary.at("original").at("seconds")==3. && summary.at("proposed").at("seconds")==3.);

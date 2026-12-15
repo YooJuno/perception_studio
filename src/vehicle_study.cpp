@@ -95,10 +95,11 @@ void VehicleStudy::ExcludeCameraLoad(double seconds)
   activity_ += seconds;
 }
 
-void VehicleStudy::RecordCamera(const std::string& channel)
+void VehicleStudy::RecordCamera(const std::string& channel, bool overlay)
 {
   if (!active_ || channel.empty()) throw std::runtime_error("Expected an active camera view");
   attempts_[current_].camera_channels.insert(channel);
+  if (overlay) attempts_[current_].overlay_channels.insert(channel);
 }
 
 void VehicleStudy::Finish(bool skip)
@@ -149,7 +150,8 @@ Json VehicleStudy::Report(const VehicleReview& review) const
     rows.push_back({{"scene",track.scene}, {"profile",track.profile}, {"track_id",track.id}, {"frame",token},
       {"source_scan_sha256",change.scan_sha256}, {"method",change.method}, {"pass",i/n+1},
       {"start",attempt.proposed ? "proposed" : "original"}, {"skipped",attempt.skipped}, {"paired",paired},
-      {"camera_channels",attempt.camera_channels}, {"seconds",attempt.seconds}, {"edits",attempt.edits}, {"initial_box",Box(box)},
+      {"overlay_channels",attempt.overlay_channels}, {"camera_channels",attempt.camera_channels},
+       {"seconds",attempt.seconds}, {"edits",attempt.edits}, {"initial_box",Box(box)},
       {"final_box",attempt.skipped ? Json(nullptr) : Box(AdjustedBox(box,attempt))}});
   }
   auto summary = overall.Summary();

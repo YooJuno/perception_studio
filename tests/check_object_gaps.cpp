@@ -1,3 +1,4 @@
+#include "vehicle_returns.hpp"
 #include "object_gaps.hpp"
 
 #include <iostream>
@@ -51,6 +52,18 @@ static void Regression()
   const auto cameras = gaps.Cameras(track, 2);
   Check(cameras.size() == 1 && cameras.front().offset_ms == 50. && cameras.front().projection.edges.size() == 12);
   ReviewBox focus{"car", "car", {0.,0.,10.}, {4.,2.,2.}, {0.,0.,0.,1.}, 0.};
+  // Rays through the projected rectangle but outside the actual silhouette must not count.
+  const VehicleScan scan{{0,0,8}, {0,0,8.91f}, {0,0,9}, {0,0,11.2f}, {3,0,8},
+                         {0,0,-1}, {NAN,0,8}, {1.5f,0,8}, {0,0,10}};
+  const auto hits = ProjectVehicleReturns(scan,*camera.geometry,focus);
+  Check(hits.nearer.size()==2 && hits.surface.size()==3 && hits.nearer[0][0]==320.f);
+  auto rotated = focus;
+  rotated.yaw_deg = 90.;
+  Check(ProjectVehicleReturns(scan,*camera.geometry,rotated).nearer.size()==1);
+  auto shifted = *camera.geometry;
+  shifted.camera_from_lidar[3] = -3.;
+  const auto rays = ProjectVehicleReturns({{2,0,5},{0,0,5},{1,0,10}},shifted,focus);
+  Check(rays.nearer.size()==1 && rays.nearer[0][0]==300.f && rays.surface.size()==1);
   auto view_frame = session.frames.at(2);
   auto narrow = view_frame.cameras.front();
   narrow.channel = "narrow";

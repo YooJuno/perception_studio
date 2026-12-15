@@ -30,6 +30,7 @@ std::string error;
 fs::path exported;
 std::optional<std::size_t> displayed;
 std::vector<Eigen::Vector3d> points;
+VehicleScan scan;
 float zoom = 1.f;
 
 Eigen::Isometry3d Pose(const ReviewBox& box)
@@ -45,6 +46,7 @@ void LoadPoints(const SessionFrame& frame, const VehicleChange& change, const Re
 {
   if (displayed == selected) return;
   points.clear();
+  scan.clear();
   displayed = selected;
   error.clear();
   try {
@@ -58,7 +60,9 @@ void LoadPoints(const SessionFrame& frame, const VehicleChange& change, const Re
     const auto cloud = LoadFramePoints(MakeLidarFrame(frame));
     const auto local = Pose(basis).inverse();
     const auto& size = basis.size;
+    scan.reserve(cloud.points.size());
     for (const auto& p : cloud.points) {
+      scan.push_back({float(p.x),float(p.y),float(p.z)});
       const Eigen::Vector3d xyz = local * Eigen::Vector3d(p.x, p.y, p.z);
       if (std::abs(xyz.x()) < size[0] / 2. + 1. && std::abs(xyz.y()) < size[1] / 2. + 1. &&
           std::abs(xyz.z()) < size[2] / 2. + 1.) points.push_back(xyz);
@@ -161,7 +165,7 @@ void DrawScoredVehicle()
   const ImVec2 size{width, std::clamp(avail.y-90.f, 200.f, 410.f)/(split ? 1.f : 2.f)};
   Panel(reference, compared, 1, size);
   if (split) ImGui::SameLine();
-  if (camera) DrawVehicleCamera(size, compared, &reference);
+  if (camera) DrawVehicleCamera(size, compared, &reference, scan);
   else Panel(reference, compared, 2, size);
 }
 
@@ -269,9 +273,9 @@ void DrawStudy()
   if (split) ImGui::SameLine();
   if (camera) {
     double load_seconds{};
-    const auto used = DrawVehicleCamera(size, adjusted, nullptr, &load_seconds);
+    const auto used = DrawVehicleCamera(size, adjusted, nullptr, scan, &load_seconds);
     study->ExcludeCameraLoad(load_seconds);
-    if (!used.empty()) study->RecordCamera(used);
+    if (!used.channel.empty()) study->RecordCamera(used.channel, used.overlay);
   } else Panel(initial, adjusted, 2, size, false);
   const char* labels[] = {"Forward", "Left", "Up", "Yaw"};
   if (ImGui::BeginTable("Adjust pose", area.x >= 600.f ? 4 : 2, ImGuiTableFlags_SizingStretchSame)) {
@@ -346,7 +350,7 @@ void DrawChange()
   const ImVec2 size{width, std::clamp(avail.y - 134.f, 190.f, 410.f) / (split ? 1.f : 2.f)};
   Panel(change.original, row.box, 1, size);
   if (split) ImGui::SameLine();
-  if (camera) DrawVehicleCamera(size, row.box, &change.original);
+  if (camera) DrawVehicleCamera(size, row.box, &change.original, scan);
   else Panel(change.original, row.box, 2, size);
   ImGui::BeginDisabled(!exported.empty() || points.empty());
   const auto choose = [&](const char* label, Decision decision) {
@@ -429,6 +433,7 @@ void DrawVehicleReview()
     study.reset();
     study_report.reset();
     points.clear();
+    VehicleScan{}.swap(scan);
     ImGui::CloseCurrentPopup();
   }
   ImGui::EndDisabled();
