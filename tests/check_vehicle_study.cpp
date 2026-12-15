@@ -53,6 +53,11 @@ int main()
       balance[review.changes[a.change].method] += a.proposed ? 1 : -1;
     } else Check(a.change == attempts[i-4].change && a.proposed != attempts[i-4].proposed);
     study.Resume(0.);
+    if (a.proposed) {
+      study.RecordCamera("FRONT");
+      study.RecordCamera("FRONT");
+      study.RecordCamera("LEFT");
+    }
     study.Tick(.25,true,false);
     study.Tick(.5,false,true);
     Check(!study.Active());
@@ -73,9 +78,18 @@ int main()
   const auto& summary = report.at("summary");
   Check(summary.at("pairs")==3 && summary.at("excluded_pairs")==1);
   Check(summary.at("original").at("changed")==3 && summary.at("proposed").at("changed")==0);
+  Check(summary.at("original").at("camera_frames")==0 && summary.at("proposed").at("camera_frames")==3);
+  Check(report.at("attempts").at(attempts[0].proposed ? 0 : 4).at("camera_channels").size()==2);
+  Reject([&]{study.RecordCamera("FRONT");});
   Check(summary.at("original").at("edits")==3 && summary.at("proposed").at("edits")==6);
   Check(summary.at("original").at("seconds")==3. && summary.at("proposed").at("seconds")==3.);
   Check(report.at("attempts").at(1).at("paired")==false && report.at("attempts").at(5).at("final_box").is_null());
+  VehicleStudy with_camera(review,12);
+  with_camera.Resume(4.);
+  with_camera.Tick(4.5, true, false);
+  with_camera.ExcludeCameraLoad(2.5);
+  with_camera.Tick(7.25, true, false);
+  Check(with_camera.Active() && with_camera.Current().seconds == .75);
   VehicleStudy idle(review,12);
   idle.Resume(0.);
   for(int i=1;i<=31;++i) idle.Tick(i,true,false);

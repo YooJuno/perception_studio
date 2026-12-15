@@ -2,6 +2,7 @@
 
 #include "vehicle_revision.hpp"
 #include <cstdint>
+#include <set>
 
 namespace perception {
 // One pass per starting pose. Only completed pairs enter the comparison.
@@ -12,6 +13,7 @@ struct VehicleAttempt {
   double seconds{};
   unsigned edits{};
   bool skipped{};
+  std::set<std::string> camera_channels;
 };
 
 class VehicleStudy {
@@ -27,6 +29,8 @@ public:
   void Tick(double now, bool focused, bool input);
   void Adjust(const std::array<float,4>& values, bool committed);
   void Finish(bool skip);
+  void ExcludeCameraLoad(double seconds);
+  void RecordCamera(const std::string& channel);
   nlohmann::json Report(const VehicleReview& review) const;
 private:
   std::string digest_;

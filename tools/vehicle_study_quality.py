@@ -67,6 +67,8 @@ def summarize(pairs):
     for start in STARTS:
         items = [p[start] for p in pairs]
         totals = dict(edits=sum(x["edits"] for x in items), seconds=sum(x["seconds"] for x in items))
+        if all(x["camera_channels"] is not None for x in items):
+            totals["camera_frames"] = sum(bool(x["camera_channels"]) for x in items)
         for stage in ("initial", "final"):
             values = [x[stage] for x in items]
             totals[stage] = {k: mean(v[k] for v in values) for k in ("center_m", "axis_deg", "heading_deg")}
@@ -124,7 +126,7 @@ def score(study, changes, alignment_report):
             start = a["start"]
             item[start] = dict(initial=alignment.error(starts[start], truth), final=alignment.error(finals[start], truth),
                                initial_box=a["initial_box"], final_box=a["final_box"],
-                               seconds=a["seconds"], edits=a["edits"])
+                               camera_channels=a.get("camera_channels"), seconds=a["seconds"], edits=a["edits"])
         pairs.append(item)
     if study["summary"]["pairs"] != n - excluded["skipped"]:
         raise ValueError("Pair count differs from the saved effort report")

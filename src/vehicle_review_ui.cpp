@@ -1,5 +1,6 @@
 #include "vehicle_study.hpp"
 #include "vehicle_quality_ui.hpp"
+#include "vehicle_camera_ui.hpp"
 #include "content_digest.hpp"
 #include "perception/lidar_session.hpp"
 
@@ -151,6 +152,7 @@ void DrawScoredVehicle()
   const auto compared = ScoredBox(attempt.at(before ? "initial_box" : "final_box"));
   if (displayed != index) zoom = 1.f;
   selected = index;
+  const bool camera = ChooseVehicleCamera(frame, change.original);
   LoadPoints(frame, change, reference);
   if (points.empty()) return;
   const auto avail = ImGui::GetContentRegionAvail();
@@ -159,7 +161,8 @@ void DrawScoredVehicle()
   const ImVec2 size{width, std::clamp(avail.y-90.f, 200.f, 410.f)/(split ? 1.f : 2.f)};
   Panel(reference, compared, 1, size);
   if (split) ImGui::SameLine();
-  Panel(reference, compared, 2, size);
+  if (camera) DrawVehicleCamera(size, compared, &reference);
+  else Panel(reference, compared, 2, size);
 }
 
 void DrawStudyResults()
@@ -180,6 +183,10 @@ void DrawStudyResults()
     }
     ImGui::EndTable();
   }
+  if (summary.at("original").at("camera_frames") != 0 || summary.at("proposed").at("camera_frames") != 0)
+    ImGui::TextWrapped("Frames with camera   ·   Original %d   ·   Proposed %d",
+                       summary.at("original").at("camera_frames").get<int>(),
+                       summary.at("proposed").at("camera_frames").get<int>());
   ImGui::TextWrapped("Pairs with a skipped attempt are excluded. Study edits never change approved labels.");
   if (exported.empty() && ImGui::Button("Save comparison")) {
     try {
@@ -251,6 +258,7 @@ void DrawStudy()
     return;
   }
 
+  const bool camera = ChooseVehicleCamera(review->tracks.session->frames[row.frame], change.original);
   auto values = attempt.adjustment;
   const auto area = ImGui::GetContentRegionAvail();
   const bool split = area.x >= 680.f;
@@ -259,7 +267,12 @@ void DrawStudy()
   const auto adjusted = AdjustedBox(initial, attempt);
   Panel(initial, adjusted, 1, size, false);
   if (split) ImGui::SameLine();
-  Panel(initial, adjusted, 2, size, false);
+  if (camera) {
+    double load_seconds{};
+    const auto used = DrawVehicleCamera(size, adjusted, nullptr, &load_seconds);
+    study->ExcludeCameraLoad(load_seconds);
+    if (!used.empty()) study->RecordCamera(used);
+  } else Panel(initial, adjusted, 2, size, false);
   const char* labels[] = {"Forward", "Left", "Up", "Yaw"};
   if (ImGui::BeginTable("Adjust pose", area.x >= 600.f ? 4 : 2, ImGuiTableFlags_SizingStretchSame)) {
     for (int i = 0; i < 4; ++i) {
@@ -325,6 +338,7 @@ void DrawChange()
   const auto method = change.method == "icp" ? "PCL ICP" :
                       change.method == "oriented" ? "Stationary axis" : "Stationary pose";
   ImGui::Text("%s  ·  %.1f mm  ·  %.2f°", method, change.shift_m * 1000., change.rotation_deg);
+  const bool camera = ChooseVehicleCamera(review->tracks.session->frames[row.frame], change.original);
   LoadPoints(review->tracks.session->frames[row.frame], change, change.original);
   const auto avail = ImGui::GetContentRegionAvail();
   const bool split = avail.x >= 680.f;
@@ -332,7 +346,8 @@ void DrawChange()
   const ImVec2 size{width, std::clamp(avail.y - 134.f, 190.f, 410.f) / (split ? 1.f : 2.f)};
   Panel(change.original, row.box, 1, size);
   if (split) ImGui::SameLine();
-  Panel(change.original, row.box, 2, size);
+  if (camera) DrawVehicleCamera(size, row.box, &change.original);
+  else Panel(change.original, row.box, 2, size);
   ImGui::BeginDisabled(!exported.empty() || points.empty());
   const auto choose = [&](const char* label, Decision decision) {
     if (ImGui::RadioButton(label, change.decision == decision)) {
@@ -371,6 +386,7 @@ void OpenVehicleDraft(const fs::path& path, bool compare)
 {
   if (loading.valid() || TrackReviewBusy()) throw std::runtime_error("Track review is still opening");
   review.reset();
+  ReleaseVehicleCamera();
   quality.Reset();
   scan_unavailable = false;
   comparing = compare;

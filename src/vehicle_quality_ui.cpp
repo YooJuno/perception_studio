@@ -51,6 +51,10 @@ void ShowScores(const Json& result, int& method)
     for (const auto key : {"original", "proposed"}) {
       const auto& group = totals.at(key);
       ImGui::Text("%s   ·   %d edits   ·   %.1f s", key, group.at("edits").get<int>(), group.at("seconds").get<double>());
+      if (group.contains("camera_frames")) {
+        SameLineIfFits("Camera 123 frames");
+        ImGui::TextDisabled("Camera %d frames", group.at("camera_frames").get<int>());
+      }
     }
     ImGui::TreePop();
   }

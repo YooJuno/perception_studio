@@ -86,6 +86,12 @@ std::vector<GapImage> GapIndex::Cameras(const Json& track, std::size_t index) co
   const double norm = q[0]*q[0] + q[1]*q[1] + q[2]*q[2] + q[3]*q[3];
   if (!std::isfinite(norm) || std::abs(norm - 1.) > 1e-5) return {};
   box.yaw_deg = std::atan2(2*(q[3]*q[2] + q[0]*q[1]), 1 - 2*(q[1]*q[1] + q[2]*q[2])) * 180. / std::acos(-1.);
+  return VehicleViews(frame, box);
+}
+
+std::vector<GapImage> VehicleViews(const SessionFrame& frame, const ReviewBox& box, bool prefer_front)
+{
+  if (!frame.timestamp_ns || frame.timestamp_domain.empty()) return {};
   std::vector<GapImage> options;
   for (const auto& camera : frame.cameras) {
     if (camera.calibration != MetadataState::Available || !camera.geometry || camera.channel.empty() ||
@@ -103,7 +109,29 @@ std::vector<GapImage> GapIndex::Cameras(const Json& track, std::size_t index) co
   std::stable_sort(options.begin(), options.end(), [&](const auto& a, const auto& b) {
     return area(a.projection.bounds) > area(b.projection.bounds);
   });
+  if (prefer_front) {
+    std::stable_partition(options.begin(), options.end(), [&](const auto& view) {
+      return VehicleFrontPixel(view.geometry, box).has_value();
+    });
+  }
   return options;
+}
+
+std::optional<std::array<double,2>> VehicleFrontPixel(const SessionCameraGeometry& camera, const ReviewBox& box)
+{
+  if (!ValidReviewBox(box)) return {};
+  const auto q = ReviewBoxOrientation(box);
+  const Eigen::Quaterniond rotation(q[3], q[0], q[1], q[2]);
+  const Eigen::Vector3d front = Eigen::Map<const Eigen::Vector3d>(box.center.data()) +
+                                rotation * Eigen::Vector3d(box.size[0]*.5, 0., 0.);
+  const Eigen::Map<const Eigen::Matrix<double,4,4,Eigen::RowMajor>> ext(camera.camera_from_lidar.data());
+  const Eigen::Map<const Eigen::Matrix<double,3,3,Eigen::RowMajor>> intr(camera.intrinsics.data());
+  const Eigen::Vector3d point = ext.topLeftCorner<3,3>() * front + ext.topRightCorner<3,1>();
+  if (point.z() <= .05) return {};
+  const Eigen::Vector2d pixel = (intr * point).hnormalized();
+  if (!pixel.allFinite() || pixel.x() < 0 || pixel.y() < 0 ||
+      pixel.x() >= camera.image_size[0] || pixel.y() >= camera.image_size[1]) return {};
+  return std::array<double,2>{pixel.x(),pixel.y()};
 }
 
 GapPixels ProjectGapReturns(const Json& row, const GapImage& camera)

@@ -19,6 +19,11 @@ struct GapImage {
   SessionCameraGeometry geometry;
 };
 
+// Largest visible calibrated projection first, using the LiDAR clock.
+std::vector<GapImage> VehicleViews(const SessionFrame& frame, const ReviewBox& box, bool prefer_front = false);
+
+std::optional<std::array<double,2>> VehicleFrontPixel(const SessionCameraGeometry& camera, const ReviewBox& box);
+
 using GapPixels = std::array<std::vector<std::array<double,2>>, 3>;
 GapPixels ProjectGapReturns(const nlohmann::json& row, const GapImage& camera);
 

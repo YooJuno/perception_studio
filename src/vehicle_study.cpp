@@ -18,19 +18,21 @@ Json Box(const ReviewBox& box)
 }
 
 struct Totals {
-  std::size_t pairs{}, changed[2]{}, edits[2]{};
+  std::size_t pairs{}, changed[2]{}, edits[2]{}, camera[2]{};
   double seconds[2]{};
   void Add(const VehicleAttempt& a) {
     const int i = a.proposed;
     if (!i) ++pairs;
     changed[i] += a.adjustment != std::array<float,4>{};
     edits[i] += a.edits;
+    camera[i] += !a.camera_channels.empty();
     seconds[i] += a.seconds;
   }
   Json Summary() const {
     Json result{{"pairs", pairs}};
     for (int i : {0,1})
-      result[i ? "proposed" : "original"] = {{"changed", changed[i]}, {"edits", edits[i]}, {"seconds", seconds[i]}};
+      result[i ? "proposed" : "original"] = {{"changed", changed[i]}, {"edits", edits[i]}, {"seconds", seconds[i]},
+                                           {"camera_frames", camera[i]}};
     return result;
   }
 };
@@ -86,6 +88,19 @@ void VehicleStudy::Adjust(const std::array<float,4>& values, bool committed)
   if (committed) ++attempt.edits;
 }
 
+void VehicleStudy::ExcludeCameraLoad(double seconds)
+{
+  if (!active_ || !std::isfinite(seconds) || seconds < 0.) throw std::runtime_error("Invalid image load interval");
+  last_ += seconds;
+  activity_ += seconds;
+}
+
+void VehicleStudy::RecordCamera(const std::string& channel)
+{
+  if (!active_ || channel.empty()) throw std::runtime_error("Expected an active camera view");
+  attempts_[current_].camera_channels.insert(channel);
+}
+
 void VehicleStudy::Finish(bool skip)
 {
   if (!active_) throw std::runtime_error("Resume before recording a decision");
@@ -134,7 +149,7 @@ Json VehicleStudy::Report(const VehicleReview& review) const
     rows.push_back({{"scene",track.scene}, {"profile",track.profile}, {"track_id",track.id}, {"frame",token},
       {"source_scan_sha256",change.scan_sha256}, {"method",change.method}, {"pass",i/n+1},
       {"start",attempt.proposed ? "proposed" : "original"}, {"skipped",attempt.skipped}, {"paired",paired},
-      {"seconds",attempt.seconds}, {"edits",attempt.edits}, {"initial_box",Box(box)},
+      {"camera_channels",attempt.camera_channels}, {"seconds",attempt.seconds}, {"edits",attempt.edits}, {"initial_box",Box(box)},
       {"final_box",attempt.skipped ? Json(nullptr) : Box(AdjustedBox(box,attempt))}});
   }
   auto summary = overall.Summary();
