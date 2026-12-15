@@ -1,10 +1,12 @@
 #include "grasp_review_ui.hpp"
 #include "grasp_validation_ui.hpp"
+#include "grasp_reach_ui.hpp"
 
 #include "fusion_report_job.hpp"
 #include "scene.hpp"
 
 #include <imgui.h>
+#include <perception/workspace.hpp>
 #include <lidar_viewer/file_dialog.hpp>
 #include <nlohmann/json.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -23,11 +25,14 @@ namespace perception {
 namespace {
 namespace fs = std::filesystem;
 using nlohmann::json;
-constexpr auto kTitle = "RGB-D grasp review";
 FusionReportJob worker;
 lidar_viewer::FileDialog picker;
 std::array<std::unique_ptr<studio::render::Renderer>, 4> renderers;
 GraspFoldView comparison;
+GraspReachView reach;
+fs::path source_path;
+std::string source_hash;
+bool show_arm{}, running_arm{};
 json study;
 fs::path study_root;
 int instance = 2;
@@ -38,7 +43,7 @@ fs::path root, xyzibd;
 std::string error;
 std::vector<std::string> captures;
 int image_index{}, model_index{}, selected{};
-bool open{}, picking_report{}, dirty{};
+bool open{}, picking_report{}, dirty{}, choosing{};
 
 const char* CandidateStatus(const json& row)
 {
@@ -92,7 +97,7 @@ void DrawCandidateTable(const json& candidates)
       const auto& value = candidates.at(i);
       ImGui::TableNextColumn();
       if (ImGui::Selectable(std::to_string(i + 1).c_str(), static_cast<std::size_t>(selected) == i,
-                            ImGuiSelectableFlags_SpanAllColumns)) selected = static_cast<int>(i);
+                            ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_NoAutoClosePopups)) selected = static_cast<int>(i);
       ImGui::TableNextColumn(); ImGui::Text("%.3f", value.at("score").get<double>());
       ImGui::TableNextColumn(); ImGui::Text("%.1f", value.at("width_m").get<double>() * 1000.);
       ImGui::TableNextColumn(); ImGui::Text("%.0f", value.at("insertion_m").get<double>() * 1000.);
@@ -196,9 +201,18 @@ void DrawResult()
   if (ImGui::Combo("Model", &model_index, "GG-CNN\0GG-CNN2\0")) { selected = 0; dirty = true; }
   const auto& view = SelectedView();
   const auto& candidates = view.at("proposals");
-  DrawCandidateTable(candidates);
+  if (candidates.empty() || ImGui::CollapsingHeader("Candidate scores")) DrawCandidateTable(candidates);
+  if (!candidates.empty()) {
+    int number = selected + 1;
+    ImGui::SetNextItemWidth(180.f);
+    if (ImGui::SliderInt("##Candidate", &number, 1, static_cast<int>(candidates.size()), "Candidate %d", ImGuiSliderFlags_AlwaysClamp))
+      selected = number - 1;
+    ImGui::SameLine();
+    ImGui::TextUnformatted(CandidateStatus(candidates.at(selected).at("self")));
+  }
   const auto remaining = ImGui::GetContentRegionAvail();
-  if (remaining.x >= 790.f && !candidates.empty()) {
+  const bool details = !candidates.empty() && ImGui::CollapsingHeader("Collision details");
+  if (remaining.x >= 790.f && details) {
     const float image_width = std::clamp(remaining.x * .43f, 330.f, 430.f);
     if (ImGui::BeginChild("Captured part", {image_width, 0})) DrawImageOverlay(view);
     ImGui::EndChild();
@@ -206,7 +220,7 @@ void DrawResult()
     if (ImGui::BeginChild("Collision evidence", {0, 0})) DrawCollisionDetails(candidates.at(selected), view);
     ImGui::EndChild();
   } else {
-    if (!candidates.empty()) DrawCollisionDetails(candidates.at(selected), view);
+    if (details) DrawCollisionDetails(candidates.at(selected), view);
     DrawImageOverlay(view);
   }
 }
@@ -277,6 +291,51 @@ void StudyPart(const json& index, const fs::path& directory, int number)
   LoadPart(std::move(part), folder);
 }
 
+void InspectPick(const json& row)
+{
+  if (!study.is_null()) StudyPart(study, study_root, row.at("part").get<int>());
+  const auto& folds = report.at("sensor_validation").at("folds");
+  for (std::size_t i = 0; i < folds.size(); ++i) {
+    const auto& fold = folds.at(i);
+    if (fold.at("model") != row.at("model") || fold.at("capture") != row.at("capture")) continue;
+    bool same = true;
+    for (int j = 0; j < 3; ++j)
+      same &= GraspView(report, fold, kGraspRoles[j]).at("sensor") == row.at("sensors").at(j);
+    if (!same) continue;
+    comparison.method = reach.method;
+    comparison.index = i;
+    sensor_page = true;
+    show_arm = false;
+    return;
+  }
+  throw std::runtime_error("Missing source views");
+}
+
+void FollowCurrentPick()
+{
+  show_arm = true;
+  if (!report.contains("sensor_validation") || reach.result.at("source_sha256") != source_hash) return;
+  const auto& fold = report.at("sensor_validation").at("folds").at(comparison.index);
+  int ordinal = 0;
+  for (const auto& row : reach.result.at("rows")) {
+    if (row.at("policy") != kGraspMethods[comparison.method]) continue;
+    bool same = row.at("part") == report.at("instance") && row.at("model") == fold.at("model") &&
+                row.at("capture") == fold.at("capture");
+    if (same) {
+      for (int j = 0; j < 3; ++j)
+        same &= GraspView(report, fold, kGraspRoles[j]).at("sensor") == row.at("sensors").at(j);
+      if (same) {
+        reach.index = ordinal;
+        reach.filter = 2;
+        reach.method = comparison.method;
+        reach.step = 5;
+        return;
+      }
+    }
+    ++ordinal;
+  }
+}
+
 void ReviewPages()
 {
   if (report.contains("sensor_validation")) {
@@ -294,20 +353,22 @@ void ReviewPages()
         comparison.aggregate = aggregate;
       }
     } else ImGui::Text("Part %d", report.at("instance").get<int>());
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Sensor validation", sensor_page)) sensor_page = true;
-    ImGui::SameLine();
-    if (ImGui::RadioButton("Candidates", !sensor_page) && sensor_page) {
-      const auto& fold = report.at("sensor_validation").at("folds").at(comparison.index);
-      const auto& pick = fold.at("policies").at(kGraspMethods[comparison.method]);
-      const auto source = fold.at("source").get<std::string>();
-      image_index = static_cast<int>(std::find(captures.begin(), captures.end(), source) - captures.begin());
-      model_index = fold.at("model") == "ggcnn" ? 0 : 1;
-      selected = pick.value("candidate", 0);
-      dirty = true;
-      sensor_page = false;
+    SameLineIfFits("Inspect candidates");
+    if (ImGui::Button(sensor_page ? "Inspect candidates" : "Back to sensors")) {
+      if (!sensor_page) {
+        sensor_page = true;
+      } else {
+        const auto& fold = report.at("sensor_validation").at("folds").at(comparison.index);
+        const auto& pick = fold.at("policies").at(kGraspMethods[comparison.method]);
+        const auto source = fold.at("source").get<std::string>();
+        image_index = static_cast<int>(std::find(captures.begin(), captures.end(), source) - captures.begin());
+        model_index = fold.at("model") == "ggcnn" ? 0 : 1;
+        selected = pick.value("candidate", 0);
+        dirty = true;
+        sensor_page = false;
+      }
     }
-    ImGui::SetItemTooltip("View original network proposals and single-camera insertion checks.");
+    if (sensor_page) ImGui::SetItemTooltip("Inspect the original single-camera proposals.");
     if (sensor_page) {
       comparison.Draw(report, study, Upload);
       return;
@@ -317,14 +378,22 @@ void ReviewPages()
 }
 }
 
-void OpenGraspReview()
+bool GraspReviewBusy()
 {
-  open = true;
+  return worker.Active() || picker.Active();
 }
 
 void OpenGraspReport(const fs::path& input)
 {
-  auto data = ReadGraspJson(input);
+  std::string digest;
+  auto data = ReadGraspJson(input, {}, &digest);
+  if (data.at("type") == "GraspReachability") {
+    reach.Load(std::move(data));
+    FollowCurrentPick();
+    open = true;
+    error.clear();
+    return;
+  }
   if (data.at("type") == "RgbdGraspStudy") {
     ValidateGraspStudy(data);
     StudyPart(data, input.parent_path(), 0);
@@ -335,10 +404,14 @@ void OpenGraspReport(const fs::path& input)
     study = {};
     study_root.clear();
   }
+  if (digest != source_hash) reach = {};
+  source_path = input;
+  source_hash = digest;
+  show_arm = false;
   open = true;
 }
 
-void DrawGraspReview(const fs::path& cache)
+bool PollGraspReview()
 {
   try {
     if (const auto picked = picker.Poll()) {
@@ -350,55 +423,121 @@ void DrawGraspReview(const fs::path& cache)
     }
     if (const auto result = worker.Poll()) OpenGraspReport(*result);
   } catch (const std::exception& problem) { error = problem.what(); }
-  if (std::exchange(open, false)) ImGui::OpenPopup(kTitle);
-  const auto screen = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(980.f, screen.x - 28.f), std::min(795.f, screen.y - 28.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle)) return;
-  if (xyzibd.empty() && !cache.empty()) {
-    const auto example = cache.parent_path() / "datasets/industrial/xyzibd-multiview/xyzibd";
-    if (fs::is_directory(example / "val")) xyzibd = example;
-  }
-  ImGui::BeginDisabled(worker.Active() || picker.Active());
-  try {
-    if (ImGui::Button("Run GraspNet example")) { error.clear(); worker.StartGraspReview(cache, {}); }
+  if (open) choosing = false;
+  return std::exchange(open, false);
+}
+
+bool DrawGraspReview(const fs::path& cache)
+{
+  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+  if (worker.Active()) {
+    ImGui::TextUnformatted(running_arm ? "Checking UR5e approach samples…" : "Preparing models and checking recorded depth…");
     ImGui::SameLine();
-    if (xyzibd.empty()) {
-      if (ImGui::Button("Choose XYZ-IBD data…")) { picking_report = false; picker.OpenDirectory(fs::current_path()); }
-    } else {
-      if (ImGui::Button("Compare XYZ-IBD sensors…")) ImGui::OpenPopup("XYZ-IBD settings");
-      if (ImGui::BeginPopup("XYZ-IBD settings")) {
-        ImGui::TextDisabled("Scene 30   ·   4 captures   ·   3 cameras");
-        ImGui::Checkbox("All 21 parts", &all_parts);
-        if (!all_parts) {
-          ImGui::SetNextItemWidth(205.f);
-          ImGui::SliderInt("##Input part", &instance, 0, 20, "Part %d", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::Button("Cancel")) worker.Cancel();
+    if (running_arm && report.contains("sensor_validation")) {
+      ImGui::BeginDisabled();
+      comparison.Draw(report, study, Upload);
+      ImGui::EndDisabled();
+    }
+    return false;
+  }
+  if (picker.Active()) return false;
+  static int source{};
+  bool download = false;
+  const bool loaded = show_arm || !report.is_null();
+  try {
+    if (!loaded || choosing) {
+      if (xyzibd.empty() && !cache.empty()) {
+        const auto example = cache.parent_path() / "datasets/industrial/xyzibd-multiview/xyzibd";
+        if (fs::is_directory(example / "val")) xyzibd = example;
+      }
+      ImGui::Spacing();
+      ImGui::SeparatorText("Grasp data");
+      ImGui::SetNextItemWidth(std::min(370.f, ImGui::GetContentRegionAvail().x));
+      ImGui::Combo("##Source", &source, "XYZ-IBD   /   Three sensors and arm reach\0GraspNet   /   Single camera\0");
+      if (source == 0) {
+        if (xyzibd.empty()) {
+          if (PrimaryAction("Download XYZ-IBD")) download = true;
+          ImGui::SameLine();
+          if (ImGui::Button("Choose folder…")) { picking_report = false; picker.OpenDirectory(fs::current_path()); }
+        } else {
+          ImGui::Checkbox("All 21 parts", &all_parts);
+          if (!all_parts) {
+            ImGui::SameLine();
+            ImGui::SetNextItemWidth(190.f);
+            ImGui::SliderInt("##Input part", &instance, 0, 20, "Part %d", ImGuiSliderFlags_AlwaysClamp);
+          }
+          if (PrimaryAction("Find grasps")) {
+            error.clear();
+            running_arm = false;
+            worker.StartGraspReview(cache, xyzibd, all_parts ? -1 : instance);
+            choosing = false;
+          }
+          ImGui::SameLine();
+          if (ImGui::Button("Change folder…")) { picking_report = false; picker.OpenDirectory(xyzibd); }
+          ImGui::SetItemTooltip("%s", xyzibd.u8string().c_str());
         }
-        const bool run = ImGui::Button("Run comparison");
-        if (run) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-        if (run) {
-          error.clear();
-          worker.StartGraspReview(cache, xyzibd, all_parts ? -1 : instance);
+      } else if (PrimaryAction("Run GraspNet example")) {
+        error.clear();
+        running_arm = false;
+        worker.StartGraspReview(cache, {});
+        choosing = false;
+      }
+      ImGui::Spacing();
+      if (ImGui::Button("Open saved report…")) {
+        picking_report = true;
+        picker.OpenFile(fs::is_directory(cache / "runs") ? cache / "runs" : fs::current_path());
+      }
+      if (loaded) {
+        ImGui::SameLine();
+        if (ImGui::Button("Back to results")) choosing = false;
+      }
+      return download;
+    }
+    const bool linked = report.contains("sensor_validation") && reach.result.contains("source_sha256") &&
+                        reach.result.at("source_sha256") == source_hash;
+    if (ImGui::Button("Change data…")) choosing = true;
+    if (show_arm && linked) {
+      SameLineIfFits("Arm setup…");
+      if (reach.Settings()) {
+        error.clear();
+        running_arm = true;
+        if (reach.selected) {
+          InspectPick(*reach.selected);
+          show_arm = true;
+        }
+        worker.StartGraspReach(cache, source_path, reach.fixture);
+      }
+    }
+    if (report.contains("sensor_validation") && !show_arm) SameLineIfFits("Inspect candidates   Part 20");
+    else ImGui::Spacing();
+    if (show_arm) {
+      if (const auto* row = reach.Draw(linked)) {
+        if (row == &reach.result) show_arm = false;
+        else InspectPick(*row);
+      }
+    } else {
+      ReviewPages();
+      if (sensor_page && report.contains("sensor_validation")) {
+        const auto& pick = report.at("sensor_validation").at("folds").at(comparison.index)
+                               .at("policies").at(kGraspMethods[comparison.method]);
+        if (pick.contains("candidate")) {
+          ImGui::Spacing();
+          if (PrimaryAction(linked ? "View arm reach" : "Check arm reach")) {
+            if (linked) FollowCurrentPick();
+            else {
+              error.clear();
+              running_arm = true;
+              worker.StartGraspReach(cache, source_path, reach.fixture);
+            }
+          }
+          SameLineIfFits("Virtual UR5e");
+          ImGui::TextDisabled("Virtual UR5e");
         }
       }
     }
-    ImGui::SameLine();
-    if (ImGui::Button("Open report…")) { picking_report = true; picker.OpenFile(fs::current_path()); }
   } catch (const std::exception& problem) { error = problem.what(); }
-  ImGui::EndDisabled();
-  if (worker.Active()) {
-    ImGui::TextUnformatted("Preparing GG-CNN and checking recorded depth…");
-    ImGui::SameLine(); if (ImGui::SmallButton("Cancel")) worker.Cancel();
-  }
-  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  if (!report.is_null()) {
-    ImGui::BeginChild("RGB-D grasp results", {0, -ImGui::GetFrameHeightWithSpacing()});
-    try { ReviewPages(); }
-    catch (const std::exception& problem) { error = problem.what(); report = {}; picture = {}; }
-    ImGui::EndChild();
-  }
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+  return download;
 }
 
 void ReleaseGraspReview()

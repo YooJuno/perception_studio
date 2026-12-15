@@ -43,7 +43,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/industrial_consistency.cpp src/industrial_consistency_ui.cpp src/industrial_fusion.cpp src/industrial_dataset.cpp
   src/industrial_foundationpose.cpp src/industrial_mask_model.cpp
   src/industrial_study.cpp src/industrial_study_ui.cpp src/drivema_review_ui.cpp src/grasp_review_ui.cpp
-  src/grasp_validation.cpp src/grasp_validation_ui.cpp
+  src/grasp_validation.cpp src/grasp_validation_ui.cpp src/grasp_reach_ui.cpp
   src/industrial_mask_preview.cpp src/industrial_pose.cpp src/industrial_segmentation.cpp src/industrial_ui.cpp
   src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp src/lidar_research_ui.cpp
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp

@@ -252,7 +252,7 @@ macOS에서는 `open "build/Perception Studio.app"`으로 실행한다. Ubuntu·
 
 ## 3D Machine Vision
 
-Vision의 **Research → 3D Machine Vision**에서 **Local examples** 또는 **Open… → BOP dataset folder…**를 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Downloads…**에서 BOP·USDA 예제와 분석 모델을 한곳에서 준비한다. 다운로드를 다시 실행하면 검증한 파일을 재사용한다. 작업 화면은 스크롤할 수 있고 상태와 닫기 버튼은 아래에 유지한다.
+Vision의 **3D Machine Vision**에서 **Local examples** 또는 **Open… → BOP dataset folder…**를 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Downloads…**에서 BOP·USDA 예제와 분석 모델을 한곳에서 준비한다. 다운로드를 다시 실행하면 검증한 파일을 재사용한다. 작업 화면은 스크롤할 수 있고 상태와 닫기 버튼은 아래에 유지한다.
 
 | 데이터셋 | 비교할 장면 |
 | --- | --- |
@@ -296,7 +296,9 @@ BOP 자세 결과의 **CAD symmetry**에서 CAD가 허용하는 대칭 중 TCP �
 
 **Check held-out depth**는 같은 부품의 촬영 3~12개에서 한 촬영씩 제외하고 나머지 깊이로 CAD 자세를 PCL ICP로 보정한다. 제외한 촬영을 기준으로 보정 전후의 RMSE·inlier 비율과 점군 겹침을 비교한다. **XYZ-IBD example → Run XYZ-IBD pose check**는 Photoneo·RealSense·XYZ의 공개 깊이, 마스크와 카메라 외부 보정을 앱에서 준비해 실행한다. BOP 주석 자세와의 위치·회전 오차도 확인할 수 있다. 작업 JSON에서는 `pose_consistency.fusion.check_held_out: true`로 같은 검사를 추가한다. 이 검사의 보정 자세는 검수 보고서에 저장되며, 로봇 TCP 명령으로 내보내지 않는다. [XYZ-IBD](https://xyz-ibd.github.io/) · [PCL ICP](https://pcl.readthedocs.io/projects/tutorials/en/master/iterative_closest_point.html)
 
-**3D Machine Vision → Grasp review…**에서 [GG-CNN·GG-CNN2](https://github.com/dougsm/ggcnn/tree/0c50aa7600e8a30d44c5c85cebd6e3394a81f30e)의 파지 후보와 [GraspNet 충돌 검사](https://github.com/graspnet/graspnet-baseline/blob/280c215129f759ed8649cb4e89fc5dfee55f4f80/utils/collision_detector.py) 결과를 비교한다. **Run GraspNet example**은 단일 RGB-D 예제다. **Compare XYZ-IBD sensors… → All 21 parts → Run comparison**은 Photoneo·RealSense·XYZ 중 두 센서로 파지 후보를 고르고 나머지 한 대로 검사한다. **Sensor validation**에서 방법과 촬영을 바꾸면 같은 그리퍼가 세 화면에 투영된다. **Candidates**에서는 원래 모델의 후보와 손가락·손바닥·접근 구간별 점유율을 볼 수 있다.
+**3D Machine Vision → Grasp review**에서 [GG-CNN·GG-CNN2](https://github.com/dougsm/ggcnn/tree/0c50aa7600e8a30d44c5c85cebd6e3394a81f30e)의 파지 후보와 [GraspNet 충돌 검사](https://github.com/graspnet/graspnet-baseline/blob/280c215129f759ed8649cb4e89fc5dfee55f4f80/utils/collision_detector.py) 결과를 비교한다. **Run GraspNet example**은 단일 RGB-D 예제다. **XYZ-IBD → All 21 parts → Find grasps**은 Photoneo·RealSense·XYZ 중 두 센서로 파지 후보를 고르고 나머지 한 대로 검사한다. 촬영과 **Compare selection methods**의 방법을 바꾸면 같은 그리퍼가 세 화면에 투영된다. **Inspect candidates**에서는 원래 모델의 후보와 손가락·손바닥·접근 구간별 점유율을 볼 수 있다.
+
+**Check arm reach**로 현재 파지 후보의 가상 UR5e 접근 경로를 확인한다. **Arm setup…**에서 설치 위치와 공구 길이를 변경하고 **Back to sensor views**로 같은 후보의 영상에 돌아간다. [가상 로봇 검사 범위와 결과](docs/DATASET_LAB.md#가상-로봇의-접근-검사)
 
 XYZ-IBD 장면 30의 1,008개 조건에서 한 센서로 깊이를 골랐을 때 204건, 두 센서로 깊이와 폭을 골랐을 때 315건이 평가용 센서 검사를 통과했다. 같은 형상의 부품 21개를 촬영한 오프라인 평가로, 로봇 파지 성공률은 측정하지 않았다. [실험 조건과 재현 절차](docs/DATASET_LAB.md#파지-후보의-센서별-검증) · [모델별 결과](docs/experiments/xyzibd-grasp-sensor-holdout.json)
 
@@ -537,7 +539,7 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 
 `--without-retrieval`은 **같은 가중치**에서 저자의 `use_streetview`·`use_satellite` 스위치를 끄는 ablation이다. 동일 입력·보정·분할·가중치를 유지하고 보고서에 조건을 명시한다. 별도로 학습한 카메라 전용 모델 성능으로 해석하지 않는다. 같은 81프레임의 mAP는 **14.10%**였다. 두 실행의 씬·시각·가중치·영상 해시와 생성된 정답 파일이 같은지 확인했다. [결과·해시·조건](docs/experiments/maptrv2-geo-mini-val.json) 학습과 원본 CUDA 검증은 후속 작업이다.
 
-준비한 녹화를 연 뒤 **Vision → Vector map review → Evaluate MapTR output**에서 `nuscmap_results.json`과 원본 변환기가 출력한 지도 정답 JSON(`GTs`)을 선택한다. 같은 샘플끼리 연결해 원본 Chamfer 코드로 0.5·1.0·1.5m에서 채점한다. **AP by class**에서 씬별 점수를 보고, **Compare**의 **Worst first**에서 프레임별 누락과 오검출을 확인한다. 화면의 점수 필터는 표시용이며 AP에는 모든 예측이 들어간다. [원본 평가 코드](https://github.com/SpatialRetrievalAD/Online-Mapping/tree/cc463405f514159a2afd0056090cdd0e5237d4df/projects/mmdet3d_plugin/datasets/map_utils)
+준비한 녹화를 연 뒤 **Vision → Occupancy and vector maps → Vector map review → Evaluate MapTR output**에서 `nuscmap_results.json`과 원본 변환기가 출력한 지도 정답 JSON(`GTs`)을 선택한다. 같은 샘플끼리 연결해 원본 Chamfer 코드로 0.5·1.0·1.5m에서 채점한다. **AP by class**에서 씬별 점수를 보고, **Compare**의 **Worst first**에서 프레임별 누락과 오검출을 확인한다. 화면의 점수 필터는 표시용이며 AP에는 모든 예측이 들어간다. [원본 평가 코드](https://github.com/SpatialRetrievalAD/Online-Mapping/tree/cc463405f514159a2afd0056090cdd0e5237d4df/projects/mmdet3d_plugin/datasets/map_utils)
 
 ## Occ3D 정답 데이터 준비와 검수
 
@@ -653,7 +655,7 @@ perception_studio vision --trajectory-review motion-comparison
 
 Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져온다. 매칭 파일 JSONL에 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `output`을 한 줄씩 기록한다. `output`은 해당 t0의 공식 `output.safetensors` 경로다. `--step-ms`에는 사용한 모델의 예측 간격을 지정한다. 다중 후보의 `--trajectory-set`과 `--sample`은 평가 전에 정한다.
 
-**Vision → Trajectory review → Import Alpamayo output**에서 매칭 파일과 후보 번호를 선택할 수 있다. 공식 0.1초 간격 출력과 차량이 기록한 3초 궤적을 비교해 ADE/FDE를 표시한다. 같은 폴더에 공식 `output.json`이 있으면 선택한 후보의 설명과 당시 내비게이션 입력도 함께 표시한다. [NVIDIA 원본 출력 형식](https://github.com/NVlabs/alpamayo2-edge/blob/02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e/src/alpamayo2_edge/inference.py)
+**Vision → Driving models → Trajectory review → Import Alpamayo output**에서 매칭 파일과 후보 번호를 선택할 수 있다. 공식 0.1초 간격 출력과 차량이 기록한 3초 궤적을 비교해 ADE/FDE를 표시한다. 같은 폴더에 공식 `output.json`이 있으면 선택한 후보의 설명과 당시 내비게이션 입력도 함께 표시한다. [NVIDIA 원본 출력 형식](https://github.com/NVlabs/alpamayo2-edge/blob/02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e/src/alpamayo2_edge/inference.py)
 
 ```sh
 "$python" -m pip install safetensors
@@ -729,19 +731,19 @@ CPU 시뮬레이션에서 실행 경로를 확인한 소규모 실험이다. 장
 
 ### STRIDE-QA 카메라 이력 비교
 
-**Vision → Spatial reasoning…**에서 STRIDE-QA의 차량·대형 차량·보행자·자전거 녹화 네 구간을 가져온다. Apple Silicon에서는 고정한 Qwen3-VL 2B 4-bit MLX 체크포인트로 현재 전방 영상 한 장과 과거 1.5초를 포함한 네 장을 비교한다. 두 조건에서 같은 질문과 같은 목표 물체 마스크를 사용한 뒤, 원본 STRIDE-QA의 거리·방위 허용 오차로 채점한다. **Score responses…**에서는 외부 추론기가 만든 `responses.json`을 동일한 질문 ID에 연결한다. **Open report…**에서 입력 프레임, 정답, 모델 응답과 시간대별 점수를 확인한다. [STRIDE-QA 원본 벤치마크](https://github.com/turingmotors/STRIDE-QA-Dataset/tree/f0bcd7b5f63dd17822406ec6b943c8043445075a/benchmarks/STRIDE-QA-Bench) · [원본 평가 데이터](https://huggingface.co/datasets/turing-motors/STRIDE-QA-Bench/tree/8ac9abe8ccaadb3bf403b9db26f3a93c3fdaf681) · [사용한 MLX 가중치](https://huggingface.co/mlx-community/Qwen3-VL-2B-Instruct-4bit/tree/9c4f5209e57b31f4b9dfba735de3fb983739c9cc)
+**Vision → Driving models → Spatial reasoning…**에서 STRIDE-QA의 차량·대형 차량·보행자·자전거 녹화 네 구간을 가져온다. Apple Silicon에서는 고정한 Qwen3-VL 2B 4-bit MLX 체크포인트로 현재 전방 영상 한 장과 과거 1.5초를 포함한 네 장을 비교한다. 두 조건에서 같은 질문과 같은 목표 물체 마스크를 사용한 뒤, 원본 STRIDE-QA의 거리·방위 허용 오차로 채점한다. **Score responses…**에서는 외부 추론기가 만든 `responses.json`을 동일한 질문 ID에 연결한다. **Open report…**에서 입력 프레임, 정답, 모델 응답과 시간대별 점수를 확인한다. [STRIDE-QA 원본 벤치마크](https://github.com/turingmotors/STRIDE-QA-Dataset/tree/f0bcd7b5f63dd17822406ec6b943c8043445075a/benchmarks/STRIDE-QA-Bench) · [원본 평가 데이터](https://huggingface.co/datasets/turing-motors/STRIDE-QA-Bench/tree/8ac9abe8ccaadb3bf403b9db26f3a93c3fdaf681) · [사용한 MLX 가중치](https://huggingface.co/mlx-community/Qwen3-VL-2B-Instruct-4bit/tree/9c4f5209e57b31f4b9dfba735de3fb983739c9cc)
 
 실제 20개 질문의 거리·방위 32항목에서 한 장은 **2/32**, 네 장은 **3/32**가 허용 오차에 들었다. 두 조건 모두 거리와 방위를 함께 맞힌 항목은 0/16이었다. Apple Silicon에서 질문당 추론 시간 중앙값은 각각 약 1.6초, 4.5초였다. 응답마다 처리한 이미지 수와 프롬프트 토큰 수를 저장한다. 소규모 비교이며 주행 명령이나 궤적을 출력하는 모델의 평가에는 기존 VLA 궤적 검수를 사용한다.
 
 ### DriveMA 행동·궤적 검수
 
-**Vision → Driving action review… → Run Waymo baseline**에서 공개 검증 주석 479건을 내려받아 등속 궤적을 채점한다. **Import DriveMA JSONL…**은 원본 추론기의 `sample_id`, `generation_turn1`, `generation_turn2`를 받아 같은 장면의 기록·등속 궤적과 겹쳐 표시한다. 5초 ADE/FDE는 기록과의 거리, Rater Feedback Score는 원본의 사람 평가를 사용한 점수다. 원본 행동 분류 규칙으로 행동 라벨과 모델 출력, 모델의 행동 설명과 생성 궤적도 각각 비교한다. [원본 평가 코드](https://github.com/Tsinghua-MARS-Lab/DriveMA/tree/de20e6c64878bc3413d26d69362c3be9b3a91533/tools/eval) · [검증 주석](https://huggingface.co/datasets/zwc2003/DriveMA_Datasets/tree/3c802648a3b0930ea4af70c12e11520094cd449e)
+**Vision → Driving models → Driving action review… → Run Waymo baseline**에서 공개 검증 주석 479건을 내려받아 등속 궤적을 채점한다. **Import DriveMA JSONL…**은 원본 추론기의 `sample_id`, `generation_turn1`, `generation_turn2`를 받아 같은 장면의 기록·등속 궤적과 겹쳐 표시한다. 5초 ADE/FDE는 기록과의 거리, Rater Feedback Score는 원본의 사람 평가를 사용한 점수다. 원본 행동 분류 규칙으로 행동 라벨과 모델 출력, 모델의 행동 설명과 생성 궤적도 각각 비교한다. [원본 평가 코드](https://github.com/Tsinghua-MARS-Lab/DriveMA/tree/de20e6c64878bc3413d26d69362c3be9b3a91533/tools/eval) · [검증 주석](https://huggingface.co/datasets/zwc2003/DriveMA_Datasets/tree/3c802648a3b0930ea4af70c12e11520094cd449e)
 
 Linux NVIDIA 환경의 **DriveMA-2B CUDA inference**는 `images/val/`이 있는 Waymo 폴더에서 전방 좌·중·우 영상이 모두 있는 장면을 선택한다. vLLM 환경이 별도라면 `PERCEPTION_DRIVEMA_CUDA_PYTHON`에 그 환경의 Python 경로를 지정한다. **Run original DriveMA**는 지정한 체크포인트를 검증하거나 공개 2B 체크포인트를 받고, 원본 추론 스크립트의 두 응답과 각 입력 영상의 SHA-256을 저장한다. [원본 추론기](https://github.com/Tsinghua-MARS-Lab/DriveMA/blob/de20e6c64878bc3413d26d69362c3be9b3a91533/tools/infer_scripts/run_vllm_infer_mutil_turn.py) · [DriveMA-2B](https://huggingface.co/zwc2003/DriveMA-2B/tree/d5f4905d2032da943a7ae8f22d5b2b8efbe4b0f7)
 
 ### Occ3D 점유 예측 기준선
 
-**Vision → Occupancy forecast…**에서 nuScenes 녹화와 검증한 Occ3D 라벨 폴더를 연결한다. 현재 ego 좌표의 격자를 그대로 복사하는 방법, 월드 좌표에 고정하는 방법, 최근 4프레임으로 미관측 셀을 보강하는 방법을 1·2·3초 뒤 실제 라벨과 비교한다. **Add measured tracks…**에서 검수 트랙을 추가하면 최근 실측 박스의 속도로 차량과 보행자 복셀을 이동하는 기준선도 비교할 수 있다. 미래 ego 자세는 정답과 같은 좌표로 채점할 때만 사용한다. [Occ3D 원본 데이터](https://github.com/Tsinghua-MARS-Lab/Occ3D) · [OccWorld 점유 예측 연구](https://arxiv.org/abs/2311.16038)
+**Vision → Occupancy and vector maps → Occupancy forecast…**에서 nuScenes 녹화와 검증한 Occ3D 라벨 폴더를 연결한다. 현재 ego 좌표의 격자를 그대로 복사하는 방법, 월드 좌표에 고정하는 방법, 최근 4프레임으로 미관측 셀을 보강하는 방법을 1·2·3초 뒤 실제 라벨과 비교한다. **Add measured tracks…**에서 검수 트랙을 추가하면 최근 실측 박스의 속도로 차량과 보행자 복셀을 이동하는 기준선도 비교할 수 있다. 미래 ego 자세는 정답과 같은 좌표로 채점할 때만 사용한다. [Occ3D 원본 데이터](https://github.com/Tsinghua-MARS-Lab/Occ3D) · [OccWorld 점유 예측 연구](https://arxiv.org/abs/2311.16038)
 
 nuScenes Mini 검증 두 씬의 96개 예측에서 3초 점유 IoU는 ego 좌표 복사 **16.65%**, 월드 좌표 복사 **55.30%**, 과거 4프레임 **67.98%**였다. 트랙 속도를 적용했을 때 차량·보행자 계열 IoU는 월드 좌표 복사 대비 1초 **36.11% → 37.46%**, 3초 **21.13% → 20.71%**였다. 87개 예측에 실측 트랙 이동을 적용했다. 현재 점유 입력은 Occ3D 라벨과 관측 마스크를 사용한다. 검수 트랙의 개별 속도는 현재 이전 관측으로만 계산하며, 저장된 ID에는 사후 검수 결과가 포함될 수 있다.
 
@@ -749,7 +751,7 @@ nuScenes Mini 검증 두 씬의 96개 예측에서 3초 점유 IoU는 ego 좌표
 
 ### LO-World 점유·LiDAR 예측
 
-**Vision → Occupancy forecast… → Run LO-World**는 전용 CPU 환경과 원본 6프레임 체크포인트를 준비한다. 과거 4프레임과 현재의 Occ3D 점유 라벨·실제 LiDAR를 원본 인코더에 넣고, 기록된 자차 이동과 과거 속도로 만든 등속 이동을 각각 조건으로 사용한다. **Occupancy**는 미래 격자를, **LiDAR**는 같은 좌표로 맞춘 생성·실측 점군을 보여준다. 카메라 관측이 있는 공통 격자에서 점유 IoU·mIoU를 비교하고, LiDAR는 양방향 최근접점 거리 제곱의 평균 합으로 채점한다. [원본 모델](https://github.com/lzzzzzm/LO-World/tree/1221014aa69ce526d9e0684d7c1863b5a77a9a79) · [6프레임 체크포인트](https://huggingface.co/JimmyLiaoo/LO-World/tree/b247490cca2ab797c83934f933069830af16197f)
+**Vision → Occupancy and vector maps → Occupancy forecast… → Run LO-World**는 전용 CPU 환경과 원본 6프레임 체크포인트를 준비한다. 과거 4프레임과 현재의 Occ3D 점유 라벨·실제 LiDAR를 원본 인코더에 넣고, 기록된 자차 이동과 과거 속도로 만든 등속 이동을 각각 조건으로 사용한다. **Occupancy**는 미래 격자를, **LiDAR**는 같은 좌표로 맞춘 생성·실측 점군을 보여준다. 카메라 관측이 있는 공통 격자에서 점유 IoU·mIoU를 비교하고, LiDAR는 양방향 최근접점 거리 제곱의 평균 합으로 채점한다. [원본 모델](https://github.com/lzzzzzm/LO-World/tree/1221014aa69ce526d9e0684d7c1863b5a77a9a79) · [6프레임 체크포인트](https://huggingface.co/JimmyLiaoo/LO-World/tree/b247490cca2ab797c83934f933069830af16197f)
 
 nuScenes Mini 두 씬의 기준 시점 4개에서 3초 점유 IoU는 월드 고정 **68.86%**, LO-World 기록 이동 **70.43%**, LO-World 등속 이동 **65.26%**였다. 같은 순서의 3초 LiDAR Chamfer는 **7.060, 2.081, 2.998 m²**였다. 원본 가중치 645개 텐서를 엄격히 일치시켜 읽었고, Mac에서는 MMCV의 내장 PyTorch deformable attention으로 실행했다. 이 실험에서 기록 이동 조건은 미래 자차 자세를 입력으로 받는다.
 

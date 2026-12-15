@@ -6,7 +6,7 @@ namespace perception {
 namespace {
 using nlohmann::json;
 constexpr const char* methods[]{"One sensor · depth", "One sensor · depth + opening", "Two sensors · depth", "Two sensors · depth + opening"};
-constexpr const char* roles[]{"Source", "Support", "Held out"};
+constexpr const char* roles[]{"Pick", "Cross-check", "Test"};
 constexpr const char* results[]{"Clear", "Collision", "Empty", "Low support", "No pick"};
 
 std::string Sensor(const json& report, const json& fold, const char* role)
@@ -55,15 +55,14 @@ void DrawProjection(const json& view, const json* evidence, studio::render::Text
     draw->PopClipRect();
   }
   ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s", Status(check));
-  ImGui::SameLine();
-  ImGui::TextDisabled("%zu target voxels", check.at("target_voxels").get<std::size_t>());
-  ImGui::SetItemTooltip("Visible 5 mm voxels of this instance between the fingers. Fewer than three gives low support.");
+  ImGui::SetItemTooltip("%zu visible 5 mm voxels between the fingers. Fewer than three gives low support.", check.at("target_voxels").get<std::size_t>());
   if (check.at("collision").get<bool>()) {
     const char* regions[]{"left_finger", "right_finger", "palm", "approach"};
     const char* labels[]{"Left finger", "Right finger", "Palm", "Approach"};
     int peak = 0;
     for (int i = 1; i < 4; ++i)
       if (check.at(regions[i]) > check.at(regions[peak])) peak = i;
+    ImGui::SameLine();
     ImGui::TextDisabled("%s  %.1f%% occupied", labels[peak], 100. * check.at(regions[peak]).get<double>());
   }
 }
@@ -73,28 +72,13 @@ void GraspFoldView::Draw(const json& report, const json& study, studio::render::
 {
   const auto& data = report.at("sensor_validation");
   const auto& folds = data.at("folds");
-  if (!study.is_null()) {
-    ImGui::Checkbox("Totals for 21 parts", &aggregate);
-    ImGui::SameLine();
-  }
-  const auto& summary = (aggregate && !study.is_null() ? study : data).at("summary");
-  ImGui::TextDisabled("Top pick by sensor order and model. Tested on recorded depth.");
-  if (ImGui::BeginTable("Grasp policies", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-    ImGui::TableSetupColumn("Selection");
-    for (auto result : results) ImGui::TableSetupColumn(result);
-    ImGui::TableHeadersRow();
-    for (int i = 0; i < 4; ++i) {
-      ImGui::TableNextColumn();
-      if (ImGui::Selectable(methods[i], method == i, ImGuiSelectableFlags_SpanAllColumns)) method = i;
-      for (auto key : kGraspResults) {
-        ImGui::TableNextColumn();
-        ImGui::Text("%zu", summary.at(kGraspMethods[i]).at(key).get<std::size_t>());
-      }
-    }
-    ImGui::EndTable();
-  }
+
   ImGui::SetNextItemWidth(std::max(100.f, ImGui::GetContentRegionAvail().x - 120.f));
-  if (ImGui::BeginCombo("##Camera order", Label(report, folds.at(index)).c_str())) {
+  const auto& current = folds.at(index);
+  const auto preview = "Capture " + current.at("capture").dump() +
+                       (current.at("model") == "ggcnn" ? "   ·   GG-CNN" : "   ·   GG-CNN2") +
+                       "     (" + std::to_string(index + 1) + " / " + std::to_string(folds.size()) + ")";
+  if (ImGui::BeginCombo("##Camera order", preview.c_str())) {
     for (std::size_t i = 0; i < folds.size(); ++i) {
       const auto& row = folds.at(i);
       const auto label = Label(report, row) + "   ·   " + Status(row.at("policies").at(kGraspMethods[method]));
@@ -110,10 +94,7 @@ void GraspFoldView::Draw(const json& report, const json& study, studio::render::
   const auto& fold = folds.at(index);
   const auto& choice = fold.at("policies").at(kGraspMethods[method]);
   const bool picked = choice.contains("candidate");
-  if (picked)
-    ImGui::Text("Candidate %zu  ·  %.1f mm opening  ·  %.0f mm insertion", choice.at("candidate").get<std::size_t>() + 1,
-                choice.at("width_m").get<double>() * 1000., choice.at("insertion_m").get<double>() * 1000.);
-  else ImGui::TextDisabled("No eligible candidate. The test camera was not scored.");
+  if (!picked) ImGui::TextDisabled("No grasp here. Select another capture or method.");
   const json* views[3];
   for (unsigned i = 0; i < 3; ++i) {
     views[i] = &GraspView(report, fold, kGraspRoles[i]);
@@ -132,5 +113,29 @@ void GraspFoldView::Draw(const json& report, const json& study, studio::render::
     }
     ImGui::EndTable();
   }
+  ImGui::Spacing();
+  if (picked)
+    ImGui::TextWrapped("%s    /    Candidate %zu  ·  %.1f mm opening  ·  %.0f mm insertion", methods[method],
+                       choice.at("candidate").get<std::size_t>() + 1, choice.at("width_m").get<double>() * 1000.,
+                       choice.at("insertion_m").get<double>() * 1000.);
+  if (!ImGui::TreeNode("Compare selection methods")) return;
+  if (!study.is_null()) ImGui::Checkbox("Totals for 21 parts", &aggregate);
+  const auto& summary = (aggregate && !study.is_null() ? study : data).at("summary");
+
+  if (ImGui::BeginTable("Grasp policies", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("Selection");
+    for (auto result : results) ImGui::TableSetupColumn(result);
+    ImGui::TableHeadersRow();
+    for (int i = 0; i < 4; ++i) {
+      ImGui::TableNextColumn();
+      if (ImGui::Selectable(methods[i], method == i, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_NoAutoClosePopups)) method = i;
+      for (auto key : kGraspResults) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu", summary.at(kGraspMethods[i]).at(key).get<std::size_t>());
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::TreePop();
 }
 }

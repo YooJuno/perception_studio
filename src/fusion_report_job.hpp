@@ -2,6 +2,7 @@
 
 #include <lidar_viewer/training_job.hpp>
 
+#include <array>
 #include <filesystem>
 #include <optional>
 #include <string>
@@ -35,6 +36,8 @@ public:
   void RunDriveMa(const std::filesystem::path& cache, const std::filesystem::path& images,
                   const std::filesystem::path& checkpoint, int captures);
   void StartGraspReview(const std::filesystem::path& cache, const std::filesystem::path& dataset, int instance = 2);
+  void StartGraspReach(const std::filesystem::path& cache, const std::filesystem::path& report,
+                       const std::array<float, 5>& fixture);
   bool Active() const;
   std::optional<std::filesystem::path> Poll();
   void Cancel();

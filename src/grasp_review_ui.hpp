@@ -3,8 +3,9 @@
 #include <filesystem>
 
 namespace perception {
-void OpenGraspReview();
+bool GraspReviewBusy();
+bool PollGraspReview();
 void OpenGraspReport(const std::filesystem::path& input);
-void DrawGraspReview(const std::filesystem::path& cache);
+bool DrawGraspReview(const std::filesystem::path& cache);
 void ReleaseGraspReview();
 }

@@ -1,6 +1,6 @@
 # 데이터셋 기반 3D 기술 실험
 
-실행 위치는 Vision의 **Research → 3D Machine Vision → Dataset lab**이다. 저장된 공개 데이터셋의 RGB-D·카메라 보정·객체 주석을 사용한다. 실제 센서나 로봇에 연결하지 않는다.
+실행 위치는 Vision의 **3D Machine Vision → Dataset lab**이다. 저장된 공개 데이터셋의 RGB-D·카메라 보정·객체 주석을 사용한다. 실제 센서나 로봇에 연결하지 않는다.
 
 **Local examples → Fixed poses · XYZ-IBD**에서 시작한다. 장면·기준 센서·촬영을 고르고, 부품 하나 또는 전체 장면을 선택한 뒤 **Run study**를 누른다. 같은 장면의 내려받은 촬영과 센서를 함께 읽는다. 데이터셋의 world-to-camera 외부 보정이 필요하며, 없는 데이터는 사유를 표시한다. 기본 최대 6개 시점을 사용하고 설정에서 변경한다.
 
@@ -161,7 +161,7 @@ RealSense 12·37번만 피팅한 별도 내보내기의 초기점은 1,035개였
 
 ## 파지 후보의 센서별 검증
 
-**3D Machine Vision → Downloads… → XYZ-IBD · four calibrated captures**로 데이터를 준비한다. **Grasp review… → Compare XYZ-IBD sensors…**에서 부품 번호 0~20 중 하나를 고르거나 **All 21 parts**를 선택한다. **Run comparison**으로 실행한 후 **Open report…**에서 전체 결과 또는 개별 부품의 `report.json`을 다시 열 수 있다.
+**Vision → 3D Machine Vision → Grasp review**에서 XYZ-IBD를 선택한다. 자료가 없으면 **Download XYZ-IBD**로 내려받는다. 부품 하나 또는 **All 21 parts**를 고르고 **Find grasps**를 누른다. **Inspect candidates**에서 원본 후보를 확인하고 **Compare selection methods**를 펼쳐 센서 조합별 성적을 비교한다. 이전 결과는 **Change data… → Open saved report…**에서 전체 실험 또는 개별 부품의 `report.json`을 연다.
 
 ### 실험 조건
 
@@ -194,3 +194,27 @@ build/perception_grasp_validation_test ./grasp-study/report.json
 ```
 
 평가 속도를 위해 촬영별 깊이 점군을 재사용하고 후보 주변의 점만 충돌 계산에 넣는다. 별도 검사에서는 저장한 월드 자세를 각 센서로 다시 변환해 원본 GraspNet 검사를 전체 장면의 복셀 점군으로 실행했다. 선택된 2,315건 × 센서 3대에서 충돌·빈 파지와 부위별 점유율이 일치했다.
+
+### 가상 로봇의 접근 검사
+
+1. 센서 영상에서 파지 후보를 고르고 **Check arm reach**를 누른다. 첫 실행 때 별도 Python 환경에 [UR Analytic IK](https://github.com/Victorlouisdg/ur-analytic-ik)와 MuJoCo를 설치한다. 운영체제에 맞는 휠이 없으면 C++ 빌드 도구가 필요하다.
+2. 측면과 위쪽에서 같은 관절 자세를 확인한다. 주황색 원은 그리퍼 끝의 목표다. 슬라이더로 마지막 50mm의 접근을 10mm 간격으로 확인한다. **Sensor clear, arm blocked**로 센서 검사만 통과한 조건을 찾는다.
+3. **Arm setup…**에서 XYZ-IBD 월드 원점의 로봇 기준 위치, yaw, 플랜지에서 손끝까지 거리를 바꾸고 **Recheck reach**를 누른다. **Back to sensor views**는 현재 후보의 원래 영상으로 돌아간다. 원본 보고서와 SHA-256이 일치할 때만 연결한다.
+
+[MuJoCo Menagerie UR5e](https://github.com/google-deepmind/mujoco_menagerie/tree/c78175e250ba36b0c131b8886bdce64eb77bb22a/universal_robots_ur5e)의 관절 한계와 충돌 형상을 쓴다. 월드의 Y·Z축을 뒤집고 베이스 Z축 주위로 회전한다. GraspNet 접근축을 플랜지 Z축에 맞추고 파지 깊이만큼 손끝을 전진시킨다. 기본 방향에 해가 없으면 평행 그리퍼를 180도 돌려 재검사한다. 해석적 역기구학 결과를 모델의 자코비안으로 보정한 뒤 관절별 변화가 구간당 12도 이내인지, 팔 자체 접촉이나 베이스 평면 침범이 있는지 본다.
+
+| 월드 원점 X | 센서 통과 | 끝점 도달 | 접근 6개 표본 통과 |
+| --- | ---: | ---: | ---: |
+| 0.50m | 315 | 315 | 315 |
+| 0.72m | 315 | 272 | 258 |
+
+두 센서로 깊이와 폭을 선택한 조건이다. Y=0m, Z=1m, yaw=0도, 공구 길이 160mm로 고정했다. 두 설정에서 네 가지 방법의 [저장 관절각 26,197건](experiments/xyzibd-ur5e-reach.json)을 다시 순기구학으로 계산했다. 원래 카메라에서 계산한 목표와 모델 손끝 사이 최대 잔차는 0.037mm다. 이 수치는 계산 일관성을 보여준다. 실물 로봇 정밀도, 팔과 주변 장비의 간섭, 표본 사이의 연속 충돌, 물체를 들어 올릴 때의 안정성은 평가하지 않았다.
+
+```sh
+for x in 0.50 0.72; do
+  .venv/bin/python tools/grasp_reachability.py "$cache" --input grasp-study/report.json \
+    --fixture "$x" 0 1 0 0.16 --output "./arm-$x"
+done
+"$cache/ur5e-ik-v1/bin/python" tools/grasp_arm_audit.py "$cache" grasp-study/report.json \
+  arm-0.50/report.json arm-0.72/report.json
+```

@@ -148,13 +148,19 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
     confirm |= ImGui::MenuItem(next_name, nullptr, false, !busy);
     ImGui::Separator();
     DrawSessionMenu(busy);
-    if (vision) DrawNavsimReviewMenu(busy);
-    if (vision) DrawWaymaxReviewMenu(busy);
-    if (vision) DrawStrideReviewMenu(!busy);
-    if (vision) DrawDriveMaReviewMenu(!busy);
-    if (vision) DrawOccupancyReviewMenu(busy);
-    if (vision) DrawOccupancyForecastMenu(!busy);
-    if (vision) DrawVectorMapReviewMenu(busy);
+    if (vision && ImGui::BeginMenu("Driving models")) {
+      DrawNavsimReviewMenu(busy);
+      DrawWaymaxReviewMenu(busy);
+      DrawStrideReviewMenu(!busy);
+      DrawDriveMaReviewMenu(!busy);
+      ImGui::EndMenu();
+    }
+    if (vision && ImGui::BeginMenu("Occupancy and vector maps")) {
+      DrawOccupancyReviewMenu(busy);
+      DrawOccupancyForecastMenu(!busy);
+      DrawVectorMapReviewMenu(busy);
+      ImGui::EndMenu();
+    }
   };
 
   ImGui::BeginDisabled(busy);

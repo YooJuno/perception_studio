@@ -1,0 +1,84 @@
+"""Replay saved joint samples against the original camera-space proposals."""
+import argparse
+from collections import Counter
+import math
+from pathlib import Path
+import json
+
+import mujoco
+import numpy as np
+
+from grasp_reachability import parts, read, REV, REPO
+from research_source import pinned_checkout
+
+
+def require(condition, message):
+    if not condition:
+        raise ValueError(message)
+
+
+def audit(model, source, fingerprint, report):
+    require(report["source_sha256"] == fingerprint and report["menagerie_revision"] == REV, "Wrong source")
+    data = mujoco.MjData(model)
+    x, y, z, yaw, tool = report["fixture"]
+    c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
+    rotation = np.array([[c, s, 0], [s, -c, 0], [0, 0, -1]])
+    checks, worst_mm, worst_deg = 0, 0., 0.
+    failed = Counter()
+    expected = {}
+    for part in source:
+        views = {(v["id"], v["model"]): v for v in part["views"]}
+        for fold in part["sensor_validation"]["folds"]:
+            cameras = [views[fold[k], fold["model"]] for k in ("source", "support", "test")]
+            view = cameras[0]
+            for policy, pick in fold["policies"].items():
+                if "candidate" not in pick:
+                    continue
+                key = (part["instance"], fold["capture"], fold["model"], *(v["sensor"] for v in cameras), policy)
+                proposal = view["proposals"][pick["candidate"]]
+                expected[key] = (np.array(view["world_from_camera"]) @ proposal["camera_from_grasp"], pick)
+    for row in report["rows"]:
+        matrix, pick = expected.pop((row["part"], row["capture"], row["model"], *row["sensors"], row["policy"]))
+        require(all(row[k] == pick[k] for k in ("candidate", "width_m", "insertion_m", "outcome")), "Pick mismatch")
+        path = report["paths"][row["path"]]
+        samples = path["samples"]
+        require(len(samples) == path["passed_samples"] and (len(samples) == 6) == (path["status"] == "reachable"),
+                "Incorrect path status")
+        if row["policy"] == "paired_opening" and row["outcome"] == "clear" and len(samples) < 6:
+            failed["approach" if samples else "endpoint"] += 1
+        basis = rotation @ matrix[:3, :3]
+        origin = rotation @ matrix[:3, 3] + [x, y, z]
+        prev = None
+        for j, sample in enumerate(samples):
+            q = np.radians(sample["joints_deg"])
+            require(np.all(q >= model.jnt_range[:, 0]) and np.all(q <= model.jnt_range[:, 1]), "Joint limit")
+            if prev is not None:
+                require(np.max(abs(q - prev)) <= math.radians(12.00001), "Joint discontinuity")
+            prev = q
+            data.qpos[:] = q
+            mujoco.mj_forward(model, data)
+            site = data.site("attachment_site")
+            require(data.ncon == 0, "Self contact")
+            axes = site.xmat.reshape(3, 3)
+            actual = site.xpos + axes[:, 2] * tool
+            target = origin + basis[:, 0] * (pick["insertion_m"] - .01 * (len(samples) - j - 1))
+            worst_mm = max(worst_mm, 1000 * np.linalg.norm(target - actual))
+            for got, want in ((axes[:, 2], basis[:, 0]), (axes[:, 1], basis[:, 1] * (-1 if path["flipped"] else 1))):
+                worst_deg = max(worst_deg, math.degrees(math.acos(np.clip(got @ want / np.linalg.norm(want), -1., 1.))))
+            checks += 1
+    require(not expected and worst_mm < .07 and worst_deg < .006, "Incomplete replay or excessive tip residual")
+    return dict(fixture=report["fixture"], counts=report["summary"], paired_opening_clear_blocked=dict(failed),
+                checks=checks, worst_tip_mm=round(worst_mm, 6), worst_axis_deg=round(worst_deg, 6))
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("cache", type=Path)
+    parser.add_argument("source", type=Path)
+    parser.add_argument("reports", nargs="+", type=Path)
+    args = parser.parse_args()
+    root = pinned_checkout(args.cache / "menagerie", REPO, REV, ("universal_robots_ur5e",))
+    model = mujoco.MjModel.from_xml_path(str(root / "universal_robots_ur5e/ur5e.xml"))
+    study, digest = read(args.source)
+    results = [audit(model, parts(args.source, study), digest, read(file)[0]) for file in args.reports]
+    print(json.dumps(dict(source_sha256=digest, menagerie_revision=REV, results=results), indent=2))

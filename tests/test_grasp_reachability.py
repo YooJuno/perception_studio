@@ -1,0 +1,72 @@
+"""Small, runtime-free regressions for virtual arm placement and approach checks."""
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+import numpy as np
+
+from tools.grasp_arm import Arm, flange_target, mount, wrap_near
+from tools.grasp_reachability import checked_pose, read
+
+
+class GraspReachTest(unittest.TestCase):
+    def test_frame_and_symmetric_jaws(self):
+        base = mount(.5, 0, 1, 90, .16)
+        np.testing.assert_allclose(base @ [.1, .2, .7, 1], [.7, .1, .3, 1])
+        t = flange_target(base, .03, .16, False)
+        other = flange_target(base, .03, .16, True)
+        np.testing.assert_allclose(t @ [0, 0, .16, 1], base @ [.03, 0, 0, 1])
+        np.testing.assert_allclose(other @ [0, .04, .16, 1], t @ [0, -.04, .16, 1])
+        self.assertAlmostEqual(np.linalg.det(t[:3, :3]), 1)
+        for tool in [.001, np.nan, 50]:
+            with self.assertRaises(ValueError):
+                mount(0, 0, 0, 0, tool)
+
+    def test_camera_roundoff_and_corruption(self):
+        view = dict(world_from_camera=np.eye(4), proposals=[dict(camera_from_grasp=np.eye(4), width_m=.03)])
+        p = dict(candidate=0, insertion_m=.02, width_m=.04, world_from_grasp=np.eye(4))
+        for value in [1.00000008, -1, 1.01]:
+            p["world_from_grasp"][0, 0] = value
+            view["proposals"][0]["camera_from_grasp"][0, 0] = value
+            if value == 1.00000008:
+                np.testing.assert_allclose(checked_pose(view, p), np.eye(4))
+            else:
+                with self.assertRaises(ValueError):
+                    checked_pose(view, p)
+        view["world_from_camera"][1, 3] = .05
+        p["world_from_grasp"][0, 0] = view["proposals"][0]["camera_from_grasp"][0, 0] = 1
+        with self.assertRaises(ValueError):
+            checked_pose(view, p)
+
+    def test_hash(self):
+        with tempfile.TemporaryDirectory() as folder:
+            file = Path(folder) / "report.json"
+            file.write_text(json.dumps(dict(schema_version=1)))
+            _, digest = read(file)
+            file.write_text(json.dumps(dict(schema_version=1, instance=3)))
+            with self.assertRaises(ValueError):
+                read(file, digest)
+
+    def test_continuity_and_limits(self):
+        limits = np.array([[-6.28, 6.28], [-3.14, 3.14]])
+        wrapped = wrap_near(np.array([-3.13, -3.13]), np.array([3.13, 3.13]), limits)
+        np.testing.assert_allclose(wrapped, [2 * np.pi - 3.13, -3.13])
+
+    def test_endpoint_not_enough(self):
+        arm = Arm.__new__(Arm)
+        arm.limits = np.tile([-3., 3.], (6, 1))
+        arm.home = np.zeros(6)
+        arm.ik = lambda target: [np.zeros(6)]
+        arm.configuration = lambda pose, q: ((q, 0., 0., np.zeros((7, 3))) if pose[2, 3] >= -.02 else "self_contact")
+        result = arm.solve(np.eye(4), .05)
+        self.assertEqual(result["passed_samples"], 3)
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reasons"], ["self_contact"])
+        arm.configuration = lambda pose, q: (q, 0., 0., np.zeros((7, 3)))
+        arm.ik = lambda target: [np.full(6, .4 if target[2, 3] < 0. else 0.)]
+        self.assertEqual(arm.solve(np.eye(4), .05)["reasons"], ["discontinuous"])
+        arm.ik = lambda target: [np.full(6, 3.1)]
+        self.assertEqual(arm.solve(np.eye(4), .05)["reasons"], ["joint_limit"])
+        arm.ik = lambda target: []
+        self.assertEqual(arm.solve(np.eye(4), .05)["reasons"], ["no_ik"])

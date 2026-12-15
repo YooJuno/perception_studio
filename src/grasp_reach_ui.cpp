@@ -1,0 +1,226 @@
+#include "grasp_reach_ui.hpp"
+
+#include <imgui.h>
+#include <perception/workspace.hpp>
+#include <algorithm>
+#include <cmath>
+#include <vector>
+
+namespace perception {
+namespace {
+using nlohmann::json;
+using Point = std::array<float, 3>;
+
+Point Coordinates(const json& data)
+{
+  auto p = data.get<Point>();
+  for (float v : p)
+    if (!std::isfinite(v) || std::abs(v) > 8.f) throw std::runtime_error("Invalid arm coordinate");
+  return p;
+}
+
+void Diagram(const json& path, int step, int vertical, float width)
+{
+  const auto origin = ImGui::GetCursorScreenPos();
+  const float h = 286.f;
+  auto* draw = ImGui::GetWindowDrawList();
+  Point low{}, high{};
+  const auto include = [&](Point p) {
+    for (int i = 0; i < 3; ++i) {
+      low[i] = std::min(low[i], p[i]);
+      high[i] = std::max(high[i], p[i]);
+    }
+  };
+  include(Coordinates(path.at("tip_m")));
+  for (const auto& sample : path.at("samples"))
+    for (const auto& link : sample.at("links_m")) include(Coordinates(link));
+  const float scale = std::min(std::max(1.f, width - 64.f) / std::max(.6f, high[0] - low[0]),
+                               (h - 72.f) / std::max(.55f, high[vertical] - low[vertical]));
+  const auto project = [&](Point p) {
+    return ImVec2(origin.x + width * .5f + (p[0] - (high[0] + low[0]) * .5f) * scale,
+                  origin.y + h * .54f - (p[vertical] - (high[vertical] + low[vertical]) * .5f) * scale);
+  };
+  const ImVec2 end{origin.x + width, origin.y + h};
+  draw->PushClipRect(origin, end, true);
+  draw->AddRectFilled(origin, end, IM_COL32(15,21,29,255), 6);
+  const auto zero = project({});
+  const auto grid = IM_COL32(57,71,85,255);
+  draw->AddLine({origin.x,zero.y}, {end.x,zero.y}, grid);
+  draw->AddLine({zero.x,origin.y}, {zero.x,end.y}, grid);
+  draw->AddText({origin.x + 10, origin.y + 8}, IM_COL32_WHITE, vertical == 2 ? "Side   X / Z" : "Top   X / Y");
+  const Point tip = Coordinates(path.at("tip_m")), axis = Coordinates(path.at("axis"));
+  auto offset = [&](int i) {
+    Point p = tip;
+    for (int j = 0; j < 3; ++j) p[j] -= .01f * (5 - i) * axis[j];
+    return project(p);
+  };
+  const auto target = offset(5);
+  draw->AddCircle(target, 7, IM_COL32(255,181,77,255), 16, 2.f);
+  draw->AddCircleFilled(zero, 6, IM_COL32_WHITE);
+  if (step >= 0) {
+    auto last = zero;
+    for (const auto& link : path.at("samples").at(step).at("links_m")) {
+      const auto pos = project(Coordinates(link));
+      draw->AddLine(last, pos, IM_COL32(105,165,201,255), 6.f);
+      draw->AddCircleFilled(pos, 4.f, IM_COL32_WHITE);
+      last = pos;
+    }
+    draw->AddLine(last, offset(step + 6 - path.at("passed_samples").get<int>()), IM_COL32(101,230,183,255), 3.f);
+  }
+  draw->AddLine(offset(0), target, IM_COL32(255,181,77,255), 2.f);
+  draw->PopClipRect();
+  ImGui::Dummy({width,h});
+}
+}
+
+bool GraspReachView::Settings()
+{
+  if (ImGui::Button("Arm setup…")) ImGui::OpenPopup("Virtual fixture");
+  if (!ImGui::BeginPopup("Virtual fixture")) return false;
+  ImGui::TextUnformatted("Virtual UR5e   ·   XYZ-IBD");
+  ImGui::TextDisabled("World origin in base coordinates, Z down");
+  ImGui::PushItemWidth(220.f);
+  ImGui::DragFloat3("XYZ (m)", fixture.data(), .005f, -3, 3, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::DragFloat("Yaw (deg)", &fixture[3], 1.f, -180, 180, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::DragFloat("Flange to tips (m)", &fixture[4], .001f, .06f, .4f, "%.3f", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::PopItemWidth();
+  ImGui::TextDisabled("50 mm approach   ·   10 mm spacing");
+  const bool run = PrimaryAction("Recheck reach");
+  if (run) ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+  return run;
+}
+
+void GraspReachView::Load(json data)
+{
+  if (data.at("schema_version") != 1 || data.at("robot") != "UR5e" || data.at("sample_count") != 6 ||
+      !data.at("rows").is_array() || !data.at("paths").is_array()) throw std::runtime_error("Invalid reach report");
+  for (const auto& path : data.at("paths")) {
+    const auto& samples = path.at("samples");
+    if (!samples.is_array() || samples.size() > 6 || path.at("passed_samples") != samples.size() ||
+        (path.at("status") == "reachable") != (samples.size() == 6))
+      throw std::runtime_error("Inconsistent approach samples");
+  }
+  for (const auto& row : data.at("rows")) data.at("paths").at(row.at("path").get<std::size_t>());
+  fixture = data.at("fixture").get<decltype(fixture)>();
+  selected = nullptr;
+  result = std::move(data);
+  index = 0;
+  filter = result.at("summary").at("paired_opening").at("both") == 0 ? 2 : 0;
+  method = 3;
+  step = 5;
+}
+
+const json* GraspReachView::Draw(bool has_source)
+{
+  const char* policies[]{"One sensor", "One sensor + opening", "Two sensors", "Two sensors + opening"};
+  ImGui::Text("Virtual UR5e    /    %s    /    50 mm approach", policies[method]);
+  if (ImGui::CollapsingHeader("Compare methods and view setup")) {
+    const auto f = result.at("fixture").get<decltype(fixture)>();
+    ImGui::Text("Virtual UR5e    /    Origin  %.3f   %.3f   %.3f m     Yaw  %.1f deg     Tool  %.0f mm",
+                f[0], f[1], f[2], f[3], f[4] * 1000);
+    if (ImGui::BeginTable("Reach metrics", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+      ImGui::TableSetupColumn("Selection", ImGuiTableColumnFlags_WidthStretch, 2.8f);
+      for (auto name : {"Trials", "Picks", "Sensor clear", "End pose", "Approach", "Both"})
+        ImGui::TableSetupColumn(name, ImGuiTableColumnFlags_WidthStretch, 1.f);
+      ImGui::TableHeadersRow();
+      const char* names[]{"One sensor", "One + opening", "Two sensors", "Two + opening"};
+      for (int i = 0; i < 4; ++i) {
+        ImGui::TableNextColumn();
+        if (ImGui::Selectable(names[i], i == method, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_NoAutoClosePopups)) {
+          method = i;
+          index = 0;
+        }
+        const auto& counts = result.at("summary").at(kGraspMethods[i]);
+        for (auto field : {"total", "selected", "clear", "endpoint", "approach", "both"}) {
+          ImGui::TableNextColumn();
+          ImGui::Text("%d", counts.at(field).get<int>());
+        }
+      }
+      ImGui::EndTable();
+    }
+  }
+  ImGui::Spacing();
+  ImGui::SetNextItemWidth(208.f);
+  if (ImGui::Combo("##Reach filter", &filter, "Both passed\0Sensor clear, arm blocked\0All picks\0No end pose\0Approach blocked\0"))
+    index = 0;
+  std::vector<const json*> picks;
+  for (const auto& row : result.at("rows")) {
+    if (row.at("policy") != kGraspMethods[method]) continue;
+    const int count = result.at("paths").at(row.at("path").get<std::size_t>()).at("passed_samples").get<int>();
+    const bool clear = row.at("outcome") == "clear";
+    if ((filter == 0 && clear && count == 6) || (filter == 1 && clear && count < 6) || filter == 2 ||
+        (filter == 3 && !count) || (filter == 4 && count && count < 6)) picks.push_back(&row);
+  }
+  selected = nullptr;
+  if (picks.empty()) {
+    ImGui::TextDisabled("No matching picks.");
+    if (has_source && ImGui::Button("Back to sensor views")) return &result;
+
+    return nullptr;
+  }
+  SameLineIfFits("Pick 1000 of 1000            ");
+  ImGui::SetNextItemWidth(std::min(235.f, ImGui::GetContentRegionAvail().x));
+  int ordinal = index + 1;
+  const auto format = "Pick %d of " + std::to_string(picks.size());
+  if (ImGui::SliderInt("##Pick number", &ordinal, 1, static_cast<int>(picks.size()), format.c_str(), ImGuiSliderFlags_AlwaysClamp))
+    index = ordinal - 1;
+  const auto& row = *picks.at(index);
+  selected = &row;
+  const auto& path = result.at("paths").at(row.at("path").get<std::size_t>());
+  if (has_source) {
+    SameLineIfFits("Back to sensor views");
+    if (ImGui::Button("Back to sensor views")) return &row;
+  }
+  const int count = path.at("passed_samples").get<int>();
+  const auto outcome = row.at("outcome").get<std::string>();
+  ImGui::TextWrapped("Part %d    Capture %d    %s    Candidate %d    /    Sensor    %s", row.at("part").get<int>(),
+              row.at("capture").get<int>(), row.at("model") == "ggcnn" ? "GG-CNN" : "GG-CNN2",
+              row.at("candidate").get<int>() + 1, outcome == "insufficient_target" ? "low support" : outcome.c_str());
+  if (count == 6) {
+    SameLineIfFits("Arm can reach");
+    ImGui::TextColored({.40f,.90f,.69f,1.f}, "Arm can reach");
+  } else {
+    std::string reasons;
+    for (const auto& reason : path.at("reasons")) {
+      const auto key = reason.get<std::string>();
+      const std::string label = key == "no_ik" ? "No joint solution" : key == "discontinuous" ? "Joint step too large" :
+        key == "self_contact" ? "Arm self-contact" : key == "below_base" ? "Below base plane" :
+        key == "joint_limit" ? "Joint limit" : key == "singular" ? "Unstable pose" : "Pose error";
+      reasons += (reasons.empty() ? "" : ", ") + label;
+    }
+    ImGui::TextColored({1,.72f,.33f,1}, "Blocked at %d mm from target   %s", count * 10, reasons.c_str());
+  }
+  const float width = std::max(1.f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * .5f);
+  if (count) step = std::clamp(step, 6 - count, 5);
+  Diagram(path, count ? step + count - 6 : -1, 2, width);
+  ImGui::SameLine();
+  Diagram(path, count ? step + count - 6 : -1, 1, width);
+  if (count) {
+    ImGui::SetNextItemWidth(175.f);
+    int ordinal_step = step + 1;
+    if (ImGui::SliderInt("##Sample", &ordinal_step, 7 - count, 6, "Step %d of 6", ImGuiSliderFlags_AlwaysClamp))
+      step = ordinal_step - 1;
+    ImGui::SameLine();
+    ImGui::Text("%d mm to target", (5 - step) * 10);
+  }
+  ImGui::TextDisabled("Sampled arm motion only. Checks joint limits, self-contact and base plane.");
+  if (!ImGui::CollapsingHeader("Joint angles and grasp details")) return nullptr;
+  const auto sensors = row.at("sensors").get<std::array<std::string,3>>();
+  ImGui::Text("Part %d    Capture %d    %s    %s + %s    Test %s    Pick #%d",
+              row.at("part").get<int>(), row.at("capture").get<int>(), row.at("model").get<std::string>().c_str(),
+              sensors[0].c_str(), sensors[1].c_str(), sensors[2].c_str(), row.at("candidate").get<int>() + 1);
+  const auto tip = Coordinates(path.at("tip_m"));
+  ImGui::Text("Sensor  %s    Target  %.0f   %.0f   %.0f mm    Opening  %.1f mm    Insertion  %.0f mm",
+              row.at("outcome").get<std::string>().c_str(), tip[0]*1000, tip[1]*1000, tip[2]*1000,
+              row.at("width_m").get<double>()*1000, row.at("insertion_m").get<double>()*1000);
+  if (count) {
+    const auto& state = path.at("samples").at(step + count - 6);
+    ImGui::Text("%d mm to target    Limit margin %.1f deg    Position residual %.4f mm",
+                (5-step)*10, state.at("margin_deg").get<double>(), state.at("residual_mm").get<double>());
+    const auto q = state.at("joints_deg").get<std::array<double,6>>();
+    ImGui::Text("Joints (deg)    %.1f      %.1f      %.1f      %.1f      %.1f      %.1f", q[0],q[1],q[2],q[3],q[4],q[5]);
+  }
+  return nullptr;
+}
+}

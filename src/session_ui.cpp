@@ -17,7 +17,6 @@
 #include "waymax_review_ui.hpp"
 #include "stride_review_ui.hpp"
 #include "drivema_review_ui.hpp"
-#include "grasp_review_ui.hpp"
 #include "occupancy_forecast_ui.hpp"
 #include "track_review.hpp"
 #include "tracking_evaluation.hpp"
@@ -813,7 +812,6 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     DrawDriveMaReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "drivema");
     DrawOccupancyForecast(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "occupancy-forecasts");
   }
-  DrawGraspReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "grasp-review");
   if (!datasets.empty()) {
     if (const auto imported = DrawNuScenesImport(datasets / "nuscenes-imports", busy || loading.valid())) {
       pick_input = PickInput::Session;

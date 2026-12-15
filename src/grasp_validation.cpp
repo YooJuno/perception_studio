@@ -9,7 +9,7 @@
 namespace perception {
 using nlohmann::json;
 
-json ReadGraspJson(const std::filesystem::path& file, const std::string& expected)
+json ReadGraspJson(const std::filesystem::path& file, const std::string& expected, std::string* digest)
 {
   if (std::filesystem::is_symlink(file) || !std::filesystem::is_regular_file(file) ||
       std::filesystem::file_size(file) > 16'000'000) throw std::runtime_error("Choose a grasp review report under 16 MB");
@@ -17,6 +17,7 @@ json ReadGraspJson(const std::filesystem::path& file, const std::string& expecte
   std::string data(std::filesystem::file_size(file), '\0');
   if (!stream.read(data.data(), static_cast<std::streamsize>(data.size())) ||
       (!expected.empty() && expected != ContentSha256(data))) throw std::runtime_error("Grasp study report changed");
+  if (digest) *digest = ContentSha256(data);
   return json::parse(data);
 }
 

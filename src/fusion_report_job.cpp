@@ -107,6 +107,15 @@ void FusionReportJob::StartGraspReview(const fs::path& cache, const fs::path& da
   StartReport(cache, cache / "runs", options, "grasp_review.py");
 }
 
+void FusionReportJob::StartGraspReach(const fs::path& cache, const fs::path& report,
+                                      const std::array<float, 5>& fixture)
+{
+  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  std::vector<std::string> options{"--input", report.u8string(), "--fixture"};
+  for (float v : fixture) options.push_back(std::to_string(v));
+  StartReport(cache, cache / "runs", options, "grasp_reachability.py");
+}
+
 void FusionReportJob::StartReport(const fs::path& manifest, const fs::path& reports_root,
                                   const std::vector<std::string>& options, const char* script_name)
 {

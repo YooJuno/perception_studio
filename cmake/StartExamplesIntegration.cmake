@@ -78,6 +78,13 @@ constexpr int kExamplesPage=4;]=])
     u.page=7;
     u.playing=false;
   }
+  perception::SameLineIfFits("3D Machine Vision");
+  ImGui::BeginDisabled(s.busy);
+  if(tab("3D Machine Vision",false)) {
+    u.playing=false;
+    perception::OpenIndustrialWorkspace();
+  }
+  ImGui::EndDisabled();
   perception::SameLineIfFits("Research");
   if(tab("Research",research)&&!research) {
     u.page=5;
@@ -109,10 +116,6 @@ constexpr int kExamplesPage=4;]=])
     if(tab("Models",u.page==5))u.page=5;
     perception::SameLineIfFits("Algorithm library");
     if(tab("Algorithm library",u.page==2))u.page=2;
-    perception::SameLineIfFits("3D Machine Vision");
-    ImGui::BeginDisabled(s.busy);
-    if(ImGui::Button("3D Machine Vision"))perception::OpenIndustrialWorkspace();
-    ImGui::EndDisabled();
     ImGui::Separator();
   }
 }]=])

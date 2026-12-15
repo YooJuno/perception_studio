@@ -70,7 +70,7 @@ std::vector<std::filesystem::path> consistency_paths;
 double consistency_position_mm = 1000 * kDefaultViewPositionM;
 double consistency_rotation_deg = kDefaultViewRotationDeg;
 double fusion_voxel_mm = 1., fusion_tolerance_mm = 5.;
-bool reviewing_consistency{};
+bool reviewing_consistency{}, reviewing_grasps{};
 bool reviewing_study{};
 int study_operation{}, study_max_frames = 6;
 int study_feature_method{};
@@ -225,7 +225,7 @@ void StartPredictionReview()
 
 bool Busy()
 {
-  return picker.Active() || loading_dataset.valid() || running.valid() || segmenting.valid() ||
+  return GraspReviewBusy() || picker.Active() || loading_dataset.valid() || running.valid() || segmenting.valid() ||
          checking_consistency.valid() || download_status.active;
 }
 
@@ -287,7 +287,7 @@ void Poll()
           } else if (download_status.dataset_id == "pose-baseline-14") {
             OpenDataset(download_status.result_path / "itodd");
           } else if (download_status.dataset_id == "xyzibd-multiview") {
-            if (reviewing_consistency) saved = "XYZ-IBD calibrated captures are ready";
+            if (reviewing_consistency || reviewing_grasps) saved = "XYZ-IBD calibrated captures are ready";
             else OpenDataset(download_status.result_path / "xyzibd");
           } else if (download_status.dataset_id == "usda-handeye") {
             OpenJob(download_status.result_path / "ds1-camera0.json");
@@ -1169,6 +1169,7 @@ void DrawResult()
 
 void OpenJob(const std::filesystem::path& file)
 {
+  reviewing_grasps = false;
   reviewing_consistency = false;
   reviewing_study = false;
   opened = file;
@@ -1192,6 +1193,7 @@ void OpenStudyBenchmarkCase(const Json& row)
 
 void OpenDataset(const std::filesystem::path& folder, bool fit_first)
 {
+  reviewing_grasps = false;
   reviewing_consistency = false;
   study_result.reset();
   opened = folder;
@@ -1297,6 +1299,8 @@ void DrawRecentStudies()
   }
 }
 
+void DrawDownloadStatus();
+
 void DrawSources()
 {
   ImGui::BeginDisabled(Busy());
@@ -1362,6 +1366,11 @@ void DrawSources()
     }
   }
   ImGui::EndDisabled();
+  DrawDownloadStatus();
+}
+
+void DrawDownloadStatus()
+{
   if (download_status.active) {
     if (download_status.phase == "downloading") ImGui::Text("Downloading %s", download_status.dataset_id.c_str());
     else ImGui::TextWrapped("%s", download_status.message.c_str());
@@ -2015,6 +2024,13 @@ void DrawConsistencyPage()
 void DrawWindow()
 {
   Poll();
+  if (PollGraspReview()) {
+    reviewing_grasps = true;
+    reviewing_consistency = reviewing_study = false;
+    open_window = true;
+    saved.clear();
+    error.clear();
+  }
   const auto progress = DatasetStudyProgress();
   if (progress) { reviewing_study = true; reviewing_consistency = false; }
   if (std::exchange(open_window, false)) ImGui::OpenPopup(kTitle);
@@ -2031,39 +2047,34 @@ void DrawWindow()
   if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
   last_dialog_viewport = display;
   ImGui::BeginDisabled(Busy());
-  if (ImGui::RadioButton("Calibration and pose", !reviewing_consistency && !reviewing_study)) {
-    reviewing_consistency = false;
-    reviewing_study = false;
-    error.clear();
-    saved.clear();
-  }
-  const float radio_spacing = ImGui::GetFrameHeight() + ImGui::GetStyle().ItemInnerSpacing.x;
-  ContinueActionRow(radio_spacing + ImGui::CalcTextSize("Multi-view fusion").x);
-  if (ImGui::RadioButton("Multi-view fusion", reviewing_consistency)) {
-    reviewing_consistency = true;
-    reviewing_study = false;
-    error.clear();
-    saved.clear();
-  }
-  ContinueActionRow(radio_spacing + ImGui::CalcTextSize("Dataset lab").x);
-  if (ImGui::RadioButton("Dataset lab", reviewing_study)) {
-    reviewing_study = true;
-    reviewing_consistency = false;
-    error.clear();
-    saved.clear();
-  }
-  SameLineIfFits("Grasp review…");
-  if (ImGui::Button("Grasp review…")) {
-    perception::OpenGraspReview();
-    ImGui::CloseCurrentPopup();
+  const int page = reviewing_grasps ? 3 : reviewing_study ? 2 : reviewing_consistency ? 1 : 0;
+  const char* tasks[]{"Calibration and pose", "Multi-view fusion", "Dataset lab", "Grasp review"};
+  for (int i = 0; i < 4; ++i) {
+    if (i) SameLineIfFits(tasks[i]);
+    ImGui::PushStyleColor(ImGuiCol_Button, i == page ? ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive) : ImVec4{});
+    if (ImGui::Button(tasks[i]) && i != page) {
+      reviewing_grasps = i == 3;
+      reviewing_study = i == 2;
+      reviewing_consistency = i == 1;
+      error.clear();
+      saved.clear();
+    }
+    ImGui::PopStyleColor();
   }
   ImGui::EndDisabled();
   ImGui::Separator();
   ImGui::BeginChild("Industrial workspace", {0, -ImGui::GetFrameHeightWithSpacing() * (progress ? 3 : 2)}, false);
-  if (!reviewing_consistency) DrawSources();
-  if (reviewing_study) DrawDatasetLab();
-  else if (reviewing_consistency) DrawConsistencyPage();
-  else DrawPoseJobs();
+  if (reviewing_grasps) {
+    const auto cache = IndustrialCache();
+    if (download_status.active) DrawDownloadStatus();
+    else if (DrawGraspReview(cache.empty() ? cache : cache.parent_path().parent_path() / "grasp-review"))
+      StartDownload("xyzibd-multiview");
+  } else {
+    if (!reviewing_consistency) DrawSources();
+    if (reviewing_study) DrawDatasetLab();
+    else if (reviewing_consistency) DrawConsistencyPage();
+    else DrawPoseJobs();
+  }
   ImGui::EndChild();
   ImGui::Separator();
   if (progress) DrawStudyProgressRow(*progress);

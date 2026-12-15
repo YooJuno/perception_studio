@@ -1,0 +1,137 @@
+"""Offline sampled approach checks against the unchanged Menagerie UR5e."""
+import math
+
+import numpy as np
+
+MAX_STEP = math.radians(12)
+STEPS = 5
+
+
+def mount(x, y, z, yaw_deg, tool):
+    values = np.array([x, y, z, yaw_deg, tool], dtype=float)
+    if (not np.isfinite(values).all() or np.max(np.abs(values[:3])) > 3 or
+            abs(yaw_deg) > 180 or not .06 <= tool <= .4):
+        raise ValueError("Invalid virtual fixture or tool length")
+    c, s = math.cos(math.radians(yaw_deg)), math.sin(math.radians(yaw_deg))
+    return np.array([[c, s, 0., x], [s, -c, 0., y], [0., 0., -1., z], [0., 0., 0., 1.]])
+
+
+def flange_target(base_grasp, insertion, tool, flip):
+    # GraspNet local X points into the object. Flange Z points towards the tips.
+    result = base_grasp.copy()
+    sign = -1 if flip else 1
+    result[:3, :3] = base_grasp[:3, :3] @ np.array([[0, 0, 1], [0, sign, 0], [-sign, 0, 0]])
+    result[:3, 3] += (insertion - tool) * result[:3, 2]
+    return result
+
+
+def wrap_near(q, previous, limits):
+    low, high = limits.T
+    turns = np.rint((previous - q) / math.tau)
+    turns = np.clip(turns, np.ceil((low - q) / math.tau), np.floor((high - q) / math.tau))
+    return q + math.tau * turns
+
+
+class Arm:
+    def __init__(self, xml):
+        import mujoco as mj
+        from ur_analytic_ik import ur5e
+        self.ik = ur5e.inverse_kinematics
+        self.mj = mj
+        m = self.m = mj.MjModel.from_xml_path(str(xml))
+        self.d = mj.MjData(m)
+        self.site = m.site("attachment_site").id
+        self.floor_geoms = np.flatnonzero(m.geom_group == 3)
+        self.limits = m.jnt_range.copy()
+        self.home = m.key("home").qpos.copy()
+        self.jac = np.empty((6, 6))
+
+    def configuration(self, target, q):
+        # The analytic UR and Menagerie link lengths differ slightly. Refine
+        # against the latter's site Jacobian, keeping the desired wrist rotation.
+        mj, m, d, site = self.mj, self.m, self.d, self.site
+        d.qpos[:] = q
+        for iteration in range(4):
+            mj.mj_fwdPosition(m, d)
+            delta = target[:3, 3] - d.site_xpos[site]
+            rot = target[:3, :3] @ d.site_xmat[site].reshape(3, 3).T
+            error = np.linalg.norm(delta)
+            angle = math.acos(np.clip((np.trace(rot) - 1.) / 2., -1., 1.))
+            if error <= 5e-5 and angle <= 1e-4:
+                break
+            if iteration == 3:
+                return "pose_error"
+            mj.mj_jacSite(m, d, self.jac[:3], self.jac[3:], site)
+            skew = (rot - rot.T) / 2
+            twist = np.r_[delta, skew[2, 1], skew[0, 2], skew[1, 0]]
+            dq = np.linalg.lstsq(self.jac, twist, rcond=1e-6)[0]
+            if np.max(np.abs(dq)) > MAX_STEP:
+                return "singular"
+            d.qpos[:] += dq
+        if d.ncon:
+            return "self_contact"
+        ids = self.floor_geoms
+        axis_z = np.abs(d.geom_xmat[ids, 8])
+        radius, half = m.geom_size[ids, :2].T
+        extent = np.where(m.geom_type[ids] == mj.mjtGeom.mjGEOM_CYLINDER,
+                          np.sqrt(np.maximum(0., 1. - axis_z ** 2)), 1.)
+        if np.any(d.geom_xpos[ids, 2] < radius * extent + half * axis_z):
+            return "below_base"
+        return d.qpos.copy(), error, angle, np.vstack([d.xanchor, d.site_xpos[site]])
+
+    def solve(self, goal, approach):
+        # Search backwards so endpoint reach and approach failures stay distinct.
+        frontier = [([], self.home)]
+        for step in range(STEPS + 1):
+            pose = goal.copy()
+            pose[:3, 3] -= approach * step / STEPS * pose[:3, 2]
+            solutions = np.asarray(self.ik(pose), dtype=float).reshape(-1, 6)
+            following, reasons = {}, set()
+            for raw in solutions:
+                if not np.isfinite(raw).all():
+                    continue
+                if step and all(np.max(np.abs((raw - prev + np.pi) % math.tau - np.pi)) > MAX_STEP * 2
+                                for _, prev in frontier):
+                    reasons.add("discontinuous")
+                    continue
+                config = self.configuration(pose, raw)
+                if isinstance(config, str):
+                    reasons.add(config)
+                    continue
+                angles, error, angle, links = config
+                for history, prev in frontier:
+                    q = wrap_near(angles, prev, self.limits)
+                    margin = np.minimum(q - self.limits[:, 0], self.limits[:, 1] - q).min()
+                    if margin < 0:
+                        reasons.add("joint_limit")
+                        continue
+                    if step and np.max(np.abs(q - prev)) > MAX_STEP:
+                        reasons.add("discontinuous")
+                        continue
+                    entry = dict(joints_deg=np.degrees(q).round(6).tolist(), links_m=links.round(6).tolist(),
+                                 margin_deg=round(math.degrees(margin), 6), residual_mm=round(error * 1000, 6),
+                                 residual_deg=round(math.degrees(angle), 7))
+                    following.setdefault(tuple(q), (history + [entry], q))
+            if not following:
+                path, _ = min(frontier, key=lambda item: np.linalg.norm(item[1] - self.home))
+                return dict(status="blocked", passed_samples=step, reasons=sorted(reasons) or ["no_ik"],
+                            samples=path[::-1])
+            frontier = list(following.values())
+        path, _ = min(frontier, key=lambda item: np.linalg.norm(item[1] - self.home))
+        return dict(status="reachable", passed_samples=STEPS + 1, samples=path[::-1], reasons=[])
+
+    def check(self, grasp, insertion, tool, approach):
+        best = None
+        for flip in (False, True):
+            goal = flange_target(grasp, insertion, tool, flip)
+            result = self.solve(goal, approach)
+            result.update(flipped=flip, tip_m=(goal[:3, 3] + goal[:3, 2] * tool).round(6).tolist(),
+                          axis=goal[:3, 2].round(8).tolist())
+            if result["status"] == "reachable":
+                return result
+            if best is None or result["passed_samples"] > best["passed_samples"]:
+                best = result
+            else:
+                if result["passed_samples"] == best["passed_samples"]:
+                    best["reasons"] = sorted(set(best["reasons"] + result["reasons"]))
+        return best

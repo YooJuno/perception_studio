@@ -1,0 +1,103 @@
+{
+  "source_sha256": "f1e1018264959402178490c2c36972aaf15145e9d27f08455c09756446fe7d4e",
+  "menagerie_revision": "c78175e250ba36b0c131b8886bdce64eb77bb22a",
+  "results": [
+    {
+      "fixture": [
+        0.5,
+        0.0,
+        1.0,
+        0.0,
+        0.16
+      ],
+      "counts": {
+        "source": {
+          "total": 1008,
+          "selected": 596,
+          "clear": 204,
+          "endpoint": 596,
+          "approach": 596,
+          "both": 204
+        },
+        "source_opening": {
+          "total": 1008,
+          "selected": 800,
+          "clear": 291,
+          "endpoint": 800,
+          "approach": 800,
+          "both": 291
+        },
+        "paired_depth": {
+          "total": 1008,
+          "selected": 349,
+          "clear": 181,
+          "endpoint": 349,
+          "approach": 349,
+          "both": 181
+        },
+        "paired_opening": {
+          "total": 1008,
+          "selected": 570,
+          "clear": 315,
+          "endpoint": 570,
+          "approach": 570,
+          "both": 315
+        }
+      },
+      "paired_opening_clear_blocked": {},
+      "checks": 13890,
+      "worst_tip_mm": 0.00241,
+      "worst_axis_deg": 0.000108
+    },
+    {
+      "fixture": [
+        0.72,
+        0.0,
+        1.0,
+        0.0,
+        0.16
+      ],
+      "counts": {
+        "source": {
+          "total": 1008,
+          "selected": 596,
+          "clear": 204,
+          "endpoint": 550,
+          "approach": 518,
+          "both": 165
+        },
+        "source_opening": {
+          "total": 1008,
+          "selected": 800,
+          "clear": 291,
+          "endpoint": 732,
+          "approach": 696,
+          "both": 232
+        },
+        "paired_depth": {
+          "total": 1008,
+          "selected": 349,
+          "clear": 181,
+          "endpoint": 312,
+          "approach": 295,
+          "both": 148
+        },
+        "paired_opening": {
+          "total": 1008,
+          "selected": 570,
+          "clear": 315,
+          "endpoint": 507,
+          "approach": 483,
+          "both": 258
+        }
+      },
+      "paired_opening_clear_blocked": {
+        "approach": 14,
+        "endpoint": 43
+      },
+      "checks": 12307,
+      "worst_tip_mm": 0.036909,
+      "worst_axis_deg": 2.5e-05
+    }
+  ]
+}

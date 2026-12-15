@@ -2,7 +2,7 @@
 
 현재 개발·평가 범위는 공개 데이터셋이다. 실제 로봇 연결·운용·실기 검증을 완료 조건으로 삼지 않는다.
 
-2026-12-14 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Perception Studio에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
+2026-12-15 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Perception Studio에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
 
 ## 완료
 
@@ -15,6 +15,7 @@
 | Dataset lab | 강건 정합, sparse bundle adjustment, TSDF 메쉬, SIFT/ORB·원본 SuperPoint/LightGlue와 RGB-D 센서 보정. 소형 NeRF RGB/RGB-D와 Gaussian Splatting CPU 학습·저장 가중치 렌더, 분리 촬영 평가, 동일 픽셀 비교와 NeRF 밀도 메쉬 추출. 원본 3DGS 입력과 평가 카메라 내보내기. BOP 전체 꼭짓점 MSSD·MSPD·ADD·ADI를 원본과 대조. 작업 취소, 도구별 최근 결과, 결과 묶음 내보내기와 이동 후 재열기. [범위·사용법](DATASET_LAB.md) |
 | 산업용 3D 시점 비교·누적 | RGB-D 결과에 마스크의 관측점·CAD 표본 저장, 정합한 점군의 CAD 표본 관측률·잔차 비교. XYZ-IBD 네 촬영에서 단일·센서 제외·전체 센서 합의의 가상 TCP 오차를 BOP 주석으로 채점. 고정 14개 BOP 입력 다운로드, CPU/CUDA 실행 선택과 센서별 결과 재검토. |
 | 산업용 3D 자세 보정 검증 | PCL ICP로 다른 시점의 깊이를 맞춘 후 제외한 촬영 위에 CAD를 겹쳐 비교. XYZ-IBD의 세 센서에서 제외 시점 잔차, inlier 비율, BOP 위치·회전 오차 저장. [공개 RGB-D](https://xyz-ibd.github.io/) |
+| 가상 로봇의 파지 접근 검사 | XYZ-IBD에서 센서 검사를 통과한 315개 조건 중 가상 UR5e 설치 위치에 따라 315건과 258건이 접근 검사까지 통과. 같은 후보의 센서 영상과 관절 자세 대조. [조건과 한계](DATASET_LAB.md#가상-로봇의-접근-검사) |
 | 산업용 RGB-D 파지 후보 검수 | XYZ-IBD 21개 부품·4개 촬영에서 GG-CNN과 GG-CNN2의 후보를 평가. 두 센서로 삽입 깊이와 폭을 고른 경우 1,008개 조건 중 315건이 별도 센서 검사를 통과. 전체 점군으로 GraspNet 검사 6,945건 재현. [실험과 한계](DATASET_LAB.md#파지-후보의-센서별-검증) |
 | 주행 데이터와 센서 정합 | KITTI Raw 연속 주행과 nuScenes 키프레임 준비 도구. 카메라·LiDAR 보정 행렬, 프레임 시간, ego pose 저장. KITTI 주행에서 카메라 투영 확인. |
 | 앱의 세션 품질 검토 | 씬별 카메라·ego pose 시간차, 누락 센서 파일, 잘못된 보정·pose, 긴 LiDAR 간격을 확인하고 해당 스캔이나 영상으로 이동. KITTI 도심·주거·고속도로를 포함한 녹화 5개에서 검사. |
