@@ -5,6 +5,7 @@
 #include "static_map.hpp"
 #include "static_map_ui.hpp"
 #include "object_alignment.hpp"
+#include "vehicle_revision.hpp"
 #include "dynamic_map_review_ui.hpp"
 #include "perception/session.hpp"
 #include "perception/session_quality.hpp"
@@ -159,6 +160,10 @@ int Run(std::vector<std::string> args)
   std::signal(SIGPIPE, SIG_IGN);
 #endif
   if (const auto status = perception::industrial::RunCommand(args)) return *status;
+  if (args.size() > 1 && args[1] == "--draft-vehicle-alignment") {
+    if (args.size() != 4) throw std::runtime_error("--draft-vehicle-alignment needs RESULT PICKS.json");
+    return perception::DraftVehicleCommand(std::filesystem::u8path(args[2]), std::filesystem::u8path(args[3]));
+  }
   if (args.size() > 1 && args[1] == "--check-object-alignment") {
     if (args.size() != 3) throw std::runtime_error("--check-object-alignment needs a static background result folder");
     return perception::CheckObjectAlignment(std::filesystem::u8path(args[2]));
@@ -203,6 +208,8 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio --bop FOLDER --image ID --foundationpose --segmentation METHOD --model N (--candidate N | --target-pixel X,Y) [--view N --instance N]\n"
                 << "       perception_studio --bop FOLDER --image ID --segmentation sam2.1-tiny|sam2.1-meta-tiny --prompt-pixel X,Y [--model N] [--foundationpose --instance N]\n"
                 << "       perception_studio --check-object-alignment RESULT\n"
+                << "       perception_studio --draft-vehicle-alignment RESULT PICKS.json\n"
+                << "       perception_studio vision --vehicle-draft FILE\n"
                 << "       perception_studio vision --object-clouds RESULT [--gap TRACK FRAME | --align TRACK]\n"
                 << "       perception_studio vision --mini-download\n"
                 << "Run either workspace with --help to list its options.\n";
@@ -233,6 +240,11 @@ int Run(std::vector<std::string> args)
     }
     perception::OpenNuScenesImport(source, true, release, scenes);
     args.erase(args.begin() + 1, args.begin() + end);
+  }
+  if (args.size() > 1 && args[1] == "--vehicle-draft") {
+    if (args.size() < 3) throw std::runtime_error("--vehicle-draft needs a draft tracks.json");
+    perception::OpenVehicleDraft(std::filesystem::absolute(std::filesystem::u8path(args[2])));
+    args.erase(args.begin() + 1, args.begin() + 3);
   }
   if (args.size() > 1 && args[1] == "--object-clouds") {
     if (args.size() < 3) throw std::runtime_error("--object-clouds needs a static background result folder");

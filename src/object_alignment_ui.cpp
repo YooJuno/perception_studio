@@ -6,7 +6,7 @@
 namespace perception {
 namespace canvas = lidar_viewer::mapping_ui;
 
-void DrawVehicleAlignment(const ObjectAlignment& result, canvas::MapView& view)
+void DrawVehicleAlignment(const ObjectAlignment& result, canvas::MapView& view, VehiclePicks& picks, bool saving)
 {
   static int method = 1;
   static bool show_test = true;
@@ -59,22 +59,57 @@ void DrawVehicleAlignment(const ObjectAlignment& result, canvas::MapView& view)
   ImGui::SameLine();
   if (ImGui::SmallButton("Copy alignment report")) ImGui::SetClipboardText(report.dump(2).c_str());
   ImGui::SetItemTooltip("Frame identities, rigid transforms, rejection reasons and held-out scores");
-  if (ImGui::TreeNode("ICP decisions")) {
-    if (ImGui::BeginTable("ICP decisions", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0, 128.f})) {
-      for (auto name : {"Frame", "Decision", "Shift", "Rotation"}) ImGui::TableSetupColumn(name);
+  if (ImGui::TreeNode("Review frame corrections")) {
+    const char* methods[]{"", "icp", "oriented", "stationary"};
+    const auto* field = method ? VehicleTransform(methods[method]) : "";
+    if (!method) ImGui::TextDisabled("Choose a correction method above to select frames.");
+    if (ImGui::BeginTable("Frame corrections", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0, 152.f})) {
+      for (auto name : {"Frame", "ICP result", "Shift", "Rotation", "In draft"}) ImGui::TableSetupColumn(name);
       ImGui::TableSetupScrollFreeze(0, 1);
       ImGui::TableHeadersRow();
       for (const auto& row : scans) {
-        ImGui::TableNextColumn();
         const auto& frame = row.at("frame").get_ref<const std::string&>();
-        ImGui::Text("%.16s", frame.c_str());
+        const VehicleFrame key{report.at("scene"), report.at("profile"), report.at("track_id"), frame};
+        const bool anchor = row.value("interpolation_anchor", false);
+        const bool eligible = row.contains(field) && !anchor;
+        const auto found = picks.find(key);
+        ImGui::TableNextColumn();
+        ImGui::PushID(frame.c_str());
+        bool selected = found != picks.end() && found->second.method == methods[method];
+        ImGui::BeginDisabled(!eligible || saving);
+        if (ImGui::Checkbox("##Use", &selected)) {
+          if (selected) picks[key] = {methods[method], row.at(field)};
+          else picks.erase(key);
+        }
+        ImGui::EndDisabled();
+        ImGui::SameLine();
+        ImGui::Text("%.12s", frame.c_str());
         ImGui::SetItemTooltip("%s", frame.c_str());
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(row.at("status").get_ref<const std::string&>().c_str());
         ImGui::TableNextColumn();
-        if (row.contains("translation_m")) ImGui::Text("%.1f mm", row.at("translation_m").get<double>() * 1000.);
+        if (row.contains(field)) {
+          const auto [shift, angle] = VehicleDelta(row.at(field));
+          ImGui::Text("%.1f mm", shift * 1000.);
+          ImGui::TableNextColumn();
+          ImGui::Text("%.2f°", angle);
+        } else {
+          if (method == 1 && row.contains("translation_m")) ImGui::TextDisabled("%.1f mm", row.at("translation_m").get<double>() * 1000.);
+          ImGui::TableNextColumn();
+          if (method == 1 && row.contains("rotation_deg")) ImGui::TextDisabled("%.2f°", row.at("rotation_deg").get<double>());
+        }
         ImGui::TableNextColumn();
-        if (row.contains("rotation_deg")) ImGui::Text("%.2f°", row.at("rotation_deg").get<double>());
+        if (anchor) ImGui::TextDisabled("Interpolation anchor");
+        else if (const auto it = picks.find(key); it != picks.end()) {
+          ImGui::BeginDisabled(saving);
+          if (ImGui::SmallButton("Remove")) picks.erase(it);
+          else {
+            ImGui::SameLine();
+            ImGui::TextUnformatted(it->second.method.c_str());
+          }
+          ImGui::EndDisabled();
+        }
+        ImGui::PopID();
       }
       ImGui::EndTable();
     }

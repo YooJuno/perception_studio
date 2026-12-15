@@ -1,3 +1,4 @@
+#include "vehicle_revision.hpp"
 #include "perception/lidar_session.hpp"
 #include "perception/loop_review.hpp"
 #include "perception/session_quality.hpp"
@@ -825,6 +826,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   DrawNuScenesTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "static-scenes");
   DrawReviewedSceneExport(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "road-labels");
   DrawTrackReview();
+  DrawVehicleReview();
   DrawLidarResearch(busy || loading.valid());
   DrawLoopReview();
   DrawLoopMapDialog(true);

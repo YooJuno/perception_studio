@@ -958,7 +958,7 @@ nuScenes 결과의 **Annotation check → Evaluate official boxes**에서 같은
 **Static background… → Object clouds → Vehicle alignment**에서 실측 스캔이 세 장 이상인 승용차·트럭·버스를 선택한다. 표에서 방법을 바꾸면 같은 시점에서 마지막 스캔과 맞는 점과 어긋난 점을 확인할 수 있다. 마지막 스캔은 정합 기준 선택과 보정 계산에서 제외한다. 사용자가 승인한 박스와 원본 트랙은 그대로 유지한다.
 
 - **Original poses** — 앞선 스캔별 복셀 중심을 원래 객체 좌표에서 누적한다. 방법 간 점 수를 맞추기 위해 전체 점군을 다시 복셀화하지 않는다.
-- **PCL ICP** — 앞선 스캔 중 점이 가장 많은 관측에 정합한다. 후보마다 점의 20%를 별도로 남겨 개선 여부를 검사한다. 이동 20cm·회전 7°를 넘거나 관측이 부족하면 원래 자세를 유지한다. **ICP decisions**에서 관측별 판정을 확인한다.
+- **PCL ICP** — 앞선 스캔 중 점이 가장 많은 관측에 정합한다. 후보마다 점의 20%를 별도로 남겨 개선 여부를 검사한다. 이동 20cm·회전 7°를 넘거나 관측이 부족하면 원래 자세를 유지한다.
 - **Stationary axis / Stationary pose** — 1초 이상에 걸친 앞선 관측 5개 이상에서 월드 중심과 방향이 일관될 때만 표시한다. 방향만 맞추거나 중심까지 중앙값으로 맞춘다. 원래 차량의 앞뒤 방향은 유지한다.
 
 **Annotation check → Evaluate official boxes**에서 보정 전후의 3D 중심·방향·차체 축 오차를 공식 nuScenes 주석과 대조한다. 원래 박스의 XY 중심 2m 이내에 같은 종류의 참조 객체가 하나만 있고 기준 스캔과 같은 인스턴스일 때 채점한다. 중복 배정은 제외한다. **Copy vehicle report path**로 변환 행렬, 보정 제외 사유, 관측별 오차를 담은 `vehicle-alignment.json` 경로를 복사한다.
@@ -971,6 +971,14 @@ nuScenes 결과의 **Annotation check → Evaluate official boxes**에서 같은
 | 같은 122건, 평균 차체 축 오차 | 2.56° | — | 1.85° | 1.85° |
 
 ICP가 보정을 제안한 202건 중 공식 박스와 대응한 194건의 평균 중심 오차는 19.66cm에서 19.73cm로 늘었다. 별도 스캔의 점과 잘 맞아도 공식 박스 오차가 커질 수 있어 결과는 검수용으로 제공한다. [장면별 평가 결과](docs/experiments/vehicle-alignment-mini-val.json)
+
+#### 차량 라벨 검수
+
+1. **Review frame corrections**에서 보정 방법과 프레임을 고른다. 다른 차량으로 이동해도 선택이 유지된다. 각 프레임에는 한 방법만 적용할 수 있다. 미검수 실측 박스 중 마지막 실측 프레임과 보간 기준 프레임을 제외한다.
+2. **Save draft → Review saved corrections**로 원래 박스(주황)와 제안 박스(초록)를 위와 옆에서 대조한다. 두 화면은 원래 박스 좌표계로 표시한다. **Browse drafts…**에서 같은 결과 폴더의 검수 초안을 다시 열 수 있다. 원본 녹화와 점군 파일이 필요하다.
+3. **Accept correction**은 보정한 박스를 승인하고 **Keep original**은 기존 박스와 미검수 상태를 유지한다. 모든 결정을 마친 뒤 **Export revision**을 누른다. 초안과 검수 결과는 각각 결과 폴더의 `alignment-reviews/vN/tracks.json`에 새 버전으로 저장된다. `vehicle_alignment.summary`에 방법별 승인·유지 건수와 승인한 박스의 총 이동량·회전량을 기록한다. 이 값은 검수 비용이나 정확도 개선을 직접 측정한 수치가 아니다.
+
+선택을 재현할 때는 `perception_studio --draft-vehicle-alignment RESULT PICKS.json`을 실행한다. 입력은 `scene`, `profile`, `track_id`, `frame`, `method` 문자열을 담은 JSON 객체 배열이다. 방법은 `icp`, `oriented`, `stationary` 중 하나다. 앱에서 원본 점군으로 보정값을 재계산한다. 출력된 초안은 `perception_studio vision --vehicle-draft FILE`로 연다.
 
 ### 원저자 Mapping 연구
 

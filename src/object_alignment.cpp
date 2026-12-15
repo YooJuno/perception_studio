@@ -170,6 +170,10 @@ ObjectAlignment AlignVehicle(const fs::path& folder, const Json& track, double v
     rows.push_back(&row);
     last = time;
   }
+  std::set<std::string> anchors;
+  for (const auto& row : track.at("observations"))
+    if (row.contains("anchors"))
+      for (const auto& anchor : row.at("anchors")) anchors.insert(anchor.at("frame").get<std::string>());
   const auto* held = rows.back();
   rows.pop_back();
   std::vector<Cloud::Ptr> scans;
@@ -196,6 +200,7 @@ ObjectAlignment AlignVehicle(const fs::path& folder, const Json& track, double v
   for (std::size_t i = 0; i < rows.size(); ++i) {
     const auto& row = *rows[i];
     Json item{{"frame", row.at("frame")}, {"voxels", scans[i]->size()}};
+    if (anchors.count(row.at("frame").get<std::string>())) item["interpolation_anchor"] = true;
     Cloud aligned;
     const std::string status = i == best ? "anchor" : row.at("state") == "accepted" ? "reviewed" :
         Fit(scans[i], scans[best], tree, item, aligned);

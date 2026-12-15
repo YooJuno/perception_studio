@@ -3,12 +3,12 @@
 #include "mapping_canvas.hpp"
 #include "object_gap_preview.hpp"
 #include "object_alignment_ui.hpp"
+#include "vehicle_revision.hpp"
 #include "perception/workspace.hpp"
 
 #include <lidar_viewer/file_dialog.hpp>
 #include <lidar_viewer/data_io.hpp>
 #include <nlohmann/json.hpp>
-#include <openssl/evp.h>
 #include <fstream>
 #include <lidar_viewer/training_job.hpp>
 
@@ -26,7 +26,7 @@ namespace fs = std::filesystem;
 namespace mapping = lidar_viewer::mapping;
 namespace canvas = lidar_viewer::mapping_ui;
 constexpr auto kTitle = "Static background";
-enum class PickInput { Tracks, Result, AnnotationDataset, AnnotationComparison };
+enum class PickInput { Tracks, Result, AnnotationDataset, AnnotationComparison, VehicleDraft };
 lidar_viewer::FileDialog picker;
 lidar_viewer::TrainingJob filtering;
 lidar_viewer::TrainingJob auditing;
@@ -53,6 +53,10 @@ std::optional<AnnotationComparison> annotation_comparison;
 int annotation_table{};
 float object_voxel = .03f, object_inset = .05f;
 nlohmann::json object_report;
+VehiclePicks vehicle_picks;
+std::string object_digest;
+fs::path vehicle_draft;
+std::future<fs::path> saving_vehicle;
 struct ObjectPurity {
   std::size_t evaluated{}, matching{}, ego{}, void_points{}, unknown{};
   std::string top_other_class{};
@@ -133,21 +137,6 @@ void LoadObjectPoints()
   });
 }
 
-std::string IndexSha256(std::string_view contents)
-{
-  std::array<unsigned char, EVP_MAX_MD_SIZE> bytes{};
-  unsigned count{};
-  if (EVP_Digest(contents.data(), contents.size(), bytes.data(), &count, EVP_sha256(), nullptr) != 1 || count != 32)
-    return {};
-  constexpr std::string_view digits = "0123456789abcdef";
-  std::string hex(count * 2, '0');
-  for (unsigned i = 0; i < count; ++i) {
-    hex[2 * i] = digits[bytes[i] >> 4];
-    hex[2 * i + 1] = digits[bytes[i] & 15];
-  }
-  return hex;
-}
-
 auto ObjectIdentity(const nlohmann::json& row)
 {
   return std::array{row.at("scene").get<std::string>(), row.at("profile").get<std::string>(),
@@ -211,6 +200,9 @@ std::vector<std::optional<ObjectPurity>> ReadObjectPurity(const fs::path& file,
 void ReadObjects(std::string_view selected_track = {}, std::string_view selected_frame = {})
 {
   object_report = {};
+  vehicle_picks.clear();
+  vehicle_draft.clear();
+  object_digest.clear();
   object_purity.clear();
   object_search.fill('\0');
   object_points = {};
@@ -238,6 +230,7 @@ void ReadObjects(std::string_view selected_track = {}, std::string_view selected
       throw std::runtime_error("An object cloud track has no observations");
   }
   object_purity = ReadObjectPurity(path.parent_path() / "point-purity.json", contents, report.at("tracks"));
+  object_digest = IndexSha256(contents);
   object_report = std::move(report);
   object_index = observation_index = 0;
   const auto& tracks = object_report.at("tracks");
@@ -459,6 +452,11 @@ void LoadStaticResult(const fs::path& source, std::string_view selected_track = 
 
 void Poll()
 {
+  if (saving_vehicle.valid() && saving_vehicle.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    vehicle_draft = saving_vehicle.get();
+    vehicle_picks.clear();
+    error.clear();
+  }
   if (object_loading.valid() && object_loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     object_points = object_loading.get();
     std::vector<Vec3> bounds = object_points[1];
@@ -483,6 +481,10 @@ void Poll()
         AuditAnnotations(annotation_dataset);
       } else if (picking == PickInput::AnnotationComparison) {
         ReadAnnotationComparison(picked->path);
+      } else if (picking == PickInput::VehicleDraft) {
+        if (!fs::equivalent(picked->path.parent_path().parent_path(), filtered / "alignment-reviews"))
+          throw std::runtime_error("Select a draft from this result's alignment-reviews folder");
+        vehicle_draft = std::move(picked->path);
       } else if (picking == PickInput::Result) {
         LoadStaticResult(picked->path);
       } else {
@@ -700,9 +702,40 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
       ImGui::SetItemTooltip("Keeps geometry with another scan within %.0f mm.", 1000. * radius);
   }
   ImGui::EndDisabled();
+  if (saving_vehicle.valid()) ImGui::TextDisabled("Checking selected vehicle corrections...");
+  else if (!vehicle_picks.empty()) {
+    if (ImGui::Button("Save draft")) {
+      saving_vehicle = std::async(std::launch::async, SaveVehicleDraft, filtered, vehicle_picks, object_digest);
+    }
+    ImGui::SameLine();
+    ImGui::Text("%zu selected across all tracks", vehicle_picks.size());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Clear selection")) vehicle_picks.clear();
+  } else if (!vehicle_draft.empty()) {
+    ImGui::BeginDisabled(busy || TrackReviewBusy() || object_loading.valid() || progress || auditing.Running() || picker.Active());
+    const bool open = ImGui::Button("Review saved corrections");
+    ImGui::EndDisabled();
+    if (open) {
+      OpenVehicleDraft(vehicle_draft);
+      return true;
+    }
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", vehicle_draft.parent_path().filename().u8string().c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Copy draft path")) ImGui::SetClipboardText(vehicle_draft.u8string().c_str());
+  }
+  if (object_display == 3 && vehicle_picks.empty() && !saving_vehicle.valid()) {
+    if (!vehicle_draft.empty()) ImGui::SameLine();
+    ImGui::BeginDisabled(picker.Active());
+    if (ImGui::SmallButton("Browse drafts...")) {
+      picking = PickInput::VehicleDraft;
+      picker.OpenFile(fs::is_directory(filtered / "alignment-reviews") ? filtered / "alignment-reviews" : filtered);
+    }
+    ImGui::EndDisabled();
+  }
   if (object_display == 3) {
     if (object_loading.valid()) ImGui::TextDisabled("Aligning vehicle scans...");
-    else if (object_points.alignment) DrawVehicleAlignment(*object_points.alignment, object_view);
+    else if (object_points.alignment) DrawVehicleAlignment(*object_points.alignment, object_view, vehicle_picks, saving_vehicle.valid());
     return false;
   }
   const auto& observation = observations.at(observation_index);
@@ -1071,7 +1104,7 @@ bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
 
 void OpenStaticResult(const fs::path& folder, std::string_view selected_track, std::string_view selected_frame)
 {
-  if (filtering.Running() || auditing.Running() || rebuilding.valid() || object_loading.valid())
+  if (filtering.Running() || auditing.Running() || rebuilding.valid() || object_loading.valid() || saving_vehicle.valid())
     throw std::runtime_error("Wait for the current static background job");
   LoadStaticResult(folder, selected_track, selected_frame);
   show = true;
@@ -1098,6 +1131,8 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
   tracklets = std::move(tracks);
   runs = std::move(location);
   filtered.clear();
+  vehicle_picks.clear();
+  vehicle_draft.clear();
   error.clear();
   approved_only = false;
   motion = {};
@@ -1177,8 +1212,8 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
     error = problem.what();
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::BeginDisabled(filtering.Running() || auditing.Running() || progress || object_loading.valid());
-  if (ImGui::Button("Close")) {
+  ImGui::BeginDisabled(filtering.Running() || auditing.Running() || progress || object_loading.valid() || saving_vehicle.valid());
+  if (ImGui::Button(vehicle_picks.empty() ? "Close" : "Discard selection and close")) {
     picker.Cancel();
     ImGui::CloseCurrentPopup();
   }
