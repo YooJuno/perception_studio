@@ -1,15 +1,14 @@
 #include "dynamic_map_review_ui.hpp"
+#include "background_review.hpp"
 #include "mapping_canvas.hpp"
 
 #include <imgui.h>
-#include <lidar_viewer/data_io.hpp>
 #include <lidar_viewer/file_dialog.hpp>
 #include <lidar_viewer/training_job.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <cstdlib>
 #include <fstream>
 #include <optional>
@@ -29,13 +28,14 @@ constexpr std::array<const char*, 3> kLayer{"clean", "static_removed", "dynamic_
 constexpr std::array<const char*, 3> kLabel{"Clean map", "Static points removed", "Dynamic points retained"};
 
 struct Review {
+  std::optional<BackgroundReview> background;
   std::string dataset;
   std::size_t scans{}, points{};
   std::optional<json> metrics;
   std::array<std::vector<Vec3>, kLayer.size()> map;
 };
 
-enum class Job { Prepare, Download, Evaluate };
+enum class Job { Prepare, Download, Evaluate, Recover };
 lidar_viewer::FileDialog dialog;
 lidar_viewer::TrainingJob job;
 Job running{};
@@ -50,12 +50,16 @@ double next_update{};
 
 Review Read(const fs::path& report)
 {
-  if (fs::file_size(report) > 1024 * 1024) throw std::runtime_error("Choose a small dynamic-map JSON report");
+  if (fs::file_size(report) > 8 * 1024 * 1024) throw std::runtime_error("Choose a dynamic-map report under 8 MB");
   std::ifstream input(report);
   const auto data = json::parse(input);
-  if (data.at("type") != "KthDynamicMapReview" || data.at("schema_version") != 1)
-    throw std::runtime_error("Choose a KTH dynamic map report");
   Review loaded;
+  if (data.at("type") == "KthBackgroundRecovery") {
+    loaded.background.emplace(report.parent_path(), data);
+    return loaded;
+  }
+  if (data.at("type") != "KthDynamicMapReview" || data.at("schema_version") != 1)
+    throw std::runtime_error("Choose a KTH dynamic map or background recovery report");
   loaded.dataset = data.at("dataset").get<std::string>();
   loaded.scans = data.at("scans").get<std::size_t>();
   loaded.points = data.at("points_kept").get<std::size_t>();
@@ -75,15 +79,7 @@ Review Read(const fs::path& report)
     const auto entry = files.find(kLayer[index]);
     if (entry == files.end() || entry->is_null()) continue;
     const auto file = fs::u8path(entry->get<std::string>());
-    if (file != file.filename() || file.extension() != ".pcd" || fs::file_size(report.parent_path() / file) > 3 * 1024 * 1024)
-      throw std::runtime_error("Invalid benchmark preview file");
-    const auto cloud = LoadFramePoints(FrameHandle{report.parent_path() / file, InputFormat::Pcd});
-    auto& target = loaded.map[index];
-    target.reserve(cloud.points.size());
-    for (const auto& point : cloud.points) {
-      if (std::isfinite(point.x) && std::isfinite(point.y) && std::isfinite(point.z))
-        target.push_back({point.x, point.y, point.z});
-    }
+    loaded.map[index] = ReadBenchmarkCloud(report.parent_path(), file);
   }
   if (loaded.map[0].empty()) throw std::runtime_error("The clean map preview is empty");
   return loaded;
@@ -99,7 +95,8 @@ void Start(const fs::path& cache, const fs::path& data, Job next)
   const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
 #endif
   const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-  std::vector<std::string> cmd{python.u8string(), "-u", (fs::u8path(PERCEPTION_TOOLS) / "dynamic_map_benchmark.py").u8string()};
+  const auto* script = next == Job::Recover ? "background_recovery.py" : "dynamic_map_benchmark.py";
+  std::vector<std::string> cmd{python.u8string(), "-u", (fs::u8path(PERCEPTION_TOOLS) / script).u8string()};
   if (next == Job::Prepare) {
     cmd.insert(cmd.end(), {"prepare", "--cache", cache.u8string()});
     log_file = cache / "setup.log";
@@ -112,8 +109,9 @@ void Start(const fs::path& cache, const fs::path& data, Job next)
     std::size_t id = 1;
     auto directory = runs / "run-1";
     while (!fs::create_directory(directory)) directory = runs / ("run-" + std::to_string(++id));
-    pending = directory / "result/dynamic-map.json";
-    cmd.insert(cmd.end(), {"run", data.u8string(), "--output", pending.parent_path().u8string(),
+    pending = directory / "result" / (next == Job::Recover ? "background.json" : "dynamic-map.json");
+    if (next == Job::Evaluate) cmd.push_back("run");
+    cmd.insert(cmd.end(), {data.u8string(), "--output", pending.parent_path().u8string(),
                            "--runtime", (cache / "runtime.json").u8string()});
     log_file = directory / "run.log";
   }
@@ -144,12 +142,16 @@ void Poll()
   } else if (!stopping) {
     if (job.ExitCode().value_or(1) != 0)
       throw std::runtime_error(job.LogTail(1400));
-    if (running == Job::Evaluate) OpenDynamicMapReview(pending);
+    if (running == Job::Evaluate || running == Job::Recover) OpenDynamicMapReview(pending);
   }
 }
 
 void DrawResult()
 {
+  if (review.background) {
+    review.background->Draw();
+    return;
+  }
   if (review.scans == 0) return;
   const auto dataset = std::find(kSequence.begin(), kSequence.end(), review.dataset);
   const auto* name = dataset == kSequence.end() ? review.dataset.c_str() : kDataset[std::distance(kSequence.begin(), dataset)];
@@ -242,12 +244,19 @@ void DrawDynamicMapReview(const fs::path& cache)
   };
   if (!fs::is_directory(data / "pcd") && local_data.empty()) trigger("Download sequence", Job::Download);
   else if (!fs::is_regular_file(cache / "runtime.json")) trigger("Prepare DUFOMap", Job::Prepare);
-  else trigger("Run DUFOMap", Job::Evaluate);
+  else {
+    trigger("Run DUFOMap", Job::Evaluate);
+    if (fs::is_regular_file(data / "gt_cloud.pcd")) {
+      ImGui::SameLine();
+      trigger("Check background recovery", Job::Recover);
+    }
+  }
   ImGui::EndDisabled();
   ImGui::EndDisabled();
   if (job.Running()) {
     ImGui::TextUnformatted(job.Stopping() ? "Stopping…" : running == Job::Download ? "Downloading public sequence…" :
-                          running == Job::Prepare ? "Building original research tools…" : "Cleaning and evaluating the map…");
+                          running == Job::Prepare ? "Building original research tools…" :
+                          running == Job::Recover ? "Checking hidden surfaces against later scans…" : "Cleaning and evaluating the map…");
     if (!progress.empty() && ImGui::TreeNode("Log")) {
       ImGui::TextWrapped("%s", progress.c_str());
       ImGui::TreePop();
@@ -258,7 +267,8 @@ void DrawDynamicMapReview(const fs::path& cache)
     ImGui::EndDisabled();
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  DrawResult();
+  try { DrawResult(); }
+  catch (const std::exception& issue) { error = issue.what(); }
   ImGui::EndPopup();
 }
 }

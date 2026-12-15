@@ -1,4 +1,4 @@
-"""Train and compare original V-Max PPO checkpoints on disjoint Waymo scenes."""
+"""Compare V-Max PPO checkpoints or matched BC and BC-SAC policies on held-out Waymo scenes."""
 
 import argparse
 import csv
@@ -158,7 +158,46 @@ def read_metrics(path, tokens):
     return results
 
 
-def pilot(source, waymax, recording, folder, first, train_count, heldout_count, transitions):
+def matched_updates(events, name, steps, frequency):
+    counts = {}
+    for key in ("il_gradient_steps", "rl_gradient_steps"):
+        series = events.Scalars("train/" + key)
+        if not series or series[-1].step != steps or not float(series[-1].value).is_integer():
+            raise ValueError(f"Incomplete {name} training log")
+        counts[key] = int(series[-1].value)
+    total = counts["il_gradient_steps"] + counts["rl_gradient_steps"]
+    if total != steps // 16 or counts["il_gradient_steps"] != total // frequency:
+        raise ValueError(f"Unexpected {name} gradient counts")
+    return counts
+
+
+def train_matched(execute, source, folder, transitions):
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    # Each original BC-SAC iteration runs two environments for two 80-step episodes.
+    # Use even iteration counts for an equal number of imitation and SAC epochs.
+    steps = max(640, math.ceil(transitions / 640) * 640)
+    runs = {}
+    for name, frequency in (("imitation", 1), ("hybrid", 2)):
+        print(f"Training {name} with the original BC-SAC trainer ({steps} transitions)", flush=True)
+        execute([str(source / "vmax/scripts/training/train.py"), "algorithm=bc_sac",
+                 "path_dataset=train.tfrecord", "waymo_dataset=true", f"total_timesteps={steps - 1}",
+                 "num_envs=2", "num_episode_per_epoch=2", f"seed={SEED}", "eval_freq=0", "name_exp=pilot",
+                 f"name_run={name}", "log_freq=1", "save_freq=2", "algorithm.unroll_length=8",
+                 "algorithm.imitation_unroll_length=8", "algorithm.batch_size=16",
+                 "algorithm.grad_updates_per_step=1", "algorithm.buffer_size=2048", "algorithm.learning_start=0",
+                 f"algorithm.imitation_frequency={frequency}"], f"train-{name}.log")
+        trained = folder / "pilot" / name
+        events = EventAccumulator(str(trained), size_guidance={"scalars": 0}).Reload()
+        counts = matched_updates(events, name, steps, frequency)
+        runs[name] = {**counts, "transitions": steps, "imitation_frequency": frequency,
+                      "first_epoch_sha256": digest(trained / "model/model_320.pkl")}
+    if runs["imitation"]["first_epoch_sha256"] != runs["hybrid"]["first_epoch_sha256"]:
+        raise ValueError("The paired policies did not start from the same imitation checkpoint")
+    return {"requested_transitions": transitions, "transitions": steps, "policies": runs}
+
+
+def pilot(source, waymax, recording, folder, first, train_count, heldout_count, transitions, paired=False):
     verify_checkout(source, REVISION, "vmax")
     verify_checkout(waymax, WAYMAX_REVISION, "waymax")
     official = recording is None
@@ -166,7 +205,7 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
     if not recording.is_file():
         raise ValueError("Choose a local Waymo Open Motion TFRecord file")
     if folder.exists() and any(folder.iterdir()):
-        raise ValueError("Choose an empty output folder for the PPO pilot")
+        raise ValueError("Choose an empty output folder for the V-Max pilot")
     folder.mkdir(parents=True, exist_ok=True)
     print("Splitting the recording by Waymo scenario ID", flush=True)
     checksum = digest(recording)
@@ -186,22 +225,13 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
                 tail = (folder / log).read_text(encoding="utf-8", errors="replace")[-1600:]
                 raise ValueError(f"Original V-Max failed. {log}\n{tail}") from issue
 
-    print("Training original V-Max PPO on the training split", flush=True)
-    execute([str(source / "vmax/scripts/training/train.py"), "algorithm=ppo", "path_dataset=train.tfrecord",
-             "waymo_dataset=true", f"total_timesteps={transitions}", "num_envs=2", "num_episode_per_epoch=2",
-             f"seed={SEED}", "eval_freq=0", "name_exp=pilot", "name_run=ppo", "log_freq=1", "save_freq=2",
-             "algorithm.unroll_length=8", "algorithm.batch_size=4", "algorithm.num_minibatches=2",
-             "algorithm.grad_updates_per_step=1", "algorithm.network.action_distribution=gaussian"], "train.log")
-
-    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
-
-    trained = folder / "pilot/ppo"
-    events = EventAccumulator(str(trained), size_guidance={"scalars": 0}).Reload()
-    gradients = events.Scalars("train/rl_gradient_steps")
-    if len(gradients) < 2 or gradients[-1].value <= gradients[0].value:
-        raise ValueError("No verified PPO optimizer updates")
+    if paired:
+        training = train_matched(execute, source, folder, transitions)
+        models = {name: (folder / "pilot" / name, "model_final.pkl") for name in training["policies"]}
+    else:
+        training, models = train_ppo(execute, source, folder, transitions)
     metrics, checkpoints, rollout = {}, {}, {}
-    for kind, name in (("first", f"model_{gradients[0].step}.pkl"), ("final", "model_final.pkl")):
+    for kind, (trained, name) in models.items():
         checkpoint = trained / "model" / name
         target = folder / "checkpoints" / kind
         (target / "model").mkdir(parents=True)
@@ -209,9 +239,9 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
         shutil.copy2(trained / ".hydra/config.yaml", target / ".hydra/config.yaml")
         shutil.copy2(checkpoint, target / "model/model_final.pkl")
         checkpoints[kind] = {"path": checkpoint.relative_to(folder).as_posix(), "sha256": digest(checkpoint)}
-    if checkpoints["first"]["sha256"] == checkpoints["final"]["sha256"]:
-        raise ValueError("PPO checkpoint did not change")
-    for kind in ("expert", "first", "final"):
+    if len({item["sha256"] for item in checkpoints.values()}) != len(checkpoints):
+        raise ValueError("V-Max checkpoints are identical")
+    for kind in ("expert", *models):
         print(f"Evaluating {kind} on the same held-out split", flush=True)
         execute([str(Path(__file__).resolve()), "--evaluate", kind], f"{kind}.log")
         metrics[kind] = read_metrics(folder / f"{kind}-metrics.csv", scene_ids["heldout"])
@@ -229,14 +259,33 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
             if entry["origin"] != replay["origin"] or entry["road"] != replay["road"]:
                 raise ValueError(f"Held-out scene order changed between policies for {token}")
             entry["policies"][kind] = frames
+            outcomes["warm_step_p95_ms"] = replay["warm_step_p95_ms"]
 
-    write_json(folder / "vmax-pilot.json", {"type": "VMaxPpoPilot", "schema_version": 1,
+    write_json(folder / "vmax-pilot.json", {"type": "VMaxMatchedPolicy" if paired else "VMaxPpoPilot", "schema_version": 1,
                "vmax_revision": REVISION, "waymax_revision": WAYMAX_REVISION, "device": "cpu",
                "input": {"file": recording.name, "sha256": checksum, "official": official, "first": first},
                "scenes": scene_ids, "seed": SEED, "checkpoints": checkpoints,
-               "training": {"requested_transitions": transitions, "transitions": gradients[-1].step,
-                            "gradient_updates": round(gradients[-1].value),
-                            "first_transitions": gradients[0].step}, "metrics": metrics, "replay": rollout})
+               "training": training, "metrics": metrics, "replay": rollout})
+
+
+def train_ppo(execute, source, folder, transitions):
+    print("Training original V-Max PPO on the training split", flush=True)
+    execute([str(source / "vmax/scripts/training/train.py"), "algorithm=ppo", "path_dataset=train.tfrecord",
+             "waymo_dataset=true", f"total_timesteps={transitions}", "num_envs=2", "num_episode_per_epoch=2",
+             f"seed={SEED}", "eval_freq=0", "name_exp=pilot", "name_run=ppo", "log_freq=1", "save_freq=2",
+             "algorithm.unroll_length=8", "algorithm.batch_size=4", "algorithm.num_minibatches=2",
+             "algorithm.grad_updates_per_step=1", "algorithm.network.action_distribution=gaussian"], "train.log")
+
+    from tensorboard.backend.event_processing.event_accumulator import EventAccumulator
+
+    trained = folder / "pilot/ppo"
+    events = EventAccumulator(str(trained), size_guidance={"scalars": 0}).Reload()
+    gradients = events.Scalars("train/rl_gradient_steps")
+    if len(gradients) < 2 or gradients[-1].value <= gradients[0].value:
+        raise ValueError("No verified PPO optimizer updates")
+    training = {"requested_transitions": transitions, "transitions": gradients[-1].step,
+                "gradient_updates": round(gradients[-1].value), "first_transitions": gradients[0].step}
+    return training, {"first": (trained, f"model_{gradients[0].step}.pkl"), "final": (trained, "model_final.pkl")}
 
 
 def main():
@@ -244,13 +293,14 @@ def main():
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--prepare", type=Path, metavar="CACHE")
     operation.add_argument("--run", type=Path, metavar="OUTPUT_FOLDER")
-    operation.add_argument("--evaluate", choices=("expert", "first", "final"), help=argparse.SUPPRESS)
+    operation.add_argument("--evaluate", choices=("expert", "first", "final", "imitation", "hybrid"), help=argparse.SUPPRESS)
     parser.add_argument("--waymax", type=Path)
     parser.add_argument("--upstream", type=Path)
     parser.add_argument("--records", type=Path)
     parser.add_argument("--first", type=int, default=0)
     parser.add_argument("--training-scenes", type=int, default=4)
     parser.add_argument("--heldout-scenes", type=int, default=2)
+    parser.add_argument("--paired", action="store_true", help="Compare imitation updates with alternating imitation and SAC")
     parser.add_argument("--transitions", type=int, default=128)
     args = parser.parse_args()
 
@@ -268,7 +318,7 @@ def main():
         elif args.upstream and args.first >= 0 and 4 <= args.training_scenes <= 128 \
                 and 1 <= args.heldout_scenes <= 32 and 64 <= args.transitions <= 65536:
             pilot(args.upstream.resolve(), args.waymax.resolve(), args.records and args.records.resolve(),
-                  args.run.resolve(), args.first, args.training_scenes, args.heldout_scenes, args.transitions)
+                  args.run.resolve(), args.first, args.training_scenes, args.heldout_scenes, args.transitions, args.paired)
         else:
             parser.error("Provide --upstream, a nonnegative offset, 4–128 training and 1–32 held-out scenes, and 64–65536 transitions")
     except KeyboardInterrupt:

@@ -714,11 +714,16 @@ Vision 작업공간 메뉴의 **Closed-loop driving… → Prepare Waymax**에�
 
 같은 자차 제동 입력에서 기록을 따르는 주변 차량과 원본 IDM으로 반응하는 주변 차량을 동일한 지도에서 10 Hz로 재생한다. 각 스텝에 자차 박스 겹침과 도로 이탈 결과를 표시하고, 같은 정책으로 제동을 주지 않은 실행과 비교해 주변 차가 얼마나 달라졌는지 계산한다. Waymax 예제 6개를 CPU에서 42스텝씩 검증했고, 기록 재생 차량의 위치 변화는 0 m였다. IDM 실행 2개에서 주변 차량 위치가 달라졌으며 최대 5.56 m였다. [원본 다중 에이전트 예제](https://waymo-research.github.io/waymax/docs/notebooks/multi_actors_demo.html)
 
-### V-Max PPO 학습과 평가
+### V-Max 폐루프 주행 정책 비교
 
-**Closed-loop driving… → PPO policy → Prepare V-Max → Train and evaluate PPO**에서 원본 V-Max 코드와 전용 환경을 사용한다. **PPO settings**에서 학습·검증 장면 수와 목표 스텝을 설정한다. Waymo TFExample의 장면 ID로 중복을 제거하고 학습과 검증을 분리한다. 원본 Expert와 PPO 초기·최종 체크포인트를 같은 검증 장면에서 비교한다. 주행 궤적과 박스 겹침, 도로 이탈, 신호 위반, 진행률, V-Max 점수를 확인할 수 있다. [V-Max 논문](https://arxiv.org/abs/2503.08388) · [원본 평가 방식](https://github.com/valeoai/V-Max/blob/a0c1b8e1a24817c9d741b38f8299957b1b532176/docs/6_evaluation.md)
+**Closed-loop driving… → Policy training → Prepare V-Max**에서 전용 환경을 준비한다. **Experiment**에서 비교할 정책을 고르고 **Training settings**에서 학습량과 장면 수를 정한 뒤 **Train and evaluate**를 누른다. Waymo 장면 ID로 중복을 제거하고 학습과 검증을 분리한다. **Held-out scene**에서 궤적과 중단 원인, 진행률, 승차감, V-Max 점수를 확인한다. **Step p95**는 매 장면 첫 스텝을 제외한 정책 실행과 시뮬레이터 갱신 시간의 95백분위수다. [V-Max 논문](https://arxiv.org/abs/2503.08388) · [원본 평가 방식](https://github.com/valeoai/V-Max/blob/a0c1b8e1a24817c9d741b38f8299957b1b532176/docs/6_evaluation.md)
 
-공식 예제의 학습 4장면·검증 2장면에서 CPU로 192스텝과 gradient 갱신 6회를 확인했다. Expert는 두 장면을 8초씩 완료했고, 초기·최종 PPO는 두 장면 모두 박스 겹침으로 종료했다. 실행 경로를 재현하는 소규모 실험이다. 결과 폴더에 장면 ID, 체크포인트 SHA-256, 원본 평가 CSV, 학습 로그, 앱에서 다시 여는 `vmax-pilot.json`을 저장한다.
+공식 예제에서 4장면으로 학습하고 2장면으로 검증했다. Expert는 두 장면을 8초씩 완료했다.
+
+- **PPO checkpoints** — 192스텝, 6회 갱신. 초기·최종 PPO 모두 두 장면에서 차량 박스가 겹쳐 종료됐다.
+- **Imitation vs BC + SAC** — [원본 BC-SAC 학습기](https://github.com/valeoai/V-Max/blob/a0c1b8e1a24817c9d741b38f8299957b1b532176/vmax/agents/learning/hybrid/bc_sac/bc_sac_trainer.py)로 정책당 1,280스텝, 모방학습 80회와 모방학습 40회·SAC 40회를 비교했다. 첫 에포크 체크포인트 해시가 일치했다. 첫 장면에서 각각 3.7초와 3.9초에 도로를 벗어났고, 두 번째 장면에서는 0.5초와 2.2초에 차량 박스가 겹쳤다. 두 정책 모두 완주한 장면은 없었다.
+
+CPU 시뮬레이션에서 실행 경로를 확인한 소규모 실험이다. 장면 ID, 체크포인트 SHA-256, 원본 평가 CSV, 학습 로그와 다시 열 수 있는 `vmax-pilot.json`을 결과 폴더에 저장한다.
 
 ### STRIDE-QA 카메라 이력 비교
 
@@ -921,6 +926,18 @@ nuScenes 검출 결과의 **Review tracks... → Static background...**에서 �
 **LiDAR → Static map benchmark…**에서 KITTI 00·05, Argoverse 2, 반실내, KTH 캠퍼스, 실내 복층 예제를 선택한다. 공식 아카이브의 체크섬을 확인한 뒤 풀며, 직접 준비한 KTH 형식의 월드 좌표 PCD 폴더도 연다. **Prepare DUFOMap**은 Docker에서 고정 리비전의 원본 DUFOMap과 KTH 평가기를 빌드하고, **Run DUFOMap**은 등록된 전체 스캔을 처리한다. 정답 파일이 있으면 정적 점 보존율과 동적 점 제거율을 계산한다. 같은 지도 좌표에서 잘못 지운 정적 점과 남은 동적 점을 각각 검수할 수 있다. [DUFOMap 원본](https://github.com/KTH-RPL/dufomap/tree/9e239ddd5995136e14f5212f33382a6ebc59e518) · [KTH 데이터와 평가](https://kth-rpl.github.io/DynamicMap_Benchmark/evaluation/) · [공식 데이터 다운로드](https://zenodo.org/records/10886629)
 
 KITTI 00 예제의 141개 스캔에서 정적 지도 15,987,036점을 생성했다. KTH의 5cm 평가 기준으로 정적 점 보존율은 **97.96%**, 동적 점 제거율은 **98.72%**, 두 값의 기하평균은 **98.34%**였다. 정답 17,362,230점의 판정을 별도 최근접 검색으로 대조했고 차이는 0건이었다. `dynamic-map.json`에서 스캔 수, 설정·지도·정답 해시와 실행 이미지 ID를 확인할 수 있다.
+
+### 가려진 배경 복원 검증
+
+**Static map benchmark… → Check background recovery**에서 움직이는 물체 뒤의 배경을 비교한다. KTH 정답으로 현재 스캔의 가림 영역을 정하고 과거 10개 스캔으로만 후보를 만든다. 이후 5개 스캔에서 드러난 배경 중 현재 스캔에 없던 지점을 기준으로 25cm 이내 복원 여부를 판정한다. 표에서 방법을 바꾸면 같은 위치에서 결과를 볼 수 있다. **All scans in table**을 끄면 선택한 스캔만 집계한다.
+
+| KITTI 00 예제 8개 구간 | 복원한 기준 복셀 / 2,593 | 확인된 후보 | 빈 공간과 충돌한 후보 | 미확인 후보 |
+| --- | ---: | ---: | ---: | ---: |
+| 과거 전체 누적 | 2,005 | 2,562 | 598 | 1,607 |
+| 2개 이상 스캔에서 관측 | 1,422 | 1,430 | 64 | 609 |
+| DUFOMap | 2,001 | 2,553 | 516 | 1,573 |
+
+한 기준 복셀에 여러 후보가 대응할 수 있다. 확인되지 않은 후보 중 이후 두 스캔 이상에서 광선이 해당 위치를 45cm 넘게 통과하면 빈 공간과 충돌한 것으로 집계한다. **Missed**는 복원하지 못한 기준 복셀이다. `background.json`과 함께 방법별 전체 후보를 `*-additions.pcd`로 저장한다.
 
 ### 검수 트랙의 객체 점군 누적
 

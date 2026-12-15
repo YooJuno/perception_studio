@@ -66,6 +66,8 @@
 | Waymax 반응형 폐루프 | 원본 Waymax 소스와 격리 Python 환경을 앱에서 준비, 공식 TFRecord 예제나 로컬 Waymo Open Motion 파일 사용. 자차 제동 입력을 공유한 기록 재생·IDM 교통을 스텝별 비교하고 박스 겹침·도로 이탈 검수. CPU로 예제 6개·42스텝을 실행해 기록 재생의 주변 차량 변위 0m, IDM의 최대 변위 5.56m 확인. [원본 Waymax](https://github.com/waymo-research/waymax/tree/a64dfec9be8576b60d9cecc94f406d9812d4a7d0) |
 | V-Max 원본 PPO 학습·폐루프 검증 | 앱에서 원본 환경을 준비하고 Waymo 장면 ID 기반 분할, 원본 PPO 학습, Expert·초기·최종 체크포인트의 검증을 실행. 원본 예제 학습 4장면에 CPU 192스텝·6회 갱신. 검증 2장면에서 Expert 2/2 완료, 두 PPO 체크포인트 모두 0/2 완료. 결과와 주행 궤적을 앱에서 검수. [원본 V-Max](https://github.com/valeoai/V-Max/tree/a0c1b8e1a24817c9d741b38f8299957b1b532176) |
 | DUFOMap 정적 지도 벤치마크 | 앱에서 KTH 공개 예제 6종 다운로드와 원본 DUFOMap·KTH 평가 실행. KITTI 00 예제 141스캔에서 정적 점 보존율 97.96%, 동적 점 제거율 98.72%. 평가 점 17,362,230개의 판정을 독립 대조. 오분류 점군과 정적 지도를 같은 좌표에서 검수. [KTH 평가](https://kth-rpl.github.io/DynamicMap_Benchmark/evaluation/) |
+| 가려진 배경 복원 | KITTI 00의 8개 구간에서 과거 10개 스캔으로 생성한 후보를 이후 5개 스캔으로 검증. 기준 복셀 2,593개 중 전체 누적 2,005개, 반복 관측 1,422개, DUFOMap 2,001개 복원. 빈 공간과 충돌한 후보는 각각 598·64·516개. [실행과 판정 기준](../README.md#가려진-배경-복원-검증) |
+| 주행 정책 학습 조건 비교 | V-Max 원본 BC-SAC로 모방학습 80회와 모방학습 40회·SAC 40회를 동일한 첫 체크포인트에서 비교. Waymo 검증 두 장면에서 두 정책 모두 도로 이탈 1건, 차량 박스 겹침 1건. [정책별 결과](../README.md#v-max-폐루프-주행-정책-비교) |
 | STRIDE-QA 원본 공간·시간 추론 평가 | 실제 전방 카메라 4구간의 20개 질문. Qwen3-VL 2B 4-bit MLX에서 마지막 한 장과 과거 포함 네 장을 비교. 거리·방위 허용 오차 통과 2/32와 3/32. 모델 응답·표시한 물체·참조값을 앱에서 확인. [STRIDE-QA Bench](https://github.com/turingmotors/STRIDE-QA-Dataset/tree/main/benchmarks/STRIDE-QA-Bench) |
 | Occ3D 미래 점유와 ego 경로 기준선 | Mini 검증 2씬·96개 예측에서 ego 좌표 복사, 월드 좌표 복사, 과거 4프레임, 관측 트랙으로 움직인 격자를 비교. 3초 점유 IoU는 월드 좌표 복사 55.30%, 과거 4프레임 67.98%. 트랙 보정의 차량·보행자 계열 IoU는 1초에 36.11% → 37.46%, 3초에 21.13% → 20.71%. 앱에서 가시성·IoU·ego 오차와 같은 시점의 예측·실측을 검수. [Occ3D](https://github.com/Tsinghua-MARS-Lab/Occ3D) |
 | 오도메트리 비교와 오차 검토 | 준비된 씬을 앱에서 연속 재생. KITTI 도심 120스캔과 고속도로 360스캔에서 ICP·GICP·NDT의 APE/RPE를 OXTS와 비교. 오도메트리 리포트에서 오차가 큰 프레임의 스캔과 영상으로 이동. |
@@ -103,7 +105,7 @@ KITTI 도심·주거 도로 각 120프레임에서 카메라 네 대와 LiDAR의
 | 우선순위 | 구현할 기능 | 완료 기준 |
 | --- | --- | --- |
 | P1 | **정밀 ego pose와 다중 세션 지도**. 독립 LIO/융합 백엔드, GNSS/RTK 요인, IMU·LiDAR deskew 및 시간 보정. 재방문 후보, 수동 loop 승인, 오프라인 pose graph 최적화. | 같은 경로를 재방문한 주행을 하나의 지도에 정합. 기준 pose가 있는 구간의 ATE/RPE와 GNSS 단절 구간 drift, 최적화 전후 오차를 함께 비교. |
-| P1 | **가려진 정적 배경 복원과 검증**. 다른 시점의 실측으로 정적 배경을 보강하고, 반복 관측이 부족한 객체의 점군은 자세 정합을 재평가. | 별도 촬영의 배경 관측과 대조하고, 객체 자세·형상 오차와 라벨 수정량을 기존 누적 방식과 비교. |
+| P1 | **다른 주행에서 배경 검증과 객체 정합**. 같은 경로를 별도로 촬영한 데이터에서 배경을 대조하고, 반복 관측이 부족한 객체의 자세 정합을 재평가. | 다른 세션에서도 복원율과 빈 공간 충돌을 기록하고, 객체 자세·형상 오차와 라벨 수정량을 기존 누적 방식과 비교. |
 | P1 | **벡터·3D occupancy 모델 비교 검증**. 원본 모델의 전체 validation·CUDA 결과를 동일 장면에서 비교. | 벡터 AP·가시 영역 occupancy mIoU, 카메라 투영 품질과 가려짐 구간을 기록. |
 | P2 | **멀티뷰 3D 인식 학습 실험**. 멀티카메라 BEV 및 perspective-view 검출 비교. Backbone·scene representation·시간 정보 유무에 따른 ablation. | 동일 nuScenes validation에서 NDS/mAP, 벡터 AP 또는 occupancy mIoU, p95 지연과 메모리 기록. 모델별 오차를 Studio에서 같은 씬으로 열 수 있음. |
 | P2 | **E2E 공동학습과 closed-loop**. 카메라 인코더와 planner 공동학습, 모방학습 후 planner 손실 및 RL 효과 검증. 후보 궤적과 안전 감독, 추론 경량화 비교. | 고정된 시뮬레이터 시나리오에서 충돌·진행률·승차감과 end-to-end 지연 비교. 실차 적용은 별도 평가 단계. |

@@ -1,5 +1,7 @@
 """Capture visualization data from the original V-Max evaluation environment."""
 
+from time import perf_counter
+
 import jax
 import numpy as np
 
@@ -26,6 +28,7 @@ def capture(generator, env, step_fn, seed):
         xy = np.asarray(road.xy)[0] - origin
         keep = np.asarray(road.valid)[0] & np.all(np.abs(xy) <= 150., axis=-1)
         version = {"origin": origin.tolist(), "road": xy[keep].round(3).tolist(), "frames": []}
+        timings = []
         while True:
             current = state.state.current_sim_trajectory
             boxes = np.array(current.stack_fields(["x", "y", "yaw", "length", "width"])[0, :, 0, :])
@@ -43,6 +46,12 @@ def capture(generator, env, step_fn, seed):
             if len(version["frames"]) > 80:
                 raise ValueError("The held-out simulation exceeded the V-Max horizon")
             scene_key, step_key = jax.random.split(scene_key)
+            jax.block_until_ready((state, step_key))
+            start = perf_counter()
             state, _ = step(state, key=step_key)
+            jax.block_until_ready(state)
+            timings.append((perf_counter() - start) * 1000)
+        # Drop the first step of every scene, including JIT compilation on a fresh process.
+        version["warm_step_p95_ms"] = float(np.percentile(timings[1:], 95)) if len(timings) > 1 else None
         replay.append(version)
     return replay

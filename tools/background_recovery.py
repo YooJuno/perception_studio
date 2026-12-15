@@ -5,6 +5,8 @@ from functools import lru_cache
 from pathlib import Path
 import re
 import shutil
+import signal
+import subprocess
 from tempfile import TemporaryDirectory
 
 import numpy as np
@@ -13,9 +15,11 @@ from scipy.spatial.transform import Rotation
 
 if __package__:
     from .dynamic_map_benchmark import DUFOMAP_REVISION, UFOMAP_REVISION, container, points, preview, scans
+    from .object_clouds import write_pcd
     from .processing_queue import digest, read_json, write_json
 else:
     from dynamic_map_benchmark import DUFOMAP_REVISION, UFOMAP_REVISION, container, points, preview, scans
+    from object_clouds import write_pcd
     from processing_queue import digest, read_json, write_json
 
 
@@ -116,8 +120,10 @@ def evaluate(restored, reference, otherwise_seen, holdout):
     rejected = ~confirmed & (free_count >= 2)
     target = ~otherwise_seen
     recovered = near(reference[target], restored)
-    return {"candidates": len(restored), "confirmed": int(confirmed.sum()), "contradicted": int(rejected.sum()),
-            "unverified": int((~confirmed & ~rejected).sum()), "recovered": int(recovered.sum())}, restored[confirmed], restored[rejected]
+    layers = {"confirmed": restored[confirmed], "contradicted": restored[rejected],
+              "unverified": restored[~confirmed & ~rejected], "missed": reference[target][~recovered]}
+    return {"candidates": len(restored), "confirmed": len(layers["confirmed"]), "contradicted": len(layers["contradicted"]),
+            "unverified": len(layers["unverified"]), "recovered": int(recovered.sum())}, layers
 
 
 def cleaned(history, identity, folder):
@@ -126,7 +132,7 @@ def cleaned(history, identity, folder):
         shutil.copy2(path, folder / "pcd" / path.name)
     container(["sh", "-ec", 'sed "s/^num_threads = 0/num_threads = 8/" /opt/dufomap.toml > /work/dufomap.toml; '
                "exec /usr/local/bin/dufomap_run /work /work/dufomap.toml"], folder, identity)
-    return points(folder / "dufomap_output.pcd")[0][:, :3]
+    return points(folder / "dufomap_output.pcd")[0][:, :3].copy()
 
 
 def reconstruct(recording, index, previous, holdout, filtered, output):
@@ -157,16 +163,20 @@ def reconstruct(recording, index, previous, holdout, filtered, output):
               "shadow_reference_voxels": len(reference), "methods": {}}
     for method, restored in zip(METHODS, (np.empty((0, 3)), raw_map, raw_map[support >= 2], clean_map), strict=True):
         additions = restored[~near(restored, anchor_static)]
-        metrics, confirmed, rejected = evaluate(additions, reference, seen, test_rays)
-        result["methods"][method] = {**metrics, "layers": {
-            "confirmed": preview(folder / f"{method}-confirmed.pcd", confirmed, np.arange(len(confirmed))),
-            "contradicted": preview(folder / f"{method}-contradicted.pcd", rejected, np.arange(len(rejected))),
-        }}
+        # Preserve every candidate, including those with no later evidence.
+        path = folder / f"{method}-additions.pcd"
+        if len(additions):
+            write_pcd(path, np.column_stack((additions, np.zeros(len(additions)))))
+        metrics, layers = evaluate(additions, reference, seen, test_rays)
+        result["methods"][method] = {**metrics, "additions": path.name if len(additions) else None,
+            "layers": {key: preview(folder / f"{method}-{key}.pcd", cloud) if len(cloud) else None
+                       for key, cloud in layers.items()}}
     foreground = anchor[labels == 1]
     distance = np.linalg.norm(foreground - viewpoint[:3], axis=1)
     result["layers"] = {"target": preview(folder / "target.pcd", target),
                         "foreground": preview(folder / "foreground.pcd", foreground[distance <= RANGE_M]),
                         "anchor": preview(folder / "anchor.pcd", anchor_static)}
+    result["sensor_origin_m"] = viewpoint[:3].tolist()
     return result
 
 
@@ -218,4 +228,14 @@ if __name__ == "__main__":
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--runtime", type=Path, required=True)
     args = parser.parse_args()
-    run(args.sequence, args.output, args.runtime)
+
+    def cancel(_signal, _frame):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, cancel)
+    try:
+        run(args.sequence.resolve(), args.output.resolve(), args.runtime.resolve())
+    except KeyboardInterrupt:
+        parser.exit(130, "Background recovery stopped.\n")
+    except (KeyError, ValueError, OSError, subprocess.SubprocessError) as error:
+        parser.exit(1, f"Background recovery: {error}\n")
