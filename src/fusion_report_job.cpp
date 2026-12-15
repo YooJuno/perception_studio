@@ -53,6 +53,8 @@ std::string FusionReportJob::SurroundProgress() const
   auto log = worker_.LogTail(192);
   auto pos = log.rfind("Linking ");
   if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
+  pos = log.rfind("Scoring ");
+  if (pos != std::string::npos) return "Scoring " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
   pos = log.rfind("Parking ");
   if (pos == std::string::npos) return {};
   const auto start = pos+8;
@@ -84,6 +86,12 @@ void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4
   for (auto number : geometry) args.push_back(std::to_string(number));
   StartReport(home, home / (tracking ? "surround-pose-tracking" : "vehicle-motion") / "runs", args,
               tracking ? "surround_pose_tracking.py" : "surround_motion.py");
+}
+
+void FusionReportJob::StartLabelScores(const fs::path& home, bool full)
+{
+  StartReport(home, home / "surround-semantics" / (full ? "scores-all" : "scores-scenes"),
+              {"--evaluate", full ? "all" : "scenes", "--task", "semantics"}, "surround_runtime.py");
 }
 
 void FusionReportJob::StartSemantics(const fs::path& home, const std::string& sample)

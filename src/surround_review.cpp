@@ -1,4 +1,5 @@
 #include "surround_review.hpp"
+#include "surround_scores.hpp"
 #include "parking_sequence_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
@@ -109,6 +110,9 @@ struct Review {
 };
 
 Review road{"surround-semantics", "SurroundSemantics"};
+Review ten{"surround-semantics", "SurroundLidarseg", "scores-scenes"};
+Review allFrames{"surround-semantics", "SurroundLidarseg", "scores-all"};
+LabelScores labels;
 Review garage3{"parking-sequences", "ParkingSequence"};
 Review garage1{"parking-sequences/data1", "ParkingSequence"};
 bool firstRecording{};
@@ -139,6 +143,69 @@ void Photo(const fs::path &path, int slot, float width, float height)
   ImGui::Image(ImTextureID(tex.handle), {tex.width * scale, tex.height * scale});
 }
 
+void EvaluateLabels(const fs::path &home, const Json &tracking, int &frame)
+{
+  static bool full{}, collapse{};
+  if (collapse) {
+    ImGui::SetNextItemOpen(false);
+    collapse = false;
+  }
+  if (!ImGui::TreeNode("Compare with LiDAR labels"))
+    return;
+  const bool running = ten.job.Active() || allFrames.job.Active();
+  ImGui::BeginDisabled(running);
+  ImGui::SetNextItemWidth(190);
+  if (ImGui::BeginCombo("##EvaluationSet", full ? "All 404 frames" : "10 scene starts")) {
+    if (ImGui::Selectable("10 scene starts", !full))
+      full = false;
+    if (ImGui::Selectable("All 404 frames", full))
+      full = true;
+    ImGui::EndCombo();
+  }
+  ImGui::EndDisabled();
+  auto &scores = full ? allFrames : ten;
+  scores.Latest(home);
+  SameLineIfFits("Evaluate");
+  if (running) {
+    static double refresh{};
+    static std::string progress;
+    if (ImGui::GetTime() > refresh) {
+      progress = scores.job.SurroundProgress();
+      refresh = ImGui::GetTime() + .5;
+    }
+    scores.Start("", progress.empty() ? "Preparing labels…" : progress.c_str());
+  } else {
+    ImGui::BeginDisabled(road.job.Active());
+    if (scores.Start(scores.report.is_null() ? "Evaluate" : "Recheck", ""))
+      scores.job.StartLabelScores(home, full);
+    ImGui::EndDisabled();
+  }
+  if (!scores.error.empty())
+    ImGui::TextWrapped("%s", scores.error.c_str());
+  if (scores.report.is_null()) {
+    ImGui::TextWrapped("nuScenes lidarseg Mini · 1.8 MB. Each visible return counts once. "
+                       "Completed masks are reused if you stop and restart.");
+  } else if (const auto *row = labels.Draw(scores.report, running || road.job.Active())) {
+    const auto &token = row->at("sample");
+    int target = row->at("frame").get<int>() - 1;
+    if (!tracking.is_null()) {
+      const auto &frames = tracking.at("frames");
+      auto found = std::find_if(frames.begin(), frames.end(),
+                                [&](const Json &r) { return r.at("sample") == token; });
+      target = found == frames.end() ? -1 : int(found - frames.begin());
+    }
+    if (target < 0 || target >= 404) {
+      scores.error = "This sample is missing in the current tracking run. Select Sensors in Tracking.";
+    } else {
+      frame = target;
+      road.error.clear();
+      road.job.StartSemantics(home, token.get<std::string>());
+      labels.focus = collapse = true;
+    }
+  }
+  ImGui::TreePop();
+}
+
 void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
 {
   if (!fs::is_regular_file(home / "datasets/nuscenes-mini/raw/v1.0-mini/scene.json")) {
@@ -146,6 +213,7 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
       OpenNuScenesMiniDownload();
     return;
   }
+  EvaluateLabels(home, tracking, frame);
   const bool standalone = tracking.is_null();
   const int count = standalone ? 404 : int(tracking.at("frames").size());
   int n = frame + 1;
@@ -180,14 +248,22 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
         camera = i;
     ImGui::EndCombo();
   }
-  ImGui::TextWrapped("%s   ·   Road in teal, sidewalk in blue, road users in orange. Grid shows measured road and "
+  if (road.job.Active() && labels.focus)
+    return;
+  const bool errors = labels.Errors(views, camera);
+  if (!errors)
+    ImGui::TextWrapped("%s   ·   Road in teal, sidewalk in blue, road users in orange. Grid shows measured road and "
                      "elevated returns only. Dark cells are unknown.",
                      Str(road.report.at("scene")));
   if (ImGui::TreeNode("Grid and inference")) {
     const auto &counts = road.report.at("counts");
-    ImGui::TextWrapped("60 x 60 m · 10 cm cells · %d road, %d elevated, %d unknown · %.1f ms for this camera",
-                       counts.at(1).get<int>(), counts.at(2).get<int>(), counts.at(0).get<int>(),
-                       views.at(camera).at("ms").get<double>());
+    ImGui::TextWrapped("60 x 60 m · 10 cm cells · %d road, %d elevated, %d unknown",
+                       counts.at(1).get<int>(), counts.at(2).get<int>(), counts.at(0).get<int>());
+    const auto &ms = views.at(camera).at("ms");
+    if (ms.is_number())
+      ImGui::Text("%.1f ms for this camera", ms.get<double>());
+    else
+      ImGui::TextDisabled("Cached mask");
     if (ImGui::Button("Copy output folder"))
       ImGui::SetClipboardText(road.result.u8string().c_str());
     ImGui::TreePop();
@@ -197,7 +273,9 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
     return;
   const bool wide = area.x > 840;
   const float side = wide ? std::min(area.y, .38f * area.x) : std::min(area.x, area.y * .5f);
-  Photo(road.result / ("view-" + std::to_string(camera) + ".jpg"), 0, wide ? area.x - side - 10 : area.x,
+  const auto file = errors ? "errors-" + std::to_string(camera) + "-" + std::to_string(labels.group)
+                           : "view-" + std::to_string(camera);
+  Photo(road.result / (file + ".jpg"), 0, wide ? area.x - side - 10 : area.x,
         wide ? area.y : area.y - side - 6);
   if (wide)
     ImGui::SetCursorPos({start.x + area.x - side, start.y});
@@ -603,7 +681,7 @@ void VehicleSettings()
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road, &ten, &allFrames}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -638,7 +716,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road, &ten, &allFrames})
     panel->job.Cancel();
 }
 

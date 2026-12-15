@@ -28,6 +28,7 @@ public:
   void StartParkingSequence(const std::filesystem::path& home, bool quick, bool firstRecording);
   std::string SurroundProgress() const;
   void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry, bool tracking = false);
+  void StartLabelScores(const std::filesystem::path& home, bool full);
   void StartSemantics(const std::filesystem::path& home, const std::string& sample);
   void StartSurroundTracking(const std::filesystem::path& home);
   void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,

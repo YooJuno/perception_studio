@@ -271,6 +271,12 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **끊긴 ID 연결** · Tracking → Fusion Link → Review links. 같은 씬에서 최대 3초 간격으로 분리된 Fusion KF 궤적을 양방향 속도 예측과 영상 색 분포로 대조. 이후 장면까지 사용하며 관측 위치와 누락 수는 그대로 유지. [30 m 이내](docs/experiments/surround-relink.json) ID 변경 477 → 461회, 가림 전후 ID 유지 35 → 39건(양쪽 관측 64건). 연결 전 KF 기준으로 정답 ID 일치 16건, 불일치 1건, 판정 불가 3건. 불일치부터 양쪽 카메라로 검수.
 
+**주행 영상 분할 검수** · Road and obstacles → Compare with LiDAR labels → 10 scene starts 또는 All 404 frames → Evaluate. [nuScenes lidarseg Mini](https://www.nuscenes.org/tutorials/nuscenes_lidarseg_panoptic_tutorial.html) 주석 약 1.8 MB를 별도 내려받아 해시 검증. 평가 중단 후 재실행 시 저장된 분할 마스크 재사용.
+
+- **Review most errors** — 표에서 분류 항목을 선택하면 누락과 과검출 합계가 가장 큰 프레임과 그 안의 카메라로 이동. Label errors에서 분홍색은 누락, 노란색은 과검출. 체크를 풀면 분할 영상 확인.
+- **집계 단위** — 한 픽셀에 겹친 점 중 가장 가까운 점만 채택. 카메라가 겹치면 광축에 가장 가까운 시점으로 한 번만 집계. 자차와 노이즈 제외. 도로는 주행 가능 표면, 교통 참여자는 사람과 탈것을 묶어 비교. 카메라와 LiDAR의 시차·가림·분류 기준 차이가 포함된 투영 일치도.
+- [10개 씬 첫 프레임](docs/experiments/surround-lidarseg-scenes.json)에서 영상 60장, 유효 점 192,777개. 도로 IoU 73.6%, 보도 28.2%, 교통 참여자 55.1%.
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |
