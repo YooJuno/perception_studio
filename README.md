@@ -18,7 +18,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 | 작업 | Tools 메뉴 |
 | --- | --- |
 | 예제 열기·가져오기 | Driving examples |
-| 카메라 6대의 차량·보행자 추적과 ID 비교 | Surround tracking |
+| 주변 카메라·LiDAR 추적, 도로 분할, 주차 인식, 차량 운동 | Surround tracking |
 | 프레임 이동·카메라 투영·시각 동기화 검사 | Recording |
 | 재방문 검색·루프 승인·궤적 평가 | Mapping and odometry |
 | 씬 검출·3D 박스 수정 | Detection and labels |
@@ -239,24 +239,35 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 ### 스트라드비젼 서라운드 추적
 
-[Algorithm Engineer 공고](https://stradvision.career.greetinghr.com/ko/o/166953)의 주행·주차 인식 과제 중 카메라 간 객체 추적과 성능 평가. 도심 주행 중 카메라가 바뀌거나 검출이 잠시 끊겨도 같은 차와 보행자의 ID가 유지되는지 확인한다.
+[Algorithm Engineer 공고](https://stradvision.career.greetinghr.com/ko/o/166953)의 주행·주차 인식과 성능 평가 과제. **Tools → Surround tracking…**에서 시작. 좁은 창은 **Vision tools** 또는 **LiDAR tools** 사용. 차량 제어 없이 공개 녹화 데이터로 비교.
 
-1. **Tools → Surround tracking…**에서 nuScenes Mini 다운로드 후 **Track nuScenes Mini** 선택. 첫 실행 시 YOLOX-s와 TrackEval 설치. 이후 마지막 결과 자동 열기.
-2. **Near · 15 m** 또는 **Full · 30 m**에서 **KF**(등속 직선)와 **EKF**(회전율 추정) 행 선택. 영상과 조감도에서 같은 번호로 물체 확인. 회색은 검출이 끊긴 동안의 예측 위치.
-3. **Next view change**로 대표 카메라 전환, **Next ID switch**로 ID 변경 전후 비교. **Parked car drift**는 주차 라벨과 연결된 트랙 중 추정 속도가 0.5 m/s를 넘는 사례를 빠른 순서로 표시.
+| 탭 | 실행 | 확인할 내용 |
+| --- | --- | --- |
+| Tracking | nuScenes Mini 다운로드 → Track nuScenes Mini | 6개 카메라와 LiDAR의 차량·보행자 추적. 표에서 모델을 선택하고 15 m·30 m 범위 전환 |
+| Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
+| Parking slots | Quick test 또는 Run all 2,338 | 실내·주간·우천·그림자·사선·가로등 조건별 구획과 점유 상태. Next slot error와 Next occupancy error로 오류 검수 |
+| Vehicle motion | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
 
-nuScenes Mini 10개 씬, 404개 시점, 영상 2,424장. [전체 측정값](docs/experiments/surround-tracking.json)
+**추적** · nuScenes Mini 10개 씬, 404개 시점, 영상 2,424장. [30 m 포함 전체 측정값](docs/experiments/surround-tracking.json)
 
-| 거리 | 추적기 | IDF1 ↑ | ID 변경 ↓ | 카메라 전환 시 ID 유지 |
-| --- | --- | ---: | ---: | ---: |
-| 15 m | KF | 47.7% | 117 | 147/176 |
-| 15 m | EKF | 46.3% | 144 | 147/180 |
-| 30 m | KF | 28.9% | 352 | 216/257 |
-| 30 m | EKF | 28.1% | 391 | 217/262 |
+| 15 m 이내 | IDF1 ↑ | ID 변경 ↓ | 누락 ↓ | 대응 위치 오차 중앙값 ↓ | 주차 라벨 추정 속도 중앙값 ↓ |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Camera KF | 47.7% | 117 | 988 | 1.08 m | 1.16 m/s |
+| Fusion KF | 71.0% | 108 | 339 | 0.23 m | 0.70 m/s |
+| Camera EKF | 46.3% | 144 | 991 | 1.08 m | 1.25 m/s |
+| Fusion EKF | 70.1% | 136 | 341 | 0.24 m | 0.67 m/s |
+| Fusion Stop | 70.8% | 113 | 336 | 0.22 m | 0.05 m/s |
 
-- **입력** — 카메라 영상, 보정값, 기록된 차량 자세. 검출 상자 하단 중앙을 평지에 투영해 위치 추정. LiDAR 점군과 정답 라벨은 추적 입력에서 제외.
-- **평가** — 추적 후 같은 종류의 정답과 수평 거리 2 m 이내에서 대응. TrackEval 1.3.0의 CLEAR와 Identity 사용. 두 시점 모두 관측되고 정답에 대응한 연속 프레임에서 최고 신뢰도 카메라가 바뀐 횟수를 추적기별로 집계. nuScenes 공식 점수와 별도.
-- **해석** — 15 m KF에서 연속 두 시점 모두 같은 ID로 주차 차량 라벨에 대응한 209쌍 중 184쌍의 추정 속도가 0.5 m/s 초과. 거리 추정과 인접 차량 오대응을 점검하기 위한 수치. 실제 주차 기동 성능은 별도 검증 필요.
+- **입력** — YOLOX-s 검출, 보정값, 기록된 차량 자세. Camera는 상자 하단의 평지 투영, Fusion은 상자 안의 LiDAR 깊이 군집과 물체 폭을 이용한 중심 추정. 지지가 부족한 경우 기존 투영 사용. 노란 점은 추정에 쓴 반사점, 회색은 검출이 끊긴 동안의 예측 위치.
+- **검수** — Next view change는 연속 프레임의 대표 카메라 전환, Next ID switch는 ID 변경, Parked car drift는 주차 차량 라벨에 연속 대응한 동일 ID의 추정 속도가 0.5 m/s를 넘는 장면. Position error and timing에서 지연 및 오차 확인.
+- **평가** — 추적 완료 후에만 정답 사용. 같은 종류·수평 거리 2 m 이내에서 TrackEval 1.3.0의 CLEAR와 Identity로 대응. 추적기마다 대응 표본 수가 다르며 nuScenes 공식 순위용 점수와 별도. Fusion Stop은 위치 변화가 작은 차량의 속도를 0 쪽으로 보정. 30 m에서 실제 변위 기준 속도 1 m/s 초과인 연속 관측 421쌍 중 2쌍을 0.5 m/s 이하로 추정.
+
+**주차** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. [DMPR-PS](https://github.com/Teoge/DMPR-PS) 원본 모델·구획 연결 로직과 [VPS-Net](https://github.com/weili1457355863/VPS-Net)의 분류기·추가 주석 사용. 모델 소스, 가중치, 테스트 데이터는 최초 실행 시 약 733 MB 다운로드 후 해시 검증. 관련 연구의 원본 코드와 데이터는 앱 저장소에 재배포하지 않음. Quick test는 조건별 2장씩 같은 자료 사용.
+
+- [전체 2,338장](docs/experiments/parking-vision.json)에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응. 검출 2,092개 중 2,071개 일치, 정답 2,168개. 정밀도 99.0%, 재현율 95.5%. 사선 구획 재현율 65.4%.
+- 대응된 구획 중 자차 점유 등 21개 제외. 2,050개 중 2,043개 상태 일치. 점유를 빈자리로 오인 6건, 반대 1건. 예측 입구에 수직인 영역을 분류하므로 사선 구획에서 잘못된 영역을 볼 수 있음. 이 조합은 두 논문의 공식 재현 점수와 별도.
+
+**도로와 차량 운동** · [SegFormer B0](https://huggingface.co/nvidia/segformer-b0-finetuned-cityscapes-768-768)의 19개 클래스 마스크와 높이 0.22–2.3 m의 LiDAR 점으로 [선택 프레임 격자](docs/experiments/surround-semantics.json) 생성. 비상업 연구·평가용 모델. 도로 관측은 통행 안전을 보장하지 않음. [nuScenes CAN](https://www.nuscenes.org/tutorials/can_bus_tutorial.html) [공개 미러](https://huggingface.co/datasets/mitanshu17/Nuscenes)에서 781 MB 다운로드. 조향 보정값과 바퀴별 RPM을 사용해 첫 자세에서 적분. 두 모델 모두 미끄럼 없는 평면 운동을 가정. 축간 거리 2.59 m, 윤거 1.51 m, 반지름 0.30 m, 조향비 15는 실험 기본값. [전진 기어 10개 씬, 394개 자세](docs/experiments/vehicle-motion.json).
 
 ### 씨메스로보틱스 3D Vision
 

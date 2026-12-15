@@ -48,6 +48,35 @@ void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::p
     "--model", model, "--cache", (reports_root / "upstream").u8string()}, "vector_map_review.py");
 }
 
+std::string FusionReportJob::SurroundProgress() const
+{
+  auto log = worker_.LogTail(192);
+  const auto pos = log.rfind("DMPR-PS ");
+  if (pos == std::string::npos) return {};
+  const auto start = pos+8;
+  return log.substr(start,log.find_first_not_of("0123456789/",start)-start);
+}
+
+void FusionReportJob::StartParking(const fs::path& home, bool quick)
+{
+  const auto root = home / "parking-vision";
+  std::vector<std::string> options{"--task","parking"};
+  if (quick) options.emplace_back("--quick");
+  StartReport(root, root / (quick ? "samples" : "runs"), options, "surround_runtime.py");
+}
+
+void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4>& geometry)
+{
+  std::vector<std::string> args{"--geometry"};
+  for (auto number : geometry) args.push_back(std::to_string(number));
+  StartReport(home, home / "vehicle-motion" / "runs", args, "surround_motion.py");
+}
+
+void FusionReportJob::StartSemantics(const fs::path& home, const std::string& sample)
+{
+  StartReport(home, home / "surround-semantics" / "runs", {"--sample", sample, "--task", "semantics"}, "surround_runtime.py");
+}
+
 void FusionReportJob::StartSurroundTracking(const fs::path& home)
 {
   if (home.empty()) throw std::runtime_error("Perception Studio data directory unavailable.");

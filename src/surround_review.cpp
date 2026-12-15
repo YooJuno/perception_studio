@@ -1,0 +1,524 @@
+#include "surround_review.hpp"
+#include "fusion_report_job.hpp"
+#include "industrial_image.hpp"
+#include "nuscenes_import_ui.hpp"
+#include "perception/workspace.hpp"
+#include "scene.hpp"
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <fstream>
+#include <imgui.h>
+#include <memory>
+#include <nlohmann/json.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+#include <stdexcept>
+#include <string>
+#include <vector>
+
+namespace perception::surround
+{
+namespace
+{
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+constexpr auto cyan = IM_COL32(38, 240, 205, 255);
+constexpr auto yellow = IM_COL32(255, 185, 53, 255);
+constexpr auto rose = IM_COL32(255, 88, 110, 255);
+constexpr auto gray = IM_COL32(215, 220, 236, 230);
+const char *Str(const Json &value)
+{
+  return value.get_ref<const std::string &>().c_str();
+}
+
+struct Review {
+  const char *folder;
+  const char *type;
+  FusionReportJob job;
+  std::string error;
+  fs::path result;
+  Json report;
+  int index{};
+  bool scanned{};
+
+  void Load(const fs::path &file)
+  {
+    if (fs::file_size(file) > 16 * 1024 * 1024)
+      throw std::runtime_error("Invalid review size.");
+    std::ifstream stream(file);
+    auto doc = Json::parse(stream);
+    if (doc.at("type") != type || doc.at("schema_version") != 1)
+      throw std::runtime_error("Unexpected review type.");
+    if (doc.at("type") == "SurroundSemantics") {
+      if (doc.at("cameras").size() != 6)
+        throw std::runtime_error("Incomplete camera set.");
+    } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
+      throw std::runtime_error("No samples in this review.");
+    }
+    report = std::move(doc);
+    result = file.parent_path();
+    error.clear();
+    index = 0;
+  }
+
+  void Latest(const fs::path &home)
+  {
+    if (scanned)
+      return;
+    scanned = true;
+    std::error_code ec;
+    std::vector<std::pair<fs::file_time_type, fs::path>> reports;
+    auto runs = home / folder / "runs";
+    for (const auto &run : fs::directory_iterator(runs, ec)) {
+      const auto file = run.path() / "result/report.json";
+      auto time = fs::last_write_time(file, ec);
+      if (!ec)
+        reports.emplace_back(time, file);
+    }
+    std::sort(reports.rbegin(), reports.rend());
+    for (const auto &p : reports) {
+      try {
+        Load(p.second);
+        return;
+      } catch (const std::exception &e) {
+        error = e.what();
+      }
+    }
+  }
+
+  bool Start(const char *label, const char *running)
+  {
+    if (!job.Active()) {
+      if (ImGui::Button(label)) {
+        error.clear();
+        return true;
+      }
+    } else {
+      ImGui::TextUnformatted(running);
+      SameLineIfFits("Stop");
+      if (ImGui::Button("Stop"))
+        job.Cancel();
+    }
+    return false;
+  }
+};
+
+Review road{"surround-semantics", "SurroundSemantics"};
+Review parking{"parking-vision", "ParkingVision"};
+Review motion{"vehicle-motion", "VehicleMotion"};
+std::unique_ptr<studio::render::Renderer> renderer;
+std::array<studio::render::Texture, 2> textures;
+std::array<fs::path, 2> paths;
+
+void Photo(const fs::path &path, int slot, float width, float height)
+{
+  auto &tex = textures.at(slot);
+  if (paths.at(slot) != path) {
+    auto image = industrial::ReadImage(path, cv::IMREAD_COLOR);
+    if (image.empty())
+      throw std::runtime_error("Image unavailable. Run the analysis again.");
+    cv::Mat rgba;
+    cv::cvtColor(image, rgba, cv::COLOR_BGR2RGBA);
+    if (!renderer)
+      renderer = studio::render::CreateOpenGLRenderer();
+    tex = renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows, slot);
+    paths.at(slot) = path;
+  }
+  const float scale = std::min(width / tex.width, height / tex.height);
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width - tex.width * scale) / 2);
+  ImGui::Image(ImTextureID(tex.handle), {tex.width * scale, tex.height * scale});
+}
+
+void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
+{
+  if (!fs::is_regular_file(home / "datasets/nuscenes-mini/raw/v1.0-mini/scene.json")) {
+    if (ImGui::Button("Download nuScenes Mini…"))
+      OpenNuScenesMiniDownload();
+    return;
+  }
+  const bool standalone = tracking.is_null();
+  const int count = standalone ? 404 : int(tracking.at("frames").size());
+  int n = frame + 1;
+  ImGui::SetNextItemWidth(std::min(360.f, ImGui::GetContentRegionAvail().x));
+  if (ImGui::SliderInt("##Sample", &n, 1, count, "Frame %d", ImGuiSliderFlags_AlwaysClamp))
+    frame = n - 1;
+  const std::string sample =
+      standalone ? "frame-" + std::to_string(n) : tracking.at("frames").at(frame).at("sample").get<std::string>();
+  SameLineIfFits("Segment six views");
+  if (road.Start("Segment six views", "Segmenting six views…"))
+    road.job.StartSemantics(home, sample);
+  if (road.report.is_null() ||
+      (standalone ? road.report.value("frame", 0) != n : road.report.at("sample") != sample)) {
+    ImGui::TextWrapped("SegFormer B0 · Cityscapes · Research use only. Uses six images and one LiDAR scan.");
+    if (!road.report.is_null() && (!standalone || road.report.contains("frame")) &&
+        ImGui::Button("Return to segmented frame")) {
+      if (standalone)
+        frame = std::clamp(road.report.value("frame", 1), 1, count) - 1;
+      else
+        for (int i = 0; i < count; ++i)
+          if (tracking.at("frames").at(i).at("sample") == road.report.at("sample"))
+            frame = i;
+    }
+    return;
+  }
+  const auto &views = road.report.at("cameras");
+  SameLineIfFits("CAM_FRONT_RIGHT       ");
+  ImGui::SetNextItemWidth(178);
+  if (ImGui::BeginCombo("##Camera", Str(views.at(camera).at("name")))) {
+    for (int i = 0; i < 6; ++i)
+      if (ImGui::Selectable(Str(views.at(i).at("name")), i == camera))
+        camera = i;
+    ImGui::EndCombo();
+  }
+  ImGui::TextWrapped("%s   ·   Road in teal, sidewalk in blue, road users in orange. Grid shows measured road and "
+                     "elevated returns only. Dark cells are unknown.",
+                     Str(road.report.at("scene")));
+  if (ImGui::TreeNode("Grid and inference")) {
+    const auto &counts = road.report.at("counts");
+    ImGui::TextWrapped("60 x 60 m · 10 cm cells · %d road, %d elevated, %d unknown · %.1f ms for this camera",
+                       counts.at(1).get<int>(), counts.at(2).get<int>(), counts.at(0).get<int>(),
+                       views.at(camera).at("ms").get<double>());
+    if (ImGui::Button("Copy output folder"))
+      ImGui::SetClipboardText(road.result.u8string().c_str());
+    ImGui::TreePop();
+  }
+  const auto area = ImGui::GetContentRegionAvail(), start = ImGui::GetCursorPos();
+  if (area.x < 10 || area.y < 10)
+    return;
+  const bool wide = area.x > 840;
+  const float side = wide ? std::min(area.y, .38f * area.x) : std::min(area.x, area.y * .5f);
+  Photo(road.result / ("view-" + std::to_string(camera) + ".jpg"), 0, wide ? area.x - side - 10 : area.x,
+        wide ? area.y : area.y - side - 6);
+  if (wide)
+    ImGui::SetCursorPos({start.x + area.x - side, start.y});
+  Photo(road.result / "map.png", 1, wide ? side : area.x, side);
+}
+
+void Slots(const fs::path &home)
+{
+  const auto &report = parking.report;
+  static fs::path saved;
+  static double refresh{};
+  static std::string progress;
+  if (parking.job.Active()) {
+    if (ImGui::GetTime() >= refresh) {
+      progress = parking.job.SurroundProgress();
+      refresh = ImGui::GetTime() + .5;
+    }
+    parking.Start("", progress.empty() ? "Preparing parking models…" : ("Detecting slots " + progress).c_str());
+  } else {
+    progress.clear();
+    if (ImGui::Button("Run all 2,338")) {
+      parking.error.clear();
+      parking.job.StartParking(home, false);
+    }
+    SameLineIfFits("Quick test");
+    if (!report.is_null() && report.value("quick", false)) {
+      ImGui::TextDisabled("12-image sample");
+      if (!saved.empty()) {
+        SameLineIfFits("Full results");
+        if (ImGui::Button("Full results"))
+          parking.Load(saved);
+      }
+    } else if (ImGui::Button("Quick test")) {
+      if (!report.is_null())
+        saved = parking.result / "report.json";
+      parking.error.clear();
+      parking.job.StartParking(home, true);
+    }
+    ImGui::SetItemTooltip("Two images per condition. Uses the same dataset and original model weights.");
+  }
+  if (report.is_null()) {
+    ImGui::TextWrapped("DMPR-PS + VPS-Net · 2,338 PS2.0 images. First run downloads test data, original models "
+                       "and code (733 MB) plus any missing runtime.");
+    return;
+  }
+  static std::string group = "All";
+  const auto &metrics = report.at("metrics");
+  if (!metrics.contains(group))
+    group = "All";
+  SameLineIfFits("outdoor-normal daylight     ");
+  ImGui::SetNextItemWidth(215);
+  if (ImGui::BeginCombo("##Condition", group.c_str())) {
+    for (const auto &item : metrics.items())
+      if (ImGui::Selectable(item.key().c_str(), item.key() == group)) {
+        group = item.key();
+        parking.index = 0;
+      }
+    ImGui::EndCombo();
+  }
+  const auto &totals = metrics.at(group);
+  SameLineIfFits("Precision 100.0%    Recall 100.0%");
+  ImGui::Text("Precision %.1f%%   Recall %.1f%%", 100 * totals.at("precision").get<double>(),
+              100 * totals.at("recall").get<double>());
+  const bool occupancy = totals.contains("occupancy");
+  static bool showStates = true;
+  if (occupancy) {
+    const auto &counts = totals.at("occupancy");
+    ImGui::Checkbox("Show occupancy", &showStates);
+    SameLineIfFits("Correct 2000/2000   ·   False vacant 100   ·   False occupied 100");
+    ImGui::Text("Correct %d/%d   ·   False vacant %d   ·   False occupied %d", counts.at("correct").get<int>(),
+                counts.at("classified").get<int>(), counts.at("false_free").get<int>(),
+                counts.at("false_busy").get<int>());
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_DelayNormal))
+      ImGui::SetTooltip("Matched stalls only. Excludes ego vehicle,\nunlabeled and unclassified slots.");
+  }
+  const auto &frames = report.at("frames");
+  std::vector<int> selected;
+  for (int i = 0; i < int(frames.size()); ++i)
+    if (group == "All" || frames.at(i).at("group") == group)
+      selected.push_back(i);
+  if (selected.empty())
+    return;
+  int &idx = parking.index;
+  const int count = int(selected.size());
+  idx = std::clamp(idx, 0, count - 1);
+  ImGui::BeginDisabled(totals.at("matches") == totals.at("predictions") &&
+                       totals.at("matches") == totals.at("labels"));
+  if (ImGui::Button("Next slot error")) {
+    for (int j = 1; j <= count; ++j) {
+      const auto &item = frames.at(selected[(idx + j) % count]);
+      if (item.at("pairs").size() != item.at("predicted").size() ||
+          item.at("pairs").size() != item.at("truth").size()) {
+        idx = (idx + j) % count;
+        break;
+      }
+    }
+  }
+  ImGui::EndDisabled();
+  if (occupancy) {
+    SameLineIfFits("Next occupancy error");
+    const auto &counts = totals.at("occupancy");
+    ImGui::BeginDisabled(counts.at("correct") == counts.at("classified"));
+    if (ImGui::Button("Next occupancy error")) {
+      for (int j = 1; j <= count; ++j) {
+        if (!frames.at(selected[(idx + j) % count]).at("errors").empty()) {
+          showStates = true;
+          idx = (idx + j) % count;
+          break;
+        }
+      }
+    }
+    ImGui::EndDisabled();
+  }
+  SameLineIfFits("Next image");
+  if (ImGui::Button("Next image"))
+    idx = (idx + 1) % count;
+  ImGui::SameLine();
+  int number = idx + 1;
+  ImGui::SetNextItemWidth(-1);
+  if (ImGui::SliderInt("##Image", &number, 1, count, "Image %d", ImGuiSliderFlags_AlwaysClamp))
+    idx = number - 1;
+  const auto &item = frames.at(selected[idx]);
+  const auto file = fs::u8path(item.at("image").get<std::string>());
+  if (file.has_root_path() || file.has_parent_path() || file.extension() != ".jpg")
+    throw std::runtime_error("Invalid PS2.0 path.");
+  const int hits = int(item.at("pairs").size());
+  ImGui::TextWrapped("%s   ·   %s   ·   %d matched (teal)   ·   %d missed (red)   ·   %d extra (amber)",
+                     Str(item.at("image")), Str(item.at("group")), hits, int(item.at("truth").size()) - hits,
+                     int(item.at("predicted").size()) - hits);
+  if (ImGui::TreeNode("Model timing")) {
+    ImGui::Text("PS2.0 · %s / %s · %s · p50 %.1f ms · p95 %.1f ms", Str(report.at("system")),
+                Str(report.at("machine")), Str(report.at("device")), report.at("p50_ms").get<double>(),
+                report.at("p95_ms").get<double>());
+    if (ImGui::Button("Copy results folder"))
+      ImGui::SetClipboardText(parking.result.u8string().c_str());
+    ImGui::TreePop();
+  }
+  const auto area = ImGui::GetContentRegionAvail();
+  if (area.x < 10 || area.y < 10)
+    return;
+  Photo(home / parking.folder / "test-images" / file, 0, area.x, area.y);
+  const auto start = ImGui::GetItemRectMin(), end = ImGui::GetItemRectMax();
+  auto *draw = ImGui::GetWindowDrawList();
+  const float side = end.x - start.x;
+  for (int type = 0; type < 2; ++type) {
+    const auto &slots = item.at(type ? "truth" : "predicted");
+    for (int i = 0; i < int(slots.size()); ++i) {
+      const auto &pairs = item.at("pairs");
+      bool matched = std::any_of(pairs.begin(), pairs.end(), [&](const Json &p) { return p.at(type) == i; });
+      if (type && matched)
+        continue;
+      const auto p = slots.at(i).get<std::array<float, 4>>();
+      const auto color = type ? rose : matched ? cyan : yellow;
+      const ImVec2 a{start.x + p[0] * side, start.y + p[1] * side},
+          b{start.x + p[2] * side, start.y + p[3] * side};
+      const float dx = b.x - a.x, dy = b.y - a.y, len = std::hypot(dx, dy);
+      if (!(len > 0))
+        continue;
+      const float d = std::min(.13f * side, .4f * len) / len;
+      std::string caption;
+      bool wrong = false;
+      if (occupancy && showStates && !type) {
+        const auto &state = item.at("occupancy").at(i).at("state");
+        const auto &errors = item.at("errors");
+        wrong = std::find(errors.begin(), errors.end(), i) != errors.end();
+        caption = state.is_null() ? "Unknown" : state == 0 ? "Vacant" : "Occupied";
+        if (wrong)
+          caption += state == 0 ? " / GT occupied" : " / GT vacant";
+      }
+      draw->PushClipRect(start, end, true);
+      draw->AddLine(a, b, IM_COL32(0, 0, 0, 180), 5);
+      draw->AddLine(a, b, color, 3);
+      for (auto point : {a, b}) {
+        draw->AddLine(point, {point.x + d * dy, point.y - d * dx}, color, 3);
+        draw->AddCircleFilled(point, 4, color);
+      }
+      if (!caption.empty()) {
+        const auto size = ImGui::CalcTextSize(caption.c_str());
+        if (size.x + 10 < side && size.y + 6 < side) {
+          const float x = std::clamp((a.x + b.x - size.x) / 2 + d * dy, start.x, end.x - size.x - 10);
+          const float y = std::clamp((a.y + b.y - size.y) / 2 - d * dx, start.y, end.y - size.y - 6);
+          draw->AddRectFilled({x, y}, {x + size.x + 10, y + size.y + 6}, IM_COL32(9, 18, 27, 240), 3);
+          draw->AddText({x + 5, y + 3}, wrong ? rose : gray, caption.c_str());
+        }
+      }
+      draw->PopClipRect();
+    }
+  }
+}
+
+void Trajectories(const Json &sample)
+{
+  const auto area = ImGui::GetContentRegionAvail();
+  if (area.x < 48 || area.y < 48)
+    return;
+  std::array<const Json *, 3> pathsToDraw{&sample.at("reference"), &sample.at("bicycle").at("poses"),
+                                          &sample.at("four").at("poses")};
+  float left = 0, right = 0, bottom = 0, top = 0;
+  for (auto *path : pathsToDraw)
+    for (const auto &pose : *path) {
+      const auto x = pose.at(0).get<float>(), y = pose.at(1).get<float>();
+      left = std::min(left, x);
+      right = std::max(right, x);
+      top = std::max(top, y);
+      bottom = std::min(bottom, y);
+    }
+  const float scale =
+      std::min((area.x - 42) / std::max(1.f, right - left), (area.y - 42) / std::max(1.f, top - bottom));
+  const auto start = ImGui::GetCursorScreenPos();
+  ImGui::InvisibleButton("##Paths", area);
+  auto *draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(start, ImGui::GetItemRectMax(), IM_COL32(14, 24, 35, 255), 6.f);
+  const std::array<ImU32, 3> colors{gray, cyan, yellow};
+  for (int i = 0; i < 3; ++i) {
+    std::vector<ImVec2> points;
+    for (const auto &pose : *pathsToDraw[i]) {
+      points.emplace_back(start.x + area.x / 2 + (pose.at(0).get<float>() - (left + right) * .5f) * scale,
+                          start.y + area.y / 2 - (pose.at(1).get<float>() - (top + bottom) * .5f) * scale);
+    }
+    if (points.size() < 2)
+      continue;
+    draw->AddPolyline(points.data(), int(points.size()), colors[i], 0, 4.f - i);
+    draw->AddCircleFilled(points.back(), 5 - i, colors[i]);
+    if (!i)
+      draw->AddCircle(points.front(), 7, gray, 12, 2);
+  }
+}
+
+void Motion(const fs::path &home)
+{
+  static std::array<float, 4> dims{2.59f, 1.51f, .30f, 15.f};
+  if (!fs::is_regular_file(home / "datasets/nuscenes-mini/raw/v1.0-mini/scene.json")) {
+    if (ImGui::Button("Download nuScenes Mini…"))
+      OpenNuScenesMiniDownload();
+    return;
+  }
+  if (motion.Start(motion.report.is_null() ? "Compare CAN models" : "Run again", "Comparing wheel odometry…"))
+    motion.job.StartMotion(home, dims);
+  SameLineIfFits("Vehicle settings");
+  if (ImGui::Button("Vehicle settings"))
+    ImGui::OpenPopup("Geometry");
+  if (ImGui::BeginPopup("Geometry")) {
+    ImGui::TextUnformatted("Assumed geometry for the next run");
+    ImGui::SliderFloat("Wheelbase (m)", &dims[0], 1, 5);
+    ImGui::SliderFloat("Track width (m)", &dims[1], .8f, 3);
+    ImGui::SliderFloat("Wheel radius (m)", &dims[2], .15f, .6f);
+    ImGui::SliderFloat("Steering ratio", &dims[3], 8, 32);
+    if (ImGui::Button("Defaults"))
+      dims = {2.59f, 1.51f, .30f, 15.f};
+    ImGui::EndPopup();
+  }
+  if (motion.report.is_null()) {
+    ImGui::TextWrapped(
+        "nuScenes CAN bus · 781 MB. Compare recorded poses against steering and wheel-speed odometry.");
+    return;
+  }
+  auto &frames = motion.report.at("frames");
+  SameLineIfFits("scene-0000      ");
+  ImGui::SetNextItemWidth(155);
+  if (ImGui::BeginCombo("##Scene", Str(frames.at(motion.index).at("scene")))) {
+    for (int i = 0; i < int(frames.size()); ++i)
+      if (ImGui::Selectable(Str(frames.at(i).at("scene")), i == motion.index))
+        motion.index = i;
+    ImGui::EndCombo();
+  }
+  const auto &s = frames.at(motion.index);
+  const auto &geometry = motion.report.at("parameters");
+  ImGui::TextWrapped("Recorded (white)   ·   %.1f m over %.1f s   ·   %d poses   ·   %d skipped scenes",
+                     s.at("distance").get<double>(), s.at("duration").get<double>(), s.at("samples").get<int>(),
+                     int(motion.report.at("skipped").size()));
+  ImGui::SetItemTooltip("Run settings: wheelbase %.2f m, track %.2f m, radius %.3f m, ratio %.1f",
+                        geometry.at("wheelbase").get<double>(), geometry.at("track").get<double>(),
+                        geometry.at("radius").get<double>(), geometry.at("ratio").get<double>());
+  for (int i = 0; i < 2; ++i) {
+    const auto &model = s.at(i ? "four" : "bicycle");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(i ? yellow : cyan),
+                       "%s   ·   RMSE %.2f m   ·   End %.2f m   ·   Heading error %.1f deg",
+                       i ? "4-wheel" : "Bicycle", model.at("rmse").get<double>(), model.at("end").get<double>(),
+                       model.at("yaw_deg").get<double>());
+  }
+  Trajectories(s);
+}
+} // namespace
+
+void Poll()
+{
+  for (auto *panel : {&parking, &motion, &road}) {
+    try {
+      if (const auto file = panel->job.Poll())
+        panel->Load(*file);
+    } catch (const std::exception &e) {
+      panel->error = e.what();
+    }
+  }
+}
+
+void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camera)
+{
+  auto page = [&](const char *label, Review &panel, auto draw) {
+    if (!ImGui::BeginTabItem(label))
+      return;
+    try {
+      if (home.empty())
+        throw std::runtime_error("Select a Perception Studio data directory.");
+      panel.Latest(home);
+      if (!panel.error.empty())
+        ImGui::TextWrapped("%s", panel.error.c_str());
+      draw();
+    } catch (const std::exception &e) {
+      panel.error = e.what();
+    }
+    ImGui::EndTabItem();
+  };
+  page("Road and obstacles", road, [&] { Road(home, tracking, frame, camera); });
+  page("Parking slots", parking, [&] { Slots(home); });
+  page("Vehicle motion", motion, [&] { Motion(home); });
+}
+
+void Cancel()
+{
+  for (auto *panel : {&parking, &motion, &road})
+    panel->job.Cancel();
+}
+
+void Release()
+{
+  Cancel();
+  textures = {};
+  paths = {};
+  renderer.reset();
+}
+} // namespace perception::surround

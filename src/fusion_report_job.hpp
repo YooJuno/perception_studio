@@ -23,6 +23,10 @@ public:
   void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                             const std::filesystem::path& predictions, const std::filesystem::path& reference,
                             const std::string& model);
+  void StartParking(const std::filesystem::path& home, bool quick);
+  std::string SurroundProgress() const;
+  void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry);
+  void StartSemantics(const std::filesystem::path& home, const std::string& sample);
   void StartSurroundTracking(const std::filesystem::path& home);
   void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                                const std::filesystem::path& report);

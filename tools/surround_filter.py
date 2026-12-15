@@ -32,12 +32,15 @@ def motion(state, dt):
 
 
 class Track:
-    def __init__(self, ident, obj, now, turning):
+    def __init__(self, ident, obj, now, turning, stop_mode=False):
         self.id, self.kind = ident, obj["kind"]
         self.last = self.seen = now
         self.views = obj["views"]
         self.trail = [obj["xy"].tolist()]
         self.hits = 1
+        self.stop_mode = stop_mode and self.kind == "car"
+        self.slow = False
+        self.recent = [(now,obj["xy"])] if self.stop_mode else []
         self.acceleration = 2. if self.kind == "person" else 3.
         n = 5 if turning else 4
         self.kf = k = cv2.KalmanFilter(n, 2, 0, cv2.CV_64F)
@@ -54,7 +57,7 @@ class Track:
         noise = np.zeros((n, 2))
         noise[:2] = np.eye(2) * (.5 * dt**2)
         noise[2:4] = np.eye(2) * dt
-        q = (noise @ noise.T) * self.acceleration**2
+        q = (noise @ noise.T) * (.45 if self.slow else self.acceleration)**2
         if n == 5:
             q[4, 4] = .09 * dt
         k.transitionMatrix, k.processNoiseCov = f, q
@@ -67,8 +70,42 @@ class Track:
 
     def update(self, obj):
         k = self.kf
+        if self.stop_mode:
+            was_slow = self.slow
+            self.recent = [(t,xy) for t,xy in self.recent if self.last-t <= 2.]
+            self.recent.append((self.last,obj["xy"]))
+            dt = self.last-self.recent[0][0]
+            if len(self.recent) >= 3 and dt > .8:
+                centers = np.array([xy for _,xy in self.recent])
+                center = np.median(centers,axis=0)
+                radius = np.linalg.norm(centers-center,axis=1).max()
+                self.slow = radius < (.95 if self.slow else .65)
+            else:
+                self.slow = False
+            if was_slow and not self.slow:
+                # Restore a mobile velocity prior from the last two measurements.
+                # A stationary covariance would reject the next observation at departure.
+                previous_time, previous_center = self.recent[-2]
+                elapsed = self.last - previous_time
+                velocity = (obj["xy"] - previous_center) / elapsed
+                prior = k.statePre.copy()
+                prior[2:4,0] = velocity
+                k.statePre = prior
+                k.errorCovPre = np.diag([1.,1.,4.,4.])
+            elif not self.slow:
+                # Retain acceleration uncertainty when an object starts moving again.
+                cov = k.errorCovPre.copy()
+                cov[2:4,2:4] += np.eye(2)*.35
+                k.errorCovPre = cov
         k.measurementNoiseCov = np.eye(2) * obj["sigma"]**2
         k.correct(obj["xy"].reshape(2, 1))
+        if self.slow:
+            # Soft zero-velocity observation, never a forced stop or a dataset motion label.
+            cov = k.errorCovPost
+            proj = np.eye(4)[2:]
+            gain = np.linalg.solve(proj @ cov @ proj.T + np.eye(2)*.25**2, proj @ cov).T
+            k.statePost = k.statePost - gain @ (proj @ k.statePost)
+            k.errorCovPost = cov - gain @ proj @ cov
         self.seen = self.last
         self.views = obj["views"]
         self.hits += 1
@@ -81,7 +118,10 @@ class Track:
 
 
 class Tracker:
-    def __init__(self, turning):
+    def __init__(self, turning, stop_mode=False):
+        if stop_mode and turning:
+            raise ValueError("Stop mode requires the linear filter")
+        self.stop_mode = stop_mode
         self.turning = turning
         self.live = []
         self.next_id = 1
@@ -113,6 +153,6 @@ class Tracker:
                 used.add(j)
         for j, obj in enumerate(measurements):
             if j not in used:
-                self.live.append(Track(self.next_id, obj, now, self.turning))
+                self.live.append(Track(self.next_id, obj, now, self.turning, self.stop_mode))
                 self.next_id += 1
         return [t.result() for t in self.live if t.views or t.hits >= 2]

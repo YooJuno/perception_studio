@@ -4,18 +4,22 @@ from collections import defaultdict
 import json
 from pathlib import Path
 import subprocess
+import platform
+import time as clock
 from tempfile import TemporaryDirectory
 
 import cv2
 import numpy as np
 
 if __package__:
+    from .surround_depth import load_scan
     from .fusion_comparison import CATEGORY, nusc
     from .nuscenes_download import install_lock
     from .surround_observations import detect_all, observations
     from .surround_filter import Tracker
     from .tracking_evaluation import TRACK_EVAL, scoring_python
 else:
+    from surround_depth import load_scan
     from fusion_comparison import CATEGORY, nusc
     from nuscenes_download import install_lock
     from surround_observations import detect_all, observations
@@ -23,13 +27,15 @@ else:
     from tracking_evaluation import TRACK_EVAL, scoring_python
 
 
-def track(frames, root):
+def track(frames, root, *, fusion=False):
     groups = defaultdict(list)
     for frame in frames:
         groups[frame["scene"]].append(frame)
     output = []
     for scene, group in groups.items():
         models = dict(kf=Tracker(False), ekf=Tracker(True))
+        if fusion:
+            models.update(depth_kf=Tracker(False), depth_ekf=Tracker(True), depth_stop=Tracker(False, stop_mode=True))
         for frame in group:
             ego = np.asarray(frame["world_from_ego"])
             sensors = frame["cameras"]
@@ -37,13 +43,24 @@ def track(frames, root):
             if len(sensors) != 6 or len({c["camera_id"] for c in sensors}) != 6 or any(
                     abs(c["timestamp_ns"] - time) > 100_000_000 for c in sensors):
                 raise ValueError("Expected six distinct camera views within 100 ms of the keyframe")
-            objects = observations(frame)
             cameras = [dict(name=c["camera_id"], image=str(Path(c["image"]).relative_to(root).as_posix()),
                             offset_ms=(c["timestamp_ns"]-time)/1e6) for c in sensors]
             row = dict(frame=frame["frame"], scene=scene, sample=frame["sample_token"], timestamp_ns=time,
                        ego=[*ego[:2, 3], np.arctan2(ego[1, 0], ego[0, 0])], cameras=cameras)
+            start = clock.perf_counter()
+            objects = observations(frame)
+            elapsed = (time - group[0]["timestamp_ns"])*1.e-9
             for name, model in models.items():
-                row[name] = model.step((time - group[0]["timestamp_ns"])*1.e-9, objects)
+                if name == "depth_kf":
+                    row["camera_ms"] = (clock.perf_counter() - start)*1000
+                    start = clock.perf_counter()
+                    objects = observations(frame, load_scan(frame))
+                if name == "depth_stop":
+                    row["fusion_ms"] = (clock.perf_counter() - start)*1000
+                    start = clock.perf_counter()
+                row[name] = model.step(elapsed, objects)
+            if fusion:
+                row["stop_filter_ms"] = (clock.perf_counter() - start)*1000
             output.append(row)
     if not output:
         raise ValueError("No camera keyframes available")
@@ -64,9 +81,13 @@ def evaluate(rows, root, runtime, output, weights):
             if name in ("car", "pedestrian"):
                 row["gt"].append(dict(id=a.instance_token, kind="person" if name == "pedestrian" else name,
                                       xy=a.translation[:2], parked=(row["sample"], a.instance_token) in parked))
-    data = dict(type="SurroundTracking", schema_version=1, dataset="nuScenes Mini", frames=rows,
+    data = dict(type="SurroundTracking", schema_version=2, dataset="nuScenes Mini", frames=rows,
                 weights=weights, detector="YOLOX-s", trackeval=TRACK_EVAL, gate_m=2.,
                 max_skew_ms=max(abs(c["offset_ms"]) for r in rows for c in r["cameras"]))
+    data["timing"] = dict(system=platform.system(), machine=platform.machine(), opencv=cv2.__version__,
+                          scope="Six views after detection, both filters, including scan I/O for fusion",
+                          **{k: dict(zip(("p50", "p95"), np.percentile([r[k] for r in rows], [50,95])))
+                             for k in ("camera_ms", "fusion_ms", "stop_filter_ms")})
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as folder:
         stage = Path(folder) / "result"
@@ -87,7 +108,7 @@ def run(home, output):
     with install_lock(cache / ".lock"):
         cv2.setNumThreads(5)
         frames, weights = detect_all(cache, root)
-        rows = track(frames, root)
+        rows = track(frames, root, fusion=True)
         evaluate(rows, root, home / "tracking-evaluations" / ("trackeval-" + TRACK_EVAL), output, weights)
 
 

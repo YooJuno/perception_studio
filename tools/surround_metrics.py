@@ -14,6 +14,9 @@ def evaluate(frames, method, radius):
     config = {"THRESHOLD": .5, "PRINT_CONFIG": False}
     clear, identity = CLEAR(config), Identity(config)
     results, identities = {}, {}
+    errors = []
+    speeds = []
+    moving_pairs = false_stops = 0
     events = []
     handoffs = retained = 0
     parked_count = parked_pairs = 0
@@ -51,15 +54,24 @@ def evaluate(frames, method, radius):
                     ident = track["id"]
                     cam = track["views"][0]["camera"] if track["views"] else None
                     previous[token] = ident
+                    errors.append(float(d[i, j]))
                     if token in last:
-                        before, old_id, old_cam, was_parked = last[token]
+                        before, old_id, old_cam, was_parked, old_center = last[token]
                         switched = old_id != ident
                         switches += int(switched)
                         transfer = index == before + 1 and None not in (old_cam, cam) and old_cam != cam
+                        if (gt[i]["kind"] == "car" and not gt[i]["parked"] and not was_parked and
+                                not switched and index == before + 1 and None not in (old_cam, cam)):
+                            dt = (f["timestamp_ns"]-frames[before]["timestamp_ns"])*1e-9
+                            speed_gt = np.linalg.norm(np.subtract(gt[i]["xy"],old_center))/dt
+                            if speed_gt > 1.:
+                                moving_pairs += 1
+                                false_stops += int(np.linalg.norm(track["velocity"]) <= .5)
                         if (gt[i]["kind"] == "car" and gt[i]["parked"] and was_parked and
                                 not switched and index == before + 1 and None not in (old_cam, cam)):
                             parked_pairs += 1
                             speed = float(np.linalg.norm(track["velocity"]))
+                            speeds.append(speed)
                             if speed > .5:
                                 drift.append(dict(index=index, before=before, old_id=old_id, id=ident,
                                                   camera=cam, old_camera=old_cam, speed=speed))
@@ -69,7 +81,7 @@ def evaluate(frames, method, radius):
                         if switched or transfer:
                             events.append(dict(index=index, before=before, old_id=old_id, id=ident,
                                                camera=cam, old_camera=old_cam, switched=switched, transfer=transfer))
-                    last[token] = (index, ident, cam, gt[i]["parked"])
+                    last[token] = (index, ident, cam, gt[i]["parked"], gt[i]["xy"])
             data["similarity_scores"].append(sim)
         for label, lookup in ids.items():
             data["num_" + label + "_ids"] = len(lookup)
@@ -80,7 +92,9 @@ def evaluate(frames, method, radius):
             raise ValueError("Track event review differs from TrackEval")
     clr = clear.combine_sequences(results)
     ids = identity.combine_sequences(identities)
-    return dict(idf1=float(ids["IDF1"]), switches=int(clr["IDSW"]), matched=int(clr["CLR_TP"]),
+    return dict(moving_pairs=moving_pairs, false_stops=false_stops, median_position_m=float(np.median(errors)) if errors else None,
+                median_parked_mps=float(np.median(speeds)) if speeds else None,
+                idf1=float(ids["IDF1"]), switches=int(clr["IDSW"]), matched=int(clr["CLR_TP"]),
                 missed=int(clr["CLR_FN"]), false_positives=int(clr["CLR_FP"]),
                 handoffs=handoffs, retained=retained, events=events, parked_boxes=parked_count,
                 parked_pairs=parked_pairs, parked_drift=len(drift),
@@ -90,5 +104,5 @@ def evaluate(frames, method, radius):
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     data = json.loads(path.read_text())
-    data["metrics"] = {str(r): {m: evaluate(data["frames"], m, r) for m in ("kf", "ekf")} for r in (15, 30)}
+    data["metrics"] = {str(r): {m: evaluate(data["frames"], m, r) for m in ("kf", "ekf", "depth_kf", "depth_ekf", "depth_stop")} for r in (15, 30)}
     path.write_text(json.dumps(data, allow_nan=False, separators=(",", ":")))

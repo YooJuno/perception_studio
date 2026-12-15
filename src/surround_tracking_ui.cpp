@@ -1,4 +1,5 @@
 #include "surround_tracking_ui.hpp"
+#include "surround_review.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
 #include "nuscenes_import_ui.hpp"
@@ -16,6 +17,7 @@
 #include <fstream>
 #include <memory>
 #include <stdexcept>
+#include <string_view>
 #include <utility>
 
 namespace perception {
@@ -36,7 +38,7 @@ FusionReportJob job;
 std::unique_ptr<studio::render::Renderer> renderer;
 std::array<CameraImage, 2> images;
 Json report;
-bool visible{}, requested{}, turning{}, near_only{true}, playing{}, parked{};
+bool stationary{}, fused{}, visible{}, requested{}, turning{}, near_only{true}, playing{}, parked{};
 int frame{}, camera{}, event_index{-1};
 double last_step{};
 std::string error;
@@ -47,11 +49,15 @@ void Load(const fs::path& file)
   std::ifstream input(file);
   auto data = Json::parse(input);
   const auto& frames = data.at("frames");
-  if (data.at("type") != "SurroundTracking" || data.at("schema_version") != 1 ||
+  if (data.at("type") != "SurroundTracking" || (data.at("schema_version") != 1 && data.at("schema_version") != 2) ||
       !frames.is_array() || frames.empty() || frames.size() > 404)
     throw std::runtime_error("Expected a nuScenes Mini tracking report.");
+  std::vector<const char*> models{"kf","ekf"};
+  const bool with_depth = data.at("schema_version") == 2;
+  if (with_depth) models.insert(models.end(), {"depth_kf", "depth_ekf"});
+  if (with_depth && data.at("metrics").at("15").contains("depth_stop")) models.push_back("depth_stop");
   for (const auto* radius : {"15", "30"}) {
-    for (const auto* method : {"kf", "ekf"}) {
+    for (const auto* method : models) {
       const auto& scores = data.at("metrics").at(radius).at(method);
       const auto idf = scores.at("idf1").get<double>();
       if (!(idf >= 0. && idf <= 1.) || !scores.at("events").is_array())
@@ -89,7 +95,7 @@ void Load(const fs::path& file)
   for (const auto& row : frames) {
     if (!row.at("scene").is_string() || !row.at("timestamp_ns").is_number_integer())
       throw std::runtime_error("Invalid surround frame.");
-    for (const auto* model : {"kf", "ekf"}) {
+    for (const auto* model : models) {
       if (!row.at(model).is_array()) throw std::runtime_error("Missing tracks.");
       for (const auto& t : row.at(model)) {
         if (!t.at("id").is_number_integer() || !t.at("coasting").is_boolean() ||
@@ -99,6 +105,11 @@ void Load(const fs::path& file)
         (void)t.at("xy").get<std::array<double, 2>>();
         for (const auto& point : t.at("trail")) (void)point.get<std::array<double, 2>>();
         for (const auto& view : t.at("views")) {
+          if (view.contains("uv")) {
+            if (!view.at("uv").is_array() || view.at("uv").size() > 64)
+              throw std::runtime_error("Invalid LiDAR support.");
+            for (const auto& pixel : view.at("uv")) (void)pixel.get<std::array<int,2>>();
+          }
           const auto box = view.at("box").get<std::array<float, 4>>();
           if (view.at("camera").get<std::size_t>() >= 6 || !(box[0] >= 0 && box[0] < box[2] && box[2] <= 1600 &&
                 box[1] >= 0 && box[1] < box[3] && box[3] <= 900))
@@ -121,18 +132,25 @@ void Load(const fs::path& file)
   const auto& rows = data.at("frames");
   for (int i = 0; i < int(rows.size()); ++i) {
     const auto& row = rows.at(i);
-    int people = 0, cars = 0;
+    int people = 0, cars = 0, support = 0;
     const auto ego = row.at("ego").get<std::array<double, 3>>();
-    for (const auto& t : row.at("kf")) {
+    for (const auto& t : row.at(with_depth ? "depth_kf" : "kf")) {
       const auto p = t.at("xy").get<std::array<double, 2>>();
-      if (t.at("hits").get<int>() < 3 || std::hypot(p[0]-ego[0], p[1]-ego[1]) > 15.) continue;
+      if (t.at("hits").get<int>() < 2 || std::hypot(p[0]-ego[0], p[1]-ego[1]) > 15.) continue;
       for (const auto& v : t.at("views")) {
-        if (v.at("camera") == 0) (t.at("kind") == "car" ? cars : people)++;
+        const auto box = v.at("box").get<std::array<float,4>>();
+        if (v.at("camera") != 0 || box[3]-box[1] < 90 || (with_depth && !v.contains("uv"))) continue;
+        (t.at("kind") == "car" ? cars : people)++;
+        support += std::min(70,v.value("returns",0));
       }
     }
-    const int score = std::min(people, 3) + std::min(cars, 3);
+    const int score = 50*(std::min(people, 3) + std::min(cars, 3)) + 35*std::min({cars,people,3}) + support;
     if (score > best) { best = score; first = i; }
   }
+  stationary = false;
+  fused = with_depth;
+  near_only = true;
+  turning = false;
   report = std::move(data);
   event_index = -1;
   frame = first;
@@ -182,7 +200,11 @@ struct Captions {
   }
 };
 
-const char* Model() { return turning ? "ekf" : "kf"; }
+const char* Model()
+{
+  if (stationary) return "depth_stop";
+  return fused ? (turning ? "depth_ekf" : "depth_kf") : (turning ? "ekf" : "kf");
+}
 
 void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
                 int slot, float width, float height, ImU32 color)
@@ -219,6 +241,11 @@ void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
     for (const auto& view : t.at("views")) {
       if (view.at("camera") != channel) continue;
       const auto box = view.at("box").get<std::array<float, 4>>();
+      if (view.contains("uv")) {
+        for (const auto& pixel : view.at("uv"))
+          draw->AddCircleFilled({start.x + pixel.at(0).get<int>()*scale, start.y + pixel.at(1).get<int>()*scale},
+                                std::clamp(scale*2.f, 1.f, 2.5f), IM_COL32(255,214,74,235));
+      }
       focus = box;
       const ImVec2 a{start.x + box[0]*scale, start.y + box[1]*scale};
       draw->AddRect(a, {start.x + box[2]*scale, start.y + box[3]*scale}, color, 2, 0, 2);
@@ -290,14 +317,20 @@ void Scores(const Json& scores)
                     compact ? "Kept" : "View changes", "Missed", compact ? "FP" : "False positives"})
     ImGui::TableSetupColumn(name);
   ImGui::TableHeadersRow();
-  for (int i = 0; i < 2; ++i) {
-    const auto& s = scores.at(i ? "ekf" : "kf");
+  const std::array<const char*,5> methods{"kf","depth_kf","ekf","depth_ekf","depth_stop"};
+  const std::array<const char*,5> names{"Camera KF","Fusion KF","Camera EKF","Fusion EKF","Fusion Stop"};
+  for (int i = 0; i < 5; ++i) {
+    if (!scores.contains(methods[i])) continue;
+    const auto& s = scores.at(methods[i]);
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    if (ImGui::Selectable(compact ? (i ? "EKF" : "KF") : (i ? "EKF · Turn" : "KF · Linear"), turning == bool(i))) {
-      turning = i;
+    if (ImGui::Selectable(names[i], std::string_view(Model()) == methods[i], ImGuiSelectableFlags_SpanAllColumns)) {
+      stationary = i == 4;
+      turning = i == 2 || i == 3;
+      fused = stationary || i%2;
       event_index = -1;
     }
+    if (i == 4) ImGui::SetItemTooltip("Fusion KF with soft velocity correction for cars whose positions remain close.");
     ImGui::TableNextColumn(); ImGui::Text("%.1f%%", 100*s.at("idf1").get<double>());
     ImGui::TableNextColumn(); ImGui::Text("%d", s.at("switches").get<int>());
     ImGui::TableNextColumn(); ImGui::Text(compact ? "%d/%d" : "%d / %d kept", s.at("retained").get<int>(), s.at("handoffs").get<int>());
@@ -324,6 +357,22 @@ void Review(const fs::path& raw)
   const auto& metrics = report.at("metrics").at(near_only ? "15" : "30");
   Scores(metrics);
   const auto& result = metrics.at(Model());
+  if (result.contains("median_position_m") && ImGui::TreeNode("Position error and timing")) {
+    if (result.at("median_position_m").is_number())
+      ImGui::Text("Matched objects · median center error %.2f m", result.at("median_position_m").get<double>());
+    if (result.at("median_parked_mps").is_number())
+      ImGui::Text("Parked labels · median speed %.2f m/s", result.at("median_parked_mps").get<double>());
+    if (result.contains("false_stops"))
+      ImGui::TextWrapped("Cars moving above 1 m/s · %d/%d estimated at or below 0.5 m/s",
+          result.at("false_stops").get<int>(), result.at("moving_pairs").get<int>());
+    const auto& runtime = report.at("timing");
+    const auto& timer = runtime.at(stationary ? "stop_filter_ms" : fused ? "fusion_ms" : "camera_ms");
+    ImGui::TextWrapped("%s / %s   ·   p50 %.1f ms   ·   p95 %.1f ms   ·   %s",
+        runtime.at("system").get_ref<const std::string&>().c_str(), runtime.at("machine").get_ref<const std::string&>().c_str(),
+        timer.at("p50").get<double>(), timer.at("p95").get<double>(),
+        stationary ? "Stop filter only, excluding detection and projection" : "KF + EKF after detection");
+    ImGui::TreePop();
+  }
   const auto& events = result.at("events");
   auto next = [&](bool change) {
     const int n = int(events.size());
@@ -435,8 +484,8 @@ void Review(const fs::path& raw)
     playing = false;
   }
   const auto& row = frames.at(frame);
-  ImGui::TextWrapped("%s   ·   %s   ·   Gray tracks are predictions during missed detections.",
-                     row.at("scene").get_ref<const std::string&>().c_str(), turning ? "EKF" : "KF");
+  ImGui::TextWrapped("%s   ·   %s   ·   Gray tracks are predictions.%s",
+                     row.at("scene").get_ref<const std::string&>().c_str(), stationary ? "Stop-aware KF" : turning ? "EKF" : "KF", fused ? " Yellow dots show supporting LiDAR returns." : "");
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x <= 1 || area.y <= 1) return;
   const bool wide = area.x > 800.f;
@@ -444,6 +493,7 @@ void Review(const fs::path& raw)
   const auto start = ImGui::GetCursorPos();
   DrawCamera(raw, row, camera, -1, 0, wide ? area.x - side - 10 : area.x, wide ? area.y : side, aqua);
   if (wide) ImGui::SetCursorPos({start.x + area.x - side, start.y});
+  else ImGui::SetCursorPosX(start.x + (area.x-side)*.5f);
   DrawTopView(row, side);
 }
 }
@@ -456,6 +506,7 @@ void DrawSurroundTracking(const fs::path& home)
     if (const auto file = job.Poll()) Load(*file);
     if (requested && !home.empty() && report.is_null()) Latest(home / "surround-tracking" / "runs");
   } catch (const std::exception& problem) { error = problem.what(); }
+  surround::Poll();
   if (!visible) return;
   const auto* viewport = ImGui::GetMainViewport();
   const auto size = viewport->WorkSize;
@@ -468,34 +519,44 @@ void DrawSurroundTracking(const fs::path& home)
     ImGui::SetNextWindowSize({std::min(limit.x, 1360.f), std::min(limit.y, 780.f)});
   }
   if (ImGui::Begin("Surround tracking", &visible)) {
-    const auto raw = home / "datasets/nuscenes-mini/raw";
-    std::error_code ec;
-    if (job.Active()) {
-      ImGui::TextUnformatted("Tracking vehicles and pedestrians…");
-      ImGui::SameLine();
-      if (ImGui::Button("Stop")) job.Cancel();
-    } else if (!fs::is_regular_file(raw / "v1.0-mini/scene.json", ec)) {
-      if (ImGui::Button("Download nuScenes Mini…")) OpenNuScenesMiniDownload();
-    } else if (ImGui::Button(report.is_null() ? "Track nuScenes Mini" : "Run again")) {
-      try { job.StartSurroundTracking(home); error.clear(); }
-      catch (const std::exception& problem) { error = problem.what(); }
+    if (ImGui::BeginTabBar("##SurroundPages")) {
+      if (ImGui::BeginTabItem("Tracking")) {
+        const auto raw = home / "datasets/nuscenes-mini/raw";
+        std::error_code ec;
+        if (job.Active()) {
+          ImGui::TextUnformatted("Tracking vehicles and pedestrians…");
+          ImGui::SameLine();
+          if (ImGui::Button("Stop")) job.Cancel();
+        } else if (!fs::is_regular_file(raw / "v1.0-mini/scene.json", ec)) {
+          if (ImGui::Button("Download nuScenes Mini…")) OpenNuScenesMiniDownload();
+        } else if (ImGui::Button(report.is_null() ? "Track nuScenes Mini" : "Run again")) {
+          try { job.StartSurroundTracking(home); error.clear(); }
+          catch (const std::exception& problem) { error = problem.what(); }
+        }
+        ImGui::SetItemTooltip("YOLOX-s and TrackEval are installed on first use. Uses recorded ego poses and camera calibration.");
+        if (report.is_null())
+          ImGui::TextWrapped("Compare camera and camera + LiDAR tracking on six views. Inspect ID changes between views.");
+        else {
+          try { Review(raw); }
+          catch (const std::exception& problem) { error = problem.what(); playing = false; }
+        }
+        if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+        ImGui::EndTabItem();
+      } else playing = false;
+      const auto previousFrame = frame;
+      surround::DrawTabs(home, report, frame, camera);
+      if (previousFrame != frame) event_index = -1;
+      ImGui::EndTabBar();
     }
-    ImGui::SetItemTooltip("YOLOX-s and TrackEval are installed on first use. Uses recorded ego poses and camera calibration.");
-    if (report.is_null())
-      ImGui::TextWrapped("Compare linear and turning motion on six cameras. Inspect ID changes between views.");
-    else {
-      try { Review(raw); }
-      catch (const std::exception& problem) { error = problem.what(); playing = false; }
-    }
-    if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   }
   ImGui::End();
-  if (!visible) { playing = false; job.Cancel(); }
+  if (!visible) { playing = false; job.Cancel(); surround::Cancel(); }
 }
 
 void ReleaseSurroundTracking()
 {
   job.Cancel();
+  surround::Release();
   images = {};
   renderer.reset();
   playing = false;

@@ -1,0 +1,42 @@
+{
+  "type": "SurroundSemantics",
+  "schema_version": 1,
+  "sample": "a19a80c905674faab7203a3a4e0f5246",
+  "frame": 259,
+  "scene": "scene-0916",
+  "cameras": [
+    {
+      "name": "CAM_FRONT",
+      "ms": 576.5461669070646
+    },
+    {
+      "name": "CAM_FRONT_LEFT",
+      "ms": 528.0473749153316
+    },
+    {
+      "name": "CAM_FRONT_RIGHT",
+      "ms": 558.3152079489082
+    },
+    {
+      "name": "CAM_BACK",
+      "ms": 791.6725419927388
+    },
+    {
+      "name": "CAM_BACK_LEFT",
+      "ms": 7238.3504579775035
+    },
+    {
+      "name": "CAM_BACK_RIGHT",
+      "ms": 1730.391375022009
+    }
+  ],
+  "revision": "d3b7801ed329668d5bff04cd33365fa37f538c3b",
+  "weights": "5651662ddb59fc9ec6e343cb6a0535e8339885b2a5ca9661dc5721454e9ed7e9",
+  "resolution_m": 0.1,
+  "counts": [
+    352539,
+    3177,
+    4284
+  ],
+  "report_sha256": "a9d89176746e6d009f95b69900ced6a72e9dec4df34827ce2588197d5831295c"
+}

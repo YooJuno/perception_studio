@@ -8,8 +8,10 @@ import cv2
 import numpy as np
 
 if __package__:
+    from .surround_depth import project, refine
     from .perception_data import nusc_frames
 else:
+    from surround_depth import project, refine
     from perception_data import nusc_frames
 
 
@@ -58,24 +60,32 @@ def ground_point(camera, world_from_camera, ground_z, detection):
     return point[:2] if np.isfinite(point).all() else None
 
 
-def observations(frame):
+def observations(frame, scan=None):
     world = np.asarray(frame["world_from_lidar"])
     ego = np.asarray(frame["world_from_ego"])[:3, 3]
     raw = []
     for i, camera in enumerate(frame["cameras"]):
         pose = world @ np.linalg.inv(camera["T_camera_source"])
+        projected = project(scan, camera) if scan is not None else None
         for obj in camera["detections"]:
             category = obj["class_name"]
             if category not in ("person", "car"):
                 continue
             point = ground_point(camera, pose, ego[2], obj)
+            refined = refine(camera, pose, obj, projected) if projected is not None else None
+            if refined is not None:
+                point = refined[0]
             if point is None:
                 continue
             distance = float(np.linalg.norm(point - ego[:2]))
             if not 0 < distance <= 30.:
                 continue
             view = dict(camera=i, box=obj["bbox_xyxy"], score=obj["confidence"])
-            raw.append(dict(kind=category, xy=point, views=[view], sigma=.3 + .0025 * distance**2))
+            sigma = .3 + .0025 * distance**2
+            if refined is not None:
+                view.update(refined[1])
+                sigma = .22 if category == "person" else .5
+            raw.append(dict(kind=category, xy=point, views=[view], sigma=sigma))
     merged = []
     for obj in sorted(raw, key=lambda r: -r["views"][0]["score"]):
         view = obj["views"][0]
@@ -83,7 +93,10 @@ def observations(frame):
                    if other["kind"] == obj["kind"] and all(v["camera"] != view["camera"] for v in other["views"])]
         gap, index = min(choices, default=(float("inf"), -1))
         if gap < (.8 if obj["kind"] == "person" else 2.2):
-            merged[index]["views"].append(view)
+            target = merged[index]
+            if "returns" in view and not any("returns" in v for v in target["views"]):
+                target.update(xy=obj["xy"], sigma=obj["sigma"])
+            target["views"].append(view)
         else:
             merged.append(obj)
     return merged

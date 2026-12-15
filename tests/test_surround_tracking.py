@@ -72,3 +72,15 @@ class SurroundTrackingTests(unittest.TestCase):
                 bad = dict(first, cameras=cameras[:-1] + [dict(cameras[-1], **invalid)])
                 with self.assertRaisesRegex(ValueError, "six distinct"):
                     track([bad], Path("/raw"))
+
+    def test_stop_and_departure_does_not_fragment_id(self):
+        tracker = Tracker(False,stop_mode=True)
+        for i,x in enumerate([.1,0.,.2,0.,.1,0.,1.5,3.,5.,7.]):
+            tracks = tracker.step(i/2,[measurement(x)])
+            self.assertEqual([r["id"] for r in tracks],[1])
+            if i == 5:
+                self.assertTrue(tracker.live[0].slow)
+                self.assertLess(abs(tracks[0]["velocity"][0]),.1)
+            if i>=6:
+                self.assertFalse(tracker.live[0].slow)
+                self.assertGreater(tracks[0]["velocity"][0],1.)

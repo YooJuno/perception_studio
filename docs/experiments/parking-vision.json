@@ -1,0 +1,145 @@
+{
+  "type": "ParkingVision",
+  "schema_version": 1,
+  "revision": "72dc056abe0a953049cc62aca0cc6b85f12b03f0",
+  "dataset": "PS2.0",
+  "threshold": 0.5,
+  "device": "cpu",
+  "system": "Darwin",
+  "machine": "arm64",
+  "p50_ms": 181.8871665163897,
+  "p95_ms": 209.2985393072013,
+  "metrics": {
+    "All": {
+      "matches": 2071,
+      "predictions": 2092,
+      "labels": 2168,
+      "precision": 0.989961759082218,
+      "recall": 0.9552583025830258,
+      "occupancy": {
+        "correct": 2043,
+        "classified": 2050,
+        "excluded": 21,
+        "false_free": 6,
+        "false_busy": 1,
+        "unknown": 0,
+        "occupied": 507,
+        "vacant": 1543
+      }
+    },
+    "indoor-parking lot": {
+      "matches": 328,
+      "predictions": 334,
+      "labels": 343,
+      "precision": 0.9820359281437125,
+      "recall": 0.956268221574344,
+      "occupancy": {
+        "correct": 322,
+        "classified": 322,
+        "excluded": 6,
+        "false_free": 0,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 149,
+        "vacant": 173
+      }
+    },
+    "outdoor-normal daylight": {
+      "matches": 756,
+      "predictions": 760,
+      "labels": 778,
+      "precision": 0.9947368421052631,
+      "recall": 0.9717223650385605,
+      "occupancy": {
+        "correct": 745,
+        "classified": 747,
+        "excluded": 9,
+        "false_free": 2,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 211,
+        "vacant": 536
+      }
+    },
+    "outdoor-shadow": {
+      "matches": 678,
+      "predictions": 682,
+      "labels": 695,
+      "precision": 0.9941348973607038,
+      "recall": 0.9755395683453237,
+      "occupancy": {
+        "correct": 674,
+        "classified": 676,
+        "excluded": 2,
+        "false_free": 1,
+        "false_busy": 1,
+        "unknown": 0,
+        "occupied": 91,
+        "vacant": 585
+      }
+    },
+    "outdoor-slanted": {
+      "matches": 53,
+      "predictions": 59,
+      "labels": 81,
+      "precision": 0.8983050847457628,
+      "recall": 0.654320987654321,
+      "occupancy": {
+        "correct": 47,
+        "classified": 49,
+        "excluded": 4,
+        "false_free": 2,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 15,
+        "vacant": 34
+      }
+    },
+    "outdoor-street light": {
+      "matches": 91,
+      "predictions": 92,
+      "labels": 100,
+      "precision": 0.9891304347826086,
+      "recall": 0.91,
+      "occupancy": {
+        "correct": 91,
+        "classified": 91,
+        "excluded": 0,
+        "false_free": 0,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 9,
+        "vacant": 82
+      }
+    },
+    "outdoor-rainy": {
+      "matches": 165,
+      "predictions": 165,
+      "labels": 171,
+      "precision": 1.0,
+      "recall": 0.9649122807017544,
+      "occupancy": {
+        "correct": 164,
+        "classified": 165,
+        "excluded": 0,
+        "false_free": 1,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 32,
+        "vacant": 133
+      }
+    }
+  },
+  "vps_revision": "17051d2807ceb84ab4268b6a5c1d3f78b85a291e",
+  "images": 2338,
+  "artifacts_sha256": {
+    "vps-src.zip": "7728c146b20e79939c27f260a9aa644543da92b6b6d4fa3dc02dd559c7ee9013",
+    "vps-weights.zip": "f8e374b06fd6629abb7cb5d403074e8edbed40d542c76eba3ea9583cabe89869",
+    "vps-labels.zip": "440a8539cc29a9145b1551947f94dd3264d7f0ed975729f4d4c14ec6cf967c74",
+    "upstream.zip": "45dd08aff6b3f4149d57baf809384c1c4d3a383c3dda16d996697d9adc532819",
+    "dmpr-ps.pth": "089d8c01b687838c75c96eafcc831d941ea2cbfb10520d9bdab35e5a27e8e125",
+    "ps-test.bin": "8c5302c9f09f1cc1f323dac6657b0a1cecb8649f3c6ed9742479975625b41471",
+    "ps-tail": "94c70bc13c466e64b8dda8150cf8eb03f6d4d63e22c9bc6b5534137fbbb3fbcc"
+  },
+  "report_sha256": "0df76c27516ce608cdd9e546b118b93b3e757f360d89b033f7c3ee4ad24760a9"
+}
