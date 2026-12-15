@@ -26,7 +26,7 @@ LABELS = {"stop": "Stopping", "restart": "Restarting", "left_turn": "Left turn",
 NAMES = ("Recorded", "Constant velocity", "Joint direct", "Joint residual")
 MOTION_NAMES = ("Recorded", "Constant velocity", "Past motion", "Past motion + cameras")
 SENSOR_NAMES = ("Recorded", "Motion", "Cameras", "LiDAR", "Cameras + LiDAR")
-COLORS = ("#293849", "#a45e24", "#7161a3", "#126e8e", "#078246")
+COLORS = ("#293849", "#a45e24", "#7161a3", "#126e8e", "#078246", "#d44740")
 
 
 def export_case(frame, target, paths, errors, event, destination, names=NAMES, vla=None):
@@ -40,10 +40,11 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     if pixels is None or list(pixels.shape[1::-1]) != camera["image_size"]:
         raise ValueError(f"Cannot read review camera {camera['image']}")
 
-    name = LABELS.get(event, event if names == SENSOR_NAMES else "Trajectory comparison")
+    sensors = names[:len(SENSOR_NAMES)] == SENSOR_NAMES
+    name = LABELS.get(event, event if sensors else "Trajectory comparison")
     horizon = target["future_offset_ns"][-1] / 1e9
     figure, (image, map_axes) = plt.subplots(1, 2, figsize=(11.2, 5.8), gridspec_kw={"width_ratios": [1.35, 1.]})
-    figure.subplots_adjust(left=.05, bottom=.18, right=.955, top=.75 if names == SENSOR_NAMES else .78, wspace=.2)
+    figure.subplots_adjust(left=.05, bottom=.18, right=.955, top=.75 if sensors else .78, wspace=.2)
     figure.text(.05, .923, name, fontsize=20, fontweight="bold", color="#192b42")
     figure.text(.05, .865, f"{frame['scene']} · Frame {frame['frame']}", fontsize=10, color="#4a5c71")
     figure.text(.05, .815, "ADE   " + "   /   ".join(f"{label} {value:.2f} m" for label, value in zip(names[1:], errors)),
@@ -51,7 +52,7 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     image.imshow(cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB))
     image.set_title("Front camera", loc="left", fontsize=11)
     image.set_axis_off()
-    if names == SENSOR_NAMES:
+    if sensors:
         if __package__:
             from .planner_sensors import cloud
             from .occupancy_review import project
@@ -82,7 +83,7 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     map_axes.set_title(f"{horizon:g} s · Ego coordinates", loc="left", fontsize=11)
     map_axes.set_xlabel("Right (m)")
     map_axes.set_ylabel("Forward (m)")
-    map_axes.set_aspect("equal", adjustable="box" if names == SENSOR_NAMES else "datalim")
+    map_axes.set_aspect("equal", adjustable="box" if sensors else "datalim")
     map_axes.grid(color="#e1e6ed", linewidth=.8)
     figure.legend(*map_axes.get_legend_handles_labels(), loc="lower center", frameon=False, ncol=len(names), fontsize=9)
     destination.mkdir(parents=True)
@@ -94,9 +95,10 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     scene.update(T_world_frame=frame["world_from_ego"], vector_map=overlay)
     save_scene(destination / "scene.json", scene)
     comparison_index = 1 if names == MOTION_NAMES else 0
+    selected = len(SENSOR_NAMES) - 2 if sensors else -1
     metadata = {"protocol": "recorded_pose_open_loop", "token": frame["frame"], "scene": frame["scene"],
                 "event": name, "motion_labels": target["motion_labels"], "timestamp_ns": target["timestamp_ns"],
-                "model_ade_m": dict(zip(names[1:], errors)), "delta": errors[-1] - errors[comparison_index]}
+                "model_ade_m": dict(zip(names[1:], errors)), "delta": errors[selected] - errors[comparison_index]}
     if vla is not None:
         metadata["vla"] = vla
         metadata["vla_fde_m"] = float(np.linalg.norm(paths[-1][-1] - paths[0][-1]))
@@ -110,13 +112,15 @@ def review(recordings, benchmark, output, sensors=False):
     names = MOTION_NAMES if is_ablation else NAMES
     if sensors:
         if __package__:
-            from .planner_sensors import MODELS as sensor_models
+            from .planner_sensors import MODELS as sensor_models, align_inputs
         else:
-            from planner_sensors import MODELS as sensor_models
+            from planner_sensors import MODELS as sensor_models, align_inputs
         models = tuple((model, True) for model in sensor_models)
         names = SENSOR_NAMES
     frames = {(row["dataset"], row["scene"], row["frame"]): row
               for recording in recordings for row in records(recording / "frames.jsonl")}
+    if sensors:
+        frames = align_inputs(list(frames.values()), targets)
     results = [list(aligned_trajectories(targets, list(records(benchmark / f"{model}.jsonl")))) for model, _ in models]
     cases = []
     for rows in zip(*results):
@@ -133,7 +137,10 @@ def review(recordings, benchmark, output, sensors=False):
         item = next((row for row in ranked if name in row[0]["motion_labels"] and row[0]["frame"] not in chosen), None)
         if item is not None:
             chosen[item[0]["frame"]] = (name, item)
+    blends = {}
     if sensors and ranked:
+        for row, _, xy in aligned_trajectories(targets, list(records(benchmark / "low_speed_blend.jsonl"))):
+            blends[row["frame"]] = xy
         # Compare the effect of adding LiDAR with the same history and cameras.
         for direction, label in ((1, "Lower error with LiDAR"), (-1, "Higher error with LiDAR")):
             item = max(ranked, key=lambda row: direction * (row[2][1] - row[2][-1]))
@@ -155,22 +162,97 @@ def review(recordings, benchmark, output, sensors=False):
         frame = frames[(target["dataset"], target["scene"], token)]
         if frame["ego_timestamp_ns"] != target["timestamp_ns"] or frame["timestamp_domain"] != target["timestamp_domain"]:
             raise ValueError(f"Review recording time does not match the target for {token}")
-        export_case(frame, target, paths, errors, event, output / token, names)
+        labels = names
+        if sensors and ("stationary" in target["motion_labels"] or "restart" in target["motion_labels"]):
+            labels = (*names, "Low-speed prior")
+            paths = [*paths, blends[token]]
+            errors = [*errors, float(np.linalg.norm(blends[token] - paths[0], axis=1).mean())]
+        export_case(frame, target, paths, errors, event, output / token, labels)
     return {"scenes": list(chosen), "output": str(output)}
 
 
-def review_sensors(recording, output):
+def kitti_drives(recording, root):
+    """Use the active recording, plus the longest prepared excerpt of each other drive."""
+    def describe(folder):
+        rows = records(folder / "frames.jsonl")
+        first = next(rows, None)
+        if not first or first["dataset"] != "kitti-raw":
+            return None, 0
+        name = first["scene"]
+        length = 1
+        for row in rows:
+            if row["dataset"] != "kitti-raw" or row["scene"] != name:
+                raise ValueError(f"Expected one KITTI drive per recording in {folder.name}")
+            length += 1
+        return name, length
+
+    active, _ = describe(recording)
+    if not active:
+        raise ValueError("Open a KITTI Raw recording")
+    drives = {}
+    for manifest in sorted(root.glob("prepared*/frames.jsonl")):
+        folder = manifest.parent
+        if folder.resolve() == recording.resolve():
+            continue
+        scene, count = describe(folder)
+        if scene and scene != active and count > drives.get(scene, (0,))[0]:
+            drives[scene] = (count, folder)
+    if not drives:
+        raise ValueError("Prepare at least two different KITTI Raw drives in the datasets folder")
+    return [recording, *(entry[1] for entry in drives.values())]
+
+
+def kitti_pose_quality(recording):
+    # KITTI Raw devkit dataformat.txt, OXTS field 24 (pos_accuracy).
+    values = []
+    for row in records(recording / "frames.jsonl"):
+        scan = Path(row["lidar"])
+        if scan.parent.name != "data" or scan.parent.parent.name != "velodyne_points":
+            return None
+        packet = scan.parents[2] / "oxts" / "data" / (scan.stem + ".txt")
+        if not packet.is_file():
+            return None
+        fields = packet.read_text(encoding="utf-8").split()
+        if len(fields) != 30:
+            raise ValueError(f"Malformed KITTI OXTS packet {packet.name}")
+        value = float(fields[23])
+        if not np.isfinite(value) or value < 0:
+            raise ValueError(f"Invalid OXTS position accuracy in {packet.name}")
+        values.append(value)
+    return [min(values), max(values)] if values else None
+
+
+def review_sensors(recording, output, kitti_root=None, filter_poses=False):
     if recording.is_file():
         if recording.name != "frames.jsonl":
-            raise ValueError("Choose a prepared nuScenes frames.jsonl")
+            raise ValueError("Choose a prepared frames.jsonl")
         recording = recording.parent
+    recordings = kitti_drives(recording, kitti_root) if kitti_root else [recording]
+    quality = {}
+    if kitti_root:
+        accepted = []
+        for folder in recordings:
+            limits = kitti_pose_quality(folder)
+            scene = next(records(folder / "frames.jsonl"))["scene"]
+            keep = not filter_poses or (limits is not None and limits[1] <= 1.)
+            quality[scene] = {"pos_accuracy_range_m": limits, "included": keep}
+            if keep:
+                accepted.append(folder)
+        if len(accepted) < 2:
+            raise ValueError("Fewer than two KITTI drives have full OXTS coverage within 1 m. Check the pose filter.")
+        recordings = accepted
     if output.exists():
         raise ValueError("Choose a new comparison directory")
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as work:
         stage = Path(work) / "result"
-        scores = run_benchmark([recording], stage, 6, 500, 0, .1, sensor_ablation=True)
-        cases = review([recording], stage, stage / "review", sensors=True)
+        scores = run_benchmark(recordings, stage, 6, 500, 0, .1, sensor_ablation=True)
+        if quality:
+            path = stage / "comparison.json"
+            comparison = json.loads(path.read_text(encoding="utf-8"))
+            comparison.update(kitti_poses=quality, max_pose_uncertainty_m=1. if filter_poses else None)
+            path.write_text(json.dumps(comparison, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        cases = review(recordings, stage, stage / "review", sensors=True)
         report = {"type": "SensorTrajectoryReview", "schema_version": 1, "frames": scores["evaluation_frames"],
                   "scenes": scores["scenes"], "reviewed_frames": len(cases["scenes"])}
         (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
@@ -228,6 +310,8 @@ if __name__ == "__main__":
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--benchmark", type=Path)
     mode.add_argument("--sensor-ablation", action="store_true")
+    parser.add_argument("--kitti-root", type=Path)
+    parser.add_argument("--filter-poses", action="store_true")
     mode.add_argument("--vla-manifest", type=Path)
     parser.add_argument("--step-ms", type=int, default=100)
     parser.add_argument("--trajectory-set", type=int, default=0)
@@ -239,7 +323,7 @@ if __name__ == "__main__":
         if args.sensor_ablation:
             if len(args.recordings) != 1:
                 raise ValueError("Choose one nuScenes recording containing several scenes")
-            print(review_sensors(args.recordings[0], args.output))
+            print(review_sensors(args.recordings[0], args.output, args.kitti_root, args.filter_poses))
         elif args.vla_manifest:
             if len(args.recordings) != 1:
                 raise ValueError("Choose one prepared recording for Alpamayo review")

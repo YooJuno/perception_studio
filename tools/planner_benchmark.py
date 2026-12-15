@@ -102,6 +102,8 @@ def benchmark(recordings, output, steps, interval_ms, epochs, ridge, motion_abla
                 predictions[model].extend(records(result))
                 fold_report["models"][model] = {**fitted, "checkpoint": checkpoint.name}
         folds.append(fold_report)
+    if sensor_ablation:
+        predictions["low_speed_blend"] = sensors.low_speed_blend(targets, predictions["motion_fused_residual"])
     report = compare(targets, predictions)
     report.update(split_strategy="leave_one_scene_out", camera_channels=list(rig), future_offset_ns=offsets,
                   joint_epochs=epochs, ridge=ridge, folds=folds)
@@ -112,8 +114,10 @@ def benchmark(recordings, output, steps, interval_ms, epochs, ridge, motion_abla
         report.update(history_offset_ns=list(history_offsets), ridge_scale_floor=RIDGE_SCALE_FLOOR,
                       camera_offset_from_pose_ms=[min(offsets_ms), max(offsets_ms)])
     if sensor_ablation:
-        labels = {"constant_velocity": "Constant velocity", **sensors.MODELS}
-        report.update(model_order=list(labels), excluded_future_camera_frames=total_targets - len(targets),
+        lidar_offsets = [(frame_times[key(t)]["timestamp_ns"] - t["timestamp_ns"]) / 1e6 for t in targets]
+        report.update(sensor_dataset=targets[0]["dataset"], lidar_offset_from_pose_ms=[min(lidar_offsets), max(lidar_offsets)])
+        labels = {"constant_velocity": "Constant velocity", **sensors.MODELS, "low_speed_blend": "Fusion + low-speed prior"}
+        report.update(model_order=list(labels), excluded_late_frames=total_targets - len(targets),
                       sensor_scaling="inverse_sqrt_block_width", full_sensor_weight_mps=1.,
                       lidar_grid_edges_m=[axis.tolist() for axis in sensors.EDGES], sensor_ablation=True)
         for model, label in labels.items():

@@ -15,6 +15,8 @@
 #include <cfloat>
 #include <cmath>
 #include <fstream>
+#include <iomanip>
+#include <sstream>
 #include <iterator>
 #include <memory>
 #include <optional>
@@ -88,6 +90,10 @@ struct StationaryDrift {
 
 struct PlanningTable {
   bool sensor_comparison{};
+  std::string dataset;
+  std::vector<std::string> excluded_drives;
+  std::size_t total_drives{};
+  bool filtered{};
   std::size_t excluded{}, condition{};
   std::vector<std::string> headers;
   std::vector<PlanningRow> rows;
@@ -97,7 +103,7 @@ struct PlanningTable {
 lidar_viewer::FileDialog picker;
 FusionReportJob review_worker;
 fs::path vla_manifest;
-bool picking_vla{};
+bool picking_vla{}, filter_poses{};
 int vla_set{}, vla_sample{};
 fs::path root;
 std::vector<ReviewScene> scenes;
@@ -136,9 +142,28 @@ PlanningTable ReadPlanningScores(const fs::path& file)
   const auto& baseline = models.at(model_set[0].first);
   PlanningTable result;
   result.sensor_comparison = report.value("sensor_ablation", false);
-  result.excluded = report.value("excluded_future_camera_frames", std::size_t{0});
+  if (result.sensor_comparison)
+    result.dataset = report.value("sensor_dataset", "") == "kitti-raw" ? "KITTI Raw" : "nuScenes";
+  if (report.contains("kitti_poses")) {
+    const auto& drives = report.at("kitti_poses");
+    result.filtered = !report.at("max_pose_uncertainty_m").is_null();
+    result.total_drives = drives.size();
+    for (const auto& [id, drive] : drives.items()) {
+      if (drive.at("included").get<bool>()) continue;
+      auto label = id;
+      const auto& limits = drive.at("pos_accuracy_range_m");
+      if (limits.is_null()) label += " · incomplete OXTS";
+      else {
+        std::ostringstream value;
+        value << std::fixed << std::setprecision(2) << limits.at(1).get<double>();
+        label += " · max " + value.str() + " m";
+      }
+      result.excluded_drives.push_back(label);
+    }
+  }
+  result.excluded = report.value("excluded_late_frames", report.value("excluded_future_camera_frames", std::size_t{0}));
   for (const auto& [key, label] : model_set) {
-    const bool with_sensors = result.sensor_comparison && key != "motion_residual" && key != "constant_velocity";
+    const bool with_sensors = result.sensor_comparison && key != "motion_residual" && key != "constant_velocity" && key != "low_speed_blend";
     result.headers.push_back(with_sensors ? "Motion + " + label : label);
   }
   auto add_row = [&](const char* label, const char* motion) {
@@ -185,7 +210,13 @@ PlanningTable ReadPlanningScores(const fs::path& file)
 
 void DrawSensorScores()
 {
-  ImGui::TextWrapped("3 s forecast  ·  1.5 s motion history  ·  %zu late frames excluded", planning.excluded);
+  ImGui::TextWrapped("%s  ·  3 s forecast  ·  1.5 s motion history  ·  %zu late frames excluded",
+                     planning.dataset.c_str(), planning.excluded);
+  if (planning.total_drives) {
+    ImGui::TextDisabled("%zu / %zu drives  ·  %s", planning.total_drives - planning.excluded_drives.size(),
+                        planning.total_drives, planning.filtered ? "OXTS limit 1 m" : "No pose filter");
+    for (const auto& label : planning.excluded_drives) ImGui::TextWrapped("Excluded %s", label.c_str());
+  }
   ImGui::Spacing();
   ImGui::SetNextItemWidth(180.f);
   if (ImGui::BeginCombo("##Condition", planning.rows[planning.condition].label.c_str())) {
@@ -212,6 +243,8 @@ void DrawSensorScores()
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       ImGui::TextUnformatted(planning.headers[i].c_str());
+      if (planning.headers[i] == "Fusion + low-speed prior")
+        ImGui::SetItemTooltip("Below 1 m/s, blend camera + LiDAR forecasts toward constant velocity.");
       ImGui::TableNextColumn(); ImGui::Text("%.3f m", row.errors[i][0]);
       ImGui::TableNextColumn(); ImGui::Text("%.3f m", row.errors[i][1]);
     }
@@ -492,27 +525,37 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       catch (const std::exception& problem) { error = problem.what(); }
     }
     ImGui::EndDisabled();
-    if (!session || (!session->frames.empty() && session->frames.front().dataset == "nuscenes")) {
+    const bool kitti = session && !session->frames.empty() && session->frames.front().dataset == "kitti-raw";
+    if (!session || kitti || (!session->frames.empty() && session->frames.front().dataset == "nuscenes")) {
       const auto source = session ? session->manifest :
           reports_root.parent_path() / "datasets" / "nuscenes-mini" / "prepared" / "frames.jsonl";
       std::error_code ec;
-      const bool multiple = session ?
+      const bool multiple = kitti || (session ?
           std::any_of(session->frames.begin(), session->frames.end(), [&](const auto& frame) {
             return frame.scene != session->frames.front().scene;
-          }) : fs::is_regular_file(source, ec);
+          }) : fs::is_regular_file(source, ec));
       if (ImGui::GetContentRegionAvail().x > 410.f) ImGui::SameLine();
       ImGui::BeginDisabled(picker.Active() || review_worker.Active() || reports_root.empty());
       if (!multiple) {
         if (ImGui::Button("Choose nuScenes Mini scenes…")) OpenNuScenesMiniDownload();
         ImGui::SetItemTooltip("Choose at least two scenes to compare cameras and LiDAR.");
-      } else if (ImGui::Button(session ? "Compare cameras + LiDAR" : "nuScenes Mini · Compare cameras + LiDAR")) {
+      } else if (ImGui::Button(kitti ? "Compare installed KITTI drives" :
+                               session ? "Compare cameras + LiDAR" : "nuScenes Mini · Compare cameras + LiDAR")) {
         try {
-          review_worker.StartSensorReview(source, reports_root);
+          review_worker.StartSensorReview(source, reports_root,
+                                          kitti ? reports_root.parent_path() / "datasets" : fs::path{}, filter_poses);
           error.clear();
         } catch (const std::exception& problem) { error = problem.what(); }
       }
+      if (kitti) {
+        ImGui::SetItemTooltip("Four cameras + LiDAR. Uses this recording and the longest prepared excerpt of each other KITTI drive.");
+        if (ImGui::GetContentRegionAvail().x > 600.f) ImGui::SameLine();
+        ImGui::Checkbox("Filter poses", &filter_poses);
+        ImGui::SetItemTooltip("Next run: require every OXTS packet in a drive to report position uncertainty at most 1 m.");
+      } else if (multiple) {
+        ImGui::SetItemTooltip("3 s forecast with past motion, six cameras and LiDAR. Each scene is tested separately.");
+      }
       ImGui::EndDisabled();
-      if (multiple) ImGui::SetItemTooltip("3 s forecast with past motion, six cameras and LiDAR. Each scene is tested separately.");
     }
     if (!compact_scores && !planning.rows.empty() && !scenes.empty()) {
       if (ImGui::GetContentRegionAvail().x > 520.f) ImGui::SameLine();
