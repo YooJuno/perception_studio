@@ -52,9 +52,32 @@
         "clear": 3
       },
       "final_both": 261,
-      "replayed_samples": 12355,
-      "worst_tip_mm": 0.036909,
-      "worst_axis_deg": 2.5e-05
+      "worst_tip_mm": 0.045893,
+      "worst_axis_deg": 2.5e-05,
+      "retreat_by_policy": {
+        "source": {
+          "accepted": 165,
+          "full_retreat": 136,
+          "blocked": 29
+        },
+        "source_opening": {
+          "accepted": 232,
+          "full_retreat": 187,
+          "blocked": 45
+        },
+        "paired_depth": {
+          "accepted": 148,
+          "full_retreat": 118,
+          "blocked": 30
+        },
+        "paired_opening": {
+          "accepted": 261,
+          "full_retreat": 204,
+          "blocked": 57
+        }
+      },
+      "approach_samples": 12355,
+      "retreat_samples": 18952
     },
     {
       "fixture": [
@@ -81,9 +104,38 @@
       },
       "alternative_test_sensor": {},
       "final_both": 315,
-      "replayed_samples": 13890,
-      "worst_tip_mm": 0.00241,
-      "worst_axis_deg": 0.000108
+      "worst_tip_mm": 0.012715,
+      "worst_axis_deg": 0.000108,
+      "retreat_by_policy": {
+        "source": {
+          "accepted": 204,
+          "full_retreat": 204,
+          "blocked": 0
+        },
+        "source_opening": {
+          "accepted": 291,
+          "full_retreat": 288,
+          "blocked": 3
+        },
+        "paired_depth": {
+          "accepted": 181,
+          "full_retreat": 181,
+          "blocked": 0
+        },
+        "paired_opening": {
+          "accepted": 315,
+          "full_retreat": 313,
+          "blocked": 2
+        }
+      },
+      "approach_samples": 13890,
+      "retreat_samples": 23115
     }
-  ]
+  ],
+  "retreat": {
+    "axis": "base_z",
+    "spacing_mm": 10,
+    "steps": 10,
+    "selection": "Follow the original approach endpoint or its first reachable alternative. No reranking using retreat results."
+  }
 }

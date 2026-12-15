@@ -5,6 +5,8 @@ import numpy as np
 
 MAX_STEP = math.radians(12)
 STEPS = 5
+RETREAT_STEPS = 10
+SPACING_M = .01
 
 
 def mount(x, y, z, yaw_deg, tool):
@@ -81,10 +83,19 @@ class Arm:
 
     def solve(self, goal, approach):
         # Search backwards so endpoint reach and approach failures stay distinct.
-        frontier = [([], self.home)]
-        for step in range(STEPS + 1):
+        return self._segment(goal, -approach / STEPS * goal[:3, 2], STEPS, None)
+
+    def retreat(self, goal, endpoint):
+        # Start exactly at the selected approach endpoint, keeping wrist orientation fixed.
+        return self._segment(goal, np.array([0., 0., SPACING_M]), RETREAT_STEPS,
+                             np.radians(endpoint["joints_deg"]))
+
+    def _segment(self, goal, offset, steps, seed):
+        backward = seed is None
+        frontier = [([], self.home if backward else seed)]
+        for step in range(0 if backward else 1, steps + 1):
             pose = goal.copy()
-            pose[:3, 3] -= approach * step / STEPS * pose[:3, 2]
+            pose[:3, 3] += step * offset
             solutions = np.asarray(self.ik(pose), dtype=float).reshape(-1, 6)
             following, reasons = {}, set()
             for raw in solutions:
@@ -114,11 +125,11 @@ class Arm:
                     following.setdefault(tuple(q), (history + [entry], q))
             if not following:
                 path, _ = min(frontier, key=lambda item: np.linalg.norm(item[1] - self.home))
-                return dict(status="blocked", passed_samples=step, reasons=sorted(reasons) or ["no_ik"],
-                            samples=path[::-1])
+                return dict(status="blocked", passed_samples=len(path), reasons=sorted(reasons) or ["no_ik"],
+                            samples=path[::-1] if backward else path)
             frontier = list(following.values())
         path, _ = min(frontier, key=lambda item: np.linalg.norm(item[1] - self.home))
-        return dict(status="reachable", passed_samples=STEPS + 1, samples=path[::-1], reasons=[])
+        return dict(status="reachable", passed_samples=len(path), samples=path[::-1] if backward else path, reasons=[])
 
     def check(self, grasp, insertion, tool, approach):
         best = None
@@ -128,6 +139,7 @@ class Arm:
             result.update(flipped=flip, tip_m=(goal[:3, 3] + goal[:3, 2] * tool).round(6).tolist(),
                           axis=goal[:3, 2].round(8).tolist())
             if result["status"] == "reachable":
+                result["retreat"] = self.retreat(goal, result["samples"][-1])
                 return result
             if best is None or result["passed_samples"] > best["passed_samples"]:
                 best = result

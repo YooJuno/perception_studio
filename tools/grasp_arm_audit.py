@@ -27,6 +27,7 @@ def audit(model, source, fingerprint, report):
     failed = Counter()
     expected, alternatives = {}, {}
     recovered = Counter()
+    retreat_checks = 0
     for part in source:
         views = {(v["id"], v["model"]): v for v in part["views"]}
         for fold in part["sensor_validation"]["folds"]:
@@ -71,7 +72,17 @@ def audit(model, source, fingerprint, report):
         basis = rotation @ matrix[:3, :3]
         origin = rotation @ matrix[:3, 3] + [x, y, z]
         prev = None
-        for j, sample in enumerate(samples):
+        retreat = []
+        if report.get("retreat"):
+            require(report["retreat"] == dict(axis="base_z", sample_count=10, spacing_m=.01), "Invalid retreat")
+            require(("retreat" in path) == (len(samples) == 6), "Unexpected retreat status")
+            if "retreat" in path:
+                risen = path["retreat"]
+                retreat = risen["samples"]
+                require(len(retreat) == risen["passed_samples"] <= 10 and
+                        (len(retreat) == 10) == (risen["status"] == "reachable"), "Invalid retreat samples")
+                retreat_checks += len(retreat)
+        for j, sample in enumerate(samples + retreat):
             q = np.radians(sample["joints_deg"])
             require(np.all(q >= model.jnt_range[:, 0]) and np.all(q <= model.jnt_range[:, 1]), "Joint limit")
             if prev is not None:
@@ -83,7 +94,9 @@ def audit(model, source, fingerprint, report):
             require(data.ncon == 0, "Self contact")
             axes = site.xmat.reshape(3, 3)
             actual = site.xpos + axes[:, 2] * tool
-            target = origin + basis[:, 0] * (pick["insertion_m"] - .01 * (len(samples) - j - 1))
+            displacement = j + 1 - len(samples)
+            target = origin + basis[:, 0] * (pick["insertion_m"] + .01 * min(0, displacement))
+            target[2] += .01 * max(0, displacement)
             worst_mm = max(worst_mm, 1000 * np.linalg.norm(target - actual))
             for got, want in ((axes[:, 2], basis[:, 0]), (axes[:, 1], basis[:, 1] * (-1 if path["flipped"] else 1))):
                 worst_deg = max(worst_deg, math.degrees(math.acos(np.clip(got @ want / np.linalg.norm(want), -1., 1.))))
@@ -93,7 +106,7 @@ def audit(model, source, fingerprint, report):
         require(all(recovered[k] == report["retry_summary"][k] for k in ("reachable", "both")),
                 "Inconsistent approach retry totals")
     return dict(retry=dict(recovered), fixture=report["fixture"], counts=report["summary"], paired_opening_clear_blocked=dict(failed),
-                checks=checks, worst_tip_mm=round(worst_mm, 6), worst_axis_deg=round(worst_deg, 6))
+                checks=checks, retreat_checks=retreat_checks, worst_tip_mm=round(worst_mm, 6), worst_axis_deg=round(worst_deg, 6))
 
 
 if __name__ == "__main__":

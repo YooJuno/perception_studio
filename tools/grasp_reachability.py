@@ -215,7 +215,7 @@ def main():
     args = parser.parse_args()
     if not args.worker:
         return subprocess.call([prepare(args.cache), "-u", __file__, *sys.argv[1:], "--worker"])
-    from grasp_arm import Arm, mount, MAX_STEP, STEPS
+    from grasp_arm import Arm, mount, MAX_STEP, STEPS, RETREAT_STEPS, SPACING_M
     from research_source import pinned_checkout
     import math
     base = mount(*args.fixture)
@@ -226,6 +226,7 @@ def main():
     result.update(type="GraspReachability", schema_version=1, source_sha256=digest, fixture=args.fixture,
                   base_from_world=base.tolist(), robot="UR5e", menagerie_revision=REV, packages=PACKAGES,
                   approach_m=.05, sample_count=STEPS + 1, max_joint_step_deg=math.degrees(MAX_STEP),
+                  retreat=dict(axis="base_z", sample_count=RETREAT_STEPS, spacing_m=SPACING_M),
                   joint_limits_rad=arm.limits.tolist())
     raw = json.dumps(result, separators=(",", ":"), allow_nan=False)
     if len(raw) > 16_000_000:

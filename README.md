@@ -321,7 +321,7 @@ BOP 자세 결과의 **CAD symmetry**에서 CAD가 허용하는 대칭 중 TCP �
 
 **3D Machine Vision → Grasp review**에서 [GG-CNN·GG-CNN2](https://github.com/dougsm/ggcnn/tree/0c50aa7600e8a30d44c5c85cebd6e3394a81f30e)의 파지 후보와 [GraspNet 충돌 검사](https://github.com/graspnet/graspnet-baseline/blob/280c215129f759ed8649cb4e89fc5dfee55f4f80/utils/collision_detector.py) 결과를 비교한다. **Run GraspNet example**은 단일 RGB-D 예제다. **XYZ-IBD → All 21 parts → Find grasps**은 Photoneo·RealSense·XYZ 중 두 센서로 파지 후보를 고르고 나머지 한 대로 검사한다. 촬영과 **Compare selection methods**의 방법을 바꾸면 같은 그리퍼가 세 화면에 투영된다. **Inspect candidates**에서는 원래 모델의 후보와 손가락·손바닥·접근 구간별 점유율을 볼 수 있다.
 
-**Check arm reach**로 현재 파지 후보의 가상 UR5e 접근 경로를 확인한다. **Arm setup…**에서 설치 위치와 공구 길이를 변경하고 **Back to sensor views**로 같은 후보의 영상에 돌아간다. 두 센서로 폭과 깊이를 고른 후보에 팔이 닿지 않으면 다음 순위의 자세를 검사한다. **Review alternatives**에서 대체 후보를 열고 **Show original**로 원래 자세와 비교한다. [가상 로봇 검사 범위와 결과](docs/DATASET_LAB.md#가상-로봇의-접근-검사)
+**Check arm reach**로 현재 파지 후보의 가상 UR5e 접근 경로를 확인한다. **Arm setup…**에서 설치 위치와 공구 길이를 변경하고 **Back to sensor views**로 같은 후보의 영상에 돌아간다. 두 센서로 폭과 깊이를 고른 후보에 팔이 닿지 않으면 다음 순위의 자세를 검사한다. **Review alternatives**에서 대체 후보를 열고 **Show original**로 원래 자세와 비교한다. **Retreat**로 손끝이 수직으로 100mm 올라가는 경로를 확인한다. **Retreat blocked**는 접근 후 후퇴가 막힌 경우만 보여준다. [가상 로봇 검사 범위와 결과](docs/DATASET_LAB.md#가상-로봇의-접근-검사)
 
 XYZ-IBD 장면 30의 1,008개 조건에서 한 센서로 깊이를 골랐을 때 204건, 두 센서로 깊이와 폭을 골랐을 때 315건이 평가용 센서 검사를 통과했다. 같은 형상의 부품 21개를 촬영한 오프라인 평가로, 로봇 파지 성공률은 측정하지 않았다. [실험 조건과 재현 절차](docs/DATASET_LAB.md#파지-후보의-센서별-검증) · [모델별 결과](docs/experiments/xyzibd-grasp-sensor-holdout.json)
 

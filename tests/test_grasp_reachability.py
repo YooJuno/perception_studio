@@ -70,3 +70,40 @@ class GraspReachTest(unittest.TestCase):
         self.assertEqual(arm.solve(np.eye(4), .05)["reasons"], ["joint_limit"])
         arm.ik = lambda target: []
         self.assertEqual(arm.solve(np.eye(4), .05)["reasons"], ["no_ik"])
+
+    def test_retreat_starts_at_approach_joints_and_rejects_branch_switch(self):
+        arm = Arm.__new__(Arm)
+        arm.limits = np.tile([-3., 3.], (6, 1))
+        arm.home = np.zeros(6)
+        arm.ik = lambda target: [np.full(6, .5)]
+        arm.configuration = lambda pose, q: (q, 0., 0., np.zeros((7, 3)))
+        result = arm.retreat(np.eye(4), {"joints_deg": [0.] * 6})
+        self.assertEqual(result["status"], "blocked")
+        self.assertEqual(result["reasons"], ["discontinuous"])
+        self.assertEqual(result["passed_samples"], 0)
+
+    def test_retreat_is_world_vertical_and_stops_before_collision(self):
+        arm = Arm.__new__(Arm)
+        arm.limits = np.tile([-3., 3.], (6, 1))
+        arm.home = np.zeros(6)
+        goal = np.eye(4)
+        goal[:3, :3] = [[0, 0, 1], [0, 1, 0], [-1, 0, 0]]
+        positions = []
+        def ik(target):
+            positions.append(target.copy())
+            return [np.zeros(6)]
+        arm.ik = ik
+        arm.configuration = lambda pose, q: ("self_contact" if pose[2, 3] >= .06 else
+                                             (q, 0., 0., np.zeros((7, 3))))
+        result = arm.retreat(goal, {"joints_deg": [0.] * 6})
+        self.assertEqual(result["passed_samples"], 5)
+        self.assertEqual(result["reasons"], ["self_contact"])
+        np.testing.assert_allclose(np.asarray(positions)[:, 2, 3], np.arange(1, 7) * .01)
+        for pose in positions:
+            np.testing.assert_array_equal(pose[:2], goal[:2])
+            np.testing.assert_array_equal(pose[:3, :3], goal[:3, :3])
+        arm.configuration = lambda pose, q: (q, 0., 0., np.zeros((7, 3)))
+        result = arm.retreat(goal, {"joints_deg": [0.] * 6})
+        self.assertEqual(result["passed_samples"], 10)
+        self.assertEqual(result["status"], "reachable")
+        self.assertAlmostEqual(positions[-1][2, 3], .1)
