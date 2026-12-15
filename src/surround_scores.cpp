@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include <nlohmann/json.hpp>
 #include <string>
+#include <array>
 
 namespace perception::surround
 {
@@ -66,6 +67,59 @@ const Json *LabelScores::Draw(const Json &report, bool busy)
                      worst->at("scene").get_ref<const std::string &>().c_str());
   ImGui::SetItemTooltip("False positives plus misses in one frame, across six views.");
   return review ? worst : nullptr;
+}
+
+const Json* DrawNearFieldScores(const Json& report, bool busy, int& direction)
+{
+  const auto& frames = report.at("frames");
+  if (frames.empty() || !frames.front().contains("near_field")) return nullptr;
+  if (!ImGui::TreeNode("Near-field evaluation")) return nullptr;
+  ImGui::RadioButton("Front", &direction, 0);
+  ImGui::SameLine();
+  ImGui::RadioButton("Rear", &direction, 1);
+  const char* side = direction ? "rear" : "front";
+  std::array<std::array<int,4>,2> totals{};
+  int fitted = 0, scored = 0, largest = 0;
+  const Json* best = nullptr;
+  for (const auto& frame : frames) {
+    const auto& field = frame.at("near_field");
+    fitted += field.at("fits").at("predicted").get<bool>();
+    if (field.at(side).is_null()) continue;
+    ++scored;
+    const auto fixed = field.at(side).at("ego").get<std::array<int,4>>();
+    const auto ground = field.at(side).at("ground").get<std::array<int,4>>();
+    const auto reduction = fixed[1] - ground[1];
+    if (reduction > largest) {
+      largest = reduction;
+      best = &frame;
+    }
+    for (int i = 0; i < 4; ++i) {
+      totals[0][i] += fixed[i];
+      totals[1][i] += ground[i];
+    }
+  }
+  ImGui::TextWrapped("%d / %zu frames scored · Road plane fitted on %d frames", scored, frames.size(), fitted);
+  if (ImGui::BeginTable("##Near-field scores", 4, ImGuiTableFlags_RowBg)) {
+    for (auto label : {"Height reference","Matched","Extra","Missed"}) ImGui::TableSetupColumn(label);
+    ImGui::TableHeadersRow();
+    for (int i = 0; i < 2; ++i) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(i ? "Road plane" : "Ego origin");
+      for (int j = 0; j < 3; ++j) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%d", totals[i][j]);
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::TextWrapped("Measured returns · 2.2 m wide · 8 m from the bumper · 0.22 to 2.3 m high");
+  ImGui::BeginDisabled(busy || !best);
+  const bool review = ImGui::Button("Inspect largest reduction");
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Open the scan where the road plane removes the most extra returns from the selected corridor.");
+  ImGui::TreePop();
+  return review ? best : nullptr;
 }
 
 bool LabelScores::Errors(const Json &views, int &camera)

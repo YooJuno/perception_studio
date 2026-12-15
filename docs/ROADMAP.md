@@ -15,6 +15,7 @@
 | 구현·측정 | 차량 앞뒤 방향 및 저속 방향 유지 | [nuScenes Mini 10개 씬](experiments/stradvision-heading-slot-shape.json)에서 두 방식이 추정한 182건 중 반전 각각 5건. 현재 속도의 근거 없이 연속 추정한 35건 중 반전 6건. |
 | 구현·측정 | DMPR-PS·VPS-Net 구획 및 점유 상태 | [PS2.0 전체 테스트 2,338장](experiments/parking-vision.json), [사선 방향과 빈자리 오판 비교](experiments/parking-vps.json) |
 | 구현·측정 | SegFormer 분할과 LiDAR 점유 격자 | [6개 카메라의 도로 관측과 장애물](experiments/surround-semantics.json), [404프레임의 lidarseg 대응](experiments/surround-lidarseg-all.json). 클래스별 누락·과검출 검수 |
+| 구현·측정 | 차량 앞뒤 근거리 반사점과 도로 높이 검수 | [404프레임](experiments/stradvision-near-field.json)에서 범퍼 기준 높이와 주변 도로 평면 기준 비교. 뒤쪽 추가 1,354 → 248개, 누락 130 → 141개. |
 | 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. |
 | 구현·측정 | CAN 휠 오도메트리와 카메라·LiDAR 추적 결합 | [394프레임](experiments/surround-pose-tracking.json)에서 센서 시각별 보정, 기록 위치와 ID 성능 비교, 누적 위치 오차 분리 |
 | 구현·측정 | 카메라 전환 중 ID 유지·변경·누락 | [동일 구간 모델 비교](experiments/surround-crossings.json). 주석 기반 15 m 전환 287건, CAN 공통 구간 281건. 양쪽 관측에 실패한 사례도 포함 |

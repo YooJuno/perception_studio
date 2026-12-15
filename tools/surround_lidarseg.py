@@ -11,8 +11,10 @@ import numpy as np
 
 if __package__:
     from .nuscenes_download import download, install_lock
+    from .surround_near_field import ego_points, evaluate_near_field
 else:
     from nuscenes_download import download, install_lock
+    from surround_near_field import ego_points, evaluate_near_field
 
 URL = "https://www.nuscenes.org/data/nuScenes-lidarseg-mini-v1.0.tar.bz2"
 SHA = "c268ecd7bfbcc5e3b66c716998fdecbc0a91a1f98f825dbd794f357957209945"
@@ -51,9 +53,7 @@ def projection(points, camera):
     return idx[inside], xy[inside], xyz[idx[inside], 2]
 
 
-def compare(points, cameras, masks, truth, *, errors=None):
-    if len(truth) != len(points) or np.any(truth > 31):
-        raise ValueError("LiDAR scan does not match lidarseg labels")
+def point_predictions(points, cameras, masks):
     # A return contributes once, using the view closest to its optical axis.
     best = np.full(len(points), -np.inf)
     chosen = np.full(len(points), -1)
@@ -79,6 +79,15 @@ def compare(points, cameras, masks, truth, *, errors=None):
         x, y = xy[keep[better]].T
         pred[ids] = mask[y, x]
         pixels_chosen[ids] = xy[keep[better]]
+    return pred, chosen, pixels_chosen
+
+
+def compare(points, cameras, masks, truth, *, errors=None, diagnostics=None):
+    if len(truth) != len(points) or np.any(truth > 31):
+        raise ValueError("LiDAR scan does not match lidarseg labels")
+    pred, chosen, pixels_chosen = point_predictions(points, cameras, masks)
+    if diagnostics is not None:
+        diagnostics["road"] = (chosen >= 0) & (pred == 0)
     valid = (chosen >= 0) & (truth != 0) & (truth != 31)
     target = np.select(
         [truth == 24, truth == 26, ((truth >= 2) & (truth <= 8)) | ((truth >= 14) & (truth <= 23))],
@@ -183,10 +192,14 @@ def evaluate(home, output, scope):
             mask, _ = cached_mask(cache, engine, image, data)
             masks.append(mask)
         points = np.fromfile(frame["lidar"], dtype="<f4").reshape(-1, 5)[:, :3]
-        counts = compare(points, frame["cameras"], masks, labels[frame["frame"]])
+        truth = labels[frame["frame"]]
+        diagnostic = {}
+        counts = compare(points, frame["cameras"], masks, truth, diagnostics=diagnostic)
+        near = evaluate_near_field(ego_points(points, frame), diagnostic["road"], truth)
         totals += counts
         samples.append(
-            dict(scene=frame["scene"], sample=frame["sample_token"], frame=number, **metrics(counts.sum(0)))
+            dict(scene=frame["scene"], sample=frame["sample_token"], frame=number,
+                 near_field=near, **metrics(counts.sum(0)))
         )
     result = dict(
         type="SurroundLidarseg",

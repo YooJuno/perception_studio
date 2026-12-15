@@ -9,16 +9,19 @@ import numpy as np
 
 if __package__:
     from .perception_data import nusc_frames
-    from .surround_lidarseg import annotations, cached_mask, compare, evaluate, metrics, model, projection
+    from .surround_lidarseg import annotations, cached_mask, compare, evaluate, metrics, model, point_predictions, projection
+    from .surround_near_field import ego_points, preview
 else:
     from perception_data import nusc_frames
-    from surround_lidarseg import annotations, cached_mask, compare, evaluate, metrics, model, projection
+    from surround_lidarseg import annotations, cached_mask, compare, evaluate, metrics, model, point_predictions, projection
+    from surround_near_field import ego_points, preview
 
 
-def paint(frame, masks):
-    points = np.fromfile(frame["lidar"], dtype="<f4").reshape(-1, 5)[:, :3]
-    mount = np.linalg.solve(frame["world_from_ego"], frame["world_from_lidar"])
-    xyz = points @ mount[:3, :3].T + mount[:3, 3]
+def paint(frame, masks, *, points=None, xyz=None):
+    if points is None:
+        points = np.fromfile(frame["lidar"], dtype="<f4").reshape(-1, 5)[:, :3]
+    if xyz is None:
+        xyz = ego_points(points, frame)
     votes = np.zeros(len(points), dtype=np.uint8)
     for camera, mask in zip(frame["cameras"], masks, strict=True):
         indices, xy, _ = projection(points, camera)
@@ -65,11 +68,14 @@ def run(home, output, token):
             (result / f"mask-{i}.png").write_bytes(cv2.imencode(".png", mask)[1].tobytes())
             (result / f"view-{i}.jpg").write_bytes(cv2.imencode(".jpg", combined)[1].tobytes())
         root = home / "surround-semantics"
+        points = np.fromfile(frame["lidar"], dtype="<f4").reshape(-1, 5)[:, :3]
+        xyz = ego_points(points, frame)
+        truth = None
+        diagnostics = {}
         if (root / "lidarseg-mini.tar.bz2").is_file():
             truth = annotations(root)[frame["frame"]]
-            points = np.fromfile(frame["lidar"], dtype="<f4").reshape(-1, 5)[:, :3]
             errors = []
-            counts = compare(points, frame["cameras"], masks, truth, errors=errors)
+            counts = compare(points, frame["cameras"], masks, truth, errors=errors, diagnostics=diagnostics)
             for i, (matrix, (xy, expected, predicted)) in enumerate(zip(counts, errors, strict=True)):
                 views[i]["scores"] = metrics(matrix)
                 image = cv2.imdecode(np.fromfile(frame["cameras"][i]["image"], dtype=np.uint8), 1)
@@ -79,7 +85,13 @@ def run(home, output, token):
                         for x, y in xy[selected]:
                             cv2.circle(overlay, (x, y), 4, color, -1)
                     (result / f"errors-{i}-{k}.jpg").write_bytes(cv2.imencode(".jpg", overlay)[1].tobytes())
-        grid = paint(frame, masks)
+        grid = paint(frame, masks, points=points, xyz=xyz)
+        # Use the same closest-pixel and optical-axis selection with or without labels.
+        if truth is None:
+            classes, selected, _ = point_predictions(points, frame["cameras"], masks)
+            diagnostics["road"] = (selected >= 0) & (classes == 0)
+        capture = preview(xyz, diagnostics["road"], truth)
+        (result / "near-field.json").write_text(json.dumps(capture, allow_nan=False, separators=(",", ":")))
         (result / "cells.png").write_bytes(cv2.imencode(".png", grid)[1].tobytes())
         plot = np.array([[30, 22, 14], [180, 215, 29], [57, 151, 247]], np.uint8)[grid]
         cv2.arrowedLine(plot, (300, 308), (300, 290), (255, 255, 255), 3, tipLength=0.35)
@@ -94,6 +106,7 @@ def run(home, output, token):
             revision=studio_models.HF_REVISION,
             weights=weights,
             resolution_m=0.1,
+            near_field=True,
             counts=np.bincount(grid.ravel(), minlength=3).tolist(),
         )
         (result / "report.json").write_text(json.dumps(report))

@@ -1,5 +1,6 @@
 #include "surround_review.hpp"
 #include "surround_scores.hpp"
+#include "surround_near_field_ui.hpp"
 #include "surround_profile_ui.hpp"
 #include "parking_sequence_ui.hpp"
 #include "parking_gaps_ui.hpp"
@@ -124,6 +125,8 @@ Review autoCpu{"surround-profile", "SurroundProfile", "auto"};
 Review ten{"surround-semantics", "SurroundLidarseg", "scores-scenes"};
 Review allFrames{"surround-semantics", "SurroundLidarseg", "scores-all"};
 LabelScores labels;
+bool nearFieldMode{};
+int nearFieldDirection{};
 Review garage3{"parking-sequences", "ParkingSequence"};
 Review garage1{"parking-sequences/data1", "ParkingSequence"};
 Review localParking{"parking-sequences/local", "ParkingSequence"};
@@ -159,7 +162,7 @@ void Photo(const fs::path &path, int slot, float width, float height)
   ImGui::Image(ImTextureID(tex.handle), {tex.width * scale, tex.height * scale});
 }
 
-void EvaluateLabels(const fs::path &home, const Json &tracking, int &frame)
+void EvaluateLabels(const fs::path &home, const Json &tracking, int &frame, int &camera)
 {
   static bool full{}, collapse{};
   if (collapse) {
@@ -201,7 +204,14 @@ void EvaluateLabels(const fs::path &home, const Json &tracking, int &frame)
   if (scores.report.is_null()) {
     ImGui::TextWrapped("nuScenes lidarseg Mini · 1.8 MB. Each visible return counts once. "
                        "Completed masks are reused if you stop and restart.");
-  } else if (const auto *row = labels.Draw(scores.report, running || road.job.Active())) {
+  } else {
+    const auto *label_row = labels.Draw(scores.report, running || road.job.Active());
+    const auto *near_row = DrawNearFieldScores(scores.report, running || road.job.Active(), nearFieldDirection);
+    const auto *row = near_row ? near_row : label_row;
+    if (!row) {
+      ImGui::TreePop();
+      return;
+    }
     const auto &token = row->at("sample");
     int target = row->at("frame").get<int>() - 1;
     if (!tracking.is_null()) {
@@ -216,7 +226,13 @@ void EvaluateLabels(const fs::path &home, const Json &tracking, int &frame)
       frame = target;
       road.error.clear();
       road.job.StartSemantics(home, token.get<std::string>());
-      labels.focus = collapse = true;
+      labels.focus = near_row == nullptr;
+      nearFieldMode = near_row != nullptr;
+      if (nearFieldMode) {
+        camera = nearFieldDirection ? 3 : 0;
+        labels.errors = false;
+      }
+      collapse = true;
     }
   }
   ImGui::TreePop();
@@ -229,7 +245,7 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
       OpenNuScenesMiniDownload();
     return;
   }
-  EvaluateLabels(home, tracking, frame);
+  EvaluateLabels(home, tracking, frame, camera);
   const bool standalone = tracking.is_null();
   const int count = standalone ? 404 : int(tracking.at("frames").size());
   int n = frame + 1;
@@ -255,6 +271,13 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
     }
     return;
   }
+  static NearFieldPanel near_field;
+  const bool has_near = road.report.value("near_field", false);
+  if (has_near) {
+    SameLineIfFits("Near vehicle");
+    ImGui::Checkbox("Near vehicle", &nearFieldMode);
+  }
+  const bool show_near = has_near && nearFieldMode;
   const auto &views = road.report.at("cameras");
   SameLineIfFits("CAM_FRONT_RIGHT       ");
   ImGui::SetNextItemWidth(178);
@@ -267,7 +290,10 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
   if (road.job.Active() && labels.focus)
     return;
   const bool errors = labels.Errors(views, camera);
-  if (!errors)
+  if (show_near) {
+    near_field.Prepare(road.result / "near-field.json");
+    near_field.Controls();
+  } else if (!errors)
     ImGui::TextWrapped("%s   ·   Road in teal, sidewalk in blue, road users in orange. Grid shows measured road and "
                      "elevated returns only. Dark cells are unknown.",
                      Str(road.report.at("scene")));
@@ -295,7 +321,12 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
         wide ? area.y : area.y - side - 6);
   if (wide)
     ImGui::SetCursorPos({start.x + area.x - side, start.y});
-  Photo(road.result / "map.png", 1, wide ? side : area.x, side);
+  if (show_near) {
+    if (!wide) ImGui::SetCursorPosX(start.x + (area.x-side)*.5f);
+    near_field.Draw(side);
+  } else {
+    Photo(road.result / "map.png", 1, wide ? side : area.x, side);
+  }
 }
 
 void Slots(const fs::path &home)

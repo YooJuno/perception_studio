@@ -1,0 +1,99 @@
+{
+  "dataset": "nuScenes Mini lidarseg, 10 drives and 404 annotated LiDAR keyframes",
+  "protocol": "Fit planes separately from road mask projections and official road labels. Compare elevated returns at 0.22\u20132.3 m, within 8 m beyond each bumper position and 2.2 m corridor width. Label positives are measured non-flat structures at the same reference height. Count per return, excluding ego and noise. An unavailable predicted fit falls back to ego height.",
+  "corroboration": "Independently loaded raw LiDAR returns, sensor calibrations and official lidarseg labels from the archive. Checked all per-frame confusion counts using saved planes in ego coordinates.",
+  "count_order": [
+    "matched",
+    "extra",
+    "missed",
+    "negative"
+  ],
+  "default_geometry_m": {
+    "front_bumper": 3.6,
+    "rear_bumper": 1.1,
+    "width": 2.2,
+    "range": 8,
+    "min_height": 0.22,
+    "max_height": 2.3
+  },
+  "frames": 404,
+  "planes": {
+    "labeled": 404,
+    "camera": 400
+  },
+  "totals": {
+    "front": {
+      "ego": [
+        6231,
+        144,
+        192,
+        263321
+      ],
+      "ground": [
+        6262,
+        10,
+        161,
+        263455
+      ]
+    },
+    "rear": {
+      "ego": [
+        51683,
+        1354,
+        130,
+        88704
+      ],
+      "ground": [
+        51672,
+        248,
+        141,
+        89810
+      ]
+    }
+  },
+  "sample_280": {
+    "fits": {
+      "predicted": true,
+      "reference": true
+    },
+    "road_plane": [
+      -0.019611729492995087,
+      0.015552190422586721,
+      0.14866830052145763
+    ],
+    "reference_plane": [
+      -0.020606961096372358,
+      0.008359491227090758,
+      0.10848061252008595
+    ],
+    "front": {
+      "ego": [
+        26,
+        0,
+        14,
+        633
+      ],
+      "ground": [
+        28,
+        0,
+        12,
+        633
+      ]
+    },
+    "rear": {
+      "ego": [
+        0,
+        244,
+        0,
+        142
+      ],
+      "ground": [
+        0,
+        0,
+        0,
+        386
+      ]
+    }
+  },
+  "report_sha256": "27a5812ed85d6e7b071a7de8115d3ee01983bc5d65eeb5244c716f0ae3a0ff2f"
+}

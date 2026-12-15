@@ -4,12 +4,30 @@ from tempfile import TemporaryDirectory
 import unittest
 import numpy as np
 
+from tools.surround_near_field import ground_plane, evaluate_near_field
+
 from tools.parking_data import TestArchive, TOTAL
 from tools.parking_vision import score
 from tools.surround_depth import load_scan, project, refine
 from tools.surround_motion import twists, integrate, compare
 from tools.surround_observations import observations
 from tools.surround_semantics import paint
+
+
+class NearFieldTests(unittest.TestCase):
+    def test_sloped_ground_and_height_band(self):
+        x, y = np.meshgrid(np.linspace(-10, 10, 85), np.linspace(-5, 5, 41))
+        z = .07*x + .035*y + .02
+        xyz = np.c_[x.ravel(), y.ravel(), z.ravel()]
+        obstacle = np.array([[6., .2, .07 * 6 + .035 * .2 + .02 + .45]])
+        points = np.vstack((xyz, obstacle))
+        marked = np.r_[np.full(len(xyz), 24), 9]
+        road = marked == 24
+        np.testing.assert_allclose(ground_plane(points, road), [.07,.035,.02], atol=1e-8)
+        result = evaluate_near_field(points, road, marked)
+        self.assertEqual(result["front"]["ground"][:3], [1,0,0])
+        self.assertGreater(result["front"]["ego"][1], 0)
+        self.assertIsNone(ground_plane(points, np.zeros(len(points), bool)))
 
 
 class DepthTests(unittest.TestCase):

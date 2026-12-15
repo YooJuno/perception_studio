@@ -307,6 +307,12 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 - **집계 단위** — 한 픽셀에 겹친 점 중 가장 가까운 점만 채택. 카메라가 겹치면 광축에 가장 가까운 시점으로 한 번만 집계. 자차와 노이즈 제외. 도로는 주행 가능 표면, 교통 참여자는 사람과 탈것을 묶어 비교. 카메라와 LiDAR의 시차·가림·분류 기준 차이가 포함된 투영 일치도.
 - [전체 404프레임](docs/experiments/surround-lidarseg-all.json)에서 영상 2,424장, 유효 점 8,058,182개. 도로 IoU 78.6%, 보도 35.4%, 교통 참여자 64.5%. 보도는 정밀도 57.3%, 재현율 48.0%로 누락이 많음. [10개 씬의 첫 프레임](docs/experiments/surround-lidarseg-scenes.json)만 선택한 결과는 전체 평가의 해당 10개 프레임과 일치.
 
+**차량 앞뒤 근거리 검수** · **Road and obstacles → Segment six views → Near vehicle**. 차량 앞뒤의 좁은 구간에서 범퍼 기준 가장 가까운 높은 반사점과 도로가 관측된 1 m 구간 수를 보여준다. **Corridor settings**에서 폭·거리·범퍼 위치·최소 높이를 조절. 기본 폭 2.2 m, 범퍼 바깥 8 m, 높이 22 cm–2.3 m. 반사점이 없는 영역은 검은 배경으로 남는다.
+
+- **Use road plane**으로 자차 좌표 높이와 주변 도로 평면 기준 높이를 전환. 카메라가 도로로 분류한 위치의 LiDAR 점으로 평면을 맞춘다. 제한된 관측으로 평면을 계산할 수 없으면 자차 좌표 높이 사용.
+- **Reference returns**는 별도로 맞춘 공식 도로 평면에서 높이 범위를 적용한 lidarseg 구조물의 위치를 표시. **Compare with LiDAR labels → Near-field evaluation**에서 두 높이 기준의 대응·추가·누락 비교. **Inspect largest reduction**은 선택한 앞 또는 뒤 구간에서 추가가 가장 많이 줄어든 녹화를 연다. 이전 결과는 **Recheck**로 갱신.
+- [nuScenes Mini 404프레임 검증](docs/experiments/stradvision-near-field.json)에서 카메라 도로 평면은 400장으로 계산. 앞쪽 추가 반사점은 144 → 10개, 누락 192 → 161개. 뒤쪽 추가 반사점은 1,354 → 248개, 누락 130 → 141개. 녹화된 반사점에 대한 비교로, 데이터에서 관측되지 않은 영역은 별도 확인이 필요하다.
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |
