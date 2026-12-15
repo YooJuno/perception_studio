@@ -266,6 +266,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 - **검수** — Next view change는 연속 프레임의 대표 카메라 전환, Next ID switch는 ID 변경, Parked car drift는 주차 차량 라벨에 연속 대응한 동일 ID의 추정 속도가 0.5 m/s를 넘는 장면. Position error and timing에서 지연 및 오차 확인.
 - **평가** — 추적 완료 후에만 정답 사용. 같은 종류·수평 거리 2 m 이내에서 TrackEval 1.3.0의 CLEAR와 Identity로 대응. 추적기마다 대응 표본 수가 다르며 nuScenes 공식 순위용 점수와 별도. Fusion Stop은 위치 변화가 작은 차량의 속도를 0 쪽으로 보정. 30 m에서 실제 변위 기준 속도 1 m/s 초과인 연속 관측 421쌍 중 2쌍을 0.5 m/s 이하로 추정.
 
+**CPU 처리 시간** · Tracking → Sensors → Profile CPU에서 Run serial과 Run auto로 OpenCV 병렬 처리 끔·자동 비교. 모델 준비와 1회 예열 후 10개 씬의 첫 3프레임씩 총 30묶음 측정. 각 묶음은 6장 읽기와 디코딩, 캐시 없는 YOLOX-s 순차 추론, LiDAR 읽기·투영, Fusion KF. 영상 표시와 사후 평가 시간 제외. Copy report는 입력 및 가중치 해시와 측정 환경을 포함한 JSON 복사.
+
+[macOS arm64, OpenCV 4.11.0 측정](docs/experiments/surround-profile.json)에서 전체 시간 중앙값은 병렬 처리 끔 2,187 ms, 자동 865 ms. 자동 설정에서 1.15묶음/초, 작업 프로세스 최대 상주 메모리 675 MiB. 실제 사용 스레드 수는 운영체제와 백엔드에 따라 달라짐.
+
 **가림 전후 ID** · Tracking → After occlusion에서 ID가 바뀐 사례부터 전후 영상과 확대 화면 확인. [nuScenes Mini 가시성별 결과](docs/experiments/surround-visibility.json). 동일 씬·거리 안에서 같은 객체의 주석이 연속되고, 가시성이 60% 이상에서 0–40% 구간을 거쳐 60% 이상으로 돌아온 경우만 포함. 양 끝에서 실제로 관측해 정답과 연결한 경우만 ID 유지 여부를 비교. 예측만 이어진 프레임은 제외.
 
 15 m 이내 404프레임에서 가림 구간 27건. Fusion KF는 직전에 24건, 양쪽에서 21건을 관측했고 17건에서 같은 ID를 유지. Camera KF는 각각 12건, 7건, 3건. 가시성 라벨은 사후 평가에만 사용.

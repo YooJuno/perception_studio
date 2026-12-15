@@ -654,6 +654,8 @@ void DrawSurroundTracking(const fs::path& home)
         }
         if (can_mode) surround::VehicleSettings();
         else ImGui::SetItemTooltip("YOLOX-s and TrackEval are installed on first use. Uses recorded ego poses and camera calibration.");
+        if (!can_mode && fs::is_regular_file(raw / "v1.0-mini/scene.json", ec))
+          surround::ProfileButton(home, job.Active());
         if (report.is_null())
           ImGui::TextWrapped("%s", can_mode ? "Compare recorded poses, bicycle and 4-wheel odometry with Fusion KF. Downloads nuScenes CAN bus (781 MB) on first use."
                                              : "Compare camera and camera + LiDAR tracking on six views. Inspect ID changes between views.");

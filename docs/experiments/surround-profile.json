@@ -1,0 +1,80 @@
+{
+  "serial": {
+    "type": "SurroundProfile",
+    "schema_version": 1,
+    "protocol": "nuscenes-mini-yolox-s-fusion-kf-v1",
+    "system": "Darwin",
+    "machine": "arm64",
+    "opencv": "4.11.0",
+    "mode": "serial",
+    "reported_threads": 1,
+    "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+    "samples_sha256": "1db03aa478ca36354a81228c9e35be4f6a57220bb1914ca223b2514685e91696",
+    "measurements": 321,
+    "tracks": 344,
+    "frames": 30,
+    "peak_mib": 665.75,
+    "groups_per_second": 0.45612768690754685,
+    "ms": {
+      "read": {
+        "p50": 21.865895541850477,
+        "p95": 30.9665315086022
+      },
+      "detect": {
+        "p50": 2153.916416980792,
+        "p95": 2214.8872045683675
+      },
+      "fuse": {
+        "p50": 5.464312504045665,
+        "p95": 6.957566359778866
+      },
+      "track": {
+        "p50": 0.47204154543578625,
+        "p95": 1.5604562766384327
+      },
+      "total": {
+        "p50": 2187.0290000224486,
+        "p95": 2241.1165623925626
+      }
+    }
+  },
+  "auto": {
+    "type": "SurroundProfile",
+    "schema_version": 1,
+    "protocol": "nuscenes-mini-yolox-s-fusion-kf-v1",
+    "system": "Darwin",
+    "machine": "arm64",
+    "opencv": "4.11.0",
+    "mode": "auto",
+    "reported_threads": 8,
+    "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+    "samples_sha256": "1db03aa478ca36354a81228c9e35be4f6a57220bb1914ca223b2514685e91696",
+    "measurements": 321,
+    "tracks": 344,
+    "frames": 30,
+    "peak_mib": 675.46875,
+    "groups_per_second": 1.150732708213158,
+    "ms": {
+      "read": {
+        "p50": 24.213520460762084,
+        "p95": 33.80951505387202
+      },
+      "detect": {
+        "p50": 832.5096459593624,
+        "p95": 865.7050644280389
+      },
+      "fuse": {
+        "p50": 5.068208440206945,
+        "p95": 6.862258195178583
+      },
+      "track": {
+        "p50": 0.4272080259397626,
+        "p95": 1.4876105356961487
+      },
+      "total": {
+        "p50": 864.8163540055975,
+        "p95": 903.4399021358695
+      }
+    }
+  }
+}

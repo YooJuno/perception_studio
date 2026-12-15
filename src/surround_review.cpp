@@ -1,5 +1,6 @@
 #include "surround_review.hpp"
 #include "surround_scores.hpp"
+#include "surround_profile_ui.hpp"
 #include "parking_sequence_ui.hpp"
 #include "parking_gaps_ui.hpp"
 #include "fusion_report_job.hpp"
@@ -58,6 +59,9 @@ struct Review {
     if (doc.at("type") == "SurroundSemantics") {
       if (doc.at("cameras").size() != 6)
         throw std::runtime_error("Incomplete camera set.");
+    } else if (doc.at("type") == "SurroundProfile") {
+      if (doc.at("frames") != 30 || doc.at("mode") != runsFolder)
+        throw std::runtime_error("Incomplete CPU profile.");
     } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
       throw std::runtime_error("No samples in this review.");
     }
@@ -111,6 +115,8 @@ struct Review {
 };
 
 Review road{"surround-semantics", "SurroundSemantics"};
+Review serialCpu{"surround-profile", "SurroundProfile", "serial"};
+Review autoCpu{"surround-profile", "SurroundProfile", "auto"};
 Review ten{"surround-semantics", "SurroundLidarseg", "scores-scenes"};
 Review allFrames{"surround-semantics", "SurroundLidarseg", "scores-all"};
 LabelScores labels;
@@ -701,9 +707,50 @@ void VehicleSettings()
   }
 }
 
+void ProfileButton(const fs::path &home, bool busy)
+{
+  const bool active = serialCpu.job.Active() || autoCpu.job.Active();
+  SameLineIfFits("Profile CPU");
+  if (ImGui::Button(active ? "Profiling…" : "Profile CPU"))
+    ImGui::OpenPopup("CPU profile");
+  ImGui::SetNextWindowSize({std::min(605.f, ImGui::GetMainViewport()->WorkSize.x - 30), 0},
+                           ImGuiCond_Always);
+  if (!ImGui::BeginPopup("CPU profile"))
+    return;
+  ImGui::TextWrapped("nuScenes Mini · 30 groups, each with 6 images and one scan. "
+                     "YOLOX-s runs without cached detections, followed by LiDAR fusion and a Kalman filter.");
+  serialCpu.Latest(home);
+  autoCpu.Latest(home);
+  if (active) {
+    auto &worker = serialCpu.job.Active() ? serialCpu : autoCpu;
+    static std::string progress;
+    static double refresh{};
+    if (ImGui::GetTime() > refresh) {
+      refresh = ImGui::GetTime() + .5;
+      progress = worker.job.SurroundProgress();
+    }
+    worker.Start("", progress.empty() ? "Warming up…" : progress.c_str());
+  } else {
+    ImGui::BeginDisabled(busy);
+    if (serialCpu.Start("Run serial", ""))
+      serialCpu.job.StartProfile(home, false);
+    ImGui::SameLine();
+    if (autoCpu.Start("Run auto", ""))
+      autoCpu.job.StartProfile(home, true);
+    ImGui::EndDisabled();
+  }
+  for (const auto *r : {&serialCpu, &autoCpu})
+    if (!r->error.empty())
+      ImGui::TextWrapped("%s", r->error.c_str());
+  CompareProfiles(serialCpu.report, autoCpu.report);
+  if (ImGui::Button("Close"))
+    ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
+}
+
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -738,7 +785,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu})
     panel->job.Cancel();
 }
 
