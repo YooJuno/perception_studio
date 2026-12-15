@@ -39,15 +39,23 @@ def motion_features(targets):
     return np.column_stack((history.reshape(len(history), -1), rates.reshape(len(rates), -1), speeds))
 
 
-def benchmark(recordings, output, steps, interval_ms, epochs, ridge, motion_ablation=False):
+def benchmark(recordings, output, steps, interval_ms, epochs, ridge, motion_ablation=False, sensor_ablation=False):
     frames = [frame for recording in recordings for frame in records(recording / "frames.jsonl")]
     seen = {key(frame) for frame in frames}
     if len(seen) != len(frames):
         raise ValueError("The supplied recordings contain duplicate frames")
     input_scenes = {key(frame)[:2] for frame in frames}
+    motion_ablation = motion_ablation or sensor_ablation
     history_offsets = MOTION_HISTORY_NS if motion_ablation else ()
     targets = list(future_trajectory_targets(frames, steps, interval_ms * 1_000_000,
                                              history_offsets_ns=history_offsets))
+    if sensor_ablation:
+        if __package__:
+            from . import planner_sensors as sensors
+        else:
+            import planner_sensors as sensors
+        total_targets = len(targets)
+        targets = sensors.causal_targets(frames, targets)
     counts = Counter(key(target)[:2] for target in targets)
     if len(counts) < 2 or counts.keys() != input_scenes:
         raise ValueError("Choose at least two scenes with complete trajectory windows in every scene")
@@ -57,6 +65,9 @@ def benchmark(recordings, output, steps, interval_ms, epochs, ridge, motion_abla
         history = motion_features(targets)
         inputs = {MOTION_MODELS[0][0]: (history, ("ego_history",)),
                   MOTION_MODELS[1][0]: (np.column_stack((history, pixels)), ("ego_history", *rig))}
+        if sensor_ablation:
+            models = tuple((model, True) for model in sensors.MODELS)
+            inputs = sensors.sensor_inputs(frames, targets, history, pixels, rig)
         epochs = 0
     else:
         inputs = {model: (pixels, rig) for model, _ in models}
@@ -77,8 +88,16 @@ def benchmark(recordings, output, steps, interval_ms, epochs, ridge, motion_abla
                 test_features = (features[testing], channels, offsets)
                 checkpoint = output / f"fold-{fold:02d}-{model}.npz"
                 result = Path(work) / f"{model}.jsonl"
+                blocks = []
+                if sensor_ablation:
+                    start = history.shape[1]
+                    if rig[0] in channels:
+                        blocks.append(slice(start, start + pixels.shape[1]))
+                        start += pixels.shape[1]
+                    if "lidar_bev" in channels:
+                        blocks.append(slice(start, None))
                 fitted = fit(None, train_targets, checkpoint, ridge, epochs, residual, features=train_features,
-                             feature_scale_floor=RIDGE_SCALE_FLOOR if motion_ablation else None)
+                             feature_scale_floor=RIDGE_SCALE_FLOOR if motion_ablation else None, scale_blocks=blocks)
                 predict(None, test_targets, checkpoint, result, features=test_features)
                 predictions[model].extend(records(result))
                 fold_report["models"][model] = {**fitted, "checkpoint": checkpoint.name}
@@ -92,6 +111,13 @@ def benchmark(recordings, output, steps, interval_ms, epochs, ridge, motion_abla
                       for target in targets for camera in frame_times[key(target)]["cameras"]]
         report.update(history_offset_ns=list(history_offsets), ridge_scale_floor=RIDGE_SCALE_FLOOR,
                       camera_offset_from_pose_ms=[min(offsets_ms), max(offsets_ms)])
+    if sensor_ablation:
+        labels = {"constant_velocity": "Constant velocity", **sensors.MODELS}
+        report.update(model_order=list(labels), excluded_future_camera_frames=total_targets - len(targets),
+                      sensor_scaling="inverse_sqrt_block_width", full_sensor_weight_mps=1.,
+                      lidar_grid_edges_m=[axis.tolist() for axis in sensors.EDGES], sensor_ablation=True)
+        for model, label in labels.items():
+            report["models"][model]["display_name"] = label
     for model, rows in predictions.items():
         write_rows(output / f"{model}.jsonl", rows)
     with (output / "comparison.json").open("x", encoding="utf-8") as destination:

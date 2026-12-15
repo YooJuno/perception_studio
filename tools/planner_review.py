@@ -10,12 +10,12 @@ import cv2
 import numpy as np
 
 if __package__:
-    from .planner_benchmark import MODELS, MOTION_MODELS
+    from .planner_benchmark import MODELS, MOTION_MODELS, benchmark as run_benchmark
     from .nuscenes_download import cancel
     from .research_results import (aligned_trajectories, future_trajectory_targets, import_alpamayo,
                                    records, save_scene, scene_payload)
 else:
-    from planner_benchmark import MODELS, MOTION_MODELS
+    from planner_benchmark import MODELS, MOTION_MODELS, benchmark as run_benchmark
     from nuscenes_download import cancel
     from research_results import (aligned_trajectories, future_trajectory_targets, import_alpamayo,
                                   records, save_scene, scene_payload)
@@ -25,7 +25,8 @@ LABELS = {"stop": "Stopping", "restart": "Restarting", "left_turn": "Left turn",
           "stationary": "Stationary"}
 NAMES = ("Recorded", "Constant velocity", "Joint direct", "Joint residual")
 MOTION_NAMES = ("Recorded", "Constant velocity", "Past motion", "Past motion + cameras")
-COLORS = ("#293849", "#a45e24", "#7161a3", "#126e8e")
+SENSOR_NAMES = ("Recorded", "Motion", "Cameras", "LiDAR", "Cameras + LiDAR")
+COLORS = ("#293849", "#a45e24", "#7161a3", "#126e8e", "#078246")
 
 
 def export_case(frame, target, paths, errors, event, destination, names=NAMES, vla=None):
@@ -39,10 +40,10 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     if pixels is None or list(pixels.shape[1::-1]) != camera["image_size"]:
         raise ValueError(f"Cannot read review camera {camera['image']}")
 
-    name = LABELS.get(event, "Trajectory comparison")
+    name = LABELS.get(event, event if names == SENSOR_NAMES else "Trajectory comparison")
     horizon = target["future_offset_ns"][-1] / 1e9
     figure, (image, map_axes) = plt.subplots(1, 2, figsize=(11.2, 5.8), gridspec_kw={"width_ratios": [1.35, 1.]})
-    figure.subplots_adjust(left=.05, bottom=.18, right=.955, top=.78, wspace=.2)
+    figure.subplots_adjust(left=.05, bottom=.18, right=.955, top=.75 if names == SENSOR_NAMES else .78, wspace=.2)
     figure.text(.05, .923, name, fontsize=20, fontweight="bold", color="#192b42")
     figure.text(.05, .865, f"{frame['scene']} · Frame {frame['frame']}", fontsize=10, color="#4a5c71")
     figure.text(.05, .815, "ADE   " + "   /   ".join(f"{label} {value:.2f} m" for label, value in zip(names[1:], errors)),
@@ -50,6 +51,26 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     image.imshow(cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB))
     image.set_title("Front camera", loc="left", fontsize=11)
     image.set_axis_off()
+    if names == SENSOR_NAMES:
+        if __package__:
+            from .planner_sensors import cloud
+            from .occupancy_review import project
+        else:
+            from planner_sensors import cloud
+            from occupancy_review import project
+        raw, ego = cloud(frame)
+        xy, depth = project(raw, camera, pixels.shape[1], pixels.shape[0])
+        image.scatter(*xy.T, c=depth, cmap="viridis_r", vmin=0, vmax=45, s=1.3, linewidths=0)
+        image.set_title("Front camera + projected LiDAR", loc="left", fontsize=11)
+        region = (ego[:, 2] > .25) & (ego[:, 2] < 3.5)
+        map_axes.scatter(-ego[region, 1], ego[region, 0], s=1, color="#a9b7c5", linewidths=0)
+        extent = np.vstack(paths)
+        pad = max(.5, np.abs(extent).max() * .12)
+        radius = max(1.25, np.abs(extent[:, 1]).max() + pad, .5 * np.abs(extent[:, 0]).max())
+        map_axes.set_xlim(-radius, radius)
+        map_axes.set_ylim(min(-pad, extent[:, 0].min() - pad), max(2., extent[:, 0].max() + pad))
+        if "stationary" in target["motion_labels"]:
+            map_axes.add_patch(plt.Circle((0, 0), .5, color="#677586", fill=False, linestyle=":"))
 
     overlay = []
     for index, (label, color, trajectory) in enumerate(zip(names, COLORS, paths)):
@@ -61,9 +82,9 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     map_axes.set_title(f"{horizon:g} s · Ego coordinates", loc="left", fontsize=11)
     map_axes.set_xlabel("Right (m)")
     map_axes.set_ylabel("Forward (m)")
-    map_axes.set_aspect("equal", adjustable="datalim")
+    map_axes.set_aspect("equal", adjustable="box" if names == SENSOR_NAMES else "datalim")
     map_axes.grid(color="#e1e6ed", linewidth=.8)
-    figure.legend(*map_axes.get_legend_handles_labels(), loc="lower center", frameon=False, ncol=4, fontsize=9)
+    figure.legend(*map_axes.get_legend_handles_labels(), loc="lower center", frameon=False, ncol=len(names), fontsize=9)
     destination.mkdir(parents=True)
     figure.savefig(destination / "review.png", dpi=175)
     plt.close(figure)
@@ -82,36 +103,79 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES, v
     (destination / "metrics.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
-def review(recordings, benchmark, output):
+def review(recordings, benchmark, output, sensors=False):
     targets = list(records(benchmark / "targets.jsonl"))
     is_ablation = bool(targets and "history_xy_yaw" in targets[0])
     models = MOTION_MODELS if is_ablation else MODELS
     names = MOTION_NAMES if is_ablation else NAMES
+    if sensors:
+        if __package__:
+            from .planner_sensors import MODELS as sensor_models
+        else:
+            from planner_sensors import MODELS as sensor_models
+        models = tuple((model, True) for model in sensor_models)
+        names = SENSOR_NAMES
     frames = {(row["dataset"], row["scene"], row["frame"]): row
               for recording in recordings for row in records(recording / "frames.jsonl")}
     results = [list(aligned_trajectories(targets, list(records(benchmark / f"{model}.jsonl")))) for model, _ in models]
     cases = []
-    for (target, measured, first), (_, _, second) in zip(*results):
-        plans = [np.asarray(target["constant_velocity_xy"]), first, second]
+    for rows in zip(*results):
+        target, measured, _ = rows[0]
+        plans = [row[2] for row in rows]
+        if not sensors:
+            plans.insert(0, np.asarray(target["constant_velocity_xy"]))
         errors = [float(np.linalg.norm(plan - measured, axis=1).mean()) for plan in plans]
         cases.append((target, [measured, *plans], errors))
-    comparison_index = 1 if is_ablation else 0
+    comparison_index = 1 if is_ablation and not sensors else 0
     ranked = sorted(cases, key=lambda row: (-abs(row[2][-1] - row[2][comparison_index]), row[0]["scene"], row[0]["frame"]))
     chosen = {}
     for name in LABELS:
         item = next((row for row in ranked if name in row[0]["motion_labels"] and row[0]["frame"] not in chosen), None)
         if item is not None:
             chosen[item[0]["frame"]] = (name, item)
+    if sensors and ranked:
+        # Compare the effect of adding LiDAR with the same history and cameras.
+        for direction, label in ((1, "Lower error with LiDAR"), (-1, "Higher error with LiDAR")):
+            item = max(ranked, key=lambda row: direction * (row[2][1] - row[2][-1]))
+            if direction * (item[2][1] - item[2][-1]) > 0:
+                chosen.setdefault(item[0]["frame"], (label, item))
+        quiet = [row for row in ranked if "stationary" in row[0]["motion_labels"]
+                 and np.linalg.norm(row[1][0], axis=1).max() <= .5]
+        if quiet:
+            item = max(quiet, key=lambda row: np.linalg.norm(row[1][-1], axis=1).max())
+            if np.linalg.norm(item[1][-1], axis=1).max() > .5:
+                chosen[item[0]["frame"]] = ("Stationary drift", item)
     if not chosen and ranked:
         chosen[ranked[0][0]["frame"]] = ("worst", ranked[0])
     if not chosen:
         raise ValueError("No held-out predictions for the review")
     for token, (event, (target, paths, errors)) in chosen.items():
+        if not token or token in (".", "..") or "/" in token or "\\" in token or Path(token).drive:
+            raise ValueError("Invalid review frame identifier")
         frame = frames[(target["dataset"], target["scene"], token)]
         if frame["ego_timestamp_ns"] != target["timestamp_ns"] or frame["timestamp_domain"] != target["timestamp_domain"]:
             raise ValueError(f"Review recording time does not match the target for {token}")
         export_case(frame, target, paths, errors, event, output / token, names)
     return {"scenes": list(chosen), "output": str(output)}
+
+
+def review_sensors(recording, output):
+    if recording.is_file():
+        if recording.name != "frames.jsonl":
+            raise ValueError("Choose a prepared nuScenes frames.jsonl")
+        recording = recording.parent
+    if output.exists():
+        raise ValueError("Choose a new comparison directory")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as work:
+        stage = Path(work) / "result"
+        scores = run_benchmark([recording], stage, 6, 500, 0, .1, sensor_ablation=True)
+        cases = review([recording], stage, stage / "review", sensors=True)
+        report = {"type": "SensorTrajectoryReview", "schema_version": 1, "frames": scores["evaluation_frames"],
+                  "scenes": scores["scenes"], "reviewed_frames": len(cases["scenes"])}
+        (stage / "report.json").write_text(json.dumps(report, indent=2) + "\n", encoding="utf-8")
+        stage.rename(output)
+    return output / "report.json"
 
 
 def review_alpamayo(recording, associations, output, step_ms=100, trajectory_set=0, sample=0):
@@ -163,6 +227,7 @@ if __name__ == "__main__":
     parser.add_argument("recordings", type=Path, nargs="+")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--benchmark", type=Path)
+    mode.add_argument("--sensor-ablation", action="store_true")
     mode.add_argument("--vla-manifest", type=Path)
     parser.add_argument("--step-ms", type=int, default=100)
     parser.add_argument("--trajectory-set", type=int, default=0)
@@ -171,7 +236,11 @@ if __name__ == "__main__":
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, cancel)
     try:
-        if args.vla_manifest:
+        if args.sensor_ablation:
+            if len(args.recordings) != 1:
+                raise ValueError("Choose one nuScenes recording containing several scenes")
+            print(review_sensors(args.recordings[0], args.output))
+        elif args.vla_manifest:
             if len(args.recordings) != 1:
                 raise ValueError("Choose one prepared recording for Alpamayo review")
             print(review_alpamayo(args.recordings[0], args.vla_manifest, args.output,

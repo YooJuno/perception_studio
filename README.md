@@ -705,6 +705,26 @@ perception_studio vision --trajectory-review motion-comparison
 
 점수 화면에 정차 중 예측 이동을 표시한다. 기록상 정차이며 원점에서 0.5 m 이내로 움직인 프레임을 기준으로, 각 모델이 예측 구간 안에서 0.5 m를 넘긴 횟수와 최대 이동 거리 P95를 집계한다. 3초 ADE는 nuScenes Mini 305프레임에서 등속 1.07 m, 과거 움직임 1.02 m, 과거 움직임 + 카메라 2.60 m였다. KITTI Raw 0018·0051·0084를 추가한 9개 주행 2,063프레임에서는 각각 1.83 m, 3.17 m, 4.30 m였다. 재출발 5개 구간의 79프레임에서는 각각 1.69 m, 1.49 m, 2.97 m였다.
 
+#### 카메라·LiDAR 주행 궤적 비교
+
+**Driving examples → Download nuScenes Mini…**에서 장면을 두 개 이상 가져온 뒤 **Vision → Tools → Driving models → Trajectory review → Compare cameras + LiDAR**를 누른다. **All frames**에서 정차·정지 진입·좌회전·우회전 등 기록에 있는 조건을 고른다. **View cases**에서 전방 영상에 투영한 LiDAR와 실제·예측 궤적을 확인한다. 점선 원은 정차 시 0.5 m 기준이다.
+
+Mini 10장면에서 1.5초 이력과 3초 정답이 있는 305개 구간 중 카메라가 LiDAR보다 늦은 78개를 제외했다. 227개 구간을 모든 모델에 공통 사용하고 한 장면씩 학습에서 제외해 예측했다. 0.5초 간격 6개 지점의 평균 거리 오차가 ADE, 마지막 지점의 오차가 FDE다.
+
+| 입력 | ADE (m) | FDE (m) |
+|---|---:|---:|
+| 등속 외삽 | 1.155 | 2.498 |
+| 과거 움직임 | 1.067 | 2.355 |
+| 움직임 + 카메라 6대 | 0.960 | 2.141 |
+| 움직임 + LiDAR | 1.090 | 2.400 |
+| 움직임 + 카메라 6대 + LiDAR | 0.970 | 2.165 |
+
+영상은 카메라별 12×6 밝기, LiDAR는 차량 좌표계 4 m 격자의 높이 두 구간별 반사점 수를 사용한다. 이 특징을 과거 움직임과 결합해 등속 예측의 잔차를 ridge 회귀로 학습한다. 학습 장면으로만 표준화하며 카메라와 LiDAR의 각 특징 묶음은 차원 수의 제곱근으로 나눈다. 직전 속도가 1 m/s보다 낮으면 센서 입력 가중치를 속도에 비례해 줄인다.
+
+같은 Mini에서 입력 가중치를 조정한 탐색 실험이다. 정지 진입은 1회에 해당하는 5개 구간뿐이며 재출발은 없었다. 융합 모델은 정차 42개 구간 중 19개에서 0.5 m를 넘는 움직임을 예측했다. 이 비교는 기록된 주행의 개방루프 예측이다. 아래 Waymax 폐루프 실험은 차량 상태와 도로 정보를 사용한다.
+
+#### Alpamayo 궤적 검수
+
 Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져온다. 매칭 파일 JSONL에 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `output`을 한 줄씩 기록한다. `output`은 해당 t0의 공식 `output.safetensors` 경로다. `--step-ms`에는 사용한 모델의 예측 간격을 지정한다. 다중 후보의 `--trajectory-set`과 `--sample`은 평가 전에 정한다.
 
 **Vision → Tools → Driving models → Trajectory review → Import Alpamayo output**에서 매칭 파일과 후보 번호를 선택할 수 있다. 공식 0.1초 간격 출력과 차량이 기록한 3초 궤적을 비교해 ADE/FDE를 표시한다. 같은 폴더에 공식 `output.json`이 있으면 선택한 후보의 설명과 당시 내비게이션 입력도 함께 표시한다. [NVIDIA 원본 출력 형식](https://github.com/NVlabs/alpamayo2-edge/blob/02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e/src/alpamayo2_edge/inference.py)

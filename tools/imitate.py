@@ -103,7 +103,15 @@ def velocity_prior(targets, steps):
     return prior
 
 
-def fit(recording, targets, output, regularization, epochs=0, residual=False, features=None, feature_scale_floor=None):
+def weight_sensors(x, targets, offsets, start, full_speed):
+    # The first constant-velocity waypoint depends only on the last two measured poses.
+    prior = velocity_prior(targets, len(offsets))
+    speed = np.linalg.norm(prior[:, 0], axis=1) * (1e9 / offsets[0])
+    x[:, start:] *= np.minimum(1., speed / full_speed)[:, None]
+
+
+def fit(recording, targets, output, regularization, epochs=0, residual=False, features=None,
+        feature_scale_floor=None, scale_blocks=()):
     x, rig, offsets = examples(recording, targets) if features is None else features
     reference = np.asarray([row["recorded_xy"] for row in targets], dtype=float)
     if reference.shape != (len(x), len(offsets), 2) or not np.isfinite(reference).all():
@@ -119,7 +127,15 @@ def fit(recording, targets, output, regularization, epochs=0, residual=False, fe
         params = {}
         if feature_scale_floor is not None:
             params["ridge_scale"] = np.maximum(x.std(0), feature_scale_floor)
+            # Give each extra sensor block one standardized feature's total variance budget.
+            for block in scale_blocks:
+                params["ridge_scale"][block] *= np.sqrt(params["ridge_scale"][block].size)
             x = x / params["ridge_scale"]
+            if scale_blocks:
+                params.update(sensor_start=scale_blocks[0].start, full_speed_mps=1.)
+                weight_sensors(x, targets, offsets, params["sensor_start"], params["full_speed_mps"])
+                params["weighted_mean"] = x.mean(0)
+                x -= params["weighted_mean"]
             penalty *= len(x)
         params["weights"] = np.linalg.solve(x.T @ x + penalty * np.eye(x.shape[1]), x.T @ (y - intercept))
         report = {}
@@ -147,6 +163,9 @@ def predict(recording, targets, checkpoint, output, features=None):
         else:
             if "ridge_scale" in model:
                 x = x / model["ridge_scale"]
+            if "sensor_start" in model:
+                weight_sensors(x, targets, offsets, model["sensor_start"].item(), model["full_speed_mps"].item())
+                x -= model["weighted_mean"]
             residual = x @ model["weights"]
         prediction = (residual + model["intercept"]).reshape(len(x), -1, 2)
         if "velocity_residual" in model and model["velocity_residual"].item():

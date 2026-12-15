@@ -1,5 +1,6 @@
 #include "navsim_review_ui.hpp"
 #include "navsim_training_ui.hpp"
+#include "nuscenes_import_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "scene.hpp"
 
@@ -86,13 +87,15 @@ struct StationaryDrift {
 };
 
 struct PlanningTable {
+  bool sensor_comparison{};
+  std::size_t excluded{}, condition{};
   std::vector<std::string> headers;
   std::vector<PlanningRow> rows;
   std::optional<StationaryDrift> stationary;
 };
 
 lidar_viewer::FileDialog picker;
-FusionReportJob vla_worker;
+FusionReportJob review_worker;
 fs::path vla_manifest;
 bool picking_vla{};
 int vla_set{}, vla_sample{};
@@ -132,7 +135,12 @@ PlanningTable ReadPlanningScores(const fs::path& file)
   }
   const auto& baseline = models.at(model_set[0].first);
   PlanningTable result;
-  for (const auto& [key, label] : model_set) result.headers.push_back(label);
+  result.sensor_comparison = report.value("sensor_ablation", false);
+  result.excluded = report.value("excluded_future_camera_frames", std::size_t{0});
+  for (const auto& [key, label] : model_set) {
+    const bool with_sensors = result.sensor_comparison && key != "motion_residual" && key != "constant_velocity";
+    result.headers.push_back(with_sensors ? "Motion + " + label : label);
+  }
   auto add_row = [&](const char* label, const char* motion) {
     const auto& baseline_row = motion ? baseline.at("by_motion").at(motion) : baseline;
     PlanningRow row{label, baseline_row.at("frames").get<std::size_t>(),
@@ -175,13 +183,68 @@ PlanningTable ReadPlanningScores(const fs::path& file)
   return result;
 }
 
+void DrawSensorScores()
+{
+  ImGui::TextWrapped("3 s forecast  ·  1.5 s motion history  ·  %zu late frames excluded", planning.excluded);
+  ImGui::Spacing();
+  ImGui::SetNextItemWidth(180.f);
+  if (ImGui::BeginCombo("##Condition", planning.rows[planning.condition].label.c_str())) {
+    for (std::size_t i = 0; i < planning.rows.size(); ++i) {
+      if (ImGui::Selectable(planning.rows[i].label.c_str(), planning.condition == i)) planning.condition = i;
+      if (planning.condition == i) ImGui::SetItemDefaultFocus();
+    }
+    ImGui::EndCombo();
+  }
+  const auto& row = planning.rows[planning.condition];
+  ImGui::SameLine();
+  ImGui::TextDisabled("%zu frames", row.frames);
+  if (row.episodes) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("· %zu episodes", row.episodes);
+  }
+  constexpr auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH;
+  if (ImGui::BeginTable("##SensorForecast", 3, flags)) {
+    ImGui::TableSetupColumn("Inputs", ImGuiTableColumnFlags_WidthStretch, 2.f);
+    ImGui::TableSetupColumn("Mean error (ADE)", ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableSetupColumn("Final error (FDE)", ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableHeadersRow();
+    for (std::size_t i = 0; i < planning.headers.size(); ++i) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(planning.headers[i].c_str());
+      ImGui::TableNextColumn(); ImGui::Text("%.3f m", row.errors[i][0]);
+      ImGui::TableNextColumn(); ImGui::Text("%.3f m", row.errors[i][1]);
+    }
+    ImGui::EndTable();
+  }
+  if (planning.stationary && ImGui::TreeNode("Stationary drift")) {
+    const auto& drift = *planning.stationary;
+    ImGui::TextDisabled("Predicted movement over %.2f m across %zu stationary frames", drift.threshold_m, drift.frames);
+    if (ImGui::BeginTable("##SensorDrift", 3, flags)) {
+      ImGui::TableSetupColumn("Inputs", ImGuiTableColumnFlags_WidthStretch, 2.f);
+      ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch, 1.f);
+      ImGui::TableSetupColumn("P95 distance", ImGuiTableColumnFlags_WidthStretch, 1.f);
+      ImGui::TableHeadersRow();
+      for (std::size_t i = 0; i < planning.headers.size(); ++i) {
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn(); ImGui::TextUnformatted(planning.headers[i].c_str());
+        ImGui::TableNextColumn(); ImGui::Text("%zu (%.1f%%)", drift.above[i], 100. * drift.above[i] / drift.frames);
+        ImGui::TableNextColumn(); ImGui::Text("%.2f m", drift.p95[i]);
+      }
+      ImGui::EndTable();
+    }
+    ImGui::TreePop();
+  }
+}
+
 void DrawPlanningScores()
 {
+  if (planning.sensor_comparison) return DrawSensorScores();
   ImGui::TextUnformatted("ADE / FDE (m)");
   const bool episodes = std::any_of(planning.rows.begin(), planning.rows.end(), [](const auto& row) { return row.episodes; });
   if (!ImGui::BeginTable("##PlanningScores", (episodes ? 3 : 2) + planning.headers.size(),
                          ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) return;
-  ImGui::TableSetupColumn(planning.rows.size() == 1 ? "Scope" : "Motion");
+  ImGui::TableSetupColumn(planning.rows.size() == 1 ? "Scope" : "Condition");
   ImGui::TableSetupColumn("Frames");
   if (episodes) ImGui::TableSetupColumn("Episodes");
   for (const auto& header : planning.headers) ImGui::TableSetupColumn(header.c_str());
@@ -392,9 +455,9 @@ void DrawNavsimReviewMenu(bool busy)
 void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, const fs::path& reports_root)
 {
   DrawNavsimTraining(reports_root.empty() ? fs::path{} : reports_root.parent_path() / "navsim-training",
-                     picker.Active() || vla_worker.Active());
+                     picker.Active() || review_worker.Active());
   try {
-    if (const auto report = vla_worker.Poll()) OpenNavsimReview(report->parent_path());
+    if (const auto report = review_worker.Poll()) OpenNavsimReview(report->parent_path());
   } catch (const std::exception& problem) { error = problem.what(); }
   if (const auto result = picker.Poll()) {
     const bool import_vla = std::exchange(picking_vla, false);
@@ -423,12 +486,40 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
     scenes.empty() ? "Trajectory review###TrajectoryReview" : "NAVSIM review###TrajectoryReview";
   if (ImGui::Begin(title, &show)) {
     const bool compact_scores = planning.rows.size() == 1 && !scenes.empty();
-    if (ImGui::Button("Open review folder") && !picker.Active()) {
+    ImGui::BeginDisabled(picker.Active() || review_worker.Active());
+    if (ImGui::Button("Open review folder")) {
       try { picker.OpenDirectory(root.empty() ? fs::current_path() : root); }
       catch (const std::exception& problem) { error = problem.what(); }
     }
+    ImGui::EndDisabled();
+    if (!session || (!session->frames.empty() && session->frames.front().dataset == "nuscenes")) {
+      const auto source = session ? session->manifest :
+          reports_root.parent_path() / "datasets" / "nuscenes-mini" / "prepared" / "frames.jsonl";
+      std::error_code ec;
+      const bool multiple = session ?
+          std::any_of(session->frames.begin(), session->frames.end(), [&](const auto& frame) {
+            return frame.scene != session->frames.front().scene;
+          }) : fs::is_regular_file(source, ec);
+      if (ImGui::GetContentRegionAvail().x > 410.f) ImGui::SameLine();
+      ImGui::BeginDisabled(picker.Active() || review_worker.Active() || reports_root.empty());
+      if (!multiple) {
+        if (ImGui::Button("Choose nuScenes Mini scenes…")) OpenNuScenesMiniDownload();
+        ImGui::SetItemTooltip("Choose at least two scenes to compare cameras and LiDAR.");
+      } else if (ImGui::Button(session ? "Compare cameras + LiDAR" : "nuScenes Mini · Compare cameras + LiDAR")) {
+        try {
+          review_worker.StartSensorReview(source, reports_root);
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      ImGui::EndDisabled();
+      if (multiple) ImGui::SetItemTooltip("3 s forecast with past motion, six cameras and LiDAR. Each scene is tested separately.");
+    }
+    if (!compact_scores && !planning.rows.empty() && !scenes.empty()) {
+      if (ImGui::GetContentRegionAvail().x > 520.f) ImGui::SameLine();
+      if (ImGui::Button(show_scores ? "View cases" : "View scores")) show_scores = !show_scores;
+    }
     if (session && ImGui::CollapsingHeader("Import Alpamayo output")) {
-      ImGui::BeginDisabled(picker.Active() || vla_worker.Active());
+      ImGui::BeginDisabled(picker.Active() || review_worker.Active());
       if (ImGui::Button(vla_manifest.empty() ? "Output manifest…" : "Change output manifest…")) {
         try {
           picker.OpenFile(vla_manifest.empty() ? session->manifest.parent_path() : vla_manifest.parent_path());
@@ -445,22 +536,19 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       ImGui::BeginDisabled(vla_manifest.empty() || reports_root.empty());
       if (ImGui::Button("Compare trajectories")) {
         try {
-          vla_worker.StartAlpamayoReview(session->manifest, reports_root, vla_manifest, vla_set, vla_sample);
+          review_worker.StartAlpamayoReview(session->manifest, reports_root, vla_manifest, vla_set, vla_sample);
           error.clear();
         } catch (const std::exception& problem) { error = problem.what(); }
       }
       ImGui::EndDisabled();
       ImGui::EndDisabled();
     }
-    if (vla_worker.Active()) {
-      ImGui::TextDisabled("Preparing Alpamayo review…");
+    if (review_worker.Active()) {
+      ImGui::TextDisabled("Preparing trajectories…");
       ImGui::SameLine();
-      if (ImGui::Button("Stop")) vla_worker.Cancel();
+      if (ImGui::Button("Stop")) review_worker.Cancel();
     }
-    if (!compact_scores && !planning.rows.empty() && !scenes.empty()) {
-      ImGui::SameLine();
-      if (ImGui::Button(show_scores ? "View cases" : "View scores")) show_scores = !show_scores;
-    }
+
     if (compact_scores) {
       DrawPlanningScores();
       ImGui::Separator();
@@ -470,7 +558,6 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
     } else if (!scenes.empty()) {
       if (scenes[selected].has_camera) {
-        if (!compact_scores) ImGui::SameLine();
         if (ImGui::Checkbox("Camera input", &camera_only)) preview_dirty = true;
       }
       if (scenes.size() > 1) {
@@ -527,13 +614,13 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
     } else if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   }
   ImGui::End();
-  if (!show && vla_worker.Active()) vla_worker.Cancel();
+  if (!show && review_worker.Active()) review_worker.Cancel();
 }
 
 void ReleaseNavsimReviewImages()
 {
   picker.Cancel();
-  vla_worker.Cancel();
+  review_worker.Cancel();
   renderer.reset();
   preview = {};
   preview_dirty = !scenes.empty();

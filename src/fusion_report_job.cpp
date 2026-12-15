@@ -48,6 +48,11 @@ void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::p
     "--model", model, "--cache", (reports_root / "upstream").u8string()}, "vector_map_review.py");
 }
 
+void FusionReportJob::StartSensorReview(const fs::path& manifest, const fs::path& reports_root)
+{
+  StartReport(manifest, reports_root, {"--sensor-ablation"}, "planner_review.py");
+}
+
 void FusionReportJob::StartAlpamayoReview(const fs::path& manifest, const fs::path& reports_root,
                                           const fs::path& associations, int trajectory_set, int sample)
 {
