@@ -1,0 +1,123 @@
+{
+  "dataset": "nuScenes v1.0-mini",
+  "scene": "scene-0655",
+  "split": "mini_train",
+  "detector": "CenterPoint tiny",
+  "score": 0.35,
+  "scans": 396,
+  "keyframes": 41,
+  "evaluation": "Separate driving scene from the scene-0103 and scene-0916 comparisons. The official motion labels of all scored poses are stationary. No human review results included.",
+  "object_voxel_m": 0.03,
+  "inset_m": 0.05,
+  "holdout_radius_m": 0.06,
+  "object_index_sha256": "64e2d35d33b20201760330c9c1d1d09fb277e315491f3f469ce0578fa0f4600e",
+  "runner_sha256": "28af5207a8a5dd7c013616451d1fbb0743eaa1cc4f6b1a805f17ca630d417997",
+  "association": "One same-class box within 2 m in LiDAR XY, unique claim, same instance as anchor",
+  "all_vehicles": {
+    "tracks": 57,
+    "reference_voxels": 1580,
+    "matched": {
+      "original": 276,
+      "adjusted": 213
+    }
+  },
+  "stationary_subset": {
+    "tracks": 21,
+    "reference_voxels": 425,
+    "matched": {
+      "original": 88,
+      "adjusted": 79,
+      "oriented": 90,
+      "stationary": 76
+    }
+  },
+  "pose_vs_reference": {
+    "adjusted": {
+      "scored": 99,
+      "skipped": {
+        "no_unique_match": 19
+      },
+      "proposals": 118,
+      "reference_motion": {
+        "stationary_box": 99
+      },
+      "center_m": {
+        "original": 0.2954406795143646,
+        "adjusted": 0.2948341900390581,
+        "improved": 54
+      },
+      "heading_deg": {
+        "original": 49.70678292938505,
+        "adjusted": 50.17921217119955,
+        "improved": 34
+      },
+      "axis_deg": {
+        "original": 1.1605144017819509,
+        "adjusted": 1.9628712612167731,
+        "improved": 25
+      },
+      "opposite_heading": {
+        "original": 27,
+        "adjusted": 27
+      }
+    },
+    "oriented": {
+      "scored": 143,
+      "skipped": {
+        "no_unique_match": 6
+      },
+      "proposals": 149,
+      "reference_motion": {
+        "stationary_box": 143
+      },
+      "center_m": {
+        "original": 0.3172972959587039,
+        "adjusted": 0.3172972959587039,
+        "improved": 0
+      },
+      "heading_deg": {
+        "original": 25.89912237796212,
+        "adjusted": 25.53537038279478,
+        "improved": 88
+      },
+      "axis_deg": {
+        "original": 2.3370880296353342,
+        "adjusted": 1.8891771757626092,
+        "improved": 85
+      },
+      "opposite_heading": {
+        "original": 19,
+        "adjusted": 19
+      }
+    },
+    "stationary": {
+      "scored": 143,
+      "skipped": {
+        "no_unique_match": 6
+      },
+      "proposals": 149,
+      "reference_motion": {
+        "stationary_box": 143
+      },
+      "center_m": {
+        "original": 0.3172972959587039,
+        "adjusted": 0.31373760745921697,
+        "improved": 73
+      },
+      "heading_deg": {
+        "original": 25.89912237796212,
+        "adjusted": 25.53537038279478,
+        "improved": 88
+      },
+      "axis_deg": {
+        "original": 2.3370880296353342,
+        "adjusted": 1.8891771757626092,
+        "improved": 85
+      },
+      "opposite_heading": {
+        "original": 19,
+        "adjusted": 19
+      }
+    }
+  }
+}

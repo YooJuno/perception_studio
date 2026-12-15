@@ -1,4 +1,4 @@
-#include "vehicle_revision.hpp"
+#include "vehicle_study.hpp"
 #include "content_digest.hpp"
 #include "perception/lidar_session.hpp"
 
@@ -8,6 +8,7 @@
 #include <chrono>
 #include <fstream>
 #include <future>
+#include <random>
 #include <utility>
 
 namespace perception {
@@ -17,6 +18,9 @@ constexpr ImU32 amber = IM_COL32(255, 186, 78, 255), green = IM_COL32(75, 230, 1
 using Decision = VehicleChange::Decision;
 std::future<VehicleReview> loading;
 std::optional<VehicleReview> review;
+std::optional<VehicleStudy> study;
+std::optional<nlohmann::json> study_report;
+bool comparing{};
 std::size_t selected{};
 bool show{}, changed{};
 std::string error;
@@ -34,7 +38,7 @@ Eigen::Isometry3d Pose(const ReviewBox& box)
   return pose;
 }
 
-void LoadPoints(const SessionFrame& frame, const VehicleChange& change)
+void LoadPoints(const SessionFrame& frame, const VehicleChange& change, const ReviewBox& basis)
 {
   if (displayed == selected) return;
   points.clear();
@@ -49,8 +53,8 @@ void LoadPoints(const SessionFrame& frame, const VehicleChange& change)
         ContentSha256(bytes) != change.scan_sha256)
       throw std::runtime_error("Source scan has changed since object extraction");
     const auto cloud = LoadFramePoints(MakeLidarFrame(frame));
-    const auto local = Pose(change.original).inverse();
-    const auto& size = change.original.size;
+    const auto local = Pose(basis).inverse();
+    const auto& size = basis.size;
     for (const auto& p : cloud.points) {
       const Eigen::Vector3d xyz = local * Eigen::Vector3d(p.x, p.y, p.z);
       if (std::abs(xyz.x()) < size[0] / 2. + 1. && std::abs(xyz.y()) < size[1] / 2. + 1. &&
@@ -58,11 +62,13 @@ void LoadPoints(const SessionFrame& frame, const VehicleChange& change)
     }
     if (points.empty()) throw std::runtime_error("No source points near this vehicle");
   } catch (const std::exception& problem) {
+    displayed.reset();
+    points.clear();
     error = problem.what();
   }
 }
 
-void Panel(const ReviewBox& original, const ReviewBox& proposal, int axis, ImVec2 size)
+void Panel(const ReviewBox& original, const ReviewBox& proposal, int axis, ImVec2 size, bool show_original = true)
 {
   auto* draw = ImGui::GetWindowDrawList();
   const auto lo = ImGui::GetCursorScreenPos();
@@ -92,10 +98,126 @@ void Panel(const ReviewBox& original, const ReviewBox& proposal, int axis, ImVec
     }
     draw->AddLine(screen(transform.translation()), screen(transform * Eigen::Vector3d(box.size[0] * .5, 0., 0.)), color, width);
   };
-  outline(original, amber, 3.f);
+  if (show_original) outline(original, amber, 3.f);
   outline(proposal, green, 1.5f);
   draw->AddText({lo.x + 10, lo.y + 7}, IM_COL32_WHITE, axis == 1 ? "Top" : "Side");
   draw->PopClipRect();
+}
+
+void DrawStudyResults()
+{
+  if (!study_report) study_report = study->Report(*review);
+  const auto& summary = study_report->at("summary");
+  ImGui::Text("%zu paired frames  ·  %zu excluded", summary.at("pairs").get<std::size_t>(),
+              summary.at("excluded_pairs").get<std::size_t>());
+  if (ImGui::BeginTable("Review effort", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+    for (const auto* label : {"Start", "Edited boxes", "Edits", "Active time"}) ImGui::TableSetupColumn(label);
+    ImGui::TableHeadersRow();
+    for (const auto* key : {"original", "proposed"}) {
+      const auto& group = summary.at(key);
+      ImGui::TableNextColumn(); ImGui::TextUnformatted(key);
+      ImGui::TableNextColumn(); ImGui::Text("%zu", group.at("changed").get<std::size_t>());
+      ImGui::TableNextColumn(); ImGui::Text("%zu", group.at("edits").get<std::size_t>());
+      ImGui::TableNextColumn(); ImGui::Text("%.1f s", group.at("seconds").get<double>());
+    }
+    ImGui::EndTable();
+  }
+  ImGui::TextWrapped("Pairs with a skipped attempt are excluded. Study edits never change approved labels.");
+  if (exported.empty() && ImGui::Button("Save comparison")) {
+    try {
+      exported = SaveVehicleStudy(*review, *study);
+      changed = false;
+      error.clear();
+    } catch (const std::exception& problem) { error = problem.what(); }
+  }
+  if (exported.empty()) ImGui::SameLine();
+}
+
+void DrawStudy()
+{
+  if (study->Done()) return DrawStudyResults();
+  const auto& attempt = study->Current();
+  selected = attempt.change;
+  const auto& change = review->changes.at(selected);
+  const auto& track = review->tracks.tracks.at(change.location.track);
+  const auto& row = track.observations.at(change.location.observation);
+  const auto& initial = StartingBox(*review, attempt);
+  const auto& io = ImGui::GetIO();
+  const double now = std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+  const bool input = ImGui::IsAnyItemActive() || ImGui::IsMouseClicked(0) || io.MouseWheel != 0 ||
+                     io.MouseDelta.x != 0 || io.MouseDelta.y != 0;
+  study->Tick(now, !io.AppFocusLost && ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows), input);
+  ImGui::Text("Pose comparison  ·  %zu / %zu", study->Index()+1, study->Count());
+  if (!study->Active()) {
+    ImGui::TextWrapped("Fit the green box to the vehicle. Each scan appears twice with a different starting pose. "
+                       "Use Skip if the surface is unclear. Pauses after 30 s of inactivity.");
+    if (ImGui::Button(attempt.seconds > 0 ? "Resume" : "Start frame")) {
+      LoadPoints(review->tracks.session->frames[row.frame], change, initial);
+      if (!points.empty()) {
+        const auto ready = std::chrono::steady_clock::now().time_since_epoch();
+        study->Resume(std::chrono::duration<double>(ready).count());
+      }
+    }
+    if (!error.empty() && points.empty()) {
+      ImGui::SameLine();
+      if (ImGui::Button("Skip unavailable scan")) {
+        study->Resume(now);
+        study->Finish(true);
+        error.clear();
+        changed = true;
+        displayed.reset();
+      }
+    }
+    ImGui::SameLine();
+    return;
+  }
+
+  auto values = attempt.adjustment;
+  const auto area = ImGui::GetContentRegionAvail();
+  const bool split = area.x >= 680.f;
+  const auto width = split ? (area.x - ImGui::GetStyle().ItemSpacing.x)*.5f : std::max(1.f,area.x);
+  const ImVec2 size{width,std::clamp(area.y-117.f,190.f,410.f)/(split ? 1.f : 2.f)};
+  const auto adjusted = AdjustedBox(initial, attempt);
+  Panel(initial, adjusted, 1, size, false);
+  if (split) ImGui::SameLine();
+  Panel(initial, adjusted, 2, size, false);
+  const char* labels[] = {"Forward", "Left", "Up", "Yaw"};
+  if (ImGui::BeginTable("Adjust pose", area.x >= 600.f ? 4 : 2, ImGuiTableFlags_SizingStretchSame)) {
+    for (int i = 0; i < 4; ++i) {
+      ImGui::TableNextColumn();
+      ImGui::SetNextItemWidth(-1);
+      const auto bound = i == 3 ? 180.f : 100.f;
+      const std::string format = std::string(labels[i]) + (i == 3 ? " %.1f°" : " %.1f cm");
+      const bool moving = ImGui::DragFloat((std::string("##") + labels[i]).c_str(), &values[i], i == 3 ? .1f : .25f,
+                                          -bound, bound, format.c_str(), ImGuiSliderFlags_AlwaysClamp);
+      const bool commit = ImGui::IsItemDeactivatedAfterEdit();
+      if ((moving || commit) && std::isfinite(values[i])) {
+        study->Adjust(values, commit);
+        changed = true;
+      }
+    }
+    ImGui::EndTable();
+  }
+  const bool finish = ImGui::Button("Done");
+  ImGui::SameLine();
+  const bool skip = ImGui::Button("Skip");
+  ImGui::SameLine();
+  if (ImGui::Button("Flip heading")) {
+    values[3] += values[3] > 0.f ? -180.f : 180.f;
+    study->Adjust(values, true);
+    changed = true;
+  }
+  ImGui::SameLine();
+  if (ImGui::Button("Reset pose") && values != std::array<float,4>{}) study->Adjust({},true);
+  ImGui::SameLine();
+  if (ImGui::Button("Pause")) study->Pause();
+  if (finish || skip) {
+    study->Finish(skip);
+    displayed.reset();
+    points.clear();
+    zoom = 1.f;
+    changed = true;
+  }
 }
 
 void DrawChange()
@@ -124,7 +246,7 @@ void DrawChange()
   const auto method = change.method == "icp" ? "PCL ICP" :
                       change.method == "oriented" ? "Stationary axis" : "Stationary pose";
   ImGui::Text("%s  ·  %.1f mm  ·  %.2f°", method, change.shift_m * 1000., change.rotation_deg);
-  LoadPoints(review->tracks.session->frames[row.frame], change);
+  LoadPoints(review->tracks.session->frames[row.frame], change, change.original);
   const auto avail = ImGui::GetContentRegionAvail();
   const bool split = avail.x >= 680.f;
   const float width = split ? (avail.x - ImGui::GetStyle().ItemSpacing.x) * .5f : std::max(1.f, avail.x);
@@ -166,10 +288,13 @@ void DrawChange()
 }
 }
 
-void OpenVehicleDraft(const fs::path& path)
+void OpenVehicleDraft(const fs::path& path, bool compare)
 {
   if (loading.valid() || TrackReviewBusy()) throw std::runtime_error("Track review is still opening");
   review.reset();
+  comparing = compare;
+  study.reset();
+  study_report.reset();
   displayed.reset();
   exported.clear();
   error.clear();
@@ -185,6 +310,7 @@ void DrawVehicleReview()
   if (loading.valid() && loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     try {
       review = loading.get();
+      if (comparing) study.emplace(*review, std::random_device{}());
     } catch (const std::exception& problem) {
       error = problem.what();
     }
@@ -194,10 +320,17 @@ void DrawVehicleReview()
   ImGui::SetNextWindowSize({std::min(1120.f, viewport.x - 24.f), std::min(560.f, viewport.y - 24.f)}, ImGuiCond_Appearing);
   if (!ImGui::BeginPopupModal(title)) return;
   if (loading.valid()) ImGui::TextUnformatted("Checking vehicle draft...");
-  if (review) DrawChange();
+  if (study) DrawStudy();
+  else if (review && !comparing) DrawChange();
+  if (study && study->Active()) {
+    ImGui::EndPopup();
+    return;
+  }
   ImGui::BeginDisabled(loading.valid());
-  if (ImGui::Button(changed ? "Discard decisions" : "Close")) {
+  if (ImGui::Button(changed ? (comparing ? "Discard comparison" : "Discard decisions") : "Close")) {
     review.reset();
+    study.reset();
+    study_report.reset();
     points.clear();
     ImGui::CloseCurrentPopup();
   }

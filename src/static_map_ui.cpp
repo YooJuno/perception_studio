@@ -747,18 +747,21 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
   } else if (!vehicle_draft.empty()) {
     ImGui::BeginDisabled(busy || TrackReviewBusy() || object_loading.valid() || progress || auditing.Running() || picker.Active());
     const bool open = ImGui::Button("Review saved corrections");
+    SameLineIfFits("Compare effort");
+    const bool compare = ImGui::Button("Compare effort");
+    ImGui::SetItemTooltip("Edit original and proposed vehicle poses in two blind passes. Does not change the labels.");
     ImGui::EndDisabled();
-    if (open) {
-      OpenVehicleDraft(vehicle_draft);
+    if (open || compare) {
+      OpenVehicleDraft(vehicle_draft, compare);
       return true;
     }
     ImGui::SameLine();
     ImGui::TextDisabled("%s", vehicle_draft.parent_path().filename().u8string().c_str());
-    ImGui::SameLine();
+    SameLineIfFits("Copy draft path");
     if (ImGui::SmallButton("Copy draft path")) ImGui::SetClipboardText(vehicle_draft.u8string().c_str());
   }
   if (object_display == 3 && vehicle_picks.empty() && !saving_vehicle.valid()) {
-    if (!vehicle_draft.empty()) ImGui::SameLine();
+    if (!vehicle_draft.empty()) SameLineIfFits("Browse drafts...");
     ImGui::BeginDisabled(picker.Active());
     if (ImGui::SmallButton("Browse drafts...")) {
       picking = PickInput::VehicleDraft;

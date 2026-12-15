@@ -31,5 +31,5 @@ VehicleReview ReadVehicleDraft(const std::filesystem::path& path);
 std::filesystem::path ExportVehicleDecisions(const VehicleReview& review);
 int DraftVehicleCommand(const std::filesystem::path& folder, const std::filesystem::path& choices);
 void DrawVehicleReview();
-void OpenVehicleDraft(const std::filesystem::path& path);
+void OpenVehicleDraft(const std::filesystem::path& path, bool compare = false);
 }

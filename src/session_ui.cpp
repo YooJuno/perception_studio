@@ -1,4 +1,4 @@
-#include "vehicle_revision.hpp"
+#include "vehicle_study.hpp"
 #include "perception/lidar_session.hpp"
 #include "perception/loop_review.hpp"
 #include "perception/session_quality.hpp"
@@ -256,8 +256,16 @@ void DrawPreparedScenes(const PreparedSession& session)
 void DrawDrivingExamples(bool available)
 {
   if (!ImGui::BeginMenu("Driving examples", available)) return;
+  static std::filesystem::path vehicle;
   const auto datasets = DrivingDatasets();
   if (!datasets.empty()) {
+    static std::future<std::filesystem::path> finding_draft;
+    if (ImGui::IsWindowAppearing() && !finding_draft.valid())
+      finding_draft = std::async(std::launch::async, LatestVehicleDraft, datasets.parent_path() / "static-scenes");
+    if (finding_draft.valid() && finding_draft.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+      try { vehicle = finding_draft.get(); }
+      catch (const std::exception&) { vehicle.clear(); }
+    }
     const auto folder = datasets.parent_path() / "fusion-reports" / "camera-confirmation";
     std::error_code ec;
     std::filesystem::path latest;
@@ -305,6 +313,10 @@ void DrawDrivingExamples(bool available)
     }
   }
   if (!datasets.empty()) {
+    if (!vehicle.empty() && ImGui::MenuItem("Vehicle pose comparison", nullptr, false, !TrackReviewBusy())) {
+      try { OpenVehicleDraft(vehicle, true); }
+      catch (const std::exception& issue) { ShowTrackReviewError(issue.what()); }
+    }
     if (const auto imported = DrawImportedNuScenes(datasets / "nuscenes-imports")) {
       pick_input = PickInput::Session;
       LoadSessionForDialog(*imported);
