@@ -74,6 +74,14 @@ void FusionReportJob::StartParking(const fs::path& home, ParkingSet samples, boo
   StartReport(root, root / folder, options, "surround_runtime.py");
 }
 
+void FusionReportJob::StartGapReconstruction(const fs::path& folder, bool verify)
+{
+  const auto root = folder / "objects/reconstruction";
+  std::vector<std::string> options;
+  if (verify) options = {"--verify", (root / "cache").u8string()};
+  StartReport(folder, root / "runs", options, "object_gap_reconstruction.py");
+}
+
 void FusionReportJob::StartParkingGaps(const fs::path& home)
 {
   const auto root = home / "parking-gaps";

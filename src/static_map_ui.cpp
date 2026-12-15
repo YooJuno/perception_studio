@@ -1127,7 +1127,7 @@ bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
 {
   if (!object_report.is_null() || can_audit) {
     if (result_page == 3 && has_gaps && !object_report.is_null())
-      return DrawGapReview(filtered, object_report.at("tracks"), object_index, observation_index,
+      return DrawGapReview(filtered, object_report.at("tracks"), object_digest, object_index, observation_index,
                            !busy,
                            summary->original, open_recording);
     if (result_page == 1) return DrawObjects(busy, open_recording);

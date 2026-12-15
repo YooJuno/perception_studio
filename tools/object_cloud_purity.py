@@ -81,14 +81,17 @@ class PanopticMini:
         with self.archive.extractfile(self.files[name]) as stream:
             return stream.read()
 
-    def semantic_labels(self, token, point_count):
+    def instance_codes(self, token, point_count):
         if token not in self.labels:
             raise ValueError(f"No official Panoptic Mini labels for LiDAR keyframe {token}")
         with np.load(BytesIO(self.read(self.labels[token])), allow_pickle=False) as labels:
             codes = labels["data"]
         if codes.shape != (point_count,) or codes.dtype != np.dtype("<u2"):
             raise ValueError(f"Panoptic label shape or type differs from LiDAR keyframe {token}")
-        return codes // 1000
+        return codes
+
+    def semantic_labels(self, token, point_count):
+        return self.instance_codes(token, point_count) // 1000
 
 
 def frame_index(manifest):
@@ -115,7 +118,7 @@ def source_scan(manifest, capture, row):
 def point_indices(bundle, filename, count, point_count):
     relative = Path(filename)
     path = (bundle / relative).resolve(strict=True)
-    if (relative.is_absolute() or not path.is_relative_to(bundle) or path.suffix != ".npy" or
+    if (relative.is_absolute() or not path.is_relative_to(bundle.resolve(strict=True)) or path.suffix != ".npy" or
             count > point_count or path.stat().st_size > 8 * count + 1024):
         raise ValueError("Expected source point indices inside the object bundle")
     with path.open("rb") as stream:

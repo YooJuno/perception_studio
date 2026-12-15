@@ -1,0 +1,118 @@
+{
+  "dataset": "nuScenes v1.0-mini",
+  "reference": "https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz",
+  "reference_sha256": "390d4208b4c67e8974bef5adfec5a9f2fb5d48ea77c6e53d7afd5d009602f616",
+  "profile": "studio",
+  "inputs": "Same two scenes and track variants as nuscenes-gap-review.json. Reviewed and raw share recordings and cannot be pooled.",
+  "run": "python tools/object_gap_reconstruction.py BUNDLE --verify CACHE --output NEW_DIRECTORY",
+  "protocol": {
+    "selection": "Object frames in a contiguous gap with immediately adjacent measured endpoints. This includes empty crops and missed detections. Occlusion is not assured.",
+    "shape": "Combine both measured crops in their local box bases. Compare placement at the saved gap box and at the pose interpolated in world coordinates using scan timestamps.",
+    "identity": "Both crops must have the same dominant Panoptic Mini code in the expected class, with nonzero instance, at least three points and more than half the crop at each endpoint.",
+    "observed": "All raw returns carrying that code in the gap scan. No spatial crop. Only observations with nonempty support are scored.",
+    "hits": "Number of those returns within 0.20 m of either endpoint cloud at the specified pose. Pooled counts weight each return equally. This measures support on visible points only.",
+    "comparison": "Per scored object frame, compare recovered_hits against original_hits."
+  },
+  "reviewed": {
+    "scene-0103": {
+      "object_frames": 24,
+      "status": {
+        "scored": 20,
+        "uncertain": 3,
+        "id_change": 1
+      },
+      "observed": 395,
+      "original_hits": 252,
+      "recovered_hits": 289,
+      "comparison": {
+        "worse": 3,
+        "better": 9,
+        "equal": 8
+      }
+    },
+    "scene-0916": {
+      "object_frames": 20,
+      "status": {
+        "scored": 16,
+        "id_change": 1,
+        "no_returns": 2,
+        "uncertain": 1
+      },
+      "observed": 413,
+      "original_hits": 223,
+      "recovered_hits": 276,
+      "comparison": {
+        "better": 10,
+        "equal": 6
+      }
+    },
+    "combined": {
+      "object_frames": 44,
+      "status": {
+        "scored": 36,
+        "uncertain": 4,
+        "id_change": 2,
+        "no_returns": 2
+      },
+      "observed": 808,
+      "original_hits": 475,
+      "recovered_hits": 565,
+      "comparison": {
+        "worse": 3,
+        "better": 19,
+        "equal": 14
+      }
+    }
+  },
+  "raw": {
+    "scene-0103": {
+      "object_frames": 22,
+      "status": {
+        "scored": 18,
+        "uncertain": 3,
+        "id_change": 1
+      },
+      "observed": 272,
+      "original_hits": 155,
+      "recovered_hits": 205,
+      "comparison": {
+        "worse": 3,
+        "better": 10,
+        "equal": 5
+      }
+    },
+    "scene-0916": {
+      "object_frames": 18,
+      "status": {
+        "scored": 14,
+        "id_change": 1,
+        "no_returns": 2,
+        "uncertain": 1
+      },
+      "observed": 326,
+      "original_hits": 176,
+      "recovered_hits": 228,
+      "comparison": {
+        "better": 9,
+        "equal": 5
+      }
+    },
+    "combined": {
+      "object_frames": 40,
+      "status": {
+        "scored": 32,
+        "uncertain": 4,
+        "id_change": 2,
+        "no_returns": 2
+      },
+      "observed": 598,
+      "original_hits": 331,
+      "recovered_hits": 433,
+      "comparison": {
+        "worse": 3,
+        "better": 19,
+        "equal": 10
+      }
+    }
+  }
+}

@@ -281,6 +281,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 [30 m 이내 관측 3,207건](docs/experiments/surround-axes.json) 중 후보 1,408건, 채점 1,262건. OpenCV 최소 면적 사각형과 [PythonRobotics L자 피팅](https://github.com/AtsushiSakai/PythonRobotics/tree/ef64608ceb0012f2a0b3d532fddc80243e807cfa/Mapping/rectangle_fitting)의 중앙값은 각각 4.83°와 1.73°, 90백분위는 56.08°와 60.09°. Next large error는 L자 오차 30° 이상, Next disagreement는 두 방법의 추정 차이 20° 이상인 사례로 이동.
 
+**추적 누락 검수** · [객체 점군 누적](#검수-트랙의-객체-점군-누적)에서 **Review gaps → Verify with Mini**로 앞뒤 실측의 객체 ID와 복원 위치 대조.
+
 **주행 영상 분할 검수** · Road and obstacles → Compare with LiDAR labels → 10 scene starts 또는 All 404 frames → Evaluate. [nuScenes lidarseg Mini](https://www.nuscenes.org/tutorials/nuscenes_lidarseg_panoptic_tutorial.html) 주석 약 1.8 MB를 별도 내려받아 해시 검증. 평가 중단 후 재실행 시 저장된 분할 마스크 재사용.
 
 - **Review most errors** — 표에서 분류 항목을 선택하면 누락과 과검출 합계가 가장 큰 프레임과 그 안의 카메라로 이동. Label errors에서 분홍색은 누락, 노란색은 과검출. 체크를 풀면 분할 영상 확인.
@@ -1195,6 +1197,14 @@ KITTI 00 예제의 141개 스캔에서 정적 지도 15,987,036점을 생성했�
 - **Maps**에서 같은 자세와 복셀 크기로 만든 원본·동적 점 제거 지도를 비교한다. **Open saved result…**에서 이전 결과의 `summary.json`을 다시 연다.
 
 주황색은 박스 앞, 녹색은 내부, 파란색은 뒤의 반사점이다. 경계 10 cm 이내는 별도 집계한다. 분류 가능한 반사점이 5개 이상이고 한 위치의 비율이 80% 이상이면 그 위치를 표시한다. 회색 점군은 다른 관측에서 누적한 형상이다. 앞쪽 반사점이 많으면 가림 후보로 검토한다. 박스 위치 오류도 같은 양상을 보일 수 있다. [관측 모델](https://www.ipb.uni-bonn.de/wp-content/papercite-data/pdf/hornung13auro.pdf#page=4) · [nuScenes 두 씬 검증 결과](docs/experiments/nuscenes-gap-review.json)
+
+**추적 누락 구간 복원** · Review gaps에서 직전·직후 스캔에 모두 실측이 있는 구간을 선택.
+
+- **Reconstruct** — 앞뒤 객체 점군을 객체 좌표계에서 합치고, 실측 시각에 따라 월드 좌표의 중심과 회전을 보간. 원본 파일과 승인 상태 유지. **Original pose**로 같은 점군을 기존 박스 위치에 놓고 카메라 투영과 3D 결과 비교.
+- **Verify with Mini** — 복원과 함께 [nuScenes Mini의 객체별 주석](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/panoptic/generate_panoptic_labels.py) 약 2.1 MB를 받아 해시 확인. 앞뒤 박스에서 같은 클래스의 단일 객체가 각각 3점 이상이면서 과반인 경우만 ID 판정. **ID changed**로 서로 다른 객체를 연결한 후보 확인.
+- **ID verified** — 누락 시점에 같은 객체로 표시된 주황색 실측점 전체가 기준. 원본 위치의 파란 점군과 복원 위치의 녹색 점군에 각각 20 cm 이내로 대응하는 실측점 수 비교. **Lower coverage**에서 대응점이 줄어든 사례 확인. **Reconstruction**을 끄면 기존 반사점 검수 화면으로 복귀.
+
+[Mini 검수본 두 장면](docs/experiments/nuscenes-gap-reconstruction.json)의 39개 구간, 객체별 44프레임 중 36건을 채점. ID 불일치 2건, 근거 부족 4건, 해당 객체의 실측점이 없는 2건은 제외. 대응점은 475/808개에서 565/808개로 증가. 19건 개선, 14건 동일, 3건 악화. 이 수치는 관측된 표면에 대한 위치 일치도이며, 완전히 가려진 면의 정확도는 알 수 없다. 결과는 객체 폴더의 `reconstruction/runs`에 저장.
 
 **Seen in 2+ scans**는 다른 관측의 반사점이 복셀 길이 두 배 안에 있는 형상만 표시한다. **Held-out scan check**는 마지막 실측 스캔을 두 템플릿에서 빼고, 그 스캔의 복셀을 전체 누적과 반복 관측 형상에 각각 대조한다. nuScenes Mini 두 씬의 94개 비교 가능한 트랙에서 6cm 안에 들어온 시험 복셀은 전체 누적 2,607/7,797, 반복 관측 829/7,797이었다. 반복 관측 조건이 형상의 범위를 크게 줄인 사례다.
 

@@ -1,4 +1,5 @@
 #include "object_gap_preview.hpp"
+#include "gap_reconstruction.hpp"
 
 #include <nlohmann/json.hpp>
 
@@ -71,33 +72,59 @@ std::vector<Vec3> ObjectGapPreview::NearbyBounds() const
 }
 
 void DrawObjectGapPreview(const ObjectGapPreview& preview, const std::vector<Vec3>& shape,
-                          canvas::MapView& view, int& inspected)
+                          canvas::MapView& view, int& inspected, const RebuiltGap* rebuilt, bool* original)
 {
   ImGui::Spacing();
-  ImGui::TextWrapped("%s", VisibilityLabel(preview.status));
-  ImGui::SetItemTooltip("Dots are a sample of the counted returns. Grey points are from other measured scans.");
-  for (std::size_t i = 0; i < kKinds.size(); ++i) {
-    if (i) ImGui::SameLine();
-    ImGui::TextColored(kColors[i], "%s %zu", kLabels[i], preview.counts[i]);
-  }
-  if (preview.boundary) {
+  bool default_pose = false;
+  if (!original) original = &default_pose;
+  if (rebuilt) {
+    ImGui::Checkbox("Original pose", original);
+    ImGui::SetItemTooltip("Compare the same endpoint cloud at the original box pose and the interpolated pose.");
     ImGui::SameLine();
-    ImGui::TextDisabled("Boundary %zu", preview.boundary);
+    ImGui::TextColored(kColors[*original ? 2 : 1], "%s", *original ? "Original" : "Reconstructed");
+    if (rebuilt->observed) {
+      ImGui::SameLine();
+      ImGui::TextColored(kColors[0], "Mini ID %d", rebuilt->instance);
+      if (ImGui::GetContentRegionAvail().x > 630.f) ImGui::SameLine();
+      ImGui::Text("20 cm    Original %d/%d    Rebuilt %d/%d", rebuilt->original_hits, rebuilt->observed,
+                  rebuilt->recovered_hits, rebuilt->observed);
+      ImGui::SetItemTooltip("Measured points on this instance within 20 cm of the shape, before and after interpolation.");
+    }
+    if (ImGui::GetContentRegionAvail().x > 780.f) ImGui::SameLine();
+    if (ImGui::SmallButton("Fit both")) {
+      auto bounds = preview.box;
+      for (const auto* points : {&rebuilt->corners, &rebuilt->original, &rebuilt->predicted, &rebuilt->reference})
+        bounds.insert(bounds.end(), points->begin(), points->end());
+      view.Fit(bounds);
+    }
+    ImGui::SetItemTooltip("Preview samples up to 2,048 points per layer.");
+  } else {
+    ImGui::TextWrapped("%s", VisibilityLabel(preview.status));
+    ImGui::SetItemTooltip("Dots are a sample of the counted returns. Grey points, when shown, are from other scans.");
+    for (std::size_t i = 0; i < kKinds.size(); ++i) {
+      if (i) ImGui::SameLine();
+      ImGui::TextColored(kColors[i], "%s %zu", kLabels[i], preview.counts[i]);
+    }
+    if (preview.boundary) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("Boundary %zu", preview.boundary);
+    }
+    if (ImGui::GetContentRegionAvail().x > 520.f) ImGui::SameLine();
+    else ImGui::NewLine();
+    if (ImGui::SmallButton("Fit evidence")) {
+      auto bounds = preview.box;
+      for (const auto& group : preview.returns) bounds.insert(bounds.end(), group.begin(), group.end());
+      view.Fit(bounds);
+    }
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Fit object")) view.Fit(preview.box);
+    ImGui::SetItemTooltip("%zu voxels from other measured scans", shape.size());
   }
-  if (ImGui::GetContentRegionAvail().x > 520.f) ImGui::SameLine();
-  else ImGui::NewLine();
-  if (ImGui::SmallButton("Fit evidence")) {
-    auto bounds = preview.box;
-    for (const auto& group : preview.returns) bounds.insert(bounds.end(), group.begin(), group.end());
-    view.Fit(bounds);
-  }
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Fit object")) view.Fit(preview.box);
-  ImGui::SetItemTooltip("%zu voxels from other measured scans", shape.size());
   const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
   const float available = ImGui::GetContentRegionAvail().y;
   const float size = std::clamp((available - ImGui::GetFrameHeightWithSpacing()) / 185.f, .58f, 1.f);
-  canvas::DrawMap(view, geometry, geometry, {}, shape, false, 0, 0, inspected, size);
+  static const std::vector<Vec3> empty;
+  canvas::DrawMap(view, geometry, geometry, {}, rebuilt ? empty : shape, false, 0, 0, inspected, size);
 
   // Use the shared object view's camera and canvas for the evidence overlay.
   auto* draw = ImGui::GetWindowDrawList();
@@ -111,13 +138,23 @@ void DrawObjectGapPreview(const ObjectGapPreview& preview, const std::vector<Vec
                   (min.y + max.y) * .5f - canvas::Dot(relative, axes.second) * scale};
   };
   draw->PushClipRect(min, max, true);
+  const auto& box = rebuilt && !*original ? rebuilt->corners : preview.box;
   const auto box_color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
   for (unsigned corner = 0; corner < 8; ++corner) {
     for (unsigned edge : {1u, 2u, 4u}) {
-      if ((corner & edge) == 0) draw->AddLine(project(preview.box[corner]), project(preview.box[corner | edge]), box_color, 1.4f);
+      if ((corner & edge) == 0) draw->AddLine(project(box[corner]), project(box[corner | edge]), box_color, 1.4f);
     }
   }
-  for (std::size_t i = 0; i < kKinds.size(); ++i) {
+  if (rebuilt) {
+    const auto layer = [&](const auto& points, unsigned color, float radius) {
+      for (const auto& sample : points) {
+        const auto p = project(sample);
+        draw->AddRectFilled({p.x-radius, p.y-radius}, {p.x+radius, p.y+radius}, ImGui::GetColorU32(kColors[color]));
+      }
+    };
+    layer(*original ? rebuilt->original : rebuilt->predicted, *original ? 2 : 1, 2.f);
+    layer(rebuilt->reference, 0, 2.8f);
+  } else for (std::size_t i = 0; i < kKinds.size(); ++i) {
     const auto color = ImGui::GetColorU32(kColors[i]);
     for (const auto& sample : preview.returns[i]) draw->AddCircleFilled(project(sample), 2.f, color, 8);
   }

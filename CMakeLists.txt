@@ -48,7 +48,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp src/lidar_research_ui.cpp
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
   src/map_pair.cpp src/mapping_review.cpp src/mapping_review_ui.cpp src/session_mapping.cpp src/session_motion.cpp
-  src/static_map.cpp src/static_map_ui.cpp src/gap_review_ui.cpp src/object_gap_preview.cpp src/object_alignment.cpp src/object_alignment_ui.cpp
+  src/static_map.cpp src/static_map_ui.cpp src/gap_review_ui.cpp src/gap_reconstruction.cpp src/object_gap_preview.cpp src/object_alignment.cpp src/object_alignment_ui.cpp
   src/stationary_alignment.cpp src/vehicle_revision.cpp src/vehicle_review_ui.cpp src/dynamic_map_review_ui.cpp src/background_review.cpp
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp

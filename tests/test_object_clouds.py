@@ -156,7 +156,7 @@ class ObjectCloudTests(unittest.TestCase):
             self.assertEqual(data["revision"], 4)
             self.assertEqual(json.loads((output / data["track_revision"]).read_text())["version"], 4)
             self.assertTrue((output / "objects/source-frames.jsonl").is_file())
-            self.assertTrue(all((output / t["cloud"]).resolve().is_relative_to(output) for t in data["tracks"]))
+            self.assertTrue(all((output / t["cloud"]).resolve().is_relative_to(output.resolve()) for t in data["tracks"]))
             # Reference fixture points are known independently of the detector boxes.
             self.assertEqual(len(read_pcd(output / car["cloud"])), 6)  # all six are real object returns
             second = root / "repeat"
