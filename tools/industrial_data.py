@@ -91,9 +91,10 @@ def fetch_models(dataset, output, budget):
         for member in archive.infolist():
             path = PurePosixPath(member.filename)
             if path.parent.name in ("models", "models_cad", "models_eval") and (
-                    path.suffix == ".ply" or path.name == "models_info.json"):
+                    path.suffix == ".ply" or path.name == "models_info.json" or
+                    re.fullmatch(r"obj_[0-9]{6}\.(?:png|jpe?g)", path.name, re.IGNORECASE)):
                 selected[f"{path.parent.name}/{path.name}"] = member
-        if not selected:
+        if not any(name.endswith(".ply") for name in selected):
             raise ValueError("No CAD files in the archive")
         extract_selected(archive, remote, output, selected)
 

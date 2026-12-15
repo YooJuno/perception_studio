@@ -1,12 +1,36 @@
 """Shared, unresized RGB-D input and provenance for both FoundationPose backends."""
 
 import hashlib
+import re
 from pathlib import Path
 
 
 def digest(path):
     with Path(path).open("rb") as source:
-        return hashlib.file_digest(source, "sha256").hexdigest()
+        # The original CUDA environment may predate hashlib.file_digest (3.11).
+        result = hashlib.sha256()
+        for block in iter(lambda: source.read(1024 * 1024), b""):
+            result.update(block)
+        return result.hexdigest()
+
+
+def bop_texture(model):
+    """Record only the matching BOP texture explicitly referenced by the mesh."""
+    path = Path(model)
+    if not re.fullmatch(r"obj_[0-9]{6}\.ply", path.name):
+        return None
+    with path.open("rb") as source:
+        header = source.read(8192).split(b"end_header", 1)[0]
+    for line in header.splitlines():
+        fields = line.split()
+        if len(fields) != 3 or fields[:2] != [b"comment", b"TextureFile"]:
+            continue
+        name = fields[-1].decode("ascii", errors="replace")
+        if not re.fullmatch(r"obj_[0-9]{6}\.(?:png|jpe?g)", name, re.IGNORECASE) or Path(name).stem != path.stem:
+            continue
+        image = path.with_name(name)
+        return {"name": name, "sha256": digest(image) if image.is_file() else None}
+    return None
 
 
 def load_inputs(config, mask_png=b""):
@@ -44,4 +68,7 @@ def load_inputs(config, mask_png=b""):
                   "mask_shape": list(mask.shape), "mask_pixels": int(mask.sum()),
                   "camera_matrix": camera.tolist(), "depth_scale_m": float(config["depth_scale_m"]),
                   "model_scale_m": scale, "preprocessing": "RGB, metric depth, binary mask; original pixel grid"}
+    texture = bop_texture(config["model"])
+    if texture:
+        provenance["cad_texture"] = texture
     return rgb, depth, mask, camera, provenance

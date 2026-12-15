@@ -1,0 +1,32 @@
+{
+  "dataset": "BOP YCB-Video",
+  "scene": "000048",
+  "frame": 151,
+  "instance": 4,
+  "object_id": 20,
+  "mask": "visible annotation",
+  "mask_sha256": "f9fe30d47ad57621f41898007c1861f9ad0cf236c515efdbdd06f05c4c8ab12c",
+  "inputs_sha256": {
+    "color": "d4a860c048836fe1d65c8f35c32470a6321d512673496325a469c781a464b2fb",
+    "depth": "9f80c6cca03b0684f2749b76d253711c83fa36820f5fa9a4dcc792c329449c61",
+    "model": "26bda75feff6cddb68872781b3b3e38e986d69276e7a20182186e97e3890497c"
+  },
+  "backend": "SpatialHub 0.1.8 \u00b7 ONNX Runtime CPU",
+  "model_texture": {
+    "name": "obj_000020.png",
+    "sha256": "31384fbe397576a88032465631bdad37b7cf57d98ce52b8eacbd8262bd0ca325"
+  },
+  "scope": "One frame. Input integrity check only. The two runs share the mesh, camera calibration, RGB, depth and mask.",
+  "runs": [
+    {
+      "texture_in_models_folder": false,
+      "symmetry_translation_error_m": 0.0035188243528971376,
+      "symmetry_rotation_error_deg": 2.701898612791044
+    },
+    {
+      "texture_in_models_folder": true,
+      "symmetry_translation_error_m": 0.0035104086516487497,
+      "symmetry_rotation_error_deg": 2.823562388916976
+    }
+  ]
+}

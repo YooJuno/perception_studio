@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -16,11 +17,17 @@ WEIGHTS = ("2023-10-28-18-33-37", "2024-01-11-20-02-45")
 
 
 def source_info(repository):
+    if not (repository / "estimater.py").is_file():
+        raise ValueError("Choose the FoundationPose source folder containing estimater.py.")
     revision = subprocess.check_output(["git", "-C", repository, "rev-parse", "HEAD"], text=True).strip()
     if revision != REVISION:
         raise ValueError(f"Use NVIDIA FoundationPose revision {REVISION}; found {revision}")
-    subprocess.run(["git", "-C", repository, "diff", "--quiet", "HEAD", "--"], check=True)
+    if subprocess.run(["git", "-C", repository, "diff", "--quiet", "HEAD", "--"]).returncode:
+        raise ValueError("Select a clean checkout of the pinned FoundationPose source.")
     files = [repository / "weights" / run / name for run in WEIGHTS for name in ("model_best.pth", "config.yml")]
+    for file in files:
+        if not file.is_file():
+            raise ValueError(f"Missing {file.relative_to(repository)}. Install both official weight sets.")
     return {"repository": REPOSITORY, "revision": revision,
             "weights": {str(file.relative_to(repository)): digest(file) for file in files}}
 
@@ -37,19 +44,38 @@ def probe(repository):
             "cudnn": torch.backends.cudnn.version(), "gpu": torch.cuda.get_device_name(0)}
 
 
+def environment_python(folder):
+    # Preserve the venv symlink so Python uses the selected environment's packages.
+    root = folder.absolute()
+    for name in ("bin/python", "bin/python3", "python.exe", "Scripts/python.exe"):
+        candidate = root / name
+        if candidate.is_file() and os.access(candidate, os.X_OK):
+            return candidate
+    raise ValueError("Choose the CUDA environment folder containing bin/python or python.exe.")
+
+
 def configure(args):
     repository = args.repository.resolve(strict=True)
-    python = args.python.absolute()
+    python = environment_python(args.environment) if args.environment else args.python.absolute()
     source = source_info(repository)
-    environment = json.loads(subprocess.check_output([
-        python, Path(__file__).resolve(), "--probe", repository], text=True))
+    check = subprocess.run([python, "-B", Path(__file__).resolve(), "--probe", repository],
+                           text=True, capture_output=True, timeout=180)
+    if check.returncode:
+        detail = check.stderr.strip().splitlines()
+        raise ValueError(detail[-1][:480] if detail else "Could not start the CUDA environment.")
+    if not check.stdout.strip():
+        raise ValueError("The CUDA check did not return GPU information.")
+    environment = json.loads(check.stdout.strip().splitlines()[-1])
+    if not isinstance(environment, dict) or not environment.get("gpu") or not environment.get("cuda"):
+        raise ValueError("The selected environment did not identify a CUDA GPU.")
     directory = args.cache / "foundationpose-nvidia"
     directory.mkdir(parents=True, exist_ok=True)
     config = {"schema_version": 1, "repository": str(repository), "python": str(python),
               "source": source, "environment": environment}
-    pending = directory / "RUNTIME.json.pending"
-    pending.write_text(json.dumps(config, indent=2) + "\n")
-    pending.replace(directory / "RUNTIME.json")
+    with tempfile.TemporaryDirectory(dir=directory) as stage:
+        pending = Path(stage) / "RUNTIME.json"
+        pending.write_text(json.dumps(config, indent=2) + "\n")
+        pending.replace(directory / "RUNTIME.json")
     print(json.dumps(config, indent=2))
 
 
@@ -124,7 +150,9 @@ def main():
     else:
         parser = argparse.ArgumentParser(description=__doc__)
         parser.add_argument("--repository", type=Path, required=True)
-        parser.add_argument("--python", type=Path, required=True)
+        runtime = parser.add_mutually_exclusive_group(required=True)
+        runtime.add_argument("--python", type=Path)
+        runtime.add_argument("--environment", type=Path)
         parser.add_argument("--cache", type=Path, required=True)
         args = parser.parse_args()
         try:

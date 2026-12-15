@@ -7,15 +7,54 @@ import sys
 import struct
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 from PIL import Image
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "tools/industrial/python"))
-from foundationpose_inputs import load_inputs
+from foundationpose_inputs import bop_texture, digest, load_inputs
+import foundationpose_nvidia as nvidia
 
 
 class FoundationPoseInputs(unittest.TestCase):
+    def test_cuda_environment_registration_and_failed_replacement(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            env = root / "CUDA environment"
+            interpreter = env / "bin/python"
+            interpreter.parent.mkdir(parents=True)
+            interpreter.touch(mode=0o755)
+            args = SimpleNamespace(repository=root, environment=env, python=None, cache=root)
+            config = root / "foundationpose-nvidia/RUNTIME.json"
+            with patch.object(nvidia, "source_info", return_value={"revision": nvidia.REVISION}), \
+                    patch.object(nvidia.subprocess, "run") as launch:
+                launch.return_value = subprocess.CompletedProcess([], 0, 'init\n{"gpu":"test","cuda":"12"}\n', '')
+                with patch("builtins.print"):
+                    nvidia.configure(args)
+                original = config.read_bytes()
+                self.assertEqual(json.loads(original)["python"], str(interpreter))
+                self.assertEqual(launch.call_args.args[0][0], interpreter)
+                for code, output, err in ((1, "", "CUDA initialization failed"), (0, "{}", ""), (0, "", "")):
+                    launch.return_value = subprocess.CompletedProcess([], code, output, err)
+                    with self.assertRaises(ValueError):
+                        nvidia.configure(args)
+                    self.assertEqual(config.read_bytes(), original)
+
+    def test_setup_rejects_wrong_source_and_environment_folders(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            with self.assertRaisesRegex(ValueError, "estimater.py"):
+                nvidia.source_info(root)
+            with self.assertRaisesRegex(ValueError, "environment folder"):
+                nvidia.environment_python(root)
+            result = subprocess.run([sys.executable, nvidia.__file__, "--repository", root,
+                                     "--environment", root, "--cache", root], capture_output=True, text=True)
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("environment folder", result.stderr)
+            self.assertFalse((root / "foundationpose-nvidia/RUNTIME.json").exists())
+
     def test_unconfigured_cuda_worker_returns_a_framed_failure(self):
         with tempfile.TemporaryDirectory() as temporary:
             script = Path(__file__).resolve().parents[1] / "tools/industrial/python/foundationpose_nvidia.py"
@@ -25,6 +64,17 @@ class FoundationPoseInputs(unittest.TestCase):
             size, = struct.unpack("<I", result.stdout[:4])
             self.assertEqual(size, len(result.stdout) - 4)
             self.assertIn("RUNTIME.json", json.loads(result.stdout[4:])["error"])
+
+    def test_bop_texture_missing_and_restored(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            mesh = Path(temporary) / "obj_000020.ply"
+            texture = mesh.with_suffix(".png")
+            mesh.write_bytes(b"ply\ncomment TextureFile obj_000020.png\nend_header\n")
+            self.assertIsNone(bop_texture(mesh)["sha256"])
+            texture.write_bytes(b"texture")
+            self.assertEqual(bop_texture(mesh)["sha256"], digest(texture))
+            mesh.write_bytes(b"ply\ncomment TextureFile ../obj_000020.png\nend_header\n")
+            self.assertIsNone(bop_texture(mesh))
 
     def test_inputs_and_selected_mask_are_reproducible(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -53,6 +103,8 @@ class FoundationPoseInputs(unittest.TestCase):
             root = Path(temporary)
             script = Path(__file__).resolve().parents[1] / "tools/industrial/python/benchmark_foundationpose.py"
             executable = Path(__file__).resolve().parents[1] / "build/perception_studio"
+            if sys.platform == "darwin" and not executable.is_file():
+                executable = executable.parent / "Perception Studio.app/Contents/MacOS/Perception Studio"
             if not executable.is_file():
                 self.skipTest("native application has not been built")
             result = subprocess.run([sys.executable, script, executable, root / "missing", root / "result"],

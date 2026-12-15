@@ -9,12 +9,12 @@ import sys
 import time
 from pathlib import Path
 
-from foundationpose_assets import VERSION, provenance, verify_assets
 from foundationpose_inputs import load_inputs
 
 
 def register(config, directory, mask_png=b""):
     started = time.perf_counter()
+    from foundationpose_assets import VERSION, provenance, verify_assets
     import moderngl
     import numpy as np
     from spatialhub.models.foundationpose import FoundationPose

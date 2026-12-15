@@ -40,7 +40,7 @@ namespace {
 Json RunFoundationPose(Json config, const cv::Mat& mask)
 {
   if (!FoundationPoseInstalled()) throw std::runtime_error(nvidia_backend ?
-    "Configure NVIDIA FoundationPose with tools/industrial/python/foundationpose_nvidia.py first" :
+    "Connect NVIDIA FoundationPose in Calibration and pose > Set up CUDA, or select ONNX CPU" :
     "Install FoundationPose from 3D Machine Vision > Downloads");
   const auto directory = ModelDirectory();
   const auto worker = std::filesystem::u8path(PERCEPTION_INDUSTRIAL_TOOLS) /

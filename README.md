@@ -25,6 +25,14 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 | 주행 정책·VLA 평가, 점유·벡터 지도 검수 | Vision에서 Driving models 또는 Occupancy and vector maps |
 
 녹화가 필요한 도구는 준비된 세션을 열면 표시된다. 부품 자세 추정과 로봇 파지 검수는 **Vision → 3D Machine Vision**에서 연다.
+### 앱 실행 범위
+
+| 실행 방식 | 대상과 조건 |
+| --- | --- |
+| 앱에서 설치·실행·검수 | InLiER 재방문 검색, FoundationPose ONNX CPU 비교, Waymax 시뮬레이션 및 V-Max 정책 훈련. 개발 빌드의 Python과 원본 서브모듈, 각 백엔드의 빌드 도구가 필요하다. |
+| 별도 환경 준비 후 앱에서 실행 | NVIDIA FoundationPose는 원본 소스·가중치·CUDA 확장을 준비하고 앱에서 폴더를 연결한다. DriveMA-2B 원본은 Linux CUDA·vLLM 환경과 Waymo 검증 영상이 필요하다. |
+| 외부 결과를 앱에서 평가 | Alpamayo 2 Edge 궤적, MapTR 벡터 지도, 원본 CUDA 3DGS 렌더. 각각 모델 출력·기준 데이터 또는 학습에 쓰지 않은 시점의 영상이 필요하다. |
+| 별도 스크립트로 실행 | CVT-Occ의 BEVFormer occupancy 추론과 NAVSIM 학습. 결과는 **Occupancy review** 또는 **Trajectory review**에서 확인한다. |
 
 
 ## 공개 예제로 시작하기
@@ -239,7 +247,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 **CUDA 컴퓨터에서 첫 작업**
 
 1. 공통 빌드 후 **3D Machine Vision → Downloads…**에서 BOP 예제를 준비한다. ITODD의 대칭 부품과 XYZ-IBD의 센서별 빈 피킹 장면부터 확인하고, 기존 14개 고정 사례로 PCL·ONNX CPU 기준선을 재현한다. 보정 검증에는 USDA DS1·DS8, 시점 간 자세 비교에는 PhoCaL을 사용한다. [앱과 기준선 실행법](#3d-machine-vision) · [PhoCaL 원본 데이터](https://www.campar.in.tum.de/public_datasets/2022_cvpr_wang/)
-2. NVIDIA 원본을 별도 환경의 고정 리비전으로 실행한다. 같은 깊이·마스크·카메라 보정·CAD를 입력하고 BOP CSV 변환만 추가해 **Open pose CSV…**에서 결과를 확인한다. 기준 마스크와 앱에서 고른 자동 마스크는 각각 동일한 입력으로 비교한다. [FoundationPose 원본 실행법](https://github.com/NVlabs/FoundationPose)
+2. [NVIDIA 원본](https://github.com/NVlabs/FoundationPose/tree/a1b694b83e633c2cb6115b9063d940a687759392)과 가중치, CUDA 환경을 준비한다. **3D Machine Vision → Calibration and pose → Pose backend → FoundationPose · NVIDIA CUDA → Set up CUDA…**에서 소스 폴더와 Python 환경을 연결하고 **Compare poses**로 같은 입력을 비교한다.
 3. 고정 사례를 재실행할 수 있도록 입력 프레임, 마스크 출처, 코드·가중치 버전과 GPU 환경을 저장한다. 프레임별 자세 오차, 추론 시간, 실패 사유를 남기고 같은 CAD 자세가 앱에서 열리면 CUDA 기준선 완료.
 
 ## 빌드
@@ -292,7 +300,7 @@ Vision의 **3D Machine Vision**에서 **Local examples** 또는 **Open… → BO
 
 **Point prompt (Meta PyTorch)** 또는 **Point prompt (ONNX)**를 선택하고 영상의 물체를 클릭하면 마스크 후보를 생성한다. 클릭과 연결된 영역이 후보 면적의 95% 이상이면 떨어진 작은 조각을 제거한다. CAD 지름 정보가 있으면 깊이에서 측정한 후보의 3D 크기를 기준으로 정렬하고, 지름 정보가 없으면 SAM 점수 순서로 표시한다. 후보를 바꿔 보거나 다른 점을 클릭해 다시 생성할 수 있다. Meta 실행기는 원본 `SAM2ImagePredictor`에 영상과 프롬프트를 전달한다. [원본 SAM 2 이미지 예측기](https://github.com/facebookresearch/sam2/blob/2b90b9f5ceec907a1c18123530e92e794ad901a4/sam2/sam2_image_predictor.py)
 
-YCB-Video에서는 **Published YCB-V results**에서 연구팀이 제출한 3PTv2, CIPE-6D++, WAPR v2.1, FoundationPose-SRTP 결과를 골라 CAD 자세와 정답 오차를 열 수 있다. **Compare published poses**는 선택한 프레임과 CAD의 최고 점수 예측을 한 표에서 비교한다. **Open pose CSV…**는 같은 BOP 형식의 단일 센서 좌표계 결과를 읽는다. [3PTv2](https://bop.felk.cvut.cz/sub_info/44629/) · [CIPE-6D++](https://bop.felk.cvut.cz/sub_info/55975/) · [WAPR v2.1](https://bop.felk.cvut.cz/sub_info/36523/) · [FoundationPose-SRTP](https://bop.felk.cvut.cz/sub_info/55081/)
+YCB-Video에서는 **Pose CSV and published results → Published YCB-V results**에서 연구팀이 제출한 3PTv2, CIPE-6D++, WAPR v2.1, FoundationPose-SRTP 결과를 골라 CAD 자세와 정답 오차를 열 수 있다. **Compare published poses**는 선택한 프레임과 CAD의 최고 점수 예측을 한 표에서 비교한다. **Pose CSV and published results → Open pose CSV…**는 같은 BOP 형식의 단일 센서 좌표계 결과를 읽는다. [3PTv2](https://bop.felk.cvut.cz/sub_info/44629/) · [CIPE-6D++](https://bop.felk.cvut.cz/sub_info/55975/) · [WAPR v2.1](https://bop.felk.cvut.cz/sub_info/36523/) · [FoundationPose-SRTP](https://bop.felk.cvut.cz/sub_info/55081/)
 
 **Open calibration / pose job…**은 `schema_version`이 `1`, `units`가 `"meters"`인 JSON을 연다. `calibration.mount`는 손목 장착 `eye_in_hand` 또는 고정 장착 `eye_to_hand`로 지정한다. Hand–eye를 구하려면 `samples`에 각 프레임의 `T_base_tool`, `T_camera_target`를 넣는다. 보드 사진이나 코너를 입력하는 경우 보드 규격과 카메라 내부 파라미터도 지정한다. `held_out: true` 샘플은 보정 결과의 검증에만 사용한다. 기존 보정값을 쓰려면 `samples` 자리에 손목 장착의 `T_tool_camera` 또는 고정 장착의 `T_base_camera`를 넣는다.
 
@@ -339,7 +347,16 @@ app="$PWD/build/Perception Studio.app/Contents/MacOS/Perception Studio"
 
 **Downloads… → Fixed 14 pose cases**는 비교에 필요한 ITODD·XYZ-IBD·T-LESS·LM-O·YCB-Video 프레임과 마스크를 공식 BOP 아카이브에서 받는다. Linux의 `dataset_cache`는 `~/.local/share/perception-studio/datasets/industrial/pose-baseline-14`다. `python3 tools/industrial/python/benchmark_foundationpose.py "$app" "$dataset_cache" ./pose-evaluation`으로 PCL·ONNX CPU를 같은 14개 입력으로 비교한다. `--segmentation sam2.1-tiny`를 붙이면 CAD 투영 박스 중심으로 자동 마스크 후보를 고르고, `--point-prompt`까지 붙이면 해당 좌표에서 마스크를 생성한다. 후보·데이터 누락과 추론 실패도 전체 집계에 포함한다. 결과에는 마스크 IoU, 대칭 고려 자세 오차, 시간, 실패 사유와 입력·마스크 해시, 실행 파일 해시, 코드·가중치·런타임 버전을 남긴다. 주석 마스크 자체를 사용할 때 IoU 1.0은 분할 성능 측정값이 아니다.
 
-NVIDIA 원본은 ONNX와 다른 Python/CUDA 환경에서 준비한다. [원본 설치법](https://github.com/NVlabs/FoundationPose/tree/a1b694b83e633c2cb6115b9063d940a687759392)을 따라 리비전 `a1b694b83e633c2cb6115b9063d940a687759392`, 공식 refiner·scorer 가중치와 CUDA 확장을 설치한 뒤 아래 명령으로 등록한다. 등록할 때 CUDA 초기화·원본 import·코드 리비전·가중치 해시를 검사하고, 매 추론에서 다시 확인한다. 이 PC에는 CUDA 장치가 없어 NVIDIA 추론은 실행하지 않았다. PhoCaL을 포함한 후속 작업도 공개 데이터셋 범위로 진행한다.
+**NVIDIA FoundationPose 연결**
+
+1. [원본 설치법](https://github.com/NVlabs/FoundationPose/tree/a1b694b83e633c2cb6115b9063d940a687759392)에 따라 고정 리비전의 소스와 refiner·scorer 가중치, CUDA 확장을 준비한다. Apple Silicon에서는 **FoundationPose · ONNX CPU**를 사용한다.
+2. **Calibration and pose**에서 BOP 데이터를 열고 **Pose backend → FoundationPose · NVIDIA CUDA → Set up CUDA…**를 선택한다. **FoundationPose folder…**에는 `estimater.py`와 `weights/`가 있는 원본 폴더를, **Python environment…**에는 해당 환경의 루트 폴더를 지정한다.
+3. **Check and save**로 소스 리비전과 가중치 파일, CUDA 초기화, 원본 모듈 로딩을 검사한다. 검사 실패 시 기존 설정은 유지된다. **Compare poses**로 PCL과 선택한 FoundationPose를 비교한다. 실제 CUDA 추론과 CPU 대비 평가는 CUDA 장비에서 검증해야 한다.
+
+YCB-Video의 CAD 텍스처가 누락된 기존 캐시는 **Downloads…**에서 다시 받는다. 메시가 참조하는 텍스처의 해시는 `inference.inputs.cad_texture`에 기록한다. 텍스처를 찾지 못한 경우 비교 화면에 파일 이름을 표시한다. [YCB-Video 48번 장면의 151번 프레임 대조](docs/experiments/ycbv-cad-texture.json)는 입력 일치 확인용이다.
+
+터미널 등록과 고정 14개 사례 일괄 평가는 다음 명령으로 실행한다.
+
 
 ```sh
 .venv/bin/python tools/industrial/python/foundationpose_nvidia.py \
@@ -349,7 +366,7 @@ python3 tools/industrial/python/benchmark_foundationpose.py "$app" "$dataset_cac
   ./pose-evaluation-cuda --backend nvidia-cuda
 ```
 
-앱의 **Pose backend**에서 CPU/CUDA를 선택하거나 CLI에 `--foundationpose-backend nvidia-cuda`를 추가한다. 두 실행기는 크기 변경 없이 동일한 RGB·깊이·선택 마스크·내부 보정·CAD를 받는다. 벤치마크는 데이터셋·센서별 BOP CSV와 `.csv.meta.json`을 만든다. **Open pose CSV…**로 같은 프레임을 열어 CAD 자세를 다시 확인할 수 있다. XYZ-IBD는 CSV의 센서 메타데이터가 선택한 카메라와 일치해야 한다.
+앱의 **Pose backend**에서 CPU/CUDA를 선택하거나 CLI에 `--foundationpose-backend nvidia-cuda`를 추가한다. 두 실행기는 크기 변경 없이 동일한 RGB·깊이·선택 마스크·내부 보정·CAD를 받는다. 벤치마크는 데이터셋·센서별 BOP CSV와 `.csv.meta.json`을 만든다. **Pose CSV and published results → Open pose CSV…**로 같은 프레임을 열어 CAD 자세를 다시 확인할 수 있다. XYZ-IBD는 CSV의 센서 메타데이터가 선택한 카메라와 일치해야 한다.
 
 이번 Linux CPU 실행에서는 같은 주석 마스크를 사용한 14개 사례 모두 PCL·ONNX 추론을 완료했다. 20 mm·15° 기준 통과는 PCL 0/14, FoundationPose 13/14였다. FoundationPose의 대칭 고려 위치·회전 오차 중앙값은 2.89 mm·1.78°다. 소수의 고정 사례에 대한 로컬 비교이며 공식 BOP 전체 평가 점수는 아니다. USDA DS1·DS8의 네 카메라 중 세 카메라가 보정 기준을 통과했고, DS8 Senz3D는 held-out 위치 RMSE 132.15 mm로 제외됐다.
 
@@ -681,7 +698,7 @@ Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져�
   --predictions vla-predictions.jsonl --model Alpamayo2-Edge
 ```
 
-외부 연구 모델의 추론·학습은 각 공식 환경에서 실행하고 결과를 가져온다. 이 앱에서 직접 실행하는 학습 모델은 기존 Vision·LiDAR 모듈이 제공하는 모델이며, CenterPoint를 이용한 카메라 라벨 후보 생성을 실제 KITTI에서 확인했다. ADE/FDE는 기록 기반 오프라인 궤적 오차다.
+외부 모델별 실행 환경과 가져오기 방식은 [앱 실행 범위](#앱-실행-범위)에 정리했다. CenterPoint를 이용한 카메라 라벨 후보 생성을 실제 KITTI에서 확인했다. ADE/FDE는 기록 기반 오프라인 궤적 오차다.
 
 ## NAVSIM 원본 모방학습 기준선
 

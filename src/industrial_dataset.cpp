@@ -430,7 +430,7 @@ Result ComparePoseInput(const Dataset& dataset, std::size_t index, int image, in
                         const Json& model_info, const DepthInput& depth, const cv::Mat& mask, const Json& truth)
 {
   if (!FoundationPoseInstalled()) throw std::runtime_error(NvidiaFoundationPoseSelected() ?
-    "Configure the separate NVIDIA CUDA runtime with tools/industrial/python/foundationpose_nvidia.py" :
+    "Connect NVIDIA FoundationPose in Calibration and pose > Set up CUDA, or select ONNX CPU" :
     "Install FoundationPose ONNX CPU from 3D Machine Vision > Downloads");
   const bool annotated = config.contains("mask");
   const auto evaluate = [&](auto run) {

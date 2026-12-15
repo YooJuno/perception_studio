@@ -1,3 +1,4 @@
+#include "industrial_cuda_setup_ui.hpp"
 #include "industrial_mask_preview.hpp"
 #include "industrial_consistency.hpp"
 #include "industrial_study.hpp"
@@ -512,6 +513,17 @@ void StartDownload(const char* id)
   }
 }
 
+void PoseSetupHint()
+{
+  if (FoundationPoseInstalled() || !ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) return;
+  if (!NvidiaFoundationPoseSelected()) ImGui::SetTooltip("Choose Install CPU model next to Pose backend");
+#ifdef __APPLE__
+  else ImGui::SetTooltip("Select FoundationPose · ONNX CPU on macOS");
+#else
+  else ImGui::SetTooltip("Choose Set up CUDA next to Pose backend");
+#endif
+}
+
 void DrawReferenceOptions(bool comparing)
 {
   if (instances.empty()) return;
@@ -536,8 +548,7 @@ void DrawReferenceOptions(bool comparing)
     ImGui::BeginDisabled(!FoundationPoseInstalled());
     if (ImGui::Button("Compare poses")) StartFit(true);
     ImGui::EndDisabled();
-    if (!FoundationPoseInstalled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-      ImGui::SetTooltip("Prepare the selected pose model from Downloads");
+    PoseSetupHint();
   }
 }
 
@@ -630,8 +641,7 @@ void DrawAutomaticOptions()
       ImGui::BeginDisabled(!FoundationPoseInstalled());
       if (ImGui::Button("Compare poses")) StartCandidateFit(true);
       ImGui::EndDisabled();
-      if (!FoundationPoseInstalled() && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("Prepare the selected pose model from Downloads");
+      PoseSetupHint();
     }
   }
   if (point_mask_mode) {
@@ -673,13 +683,13 @@ void ComparePublishedPoses(const std::filesystem::path& directory)
 
 void DrawPredictionOptions()
 {
-  if (instances.empty()) return;
   if (ImGui::Button("Open pose CSV…")) PickPath(Pick::Predictions);
   if (dataset->root.filename() == "ycbv") {
     ImGui::SameLine();
     const auto directory = IndustrialCache() / "bop-ycbv-poses";
     if (std::filesystem::is_directory(directory)) {
-      ImGui::SetNextItemWidth(195);
+      ImGui::SetNextItemWidth(ImGui::CalcTextSize("Published YCB-V results").x +
+                              ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x);
       if (ImGui::BeginCombo("##Published pose files", "Published YCB-V results")) {
         for (const auto* name : kPublishedPoses) {
           const auto path = directory / (std::string(name) + ".csv");
@@ -691,7 +701,7 @@ void DrawPredictionOptions()
         }
         ImGui::EndCombo();
       }
-      ImGui::SameLine();
+      SameLineIfFits("Compare published poses");
       if (ImGui::Button("Compare published poses")) ComparePublishedPoses(directory);
     } else if (ImGui::Button("Download YCB-V results")) {
       StartDownload("bop-ycbv-poses");
@@ -748,7 +758,10 @@ void DrawDataset()
   if (automatic) DrawAutomaticOptions();
   else {
     DrawReferenceOptions(false);
-    DrawPredictionOptions();
+    if (!instances.empty() && ImGui::TreeNode("Pose CSV and published results")) {
+      DrawPredictionOptions();
+      ImGui::TreePop();
+    }
   }
   ImGui::EndDisabled();
 }
@@ -970,6 +983,12 @@ void DrawPublishedComparison(const Json& report)
 void DrawFoundationPoseComparison(const Json& report)
 {
   const auto& comparison = report.at("pose_comparison");
+  if (report.contains("inference") && report.at("inference").contains("inputs")) {
+    const auto& inputs = report.at("inference").at("inputs");
+    if (inputs.contains("cad_texture") && inputs.at("cad_texture").at("sha256").is_null())
+      ImGui::TextWrapped("Missing CAD texture %s. Restore it beside the mesh or download the dataset again.",
+                         inputs.at("cad_texture").at("name").get_ref<const std::string&>().c_str());
+  }
   const auto& baseline = comparison.at("pcl");
   const bool has_reference = report.contains("within_20mm_15deg");
   if (has_reference) {
@@ -1388,18 +1407,23 @@ void DrawPoseJobs()
   if (dataset) {
     ImGui::BeginDisabled(Busy());
     int backend = NvidiaFoundationPoseSelected() ? 1 : 0;
-    ImGui::SetNextItemWidth(220);
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("FoundationPose · NVIDIA CUDA").x +
+                            ImGui::GetFrameHeight() + 2 * ImGui::GetStyle().FramePadding.x);
     if (ImGui::Combo("Pose backend", &backend, "FoundationPose · ONNX CPU\0FoundationPose · NVIDIA CUDA\0")) {
       SetFoundationPoseBackend(backend ? "nvidia-cuda" : "onnx-cpu");
       ResetPreview();
     }
-    if (!FoundationPoseInstalled()) {
-      ImGui::SameLine();
-      ImGui::TextDisabled(backend ? "Separate CUDA runtime required" : "Get model from Downloads");
-      if (backend && ImGui::IsItemHovered()) ImGui::SetTooltip(
-        "Configure tools/industrial/python/foundationpose_nvidia.py with the original source and a separate CUDA Python.");
+    const bool ready = FoundationPoseInstalled();
+    if (!backend && !ready) {
+      SameLineIfFits("Install CPU model");
+      if (ImGui::Button("Install CPU model")) StartDownload("foundationpose");
+      ImGui::SetItemTooltip("FoundationPose ONNX CPU · 132 MB plus runtime");
     }
     ImGui::EndDisabled();
+    if (backend && DrawCudaSetup(Busy(), ready)) {
+      ResetPreview();
+      saved = "FoundationPose CUDA is ready";
+    }
     DrawDataset();
   }
   if (loading_dataset.valid()) ImGui::TextUnformatted("Indexing dataset…");
