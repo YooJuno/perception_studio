@@ -15,12 +15,14 @@ import cv2
 import numpy as np
 
 if __package__:
+    from . import grasp_validation
     from .drivema_review import get
     from .nuscenes_download import install_lock
     from .processing_queue import digest, read_json, write_json
     from .research_source import pinned_checkout
     from .research_torch import cpu_environment
 else:
+    import grasp_validation
     from drivema_review import get
     from nuscenes_download import install_lock
     from processing_queue import digest, read_json, write_json
@@ -52,7 +54,7 @@ def read_image(path, flags=cv2.IMREAD_UNCHANGED):
     return image
 
 
-def cameras(dataset, demo, captures):
+def cameras(dataset, demo, captures, instance):
     from scipy.io import loadmat
 
     metadata = loadmat(demo / "meta.mat")
@@ -62,19 +64,28 @@ def cameras(dataset, demo, captures):
     if dataset is not None:
         scene = dataset / "val" / "000030"
         for capture in captures:
+            reference = None
             for sensor in SENSORS:
                 info = read_json(scene / f"scene_camera_{sensor}.json")[str(capture)]
                 matrix = np.eye(4)
                 matrix[:3, :3] = np.asarray(info.get("cam_R_w2c", info.get("R_w2c"))).reshape(3, 3)
                 matrix[:3, 3] = np.asarray(info.get("cam_t_w2c", info.get("t_w2c"))) * .001
+                # BOP masks use a per-image instance slot. Verify that it denotes
+                # the same part in the three calibrated views before comparing.
+                label = read_json(scene / f"scene_gt_{sensor}.json")[str(capture)][instance]
+                center = np.linalg.solve(matrix[:3, :3], np.asarray(label["cam_t_m2c"]) * .001 - matrix[:3, 3])
+                if reference is None:
+                    reference = (label["obj_id"], center)
+                if reference[0] != label["obj_id"] or np.linalg.norm(center - reference[1]) > .001:
+                    raise ValueError("The selected XYZ-IBD slot refers to different parts across cameras")
                 name = f"{capture:06}.png"
                 color = scene / f"rgb_{sensor}" / name
                 if not color.is_file():
                     color = scene / f"gray_{sensor}" / name
                 result.append({"id": f"xyzibd-{capture}-{sensor}", "group": f"xyzibd-{capture}", "sensor": sensor,
                     "intrinsics": np.asarray(info["cam_K"]).reshape(3, 3), "scale_m": float(info["depth_scale"]) * .001,
-                    "world_from_camera": np.linalg.inv(matrix), "depth": scene / f"depth_{sensor}" / name, "color": color,
-                    "mask": scene / f"mask_visib_{sensor}" / f"{capture:06}_000002.png"})
+                    "capture": capture, "object_id": label["obj_id"], "world_from_camera": np.linalg.inv(matrix), "depth": scene / f"depth_{sensor}" / name, "color": color,
+                    "mask": scene / f"mask_visib_{sensor}" / f"{capture:06}_{instance:06}.png"})
     return result
 
 
@@ -210,16 +221,6 @@ def set_insertions(checker, proposals):
         row["insertion_checks"] = [{"insertion_m": depth, **status} for depth, status in zip(DEPTH_OPTIONS_M, statuses)]
 
 
-def linked_evidence(row, views):
-    proposals = [p for p in row["proposals"] if not (p["self"]["collision"] or p["self"]["empty"])]
-    for other in views:
-        if row is other:
-            continue
-        camera_to_other = np.linalg.solve(other["world_from_camera"], row["world_from_camera"])
-        for proposal, measured in zip(proposals, collision(other["collision_detector"], proposals, camera_to_other), strict=True):
-            proposal.setdefault("other_views", []).append({"view": other["id"], **measured})
-
-
 def preview(color, output, target=None):
     height, width = color.shape[:2]
     left, top = 0, 0
@@ -248,50 +249,96 @@ def evaluate(args, gg_source, graspnet_source, weights):
 
     torch.set_num_threads(4)
     models = load_graspers(weights)
-    groups = defaultdict(list)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     if args.output.exists():
         raise FileExistsError("Choose a new grasp review directory")
     with TemporaryDirectory(prefix=".grasp-review-", dir=args.output.parent) as temp:
         stage = Path(temp) / "result"
         stage.mkdir()
-        for view in cameras(args.dataset, graspnet_source / "doc" / "example_data", args.capture):
-            depth = read_image(view["depth"]).astype(np.float32) * view["scale_m"]
-            color = read_image(view["color"], cv2.IMREAD_COLOR)
-            mask = (read_image(view["mask"], cv2.IMREAD_GRAYSCALE) > 0) & (depth > 0)
-            if depth.shape != color.shape[:2] or depth.shape != mask.shape:
-                raise ValueError("Grasp review needs calibrated and registered RGB-D and mask pixels")
-            y, x = np.nonzero(depth > 0)
-            points = unproject(np.column_stack([x, y]), depth[y, x], view["intrinsics"])
-            detector = ModelFreeCollisionDetector(points, voxel_size=VOXEL_M)
-            name = f"{view['id']}.jpg"
-            roi = preview(color, stage / name, mask if view["group"].startswith("xyzibd-") else None)
-            for kind, model in models.items():
-                proposals = geometric_proposals(depth, mask, view["intrinsics"], model, args.limit)
-                set_insertions(detector, proposals)
-                row = {"id": view["id"], "model": kind, "sensor": view["sensor"], "preview": name,
-                    "width": depth.shape[1], "height": depth.shape[0],
-                    "preview_roi": roi, "intrinsics": view["intrinsics"].tolist(), "depth_scale_m": view["scale_m"],
-                    "proposals": proposals, "world_from_camera": view.get("world_from_camera"), "collision_detector": detector,
-                    "sampled_scene_points": len(detector.scene_points), "input_sha256": {key: digest(view[key]) for key in ("depth", "color", "mask")}}
-                groups[(view["group"], kind)].append(row)
-            print(f"Reviewed {view['id']}", flush=True)
-        for (group, _), views in groups.items():
-            if group.startswith("xyzibd-"):
-                for view in views:
-                    linked_evidence(view, views)
-        report = {"schema_version": 1, "type": "RgbdGraspReview", "ggcnn_revision": GG_REVISION,
-                  "graspnet_revision": GRASPNET_REVISION, "checkpoint_sha256": {model: values[0] for model, values in WEIGHTS.items()},
-                  "geometry": {"approach_m": APPROACH_M, "fixed_insertion_m": INSERTION_M, "insertion_options_m": DEPTH_OPTIONS_M, "voxel_m": VOXEL_M,
-                               "collision_threshold": COLLISION_LIMIT, "jaw_height_m": FINGER_HEIGHT_M}, "views": []}
-        for views in groups.values():
-            for view in views:
-                del view["collision_detector"]
-                transform = view["world_from_camera"]
-                view["world_from_camera"] = transform.tolist() if transform is not None else None
-                report["views"].append(view)
-        write_json(stage / "report.json", report)
+        if args.all_instances:
+            folds = []
+            entries = []
+            cameras_by_id = {}
+            for instance in range(21):
+                folder = stage / f"part-{instance}"
+                folder.mkdir()
+                print(f"Comparing XYZ-IBD instance {instance + 1} / 21", flush=True)
+                current = evaluate_part(args, folder, instance, models, graspnet_source, ModelFreeCollisionDetector, cameras_by_id)
+                folds.extend(current)
+                entries.append({"instance": instance, "summary": grasp_validation.summarize(current),
+                                "sha256": digest(folder / "report.json")})
+            summary = {"type": "RgbdGraspStudy", "schema_version": 1, "scene": 30, "parts": entries,
+                       "captures": args.capture, "summary": grasp_validation.summarize(folds),
+                       "models": {kind: grasp_validation.summarize([f for f in folds if f["model"] == kind])
+                                  for kind in models}}
+            write_json(stage / "report.json", summary)
+        else:
+            evaluate_part(args, stage, args.instance, models, graspnet_source, ModelFreeCollisionDetector, {})
         stage.rename(args.output)
+
+
+def prepare_camera(view, detector_type):
+    depth = read_image(view["depth"]).astype(np.float32) * view["scale_m"]
+    color = read_image(view["color"], cv2.IMREAD_COLOR)
+    if depth.ndim != 2 or depth.shape != color.shape[:2] or not np.isfinite(depth).all():
+        raise ValueError("Grasp review needs calibrated and registered RGB-D pixels")
+    y, x = np.nonzero(depth > 0)
+    points = unproject(np.column_stack([x, y]), depth[y, x], view["intrinsics"])
+    detector = detector_type(points, voxel_size=VOXEL_M)
+    return (depth, color, detector, {key: digest(view[key]) for key in ("depth", "color")},
+            view["intrinsics"], view["scale_m"])
+
+
+def evaluate_part(args, stage, instance, models, graspnet_source, detector_type, cameras_by_id):
+    groups = defaultdict(list)
+    for view in cameras(args.dataset, graspnet_source / "doc" / "example_data", args.capture, instance):
+        # The 21 masks share one depth image and one unmodified GraspNet scene
+        # per capture and sensor. Cache those inputs only within this run.
+        if view["id"] not in cameras_by_id:
+            cameras_by_id[view["id"]] = prepare_camera(view, detector_type)
+        depth, color, detector, source_hashes, intrinsics, scale = cameras_by_id[view["id"]]
+        if not np.array_equal(intrinsics, view["intrinsics"]) or scale != view["scale_m"]:
+            raise ValueError("Camera calibration changed during the grasp study")
+        visible = read_image(view["mask"], cv2.IMREAD_GRAYSCALE)
+        if visible.shape != depth.shape:
+            raise ValueError("The object mask and depth image must be registered")
+        mask = (visible > 0) & (depth > 0)
+        my, mx = np.nonzero(mask)
+        target = unproject(np.column_stack([mx, my]), depth[my, mx], view["intrinsics"])
+        name = f"{view['id']}.jpg"
+        roi = preview(color, stage / name, mask if view["group"].startswith("xyzibd-") else None)
+        for kind, model in models.items():
+            proposals = geometric_proposals(depth, mask, view["intrinsics"], model, args.limit)
+            set_insertions(detector, proposals)
+            row = {"id": view["id"], "model": kind, "sensor": view["sensor"], "preview": name,
+                "target": target, "capture": view.get("capture"), "object_id": view.get("object_id"),
+                "width": depth.shape[1], "height": depth.shape[0],
+                "preview_roi": roi, "intrinsics": view["intrinsics"].tolist(), "depth_scale_m": view["scale_m"],
+                "proposals": proposals, "world_from_camera": view.get("world_from_camera"), "collision_detector": detector,
+                "sampled_scene_points": len(detector.scene_points), "input_sha256": {**source_hashes, "mask": digest(view["mask"])}}
+            groups[(view["group"], kind)].append(row)
+        print(f"Reviewed {view['id']}", flush=True)
+    folds = []
+    for (group, _), views in groups.items():
+        if group.startswith("xyzibd-"):
+            for view in views:
+                folds.extend(grasp_validation.evaluate_source(view, views, collision, DEPTH_OPTIONS_M,
+                    INSERTION_M, MAX_OPENING_M, FINGER_HEIGHT_M))
+    report = {"schema_version": 1, "type": "RgbdGraspReview", "ggcnn_revision": GG_REVISION,
+              "graspnet_revision": GRASPNET_REVISION, "checkpoint_sha256": {model: values[0] for model, values in WEIGHTS.items()},
+              "geometry": {"approach_m": APPROACH_M, "fixed_insertion_m": INSERTION_M, "insertion_options_m": DEPTH_OPTIONS_M, "voxel_m": VOXEL_M,
+                           "collision_threshold": COLLISION_LIMIT, "jaw_height_m": FINGER_HEIGHT_M}, "views": []}
+    for views in groups.values():
+        for view in views:
+            del view["collision_detector"], view["target"]
+            transform = view["world_from_camera"]
+            view["world_from_camera"] = transform.tolist() if transform is not None else None
+            report["views"].append(view)
+    if folds:
+        report["instance"] = instance
+        report["sensor_validation"] = grasp_validation.report(folds)
+    write_json(stage / "report.json", report)
+    return folds
 
 
 if __name__ == "__main__":
@@ -302,11 +349,18 @@ if __name__ == "__main__":
     parser.add_argument("--gg-source", type=Path)
     parser.add_argument("--graspnet-source", type=Path)
     parser.add_argument("--weights", type=Path)
+    parts = parser.add_mutually_exclusive_group()
+    parts.add_argument("--instance", type=int, choices=range(21), default=2)
+    parts.add_argument("--all-instances", action="store_true")
     parser.add_argument("--capture", type=int, action="append")
     parser.add_argument("--limit", type=int, choices=range(1, 21), default=6)
     parser.add_argument("--direct", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
     args.capture = args.capture or [0, 12, 25, 37]
+    if args.all_instances and not args.dataset:
+        parser.error("--all-instances needs XYZ-IBD data")
+    if len(args.capture) > 8 or len(set(args.capture)) != len(args.capture) or min(args.capture) < 0:
+        parser.error("Choose one to eight distinct nonnegative capture IDs")
     args.cache = args.cache.resolve()
     gg = pinned_checkout(args.cache / "ggcnn", "https://github.com/dougsm/ggcnn.git", GG_REVISION,
                          ("models", "utils"), args.gg_source.resolve() if args.gg_source else None)

@@ -1,4 +1,5 @@
 #include "vehicle_revision.hpp"
+#include "content_digest.hpp"
 #include "perception/lidar_session.hpp"
 
 #include <imgui.h>
@@ -45,7 +46,7 @@ void LoadPoints(const SessionFrame& frame, const VehicleChange& change)
     std::ifstream input(frame.scan, std::ios::binary);
     std::string bytes(fs::file_size(frame.scan), '\0');
     if (!input.read(bytes.data(), static_cast<std::streamsize>(bytes.size())) ||
-        IndexSha256(bytes) != change.scan_sha256)
+        ContentSha256(bytes) != change.scan_sha256)
       throw std::runtime_error("Source scan has changed since object extraction");
     const auto cloud = LoadFramePoints(MakeLidarFrame(frame));
     const auto local = Pose(change.original).inverse();

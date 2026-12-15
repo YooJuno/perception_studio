@@ -4,6 +4,7 @@
 #include "object_gap_preview.hpp"
 #include "object_alignment_ui.hpp"
 #include "vehicle_revision.hpp"
+#include "content_digest.hpp"
 #include "perception/workspace.hpp"
 
 #include <lidar_viewer/file_dialog.hpp>
@@ -160,7 +161,7 @@ std::vector<std::optional<ObjectPurity>> ReadObjectPurity(const fs::path& file,
     const auto report = nlohmann::json::parse(input);
     if (report.value("type", "") != "ObjectCloudSemanticPurity" || report.at("schema_version") != 1 ||
         !report.at("summary").is_object()) return {};
-    const auto digest = IndexSha256(index_contents);
+    const auto digest = ContentSha256(index_contents);
     const auto& rows = report.at("tracks");
     if (digest.empty() || report.at("source").at("index_sha256") != digest ||
         !rows.is_array() || rows.size() != tracks.size()) return {};
@@ -230,7 +231,7 @@ void ReadObjects(std::string_view selected_track = {}, std::string_view selected
       throw std::runtime_error("An object cloud track has no observations");
   }
   object_purity = ReadObjectPurity(path.parent_path() / "point-purity.json", contents, report.at("tracks"));
-  object_digest = IndexSha256(contents);
+  object_digest = ContentSha256(contents);
   object_report = std::move(report);
   object_index = observation_index = 0;
   const auto& tracks = object_report.at("tracks");

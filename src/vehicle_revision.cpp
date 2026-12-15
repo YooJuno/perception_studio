@@ -1,7 +1,7 @@
 #include "vehicle_revision.hpp"
 #include "object_alignment.hpp"
 
-#include <openssl/evp.h>
+#include "content_digest.hpp"
 #include <fstream>
 #include <iostream>
 #include <set>
@@ -85,7 +85,7 @@ Json BuildDraft(const fs::path& folder, const VehiclePicks& picks, std::string_v
 {
   if (picks.empty()) throw std::runtime_error("Select at least one vehicle correction");
   const auto bytes = ReadBytes(folder / "objects/index.json", 32);
-  const auto digest = IndexSha256(bytes);
+  const auto digest = ContentSha256(bytes);
   if (!expected_index.empty() && digest != expected_index) throw std::runtime_error("Object index changed. Reopen the result.");
   const auto index = Json::parse(bytes);
   if (index.at("type") != "ObjectClouds" || index.at("schema_version") != 1 ||
@@ -94,13 +94,13 @@ Json BuildDraft(const fs::path& folder, const VehiclePicks& picks, std::string_v
     throw std::runtime_error("Expected reviewed metric object clouds");
   const auto path = folder / "objects/tracks.json";
   const auto source = ReadBytes(path);
-  if (IndexSha256(source) != index.at("track_revision_sha256")) throw std::runtime_error("Parent track revision changed");
+  if (ContentSha256(source) != index.at("track_revision_sha256")) throw std::runtime_error("Parent track revision changed");
   auto document = Json::parse(source);
   const auto manifest = fs::u8path(index.at("source_recording").get<std::string>());
   if (document.at("units") != "meters" || document.at("frame_id") != "lidar_flu" ||
       document.at("version") != index.at("revision") || !document.at("accepted_labels").is_array() ||
       !fs::equivalent(manifest, fs::u8path(document.at("recording").get<std::string>())) ||
-      IndexSha256(ReadBytes(manifest, 512)) != index.at("source_manifest_sha256"))
+      ContentSha256(ReadBytes(manifest, 512)) != index.at("source_manifest_sha256"))
     throw std::runtime_error("Parent recording or revision does not match the object clouds");
   original = ReadTrackReview(std::make_shared<PreparedSession>(ReadPreparedSession(manifest)), path);
   std::map<Identity, const Json*> clouds;
@@ -160,21 +160,6 @@ Json BuildDraft(const fs::path& folder, const VehiclePicks& picks, std::string_v
 }
 }
 
-std::string IndexSha256(std::string_view contents)
-{
-  std::array<unsigned char, EVP_MAX_MD_SIZE> bytes{};
-  unsigned count{};
-  if (EVP_Digest(contents.data(), contents.size(), bytes.data(), &count, EVP_sha256(), nullptr) != 1 || count != 32)
-    throw std::runtime_error("SHA-256 unavailable");
-  constexpr std::string_view digits = "0123456789abcdef";
-  std::string hex(count * 2, '0');
-  for (unsigned i = 0; i < count; ++i) {
-    hex[2 * i] = digits[bytes[i] >> 4];
-    hex[2 * i + 1] = digits[bytes[i] & 15];
-  }
-  return hex;
-}
-
 const char* VehicleTransform(std::string_view method)
 {
   if (method == "icp") return "anchor_from_crop";
@@ -209,7 +194,7 @@ VehicleReview ReadVehicleDraft(const fs::path& path)
   auto expected = BuildDraft(folder, picks, meta.at("index_sha256").get<std::string>(), original);
   expected["version"] = document.at("version");
   if (expected != document) throw std::runtime_error("Vehicle draft does not match the original proposals");
-  VehicleReview result{ReadTrackReview(original.session, path), {}, path, IndexSha256(contents)};
+  VehicleReview result{ReadTrackReview(original.session, path), {}, path, ContentSha256(contents)};
   for (std::size_t i = 0; i < original.tracks.size(); ++i) {
     const auto& track = original.tracks[i];
     for (std::size_t j = 0; j < track.observations.size(); ++j) {
@@ -232,7 +217,7 @@ fs::path ExportVehicleDecisions(const VehicleReview& review)
 {
   const auto root = ReviewFolder(review.file.parent_path().parent_path().parent_path());
   const auto contents = ReadBytes(review.file);
-  if (IndexSha256(contents) != review.digest) throw std::runtime_error("Draft changed during review");
+  if (ContentSha256(contents) != review.digest) throw std::runtime_error("Draft changed during review");
   auto document = Json::parse(contents);
   auto& meta = document.at("vehicle_alignment");
   meta["draft_sha256"] = review.digest;

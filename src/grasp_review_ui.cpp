@@ -1,4 +1,5 @@
 #include "grasp_review_ui.hpp"
+#include "grasp_validation_ui.hpp"
 
 #include "fusion_report_job.hpp"
 #include "scene.hpp"
@@ -25,7 +26,12 @@ using nlohmann::json;
 constexpr auto kTitle = "RGB-D grasp review";
 FusionReportJob worker;
 lidar_viewer::FileDialog picker;
-std::unique_ptr<studio::render::Renderer> renderer;
+std::array<std::unique_ptr<studio::render::Renderer>, 4> renderers;
+GraspFoldView comparison;
+json study;
+fs::path study_root;
+int instance = 2;
+bool all_parts{}, sensor_page{};
 studio::render::Texture picture;
 json report;
 fs::path root, xyzibd;
@@ -58,10 +64,10 @@ const json& SelectedView()
   return *view;
 }
 
-void Upload(const json& view)
+studio::render::Texture Upload(const json& view, unsigned slot)
 {
   const auto file = fs::u8path(view.at("preview").get<std::string>());
-  if (file != file.filename() || file.extension() != ".jpg" || fs::file_size(root / file) > 6'000'000)
+  if (file != file.filename() || fs::is_symlink(root / file) || file.extension() != ".jpg" || fs::file_size(root / file) > 6'000'000)
     throw std::runtime_error("Invalid grasp report image file");
   std::ifstream stream(root / file, std::ios::binary);
   const std::vector<unsigned char> data{std::istreambuf_iterator<char>(stream), {}};
@@ -69,8 +75,9 @@ void Upload(const json& view)
   if (pixels.empty() || pixels.cols > 1600 || pixels.rows > 1600) throw std::runtime_error("Invalid calibrated RGB-D preview");
   cv::Mat rgba;
   cv::cvtColor(pixels, rgba, cv::COLOR_BGR2RGBA);
+  auto& renderer = renderers.at(slot);
   if (!renderer) renderer = studio::render::CreateOpenGLRenderer();
-  picture = renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows);
+  return renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows);
 }
 
 void DrawCandidateTable(const json& candidates)
@@ -136,7 +143,7 @@ void DrawCollisionDetails(const json& candidate, const json& view)
 
 void DrawImageOverlay(const json& view)
 {
-  if (std::exchange(dirty, false)) Upload(view);
+  if (std::exchange(dirty, false)) picture = Upload(view, 0);
   if (!picture.handle) return;
   const auto room = ImGui::GetContentRegionAvail();
   const float factor = std::min(room.x / picture.width, std::max(200.f, room.y) / picture.height);
@@ -203,18 +210,8 @@ void DrawResult()
     DrawImageOverlay(view);
   }
 }
-}
-
-void OpenGraspReview()
+void LoadPart(json data, const fs::path& folder)
 {
-  open = true;
-}
-
-void OpenGraspReport(const fs::path& input)
-{
-  if (fs::file_size(input) > 16'000'000) throw std::runtime_error("Choose a grasp review report under 16 MB");
-  std::ifstream file(input);
-  auto data = json::parse(file);
   if (data.at("type") != "RgbdGraspReview" || data.at("schema_version") != 1 || !data.at("views").is_array() ||
       data.at("views").empty() || data.at("views").size() > 50) throw std::runtime_error("Invalid RGB-D grasp review report");
   std::vector<std::string> images;
@@ -238,8 +235,19 @@ void OpenGraspReport(const fs::path& input)
   }
   if (std::any_of(models.begin(), models.end(), [](const auto& item) { return item.second != 3u; }))
     throw std::runtime_error("The report must contain both grasp models for each capture");
+  ValidateGraspFolds(data);
+  comparison = {};
+  sensor_page = data.contains("sensor_validation");
+  if (sensor_page) {
+    const auto& folds = data.at("sensor_validation").at("folds");
+    for (std::size_t i = 0; i < folds.size(); ++i)
+      if (folds[i].at("policies").at("paired_opening").contains("candidate")) {
+        comparison.index = i;
+        break;
+      }
+  }
   captures = std::move(images);
-  root = input.parent_path();
+  root = folder;
   report = std::move(data);
   image_index = model_index = selected = 0;
   for (const auto& view : report.at("views")) {
@@ -255,7 +263,79 @@ void OpenGraspReport(const fs::path& input)
     }
   }
   error.clear();
-  open = dirty = true;
+  dirty = true;
+}
+
+void StudyPart(const json& index, const fs::path& directory, int number)
+{
+  const auto folder = directory / ("part-" + std::to_string(number));
+  if (fs::is_symlink(folder)) throw std::runtime_error("Invalid grasp study folder");
+  const auto& entry = index.at("parts").at(number);
+  auto part = ReadGraspJson(folder / "report.json", entry.at("sha256").get<std::string>());
+  if (part.at("instance") != number || part.at("sensor_validation").at("summary") != entry.at("summary"))
+    throw std::runtime_error("Grasp study does not match its sensor report");
+  LoadPart(std::move(part), folder);
+}
+
+void ReviewPages()
+{
+  if (report.contains("sensor_validation")) {
+    if (!study.is_null()) {
+      int number = report.at("instance").get<int>();
+      ImGui::SetNextItemWidth(100.f);
+      if (ImGui::SliderInt("##Select part", &number, 0, 20, "Part %d", ImGuiSliderFlags_AlwaysClamp)) {
+        const bool page = sensor_page;
+        const int method = comparison.method;
+        const bool aggregate = comparison.aggregate;
+        try { StudyPart(study, study_root, number); }
+        catch (const std::exception& problem) { error = problem.what(); }
+        sensor_page = page;
+        comparison.method = method;
+        comparison.aggregate = aggregate;
+      }
+    } else ImGui::Text("Part %d", report.at("instance").get<int>());
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Sensor validation", sensor_page)) sensor_page = true;
+    ImGui::SameLine();
+    if (ImGui::RadioButton("Candidates", !sensor_page) && sensor_page) {
+      const auto& fold = report.at("sensor_validation").at("folds").at(comparison.index);
+      const auto& pick = fold.at("policies").at(kGraspMethods[comparison.method]);
+      const auto source = fold.at("source").get<std::string>();
+      image_index = static_cast<int>(std::find(captures.begin(), captures.end(), source) - captures.begin());
+      model_index = fold.at("model") == "ggcnn" ? 0 : 1;
+      selected = pick.value("candidate", 0);
+      dirty = true;
+      sensor_page = false;
+    }
+    ImGui::SetItemTooltip("View original network proposals and single-camera insertion checks.");
+    if (sensor_page) {
+      comparison.Draw(report, study, Upload);
+      return;
+    }
+  }
+  DrawResult();
+}
+}
+
+void OpenGraspReview()
+{
+  open = true;
+}
+
+void OpenGraspReport(const fs::path& input)
+{
+  auto data = ReadGraspJson(input);
+  if (data.at("type") == "RgbdGraspStudy") {
+    ValidateGraspStudy(data);
+    StudyPart(data, input.parent_path(), 0);
+    study = std::move(data);
+    study_root = input.parent_path();
+  } else {
+    LoadPart(std::move(data), input.parent_path());
+    study = {};
+    study_root.clear();
+  }
+  open = true;
 }
 
 void DrawGraspReview(const fs::path& cache)
@@ -284,7 +364,24 @@ void DrawGraspReview(const fs::path& cache)
     ImGui::SameLine();
     if (xyzibd.empty()) {
       if (ImGui::Button("Choose XYZ-IBD data…")) { picking_report = false; picker.OpenDirectory(fs::current_path()); }
-    } else if (ImGui::Button("Compare XYZ-IBD sensors")) { error.clear(); worker.StartGraspReview(cache, xyzibd); }
+    } else {
+      if (ImGui::Button("Compare XYZ-IBD sensors…")) ImGui::OpenPopup("XYZ-IBD settings");
+      if (ImGui::BeginPopup("XYZ-IBD settings")) {
+        ImGui::TextDisabled("Scene 30   ·   4 captures   ·   3 cameras");
+        ImGui::Checkbox("All 21 parts", &all_parts);
+        if (!all_parts) {
+          ImGui::SetNextItemWidth(205.f);
+          ImGui::SliderInt("##Input part", &instance, 0, 20, "Part %d", ImGuiSliderFlags_AlwaysClamp);
+        }
+        const bool run = ImGui::Button("Run comparison");
+        if (run) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+        if (run) {
+          error.clear();
+          worker.StartGraspReview(cache, xyzibd, all_parts ? -1 : instance);
+        }
+      }
+    }
     ImGui::SameLine();
     if (ImGui::Button("Open report…")) { picking_report = true; picker.OpenFile(fs::current_path()); }
   } catch (const std::exception& problem) { error = problem.what(); }
@@ -296,7 +393,7 @@ void DrawGraspReview(const fs::path& cache)
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   if (!report.is_null()) {
     ImGui::BeginChild("RGB-D grasp results", {0, -ImGui::GetFrameHeightWithSpacing()});
-    try { DrawResult(); }
+    try { ReviewPages(); }
     catch (const std::exception& problem) { error = problem.what(); report = {}; picture = {}; }
     ImGui::EndChild();
   }
@@ -309,7 +406,8 @@ void ReleaseGraspReview()
   worker.Cancel();
   picker.Cancel();
   picture = {};
-  renderer.reset();
+  for (auto& renderer : renderers) renderer.reset();
+  comparison.files = {};
   dirty = !report.is_null();
 }
 }

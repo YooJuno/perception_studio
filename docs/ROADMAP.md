@@ -15,7 +15,7 @@
 | Dataset lab | 강건 정합, sparse bundle adjustment, TSDF 메쉬, SIFT/ORB·원본 SuperPoint/LightGlue와 RGB-D 센서 보정. 소형 NeRF RGB/RGB-D와 Gaussian Splatting CPU 학습·저장 가중치 렌더, 분리 촬영 평가, 동일 픽셀 비교와 NeRF 밀도 메쉬 추출. 원본 3DGS 입력과 평가 카메라 내보내기. BOP 전체 꼭짓점 MSSD·MSPD·ADD·ADI를 원본과 대조. 작업 취소, 도구별 최근 결과, 결과 묶음 내보내기와 이동 후 재열기. [범위·사용법](DATASET_LAB.md) |
 | 산업용 3D 시점 비교·누적 | RGB-D 결과에 마스크의 관측점·CAD 표본 저장, 정합한 점군의 CAD 표본 관측률·잔차 비교. XYZ-IBD 네 촬영에서 단일·센서 제외·전체 센서 합의의 가상 TCP 오차를 BOP 주석으로 채점. 고정 14개 BOP 입력 다운로드, CPU/CUDA 실행 선택과 센서별 결과 재검토. |
 | 산업용 3D 자세 보정 검증 | PCL ICP로 다른 시점의 깊이를 맞춘 후 제외한 촬영 위에 CAD를 겹쳐 비교. XYZ-IBD의 세 센서에서 제외 시점 잔차, inlier 비율, BOP 위치·회전 오차 저장. [공개 RGB-D](https://xyz-ibd.github.io/) |
-| 산업용 RGB-D 파지 후보 검수 | GG-CNN·GG-CNN2 원본 가중치로 GraspNet 예제와 XYZ-IBD 13개 시점에서 후보 130개 생성. 원본 GraspNet 충돌 검사와 네 가지 삽입 깊이 비교, 다른 센서의 실측 깊이 검증, 손가락·손바닥·접근 구간 점유율 표시. 선택한 깊이로 다른 센서까지 확인한 38개 중 3개가 두 센서 검사를 통과. |
+| 산업용 RGB-D 파지 후보 검수 | XYZ-IBD 21개 부품·4개 촬영에서 GG-CNN과 GG-CNN2의 후보를 평가. 두 센서로 삽입 깊이와 폭을 고른 경우 1,008개 조건 중 315건이 별도 센서 검사를 통과. 전체 점군으로 GraspNet 검사 6,945건 재현. [실험과 한계](DATASET_LAB.md#파지-후보의-센서별-검증) |
 | 주행 데이터와 센서 정합 | KITTI Raw 연속 주행과 nuScenes 키프레임 준비 도구. 카메라·LiDAR 보정 행렬, 프레임 시간, ego pose 저장. KITTI 주행에서 카메라 투영 확인. |
 | 앱의 세션 품질 검토 | 씬별 카메라·ego pose 시간차, 누락 센서 파일, 잘못된 보정·pose, 긴 LiDAR 간격을 확인하고 해당 스캔이나 영상으로 이동. KITTI 도심·주거·고속도로를 포함한 녹화 5개에서 검사. |
 | nuScenes Mini 센서 시각과 투영 검증 | 10개 씬의 LiDAR 404스캔과 카메라 2,424장을 앱에서 검사. 시각 차이 P95 43.51ms, 최대 48.35ms. 원본 devkit 1.2.0과 공통 투영점 8,764,279개의 픽셀 좌표를 비교해 최대 차이 0.23px 확인. 경계 점 100개는 클리핑 차이로 별도 집계. |

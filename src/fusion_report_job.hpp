@@ -34,7 +34,7 @@ public:
   void StartDriveMa(const std::filesystem::path& cache, const std::filesystem::path& predictions, int repeat);
   void RunDriveMa(const std::filesystem::path& cache, const std::filesystem::path& images,
                   const std::filesystem::path& checkpoint, int captures);
-  void StartGraspReview(const std::filesystem::path& cache, const std::filesystem::path& dataset);
+  void StartGraspReview(const std::filesystem::path& cache, const std::filesystem::path& dataset, int instance = 2);
   bool Active() const;
   std::optional<std::filesystem::path> Poll();
   void Cancel();

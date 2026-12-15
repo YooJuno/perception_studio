@@ -95,11 +95,15 @@ void FusionReportJob::RunDriveMa(const fs::path& cache, const fs::path& images, 
   StartReport(cache, cache / "runs", options, "drivema_inference.py");
 }
 
-void FusionReportJob::StartGraspReview(const fs::path& cache, const fs::path& dataset)
+void FusionReportJob::StartGraspReview(const fs::path& cache, const fs::path& dataset, int instance)
 {
   if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
   std::vector<std::string> options;
-  if (!dataset.empty()) options = {"--dataset", dataset.u8string()};
+  if (!dataset.empty()) {
+    options = {"--dataset", dataset.u8string()};
+    if (instance == -1) options.push_back("--all-instances");
+    else options.insert(options.end(), {"--instance", std::to_string(instance)});
+  }
   StartReport(cache, cache / "runs", options, "grasp_review.py");
 }
 

@@ -43,6 +43,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/industrial_consistency.cpp src/industrial_consistency_ui.cpp src/industrial_fusion.cpp src/industrial_dataset.cpp
   src/industrial_foundationpose.cpp src/industrial_mask_model.cpp
   src/industrial_study.cpp src/industrial_study_ui.cpp src/drivema_review_ui.cpp src/grasp_review_ui.cpp
+  src/grasp_validation.cpp src/grasp_validation_ui.cpp
   src/industrial_mask_preview.cpp src/industrial_pose.cpp src/industrial_segmentation.cpp src/industrial_ui.cpp
   src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp src/lidar_research_ui.cpp
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
@@ -116,6 +117,10 @@ if(BUILD_TESTING)
   target_include_directories(perception_fusion_issues_test PRIVATE src)
   target_link_libraries(perception_fusion_issues_test PRIVATE perception_review_core)
   add_test(NAME perception_fusion_issues COMMAND perception_fusion_issues_test)
+  add_executable(perception_grasp_validation_test tests/check_grasp_validation.cpp src/grasp_validation.cpp)
+  target_include_directories(perception_grasp_validation_test PRIVATE src)
+  target_link_libraries(perception_grasp_validation_test PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
+  add_test(NAME perception_grasp_validation COMMAND perception_grasp_validation_test)
   add_test(NAME perception_industrial COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_industrial.py"
     "$<TARGET_FILE:perception_studio>")
   add_test(NAME perception_vehicle_alignment COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_vehicle_alignment.py"

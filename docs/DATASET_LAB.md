@@ -158,3 +158,39 @@ Photoneo 12·37번 촬영으로 Gaussian 192개를 200단계 학습했다. 고�
 RealSense 12·37번만 피팅한 별도 내보내기의 초기점은 1,035개였다. Photoneo 0·25번의 기준 영상·깊이·마스크와 카메라는 앞선 비교와 동일했다. RealSense 입력의 Gaussian은 7.87·9.47 dB, NeRF RGB-D는 6.54·8.37 dB를 얻었다. 각 모델의 Photoneo 피팅과 RealSense 피팅을 공통 유효 깊이 픽셀에서 비교하면 Gaussian RMSE는 14.22→18.77 mm와 20.91→16.05 mm, NeRF RGB-D는 11.74→18.04 mm와 9.72→16.51 mm였다. 피팅 센서를 바꾸면서 시점·영상 외관·입력 깊이가 함께 바뀐 실험이다.
 
 같은 두 내보내기에서 2 mm TSDF를 복원했다. Photoneo 피팅과 RealSense 피팅의 공통 유효 픽셀은 31,887개와 30,585개였다. 이 픽셀의 RMSE는 0번 촬영에서 4.21 mm와 13.80 mm, 25번에서 1.98 mm와 14.15 mm였다. 전체 기준 깊이 대비 유효 비율은 각각 73.90%와 92.79%, 80.62%와 92.16%였다.
+
+## 파지 후보의 센서별 검증
+
+**3D Machine Vision → Downloads… → XYZ-IBD · four calibrated captures**로 데이터를 준비한다. **Grasp review… → Compare XYZ-IBD sensors…**에서 부품 번호 0~20 중 하나를 고르거나 **All 21 parts**를 선택한다. **Run comparison**으로 실행한 후 **Open report…**에서 전체 결과 또는 개별 부품의 `report.json`을 다시 열 수 있다.
+
+### 실험 조건
+
+XYZ-IBD 장면 30의 부품 21개는 모두 같은 CAD 모델 5에 해당한다. 촬영 0·12·25·37에서 Photoneo·RealSense·XYZ 카메라의 역할을 바꾼 6가지 순서에 두 모델을 적용했다. 21 × 4 × 6 × 2 = 1,008개 비교 조건이다. 같은 부품과 촬영을 여러 번 사용하므로 관측 간 독립성을 가정할 수 없다.
+
+- **Source** — 공개 정답 마스크 안에서 GG-CNN 또는 GG-CNN2가 제안한 후보 중 실제 깊이가 있는 점을 사용한다. 후보당 그리퍼 삽입 깊이 10·20·30·40mm를 검사한다. 폭 조정 시 원래 개구 폭에 10mm 또는 20mm를 더한 경우까지 비교한다. 최대 개구 폭은 100mm다.
+- **Support** — 두 센서를 쓰는 방식에서만 후보 선정에 참여한다. 두 시점의 GraspNet 충돌·빈 파지 검사를 모두 통과한 후보 중 모델 점수가 높은 것을 우선한다. 같은 후보에서는 작은 폭 증가량, 낮은 최대 점유율, 기준 깊이 30mm와의 작은 차이 순으로 선택한다.
+- **Held out** — 선택에 쓰지 않은 세 번째 센서. 선택한 월드 좌표계 그리퍼를 이 카메라로 변환하고 충돌과 빈 파지를 검사한다. 손가락 사이에 목표 부품 마스크의 유효 깊이가 5mm 복셀 기준 3개 미만이면 관측 부족으로 분류한다. 한 센서만 쓰는 방식에서는 두 번째 영상은 비교용으로만 표시한다.
+
+### 결과
+
+| 후보 선정 | 통과 | 충돌 | 빈 파지 | 관측 부족 | 후보 없음 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 센서 1대 · 깊이 | 204 | 288 | 95 | 9 | 412 |
+| 센서 1대 · 깊이와 폭 | 291 | 409 | 83 | 17 | 208 |
+| 센서 2대 · 깊이 | 181 | 156 | 4 | 8 | 659 |
+| 센서 2대 · 깊이와 폭 | 315 | 228 | 7 | 20 | 438 |
+
+센서 2대에서 깊이만 고르면 후보 없음이 659건으로 늘었다. 폭도 조절하면 이 수가 438건으로 줄었다. 센서 1대·깊이 기준선과 비교해 154건이 새로 통과했고, 기존 통과 사례 중 43건은 탈락하거나 후보가 사라졌다. 패턴은 [모델별 집계](experiments/xyzibd-grasp-sensor-holdout.json)에서 확인할 수 있다. 목표 마스크는 정답 주석이다. 분할 오류, 마찰, 파지력, 로봇 관절 한계와 실제 이송 성공 여부는 평가 범위 밖이다.
+
+### 재현
+
+`cache`는 앱의 `grasp-review` 폴더, `dataset`은 `datasets/industrial/xyzibd-multiview/xyzibd` 폴더다. 업스트림 코드와 가중치는 고정 리비전과 해시를 검사해 별도 환경에서 로드한다. 출력에는 새 폴더를 지정한다.
+
+```sh
+.venv/bin/python tools/grasp_review.py "$cache" --dataset "$dataset" --all-instances --output ./grasp-study
+runner=$(python3 -c 'import json,sys;print(json.load(open(sys.argv[1]))["python"])' "$cache/runtime.json")
+"$cache/$runner" tools/grasp_study_audit.py "$cache" "$dataset" ./grasp-study --output ./grasp-audit.json
+build/perception_grasp_validation_test ./grasp-study/report.json
+```
+
+평가 속도를 위해 촬영별 깊이 점군을 재사용하고 후보 주변의 점만 충돌 계산에 넣는다. 별도 검사에서는 저장한 월드 자세를 각 센서로 다시 변환해 원본 GraspNet 검사를 전체 장면의 복셀 점군으로 실행했다. 선택된 2,315건 × 센서 3대에서 충돌·빈 파지와 부위별 점유율이 일치했다.

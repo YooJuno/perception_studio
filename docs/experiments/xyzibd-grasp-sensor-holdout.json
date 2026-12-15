@@ -1,0 +1,149 @@
+{
+  "type": "GraspStudyAudit",
+  "schema_version": 1,
+  "scene": 30,
+  "captures": [
+    0,
+    12,
+    25,
+    37
+  ],
+  "parts": 21,
+  "object_ids": [
+    5
+  ],
+  "folds": 1008,
+  "graspnet_revision": "280c215129f759ed8649cb4e89fc5dfee55f4f80",
+  "ggcnn_revision": "0c50aa7600e8a30d44c5c85cebd6e3394a81f30e",
+  "checkpoint_sha256": {
+    "ggcnn": "465ef506f1fad68cf1ce461fbda3bbe0686ab9ed221e25db8e87b803c9527514",
+    "ggcnn2": "f71e3575fe70bea6817239f9fad98264af5cfd95dd9bbe69ff4144696f34f972"
+  },
+  "geometry": {
+    "approach_m": 0.05,
+    "fixed_insertion_m": 0.03,
+    "insertion_options_m": [
+      0.01,
+      0.02,
+      0.03,
+      0.04
+    ],
+    "voxel_m": 0.01,
+    "collision_threshold": 0.01,
+    "jaw_height_m": 0.02
+  },
+  "full_scene_checks": 6945,
+  "study_sha256": "f1e1018264959402178490c2c36972aaf15145e9d27f08455c09756446fe7d4e",
+  "summary": {
+    "source": {
+      "clear": 204,
+      "collision": 288,
+      "empty": 95,
+      "insufficient_target": 9,
+      "no_selection": 412
+    },
+    "source_opening": {
+      "clear": 291,
+      "collision": 409,
+      "empty": 83,
+      "insufficient_target": 17,
+      "no_selection": 208
+    },
+    "paired_depth": {
+      "clear": 181,
+      "collision": 156,
+      "empty": 4,
+      "insufficient_target": 8,
+      "no_selection": 659
+    },
+    "paired_opening": {
+      "clear": 315,
+      "collision": 228,
+      "empty": 7,
+      "insufficient_target": 20,
+      "no_selection": 438
+    }
+  },
+  "models": {
+    "ggcnn": {
+      "source": {
+        "clear": 89,
+        "collision": 137,
+        "empty": 46,
+        "insufficient_target": 6,
+        "no_selection": 226
+      },
+      "source_opening": {
+        "clear": 143,
+        "collision": 205,
+        "empty": 39,
+        "insufficient_target": 9,
+        "no_selection": 108
+      },
+      "paired_depth": {
+        "clear": 77,
+        "collision": 67,
+        "empty": 4,
+        "insufficient_target": 5,
+        "no_selection": 351
+      },
+      "paired_opening": {
+        "clear": 149,
+        "collision": 109,
+        "empty": 6,
+        "insufficient_target": 10,
+        "no_selection": 230
+      }
+    },
+    "ggcnn2": {
+      "source": {
+        "clear": 115,
+        "collision": 151,
+        "empty": 49,
+        "insufficient_target": 3,
+        "no_selection": 186
+      },
+      "source_opening": {
+        "clear": 148,
+        "collision": 204,
+        "empty": 44,
+        "insufficient_target": 8,
+        "no_selection": 100
+      },
+      "paired_depth": {
+        "clear": 104,
+        "collision": 89,
+        "empty": 0,
+        "insufficient_target": 3,
+        "no_selection": 308
+      },
+      "paired_opening": {
+        "clear": 166,
+        "collision": 119,
+        "empty": 1,
+        "insufficient_target": 10,
+        "no_selection": 208
+      }
+    }
+  },
+  "changes_vs_source": {
+    "source_opening": {
+      "gained": 109,
+      "lost": 22,
+      "both_clear": 182,
+      "neither_clear": 695
+    },
+    "paired_depth": {
+      "gained": 47,
+      "lost": 70,
+      "both_clear": 134,
+      "neither_clear": 757
+    },
+    "paired_opening": {
+      "gained": 154,
+      "lost": 43,
+      "both_clear": 161,
+      "neither_clear": 650
+    }
+  }
+}

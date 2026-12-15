@@ -23,7 +23,6 @@ struct VehicleReview {
   std::string digest;
 };
 
-std::string IndexSha256(std::string_view contents);
 const char* VehicleTransform(std::string_view method);
 std::pair<double, double> VehicleDelta(const nlohmann::json& matrix);
 std::filesystem::path SaveVehicleDraft(const std::filesystem::path& folder, const VehiclePicks& picks,
