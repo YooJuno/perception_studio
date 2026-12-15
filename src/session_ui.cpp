@@ -3,6 +3,7 @@
 #include "perception/loop_review.hpp"
 #include "perception/session_quality.hpp"
 #include "boreas_examples_ui.hpp"
+#include "kitti_odometry_ui.hpp"
 #include "lidar_research_ui.hpp"
 #include "loop_maps_ui.hpp"
 #include "mapping_review_ui.hpp"
@@ -279,6 +280,7 @@ void DrawDrivingExamples(bool available)
       }
     }
   }
+  if (!datasets.empty() && ImGui::MenuItem("KITTI Odometry...")) OpenKittiOdometry();
   const std::pair<const char*, std::vector<const char*>> examples[] = {
     {"KITTI · City traffic", {"prepared-city"}},
     {"KITTI · Residential loop", {"prepared-residential-loop-07"}},
@@ -886,6 +888,10 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     DrawOccupancyForecast(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "occupancy-forecasts");
   }
   if (!datasets.empty()) {
+    if (const auto manifest = DrawKittiOdometry(datasets, busy || loading.valid())) {
+      pick_input = PickInput::Session;
+      LoadSessionForDialog(*manifest);
+    }
     if (const auto imported = DrawNuScenesImport(datasets / "nuscenes-imports", busy || loading.valid())) {
       pick_input = PickInput::Session;
       LoadSessionForDialog(*imported);

@@ -14,12 +14,12 @@ from statistics import median
 from tempfile import TemporaryDirectory
 
 if __package__:
-    from .inlier_submaps import windows
+    from .inlier_submaps import PROFILES, windows
     from .lidar_research_workflow import TOOLS, install_lock, prepare_runtime, run_process, status
     from .mapping_evaluation import read_estimate, reference_poses
     from .research_results import records
 else:
-    from inlier_submaps import windows
+    from inlier_submaps import PROFILES, windows
     from lidar_research_workflow import TOOLS, install_lock, prepare_runtime, run_process, status
     from mapping_evaluation import read_estimate, reference_poses
     from research_results import records
@@ -255,7 +255,7 @@ def search(args, cli, recording, trajectory, output, count, accepted, truth):
         started = time.monotonic()
         run_process([sys.executable, "-Es", TOOLS / "loop_closures.py", recording, "--scene", args.scene,
                      "--trajectory", trajectory, "--threshold", args.threshold, "--inlier", cli,
-                     "--submap-scans", count, "--exclusion-seconds", args.exclusion_seconds, "--output", folder])
+                     "--profile", args.profile, "--submap-scans", count, "--exclusion-seconds", args.exclusion_seconds, "--output", folder])
         seconds = time.monotonic() - started
         verified = verification_pairs(folder / "inlier", accepted)
         closures = output / "closures.jsonl"
@@ -328,6 +328,7 @@ def run(args):
         report["search"] = {"gaps": sum(dt > gap_limit for dt in intervals),
                             "longest_interval_s": max(intervals)/1e9,
                             "departure_m": 2 * report["limits"]["reference_distance_m"],
+                            "profile": args.profile, "overrides": PROFILES[args.profile],
                             "method": "InLiER", **metadata, "odometry": "GICP", "scene": args.scene,
                             "recording": str(recording / "frames.jsonl"),
                             "scans": len(stamps), "exclusion_s": args.exclusion_seconds, "threshold": args.threshold,
@@ -349,6 +350,7 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--exclusion-seconds", type=float, default=30.)
     parser.add_argument("--threshold", type=float, default=.35)
+    parser.add_argument("--profile", choices=PROFILES, default="default")
     parser.add_argument("--submap-scans", type=int, choices=range(1, 6), default=1)
     args = parser.parse_args()
     def cancel(*_):

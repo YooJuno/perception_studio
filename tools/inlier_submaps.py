@@ -6,6 +6,13 @@ from pathlib import Path
 from statistics import median
 
 
+PROFILES = {
+    "default": (),
+    "sparse": ("stage1.min_shared_rows=1",),
+    "neighbor": ("stage1.min_shared_rows=1", "verify.spatial_tol=1"),
+}
+
+
 def windows(stamps, count, exclusion_s):
     """Use the current scan as keyframe. Neither look ahead nor reuse a possible database scan."""
     if not 1 <= count <= 5 or len(stamps) < 2 or not 0 < exclusion_s < float("inf"):
@@ -79,9 +86,10 @@ def main():
     parser.add_argument("--threshold", required=True, type=float)
     parser.add_argument("--exclusion-seconds", required=True, type=float)
     parser.add_argument("--scans", required=True, type=int)
+    parser.add_argument("--profile", choices=PROFILES, default="default")
     args = parser.parse_args()
     source = StudioSource(args.folder / "query", args.scans, args.exclusion_seconds)
-    spec = DeploySpec(resolved=resolve(load(), mode="deploy"), source=source,
+    spec = DeploySpec(resolved=resolve(load(overrides=list(PROFILES[args.profile])), mode="deploy"), source=source,
                       exclusion=parse_exclusion(f"seconds={args.exclusion_seconds}"),
                       threshold=args.threshold, output_dir=args.folder / "inlier",
                       cache_dir=args.folder / "cache", score_matrices=False, tag=source.tag)

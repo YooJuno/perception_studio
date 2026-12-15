@@ -348,6 +348,9 @@ LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
           throw std::runtime_error("Invalid single-scan reference counts");
       }
     }
+    info.profile = run.value("profile", "default");
+    if (info.profile != "default" && info.profile != "sparse" && info.profile != "neighbor")
+      throw std::runtime_error("Unknown InLiER matching profile");
     info.exclusion_s = Metric(run.at("exclusion_s"));
     info.score = Metric(run.at("threshold"));
     info.longest_interval_s = Metric(run.at("longest_interval_s"));

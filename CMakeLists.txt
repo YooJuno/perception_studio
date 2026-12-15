@@ -39,7 +39,7 @@ target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json:
   PRIVATE ${OpenCV_LIBS} OpenSSL::Crypto)
 
 add_executable(perception_studio MACOSX_BUNDLE
-  src/main.cpp src/boreas_examples_ui.cpp src/industrial.cpp src/industrial_bop_results.cpp src/industrial_calibration.cpp src/industrial_cli.cpp
+  src/main.cpp src/boreas_examples_ui.cpp src/kitti_odometry_ui.cpp src/industrial.cpp src/industrial_bop_results.cpp src/industrial_calibration.cpp src/industrial_cli.cpp
   src/industrial_consistency.cpp src/industrial_consistency_ui.cpp src/industrial_fusion.cpp src/industrial_dataset.cpp
   src/industrial_foundationpose.cpp src/industrial_cuda_setup_ui.cpp src/industrial_mask_model.cpp
   src/industrial_study.cpp src/industrial_study_ui.cpp src/drivema_review_ui.cpp src/grasp_review_ui.cpp

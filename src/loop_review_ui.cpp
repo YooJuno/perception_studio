@@ -326,6 +326,8 @@ void DrawLoopReview()
       ImGui::SetItemTooltip("Over five times the median scan interval. Inspect the trajectory before adding it to the pose graph.");
     }
     if (ImGui::TreeNode("Search details")) {
+      ImGui::Text("Matching   %s", info.profile == "neighbor" ? "Sparse + nearby bins" :
+                                   info.profile == "sparse" ? "Sparse heights" : "InLiER default");
       ImGui::TextWrapped("GICP   %zu / %zu registered   ·   Minimum score %.2f   ·   Excluded %.1f s",
                          info.accepted, info.scans, info.score, info.exclusion_s);
       if (info.window > 1)

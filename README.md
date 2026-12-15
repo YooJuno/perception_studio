@@ -1333,7 +1333,9 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 
 ## 재방문 후보 찾기
 
-1. 시각이 기록된 KITTI Raw, nuScenes 또는 Boreas Objects 주행을 열고 **Tools → Mapping and odometry → Find revisits…**를 고른다. **Align scans or find revisits…**가 보이면 **Find revisits → Method → InLiER**를 선택한다.
+**Tools → Driving examples → KITTI Odometry…**에서 [공식 KITTI Odometry](https://www.cvlibs.net/datasets/kitti/eval_odometry.php) 00–10 중 한 구간을 골라 **Download → Open recording**. Velodyne 스캔과 기준 자세를 함께 설치. 카메라 기준 궤적은 보정행렬로 LiDAR 좌표계에 변환. **Resume download**는 중단 지점에서 재개하고 **Verify files**는 손상되거나 누락된 스캔만 다시 받는다. 연속 재방문 예제는 06번, 1,101스캔, 114초, 약 2.15 GB.
+
+1. 시각이 기록된 KITTI Odometry, KITTI Raw, nuScenes 또는 Boreas Objects 주행을 열고 **Tools → Mapping and odometry → Find revisits…**를 고른다. **Align scans or find revisits…**가 보이면 **Find revisits → Method → InLiER**를 선택한다.
 2. 처음에는 **Install InLiER**로 [원본 v1.2.1](https://github.com/LTU-RAI/InLiER/tree/v1.2.1)을 전용 환경에 설치한다. Git, C++ 빌드 도구와 초기화된 `modules/inlier`가 필요하다. **Search recording**은 현재 씬의 GICP 궤적을 계산하고 원본 스캔에서 재방문 후보를 찾는다. 기록된 기준 자세는 검색 후 검증에만 사용한다.
 3. **Best per scan**은 같은 시점의 후보 중 점수가 가장 높은 한 쌍을 보여 준다. **Aligned**를 끄면 정합 전 두 스캔을 센서 원점에서 비교할 수 있다. **Next mismatch**로 기준 자세와 다른 쌍을 확인하고 **Approve** 또는 **Reject**로 판정한다.
 4. **Export revision**으로 저장한다. 같은 녹화에서 **Resume review**로 이어서 검토하거나 **Open last search**로 최근 검색을 연다. 등록 스캔 간격이 중앙값의 5배를 넘는 곳은 경고하고 궤적을 **Pose graph**에 자동 입력하지 않는다.
@@ -1343,6 +1345,10 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 [실측 비교](docs/experiments/inlier-causal-submaps.json)에서 KITTI 주거지 346스캔의 재방문 86시점 중 단일 스캔 4개, 최대 3장 누적 11개, 최대 5장 누적 9개가 일치했다. 검색 시간은 각각 11.0초, 28.1초, 44.6초였다. 고속도로 540스캔 중 비교할 수 있는 249시점에서 단일·3장 누적 모두 후보가 없었다. 두 구간에 한정한 결과다.
 
 **Search details → Missed revisits**에서 누락된 재방문을 확인한다. 각 시점에 실제 재방문에 해당하는 과거 스캔 중 가장 멀리 통과한 단계만 센다. 주거지 3장 누적의 누락 75개 중 50개는 검증 대상에 들지 못했고 14개는 기하 검증에 실패했다. 나머지 11개는 최소 점수 미달이었다.
+
+**Inspect revisits**에서 시야 중첩률, 방향 차이, GICP 상대 자세 오차를 함께 검수. 기준 자세로 겹친 두 원본 스캔에서 0.5 m 복셀과 0.75 m 이웃 반경으로 양방향 대응 비율 계산. 기록 공백을 건너는 쌍은 GICP 오차를 표시하지 않는다. **Similar views**는 중첩률 80% 이상, 방향 차이 15° 이내인 누락만 표시. 필터는 서로 겹칠 수 있다.
+
+**Search settings → Matching**에서 기본 설정, **Sparse heights**(공동 높이 행 최소 3 → 1), **Sparse + nearby bins**(추가로 검증 시 인접 한 칸 허용) 선택. 원본 InLiER 설정만 변경. [같은 GICP 궤적과 3장 누적 비교](docs/experiments/inlier-overlap.json)에서 기본값과 마지막 설정은 각각 주거지 발췌 구간 11 → 30/86시점, 별도 연속 주행 06번 215 → 271/275시점. 06번에서 재방문이 아닌 537시점의 후보는 두 설정 모두 0건. 단일 스캔에서는 두 설정 모두 1건.
 
 **Search details**의 재방문은 30초보다 오래된 위치에서 12m 이내로 돌아오고 중간에 현재 위치에서 24m 넘게 벗어난 경우다. 짧은 녹화에서는 제외 시간을 녹화 길이의 60%로 줄인다. 정합 오차 2m·5° 이내의 후보가 하나라도 있는 시점을 한 번만 센다.
 

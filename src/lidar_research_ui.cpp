@@ -19,13 +19,15 @@ namespace {
 namespace fs = std::filesystem;
 constexpr const char* kMethods[]{"kiss-matcher", "map-closures", "inlier"};
 
+constexpr const char* kProfiles[]{"default", "sparse", "neighbor"};
+
 struct Dialog {
   std::shared_ptr<const PreparedSession> session;
   std::vector<std::size_t> frames;
   fs::path directory, pending_report, search_runs, recent;
   std::string scene, error, phase;
   double next_phase_read{};
-  int method{}, anchor = 1, query = 2, accumulation{};
+  int method{}, anchor = 1, query = 2, accumulation{}, profile{};
   bool show{}, preparing{}, supports_kiss{}, supports_maps{}, timed{};
   float duration{}, exclusion = 30.f, threshold = .35f;
 };
@@ -86,6 +88,7 @@ void Start(bool prepare)
       command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
                                      "--exclusion-seconds", std::to_string(dialog.exclusion),
                                      "--submap-scans", std::to_string(1 + 2 * dialog.accumulation),
+                                     "--profile", kProfiles[dialog.profile],
                                      "--threshold", std::to_string(dialog.threshold)});
     } else if (dialog.method == 0) {
       const auto& anchor = dialog.session->frames.at(dialog.frames.at(dialog.anchor - 1));
@@ -222,6 +225,9 @@ void DrawLidarResearch(bool busy)
       if (dialog.accumulation)
         ImGui::TextWrapped("Same GICP poses for both searches. Accumulation restarts after recording gaps.");
       if (ImGui::TreeNode("Search settings")) {
+        ImGui::SetNextItemWidth(190.f);
+        ImGui::Combo("Matching", &dialog.profile, "InLiER default\0Sparse heights\0Sparse + nearby bins\0");
+        ImGui::SetItemTooltip("Sparse lowers the minimum shared height rows from 3 to 1. Nearby bins also allows a one-bin offset during verification.");
         ImGui::SetNextItemWidth(190.f);
         ImGui::SliderFloat("Ignore recent scans", &dialog.exclusion, .1f, std::max(.1f, dialog.duration - .1f),
                            "%.1f s", ImGuiSliderFlags_AlwaysClamp);

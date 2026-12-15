@@ -1,0 +1,216 @@
+{
+  "method": "InLiER 1.2.1, 30 s exclusion, 0.35 threshold, Studio GICP, up to three preceding and current scans in total, no future frames",
+  "filters": "Overlapping subsets of misses, not causes. Compare the closest pair at the furthest stage reached per query.",
+  "evaluation": "Profiles explored on the residential excerpt. Independent continuous run on Odometry 06. Counts are query scans unless stated as pairs.",
+  "KITTI Raw residential excerpt": {
+    "default": {
+      "overrides": [],
+      "gaps": 2,
+      "single": {
+        "accepted_scans": 346,
+        "outside_window": 120,
+        "reference_missing": 2,
+        "revisit_queries": 86,
+        "consistent_queries": 4,
+        "nonrevisit_queries": 138,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 4,
+        "nearby_only": 0,
+        "reference_scans": 343,
+        "misses": {
+          "not_verified": 53,
+          "failed_verification": 28,
+          "below_threshold": 1,
+          "pose_disagreement": 0
+        }
+      },
+      "accumulated": {
+        "accepted_scans": 346,
+        "outside_window": 120,
+        "reference_missing": 2,
+        "revisit_queries": 86,
+        "consistent_queries": 11,
+        "nonrevisit_queries": 138,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 11,
+        "nearby_only": 0,
+        "reference_scans": 343,
+        "misses": {
+          "not_verified": 50,
+          "failed_verification": 14,
+          "below_threshold": 11,
+          "pose_disagreement": 0
+        }
+      },
+      "candidate_pairs": {
+        "consistent": 29,
+        "unavailable": 2
+      },
+      "miss_filters": {
+        "under_70pct": 16,
+        "over_45deg": 18,
+        "similar": 12,
+        "across_gap": 75,
+        "median_gicp_error_m": null
+      }
+    },
+    "neighbor": {
+      "overrides": [
+        "stage1.min_shared_rows=1",
+        "verify.spatial_tol=1"
+      ],
+      "gaps": 2,
+      "single": {
+        "accepted_scans": 346,
+        "outside_window": 120,
+        "reference_missing": 2,
+        "revisit_queries": 86,
+        "consistent_queries": 27,
+        "nonrevisit_queries": 138,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 27,
+        "nearby_only": 0,
+        "reference_scans": 343,
+        "misses": {
+          "not_verified": 3,
+          "failed_verification": 47,
+          "below_threshold": 9,
+          "pose_disagreement": 0
+        }
+      },
+      "accumulated": {
+        "accepted_scans": 346,
+        "outside_window": 120,
+        "reference_missing": 2,
+        "revisit_queries": 86,
+        "consistent_queries": 30,
+        "nonrevisit_queries": 138,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 30,
+        "nearby_only": 0,
+        "reference_scans": 343,
+        "misses": {
+          "not_verified": 2,
+          "failed_verification": 43,
+          "below_threshold": 11,
+          "pose_disagreement": 0
+        }
+      },
+      "candidate_pairs": {
+        "consistent": 157
+      },
+      "miss_filters": {
+        "under_70pct": 18,
+        "over_45deg": 9,
+        "similar": 7,
+        "across_gap": 56,
+        "median_gicp_error_m": null
+      }
+    }
+  },
+  "KITTI Odometry 06": {
+    "default": {
+      "overrides": [],
+      "gaps": 0,
+      "single": {
+        "accepted_scans": 1101,
+        "outside_window": 289,
+        "reference_missing": 0,
+        "revisit_queries": 275,
+        "consistent_queries": 180,
+        "nonrevisit_queries": 537,
+        "nonrevisit_with_candidate": 1,
+        "queries_with_candidate": 181,
+        "nearby_only": 0,
+        "reference_scans": 1101,
+        "misses": {
+          "not_verified": 89,
+          "failed_verification": 3,
+          "below_threshold": 3,
+          "pose_disagreement": 0
+        }
+      },
+      "accumulated": {
+        "accepted_scans": 1101,
+        "outside_window": 289,
+        "reference_missing": 0,
+        "revisit_queries": 275,
+        "consistent_queries": 215,
+        "nonrevisit_queries": 537,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 215,
+        "nearby_only": 0,
+        "reference_scans": 1101,
+        "misses": {
+          "not_verified": 55,
+          "failed_verification": 0,
+          "below_threshold": 5,
+          "pose_disagreement": 0
+        }
+      },
+      "candidate_pairs": {
+        "consistent": 1246
+      },
+      "miss_filters": {
+        "under_70pct": 0,
+        "over_45deg": 0,
+        "similar": 53,
+        "across_gap": 0,
+        "median_gicp_error_m": 0.7088010377197069
+      }
+    },
+    "neighbor": {
+      "overrides": [
+        "stage1.min_shared_rows=1",
+        "verify.spatial_tol=1"
+      ],
+      "gaps": 0,
+      "single": {
+        "accepted_scans": 1101,
+        "outside_window": 289,
+        "reference_missing": 0,
+        "revisit_queries": 275,
+        "consistent_queries": 270,
+        "nonrevisit_queries": 537,
+        "nonrevisit_with_candidate": 1,
+        "queries_with_candidate": 271,
+        "nearby_only": 0,
+        "reference_scans": 1101,
+        "misses": {
+          "not_verified": 1,
+          "failed_verification": 3,
+          "below_threshold": 1,
+          "pose_disagreement": 0
+        }
+      },
+      "accumulated": {
+        "accepted_scans": 1101,
+        "outside_window": 289,
+        "reference_missing": 0,
+        "revisit_queries": 275,
+        "consistent_queries": 271,
+        "nonrevisit_queries": 537,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 271,
+        "nearby_only": 0,
+        "reference_scans": 1101,
+        "misses": {
+          "not_verified": 2,
+          "failed_verification": 2,
+          "below_threshold": 0,
+          "pose_disagreement": 0
+        }
+      },
+      "candidate_pairs": {
+        "consistent": 2700
+      },
+      "miss_filters": {
+        "under_70pct": 0,
+        "over_45deg": 0,
+        "similar": 4,
+        "across_gap": 0,
+        "median_gicp_error_m": 1.05075018169646
+      }
+    }
+  }
+}

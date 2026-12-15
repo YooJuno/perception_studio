@@ -39,6 +39,7 @@ struct RevisitExample {
 };
 
 struct RevisitSearch {
+  std::string profile;
   std::vector<RevisitExample> examples;
   std::optional<MissedRevisits> misses, single_misses;
   std::size_t scans{}, accepted{}, queries{}, positives{}, matches{}, negatives{}, alerts{}, gaps{}, nearby{}, missing{};

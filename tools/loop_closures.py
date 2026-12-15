@@ -10,10 +10,12 @@ import subprocess
 import numpy as np
 
 if __package__:
+    from .inlier_submaps import PROFILES
     from .mapping_evaluation import read_estimate, write_tum
     from .perception_data import rigid_transform
     from .research_results import records
 else:
+    from inlier_submaps import PROFILES
     from mapping_evaluation import read_estimate, write_tum
     from perception_data import rigid_transform
     from research_results import records
@@ -118,6 +120,7 @@ def main():
     parser.add_argument("--inlier", default="inlier", help="Path to the pinned InLiER executable")
     parser.add_argument("--threshold", required=True, type=float)
     parser.add_argument("--exclusion-seconds", type=float, default=30)
+    parser.add_argument("--profile", choices=PROFILES, default="default")
     parser.add_argument("--submap-scans", type=int, choices=range(1, 6), default=1)
     args = parser.parse_args()
     try:
@@ -144,12 +147,14 @@ def main():
             prior = query
             command.extend(("--dataset", str(output / "query"), "--n-scans", "1", "--stride", "1",
                             "--exclusion", f"seconds={args.exclusion_seconds}"))
+        for override in PROFILES[args.profile]:
+            command.extend(("--set", override))
         if args.submap_scans > 1:
             python = Path(executable).with_name("python.exe" if Path(executable).suffix == ".exe" else "python")
             if not python.is_file():
                 raise ValueError("Choose the InLiER executable in the installed runtime.")
             command = [python, "-IB", Path(__file__).with_name("inlier_submaps.py"), output,
-                       "--threshold", str(args.threshold), "--scans", str(args.submap_scans),
+                       "--profile", args.profile, "--threshold", str(args.threshold), "--scans", str(args.submap_scans),
                        "--exclusion-seconds", str(args.exclusion_seconds)]
         subprocess.run(command, check=True)
         reports = list((output / "inlier").rglob("closures_*.csv"))
