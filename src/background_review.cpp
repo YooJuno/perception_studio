@@ -15,10 +15,10 @@ namespace canvas = lidar_viewer::mapping_ui;
 using nlohmann::json;
 namespace {
 constexpr std::array methods{"anchor", "history", "repeat", "dufomap"};
-constexpr std::array labels{"Current scan", "All past returns", "Repeated voxels", "DUFOMap"};
+constexpr std::array method_labels{"Current scan", "All past returns", "Repeated voxels", "DUFOMap"};
 constexpr std::array scene_keys{"anchor", "foreground", "target"};
 constexpr std::array check_keys{"confirmed", "contradicted", "unverified", "missed"};
-constexpr std::array legend{"Moving", "Reference", "Confirmed", "Free-space conflict", "Unverified", "Missed"};
+constexpr std::array layer_labels{"Moving", "Reference", "Confirmed", "Free-space conflict", "Unverified", "Missed"};
 const std::array<ImVec4, 6> colors{ImVec4{1.f,.68f,.19f,1.f}, {.58f,.69f,1.f,1.f}, {.17f,.91f,.61f,1.f},
                                     {1.f,.33f,.4f,1.f}, {.77f,.54f,.97f,1.f}, {.24f,.8f,1.f,1.f}};
 
@@ -89,11 +89,24 @@ BackgroundReview::BackgroundReview(const fs::path& root, const json& data)
   if (data.at("schema_version") != 1 || !cases.is_array() || cases.empty() || cases.size() > 2000)
     throw std::runtime_error("Choose a valid background recovery report");
   if (dataset_ == "00" || dataset_ == "05") dataset_ = "KITTI " + dataset_;
+  revisit_ = data.at("type") == "BoreasBackgroundRecovery";
+  auto keys = methods;
+  if (revisit_) {
+    keys.back() = "ray_checked";
+    const auto& source = data.at("source_scene");
+    const auto& other = data.at("validation_scene");
+    july_ = source == "boreas-2021-07-27-14-43";
+    if (source != (july_ ? "boreas-2021-07-27-14-43" : "boreas-2020-11-26-13-58") ||
+        other != (july_ ? "boreas-2020-11-26-13-58" : "boreas-2021-07-27-14-43"))
+      throw std::runtime_error("Expected two independent Boreas drives");
+  }
   std::set<unsigned long long> anchors;
   for (const auto& item : cases) {
     auto& row = cases_.emplace_back();
     row.scan = Scan(item.at("anchor"));
     const auto anchor = std::stoull(row.scan);
+    if (revisit_ && item.at("anchor").at("scene") != data.at("source_scene"))
+      throw std::runtime_error("Incorrect source drive");
     if (!anchors.insert(anchor).second) throw std::runtime_error("Duplicate background scan");
     std::set<unsigned long long> scans;
     for (const auto* key : {"history", "holdout"}) {
@@ -103,7 +116,9 @@ BackgroundReview::BackgroundReview(const fs::path& root, const json& data)
         throw std::runtime_error("Incomplete background recovery split");
       for (const auto& identity : group) {
         const auto scan = std::stoull(Scan(identity));
-        if (!scans.insert(scan).second || (past ? scan >= anchor : scan <= anchor))
+        if (revisit_ && identity.at("scene") != data.at(past ? "source_scene" : "validation_scene"))
+          throw std::runtime_error("Boreas scan assigned to wrong drive");
+        if (!scans.insert(scan).second || (past || (revisit_ && july_) ? scan >= anchor : scan <= anchor))
           throw std::runtime_error("Background recovery and validation scans overlap");
       }
     }
@@ -113,7 +128,7 @@ BackgroundReview::BackgroundReview(const fs::path& root, const json& data)
     for (std::size_t i = 0; i < scene_keys.size(); ++i)
       row.layers[i] = Layer(item.at("layers"), scene_keys[i]);
     for (std::size_t i = 0; i < methods.size(); ++i) {
-      const auto& scores = item.at("methods").at(methods[i]);
+      const auto& scores = item.at("methods").at(keys[i]);
       auto& counts = row.result.counts[i];
       counts = {Count(scores, "recovered"), Count(scores, "confirmed"),
                 Count(scores, "contradicted"), Count(scores, "unverified")};
@@ -159,9 +174,16 @@ void BackgroundReview::Select(int index, int method)
 
 void BackgroundReview::Draw()
 {
+  auto labels = method_labels;
+  auto legend = layer_labels;
+  if (revisit_) {
+    labels.back() = "Ray checked";
+    legend.front() = "Occluder";
+  }
   int index = index_, method = method_;
   ImGui::Text("%s  ·  %zu scans evaluated  ·  10 previous scans  ·  5 held out", dataset_.c_str(), cases_.size());
-  ImGui::SetNextItemWidth(130.f);
+  if (revisit_) ImGui::TextWrapped("Targets seen twice on the other drive. Seasonal changes and alignment can affect agreement.");
+  ImGui::SetNextItemWidth(revisit_ ? 198.f : 130.f);
   if (ImGui::BeginCombo("Scan", cases_[index_].scan.c_str())) {
     for (std::size_t i = 0; i < cases_.size(); ++i)
       if (ImGui::Selectable(cases_[i].scan.c_str(), static_cast<int>(i) == index_)) index = static_cast<int>(i);
@@ -180,6 +202,8 @@ void BackgroundReview::Draw()
       if (ImGui::Selectable(labels[i], method_ == static_cast<int>(i),
                             ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_NoAutoClosePopups))
         method = static_cast<int>(i);
+      if (revisit_ && i == 3)
+        ImGui::SetItemTooltip("Keep repeated voxels unless at least two prior scans saw free space here.");
       ImGui::TableNextColumn();
       ImGui::Text("%zu / %zu  (%.1f%%)", counts.recovered, results.targets, 100. * counts.recovered / results.targets);
       for (auto count : {counts.confirmed, counts.contradicted, counts.unverified}) {
@@ -214,7 +238,7 @@ void BackgroundReview::Draw()
     ImGui::EndDisabled();
   }
   DrawMap();
-  ImGui::TextDisabled("Recovery counts later reference voxels. Confirmed, conflicting and unverified counts refer to added points.");
+  ImGui::TextDisabled("Recovery counts hidden reference voxels. Confirmed, conflicting and unverified counts refer to added points.");
 }
 
 void BackgroundReview::DrawMap()
@@ -227,7 +251,7 @@ void BackgroundReview::DrawMap()
   const auto [right, up] = camera_.Axes();
   const float scale = .86f * camera_.zoom * std::min((max.x-min.x)/camera_.fitted_width, (max.y-min.y)/camera_.fitted_height);
   draw->PushClipRect(min, max, true);
-  for (std::size_t i = 0; i < legend.size(); ++i) {
+  for (std::size_t i = 0; i < enabled_.size(); ++i) {
     if (!enabled_[i]) continue;
     const auto& cloud = i < 2 ? scene_[i+1] : checks_[i-2];
     const auto color = ImGui::GetColorU32(colors[i]);

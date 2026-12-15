@@ -1,0 +1,152 @@
+[
+  {
+    "schema_version": 1,
+    "type": "BoreasBackgroundRecovery",
+    "dataset": "Boreas 2020-11-26 vs 2021-07-27",
+    "source_scene": "boreas-2020-11-26-13-58",
+    "validation_scene": "boreas-2021-07-27-14-43",
+    "source_manifest": "0b7f81f61a9c909d462afd6456315ffd7702f1080bec1205006c1fad40ec2268",
+    "validation_manifest": "d6a9c0789060b2dfe2c913be813141f4a174c52e32b1805d52a254aeb20b4146",
+    "angular_resolution_deg": 0.25,
+    "matching_distance_m": 0.25,
+    "voxel_m": 0.16,
+    "exclusive_shadow_margin_m": 0.65,
+    "free_margin_m": 0.45,
+    "range_m": 40.0,
+    "minimum_blocker_m": 2.5,
+    "validation_minimum_scans": 2,
+    "minimum_free_rays": 2,
+    "validation_offsets_m": [
+      2,
+      4,
+      6,
+      8,
+      10
+    ],
+    "target_voxels": 112458,
+    "totals": {
+      "anchor": {
+        "candidates": 0,
+        "confirmed": 0,
+        "contradicted": 0,
+        "unverified": 0,
+        "recovered": 0
+      },
+      "history": {
+        "candidates": 341317,
+        "confirmed": 53807,
+        "contradicted": 13953,
+        "unverified": 273557,
+        "recovered": 33270
+      },
+      "repeat": {
+        "candidates": 158200,
+        "confirmed": 29808,
+        "contradicted": 3432,
+        "unverified": 124960,
+        "recovered": 24086
+      },
+      "ray_checked": {
+        "candidates": 147288,
+        "confirmed": 27178,
+        "contradicted": 2433,
+        "unverified": 117677,
+        "recovered": 22415
+      }
+    },
+    "skipped": [
+      {
+        "scan": "1606417834736603",
+        "reason": "insufficient overlap"
+      }
+    ],
+    "anchor_scans": [
+      "1606417807773804",
+      "1606417809847443",
+      "1606417811921631",
+      "1606417813995636",
+      "1606417816069946",
+      "1606417818143952",
+      "1606417820217835",
+      "1606417822291992",
+      "1606417824366120",
+      "1606417826440277",
+      "1606417828514526",
+      "1606417830588654",
+      "1606417832662506"
+    ],
+    "max_nearest_pose_m": 0.436953058766372
+  },
+  {
+    "schema_version": 1,
+    "type": "BoreasBackgroundRecovery",
+    "dataset": "Boreas 2021-07-27 vs 2020-11-26",
+    "source_scene": "boreas-2021-07-27-14-43",
+    "validation_scene": "boreas-2020-11-26-13-58",
+    "source_manifest": "d6a9c0789060b2dfe2c913be813141f4a174c52e32b1805d52a254aeb20b4146",
+    "validation_manifest": "0b7f81f61a9c909d462afd6456315ffd7702f1080bec1205006c1fad40ec2268",
+    "angular_resolution_deg": 0.25,
+    "matching_distance_m": 0.25,
+    "voxel_m": 0.16,
+    "exclusive_shadow_margin_m": 0.65,
+    "free_margin_m": 0.45,
+    "range_m": 40.0,
+    "minimum_blocker_m": 2.5,
+    "validation_minimum_scans": 2,
+    "minimum_free_rays": 2,
+    "validation_offsets_m": [
+      2,
+      4,
+      6,
+      8,
+      10
+    ],
+    "target_voxels": 237374,
+    "totals": {
+      "anchor": {
+        "candidates": 0,
+        "confirmed": 0,
+        "contradicted": 0,
+        "unverified": 0,
+        "recovered": 0
+      },
+      "history": {
+        "candidates": 383608,
+        "confirmed": 135228,
+        "contradicted": 36026,
+        "unverified": 212354,
+        "recovered": 93858
+      },
+      "repeat": {
+        "candidates": 192574,
+        "confirmed": 76431,
+        "contradicted": 17846,
+        "unverified": 98297,
+        "recovered": 65362
+      },
+      "ray_checked": {
+        "candidates": 182888,
+        "confirmed": 72735,
+        "contradicted": 15719,
+        "unverified": 94434,
+        "recovered": 63903
+      }
+    },
+    "skipped": [],
+    "anchor_scans": [
+      "1627412190299757",
+      "1627412192373792",
+      "1627412194448131",
+      "1627412196522288",
+      "1627412198596505",
+      "1627412200670723",
+      "1627412202745001",
+      "1627412204818975",
+      "1627412206892887",
+      "1627412208967166",
+      "1627412211041261",
+      "1627412213115296"
+    ],
+    "max_nearest_pose_m": 0.5516714222617115
+  }
+]

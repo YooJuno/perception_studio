@@ -50,6 +50,10 @@ class RayGrid:
 
     def project(self, points):
         delta = (points - self.origin) @ self.rotation
+        return self.angular(delta)
+
+    @staticmethod
+    def angular(delta):
         azimuth = np.rad2deg(np.arctan2(delta[:, 1], delta[:, 0]))
         elevation = np.rad2deg(np.arctan2(delta[:, 2], np.hypot(delta[:, 0], delta[:, 1])))
         columns = np.floor((azimuth + 180.) / ANGULAR_STEP_DEG).astype(int) % AZIMUTH_BINS
@@ -150,18 +154,24 @@ def reconstruct(recording, index, previous, holdout, filtered, output):
         target_scans.append(static[shadow.shadows(static)])
         test_rays.append(RayGrid(raw, pose))
     reference, _ = distinct_voxels(target_scans)
+    foreground = anchor[(labels == 1) & (np.linalg.norm(anchor - viewpoint[:3], axis=1) <= RANGE_M)]
+    maps = dict(zip(METHODS, (np.empty((0, 3)), raw_map, raw_map[support >= 2], clean_map), strict=True))
+    return write_case(output, recording.identity(index), [recording.identity(i) for i in previous],
+                      [recording.identity(i) for i in holdout], viewpoint[:3], anchor_static,
+                      foreground, maps, reference, test_rays)
+
+
+def write_case(output, anchor, history, holdout, origin, anchor_static, foreground, maps, reference, test_rays):
     seen = near(reference, anchor_static)
     target = reference[~seen]
     if not len(target):
         return None
 
-    name = recording.paths[index].stem
-    folder = output / name
+    folder = output / anchor["scan"]
     folder.mkdir()
-    result = {"anchor": recording.identity(index), "history": [recording.identity(i) for i in previous],
-              "holdout": [recording.identity(i) for i in holdout], "target_voxels": len(target),
+    result = {"anchor": anchor, "history": history, "holdout": holdout, "target_voxels": len(target),
               "shadow_reference_voxels": len(reference), "methods": {}}
-    for method, restored in zip(METHODS, (np.empty((0, 3)), raw_map, raw_map[support >= 2], clean_map), strict=True):
+    for method, restored in maps.items():
         additions = restored[~near(restored, anchor_static)]
         # Preserve every candidate, including those with no later evidence.
         path = folder / f"{method}-additions.pcd"
@@ -171,12 +181,10 @@ def reconstruct(recording, index, previous, holdout, filtered, output):
         result["methods"][method] = {**metrics, "additions": path.name if len(additions) else None,
             "layers": {key: preview(folder / f"{method}-{key}.pcd", cloud) if len(cloud) else None
                        for key, cloud in layers.items()}}
-    foreground = anchor[labels == 1]
-    distance = np.linalg.norm(foreground - viewpoint[:3], axis=1)
     result["layers"] = {"target": preview(folder / "target.pcd", target),
-                        "foreground": preview(folder / "foreground.pcd", foreground[distance <= RANGE_M]),
+                        "foreground": preview(folder / "foreground.pcd", foreground) if len(foreground) else None,
                         "anchor": preview(folder / "anchor.pcd", anchor_static)}
-    result["sensor_origin_m"] = viewpoint[:3].tolist()
+    result["sensor_origin_m"] = origin.tolist()
     return result
 
 

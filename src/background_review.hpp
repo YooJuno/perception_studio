@@ -15,6 +15,8 @@ class BackgroundReview {
 public:
   BackgroundReview(const std::filesystem::path& root, const nlohmann::json& data);
   void Draw();
+  bool IsRevisit() const { return revisit_; }
+  bool JulySource() const { return july_; }
 
 private:
   struct Counts {
@@ -39,7 +41,7 @@ private:
   std::array<std::vector<Vec3>, 4> checks_;
   lidar_viewer::mapping_ui::MapView camera_;
   int index_{}, method_{3};
-  bool show_all_{true};
+  bool show_all_{true}, revisit_{}, july_{};
   std::array<bool, 6> enabled_{true, false, true, true, false, true};
   void Select(int index, int method);
   void DrawMap();

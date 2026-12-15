@@ -23,7 +23,7 @@ namespace canvas = lidar_viewer::mapping_ui;
 using nlohmann::json;
 constexpr auto kTitle = "Static map benchmark";
 constexpr std::array<const char*, 6> kSequence{"00", "05", "av2", "semindoor", "kthcampus", "twofloor"};
-constexpr std::array<const char*, 6> kDataset{"KITTI 00", "KITTI 05", "Argoverse 2", "Semi-indoor", "KTH Campus", "Indoor floors"};
+constexpr std::array<const char*, 7> kDataset{"KITTI 00", "KITTI 05", "Argoverse 2", "Semi-indoor", "KTH Campus", "Indoor floors", "Boreas revisit"};
 constexpr std::array<const char*, 3> kLayer{"clean", "static_removed", "dynamic_kept"};
 constexpr std::array<const char*, 3> kLabel{"Clean map", "Static points removed", "Dynamic points retained"};
 
@@ -45,7 +45,8 @@ fs::path local_data, pending, log_file;
 std::string error;
 std::string progress;
 bool show{}, choose_report{};
-int sequence{}, preview{}, inspected{};
+int sequence{}, preview{}, inspected{}, direction{};
+constexpr int boreas = static_cast<int>(kSequence.size());
 double next_update{};
 
 Review Read(const fs::path& report)
@@ -54,7 +55,7 @@ Review Read(const fs::path& report)
   std::ifstream input(report);
   const auto data = json::parse(input);
   Review loaded;
-  if (data.at("type") == "KthBackgroundRecovery") {
+  if (data.at("type") == "KthBackgroundRecovery" || data.at("type") == "BoreasBackgroundRecovery") {
     loaded.background.emplace(report.parent_path(), data);
     return loaded;
   }
@@ -95,13 +96,17 @@ void Start(const fs::path& cache, const fs::path& data, Job next)
   const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
 #endif
   const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-  const auto* script = next == Job::Recover ? "background_recovery.py" : "dynamic_map_benchmark.py";
+  const bool revisit = local_data.empty() && sequence == boreas;
+  const auto* script = revisit ? (next == Job::Download ? "boreas_imu.py" : "boreas_background.py") :
+                       next == Job::Recover ? "background_recovery.py" : "dynamic_map_benchmark.py";
   std::vector<std::string> cmd{python.u8string(), "-u", (fs::u8path(PERCEPTION_TOOLS) / script).u8string()};
   if (next == Job::Prepare) {
     cmd.insert(cmd.end(), {"prepare", "--cache", cache.u8string()});
     log_file = cache / "setup.log";
   } else if (next == Job::Download) {
-    cmd.insert(cmd.end(), {"download", kSequence[sequence], "--cache", (cache / "datasets").u8string()});
+    if (revisit)
+      cmd.insert(cmd.end(), {data.u8string(), "--cache", (data.parent_path() / "boreas-multisession-raw").u8string(), "--install"});
+    else cmd.insert(cmd.end(), {"download", kSequence.at(sequence), "--cache", (cache / "datasets").u8string()});
     log_file = cache / "download.log";
   } else {
     const auto runs = cache / "runs";
@@ -112,7 +117,8 @@ void Start(const fs::path& cache, const fs::path& data, Job next)
     pending = directory / "result" / (next == Job::Recover ? "background.json" : "dynamic-map.json");
     if (next == Job::Evaluate) cmd.push_back("run");
     cmd.insert(cmd.end(), {data.u8string(), "--output", pending.parent_path().u8string(),
-                           "--runtime", (cache / "runtime.json").u8string()});
+                           revisit ? "--source" : "--runtime",
+                           revisit ? (direction ? "revisit" : "reference") : (cache / "runtime.json").u8string()});
     log_file = directory / "run.log";
   }
   job.StartCommand(cmd, log_file);
@@ -190,6 +196,11 @@ void DrawResult()
 void OpenDynamicMapReview(const fs::path& report)
 {
   review = Read(report);
+  if (review.background && review.background->IsRevisit()) {
+    sequence = boreas;
+    direction = review.background->JulySource() ? 1 : 0;
+    local_data.clear();
+  } else if (sequence == boreas && local_data.empty()) sequence = 0;
   preview = 0;
   view.top = true;
   view.Fit(review.map[0]);
@@ -235,14 +246,25 @@ void DrawDynamicMapReview(const fs::path& cache)
     ImGui::SameLine();
     if (ImGui::SmallButton("Public sequences")) local_data.clear();
   }
-  const auto data = local_data.empty() ? cache / "datasets" / kSequence[sequence] : local_data;
+  const bool revisit = local_data.empty() && sequence == boreas;
+  const auto data = revisit ? cache.parent_path() / "datasets" / "prepared-boreas-revisit" :
+                    local_data.empty() ? cache / "datasets" / kSequence.at(sequence) : local_data;
   const auto trigger = [&](const char* label, Job next) {
     if (ImGui::Button(label)) {
       try { Start(cache, data, next); }
       catch (const std::exception& issue) { error = issue.what(); }
     }
   };
-  if (!fs::is_directory(data / "pcd") && local_data.empty()) trigger("Download sequence", Job::Download);
+  if (revisit) {
+    if (!fs::is_regular_file(data / "reference/session-imu.json") || !fs::is_regular_file(data / "revisit/session-imu.json"))
+      trigger("Install Boreas revisit", Job::Download);
+    else {
+      ImGui::SetNextItemWidth(176.f);
+      ImGui::Combo("Recover from", &direction, "Nov 2020\0Jul 2021\0");
+      if (ImGui::GetContentRegionAvail().x > 530.f) ImGui::SameLine();
+      trigger(direction ? "Check against Nov 2020" : "Check against Jul 2021", Job::Recover);
+    }
+  } else if (!fs::is_directory(data / "pcd") && local_data.empty()) trigger("Download sequence", Job::Download);
   else if (!fs::is_regular_file(cache / "runtime.json")) trigger("Prepare DUFOMap", Job::Prepare);
   else {
     trigger("Run DUFOMap", Job::Evaluate);
@@ -256,7 +278,7 @@ void DrawDynamicMapReview(const fs::path& cache)
   if (job.Running()) {
     ImGui::TextUnformatted(job.Stopping() ? "Stopping…" : running == Job::Download ? "Downloading public sequence…" :
                           running == Job::Prepare ? "Building original research tools…" :
-                          running == Job::Recover ? "Checking hidden surfaces against later scans…" : "Cleaning and evaluating the map…");
+                          running == Job::Recover ? "Checking hidden surfaces against held-out scans…" : "Cleaning and evaluating the map…");
     if (!progress.empty() && ImGui::TreeNode("Log")) {
       ImGui::TextWrapped("%s", progress.c_str());
       ImGui::TreePop();
