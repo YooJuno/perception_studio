@@ -786,10 +786,14 @@ Python 3.9에서 검증한 CPU 의존성은 `tools/requirements/navsim-cpu.txt`�
 
 **Closed-loop driving… → Policy training → Prepare V-Max**에서 전용 환경을 준비한다. **Experiment**에서 비교할 정책을 고르고 **Training settings**에서 학습량과 장면 수를 정한 뒤 **Train and evaluate**를 누른다. Waymo 장면 ID로 중복을 제거하고 학습과 검증을 분리한다. **Held-out scene**에서 궤적과 중단 원인, 진행률, 승차감, V-Max 점수를 확인한다. **Step p95**는 매 장면 첫 스텝을 제외한 정책 실행과 시뮬레이터 갱신 시간의 95백분위수다. [V-Max 논문](https://arxiv.org/abs/2503.08388) · [원본 평가 방식](https://github.com/valeoai/V-Max/blob/a0c1b8e1a24817c9d741b38f8299957b1b532176/docs/6_evaluation.md)
 
+정책 행을 누르면 첫 박스 겹침·도로 이탈·신호 위반 시점으로 이동한다. 이벤트가 없으면 마지막 스텝을 보여준다. **Replay incident**는 직전 최대 1초를 재생하고 첫 이벤트에서 멈춘다. 지도에는 선택한 정책의 주변 차량만 표시한다. 다른 정책의 주행이 먼저 끝나면 해당 자차의 궤적만 남긴다. 박스 겹침 판정은 V-Max 결과를 유지하고, 저장한 평면 박스로 겹친 차량 ID를 찾을 수 있을 때만 주황색으로 강조한다.
+
+**ADE**는 초기 상태를 제외하고 세 궤적이 모두 존재하는 시간 동안 Expert와의 평면 위치 차이를 평균한 값이다. 표 위에서 비교 시간을 확인할 수 있다. **Run details**에서 학습량과 실행 환경을 확인한다.
+
 공식 예제에서 4장면으로 학습하고 2장면으로 검증했다. Expert는 두 장면을 8초씩 완료했다.
 
 - **PPO checkpoints** — 192스텝, 6회 갱신. 초기·최종 PPO 모두 두 장면에서 차량 박스가 겹쳐 종료됐다.
-- **Imitation vs BC + SAC** — [원본 BC-SAC 학습기](https://github.com/valeoai/V-Max/blob/a0c1b8e1a24817c9d741b38f8299957b1b532176/vmax/agents/learning/hybrid/bc_sac/bc_sac_trainer.py)로 정책당 1,280스텝, 모방학습 80회와 모방학습 40회·SAC 40회를 비교했다. 첫 에포크 체크포인트 해시가 일치했다. 첫 장면에서 각각 3.7초와 3.9초에 도로를 벗어났고, 두 번째 장면에서는 0.5초와 2.2초에 차량 박스가 겹쳤다. 두 정책 모두 완주한 장면은 없었다.
+- **Imitation vs BC + SAC** — [원본 BC-SAC 학습기](https://github.com/valeoai/V-Max/blob/a0c1b8e1a24817c9d741b38f8299957b1b532176/vmax/agents/learning/hybrid/bc_sac/bc_sac_trainer.py)로 정책당 1,280스텝, 모방학습 80회와 모방학습 40회·SAC 40회를 비교했다. 첫 에포크 체크포인트 해시가 일치했다. 첫 장면에서 각각 3.7초와 3.9초에 도로를 벗어났고, 두 번째 장면에서는 0.5초와 2.2초에 차량 박스가 겹쳤다. 두 정책 모두 완주한 장면은 없었다. 두 번째 장면에서 겹친 차량은 두 경우 모두 #1695였다. 공통 구간인 처음 0.5초의 ADE는 각각 0.30 m, 0.16 m다.
 
 CPU 시뮬레이션에서 실행 경로를 확인한 소규모 실험이다. 장면 ID, 체크포인트 SHA-256, 원본 평가 CSV, 학습 로그와 다시 열 수 있는 `vmax-pilot.json`을 결과 폴더에 저장한다.
 

@@ -1,4 +1,5 @@
 #include "waymax_review_ui.hpp"
+#include "vmax_replay.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
@@ -27,16 +28,8 @@ constexpr std::array<const char*, 3> kMatchedPolicies{"expert", "imitation", "hy
 constexpr std::array<const char*, 3> kPpoLabels{"Expert", "Early PPO", "Final PPO"};
 constexpr std::array<const char*, 3> kMatchedLabels{"Expert", "Imitation only", "BC + SAC"};
 
-struct Box {
-  std::array<float, 5> pose;
-  int id{}, type{};
-};
-
-struct Snapshot {
-  Box ego;
-  std::vector<Box> traffic;
-  std::optional<double> overlap, offroad, divergence;
-};
+using rollout::Box;
+using rollout::Snapshot;
 
 struct Frame {
   std::array<Snapshot, 2> traffic;
@@ -69,7 +62,7 @@ struct PolicyScenario {
   std::string id;
   std::array<PolicyMetrics, kPolicies.size()> metrics;
   std::vector<std::array<float, 2>> road;
-  std::array<std::vector<Snapshot>, kPolicies.size()> trajectories;
+  rollout::Policies trajectories;
 };
 
 struct PolicyReview {
@@ -96,7 +89,8 @@ std::optional<Runtime> runtime, vmax_runtime;
 Pick picking = Pick::Report;
 Job active_job = Job::WaymaxSetup;
 int scenario_index{}, frame_index{};
-int policy_index{}, policy_frame{}, traffic_policy = 2, training_scenes = 4, heldout_scenes = 2, transitions = 128;
+rollout::Playback playback;
+int policy_index{}, traffic_policy = 2, training_scenes = 4, heldout_scenes = 2, transitions = 128;
 int first_record{}, case_count = 3, simulated_steps = 42;
 int experiment{}, matched_epochs = 4;
 bool showing{}, playing{}, cancelled{};
@@ -248,6 +242,7 @@ Snapshot ReadSnapshot(const Json& item)
   const auto& metrics = item.at("metrics");
   snap.overlap = Metric(metrics, "overlap");
   snap.offroad = Metric(metrics, "offroad");
+  if (metrics.contains("run_red_light")) snap.red_light = Metric(metrics, "run_red_light");
   if (metrics.contains("log_divergence")) snap.divergence = Metric(metrics, "log_divergence");
   return snap;
 }
@@ -381,32 +376,67 @@ void DrawBox(ImDrawList* draw, const Box& box, ImU32 color, float thickness, con
 constexpr std::array<ImU32, 3> kPolicyColors{IM_COL32(86, 211, 229, 255), IM_COL32(221, 181, 113, 255),
                                            IM_COL32(246, 115, 141, 255)};
 
+void FocusPolicy(int index)
+{
+  traffic_policy = index;
+  const auto& scene = policy_review.scenarios[policy_index];
+  playback.Seek(rollout::FirstEvent(scene.trajectories[index]).value_or(scene.metrics[index].steps));
+}
+
 void DrawPolicyMap(const PolicyScenario& scene)
 {
   if (scene.trajectories[0].empty()) return;
-  int last = 0;
-  for (const auto& path : scene.trajectories) last = std::max(last, static_cast<int>(path.size()) - 1);
-  ImGui::SetNextItemWidth(245.f);
-  ImGui::SliderInt("Simulation step", &policy_frame, 0, last);
-  ImGui::SameLine();
-  ImGui::TextDisabled("%.1f s", policy_frame * .1);
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Go to stop")) policy_frame = scene.metrics[traffic_policy].steps;
-  ImGui::SetNextItemWidth(172.f);
-  const auto& labels = policy_review.Labels();
-  ImGui::Combo("Traffic shown", &traffic_policy, labels.data(), static_cast<int>(labels.size()));
   const auto& path = scene.trajectories[traffic_policy];
-  const auto shown_step = std::min(policy_frame, static_cast<int>(path.size()) - 1);
-  const auto& traffic = path[shown_step];
-  if (shown_step != policy_frame) {
-    ImGui::SameLine();
-    ImGui::TextDisabled("Last scene at %.1f s", shown_step * .1);
+  const int last = static_cast<int>(path.size()) - 1;
+  const auto event = rollout::FirstEvent(path);
+  const auto now = ImGui::GetTime();
+  playback.Tick(now);
+  ImGui::BeginDisabled(!last);
+  if (ImGui::Button(playback.until ? "Pause" : "Play", {65.f, 0.f})) {
+    if (playback.until) playback.until.reset();
+    else playback.Play(last, now);
   }
-  const float height = std::clamp(ImGui::GetContentRegionAvail().y - 24.f, 155.f, 335.f);
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x - 295.f, 85.f, 460.f));
+  if (ImGui::SliderInt("##Policy step", &playback.step, 0, last, "Step %d", ImGuiSliderFlags_AlwaysClamp))
+    playback.until.reset();
+  ImGui::SameLine();
+  ImGui::Text("%.1f / %.1f s", playback.step * .1, last * .1);
+  if (event) {
+    ImGui::SameLine();
+    if (ImGui::Button("Replay incident")) {
+      playback.Seek(std::max(0, *event - 10));
+      playback.Play(*event, now);
+    }
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Replay up to one second before the first event and pause there");
+  }
+  ImGui::EndDisabled();
+  const int policy_frame = playback.step;
+  const auto& traffic = path[policy_frame];
+  const auto color = ImGui::ColorConvertU32ToFloat4(kPolicyColors[traffic_policy]);
+  ImGui::TextColored(color, "%s", policy_review.Labels()[traffic_policy]);
+  if (policy_frame > 0 && rollout::HasEvent(traffic)) {
+    if (traffic.offroad > .5) { ImGui::SameLine(); ImGui::TextUnformatted("Off road"); }
+    if (traffic.red_light > .5) { ImGui::SameLine(); ImGui::TextUnformatted("Red light"); }
+    if (traffic.overlap > .5) {
+      std::string ids;
+      for (const auto& box : traffic.traffic)
+        if (rollout::Intersects(traffic.ego, box)) ids += " #" + std::to_string(box.id);
+      ImGui::SameLine();
+      ImGui::Text("Box overlap%s", ids.empty() ? " (ID unknown)" : ids.c_str());
+    }
+  }
+  if (traffic_policy && policy_frame < static_cast<int>(scene.trajectories[0].size())) {
+    const auto& expert = scene.trajectories[0][policy_frame].ego.pose;
+    ImGui::SameLine();
+    ImGui::TextDisabled("%.2f m from Expert", std::hypot(expert[0] - traffic.ego.pose[0], expert[1] - traffic.ego.pose[1]));
+  }
+  const float height = std::clamp(ImGui::GetContentRegionAvail().y - 5.f, 175.f, 490.f);
   ImGui::InvisibleButton("##PPO scene", {std::max(1.f, ImGui::GetContentRegionAvail().x), height});
   const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
   const auto& center = traffic.ego.pose;
-  const float scale = std::min(max.x - min.x, max.y - min.y) / 54.f;
+  const bool inspect_overlap = event && path[*event].overlap > .5;
+  const float scale = std::min(max.x - min.x, max.y - min.y) / (inspect_overlap ? 22.f : 40.f);
   const auto project = [&](float x, float y) {
     return ImVec2{(min.x + max.x) * .5f + (x - center[0]) * scale,
                   (min.y + max.y) * .5f - (y - center[1]) * scale};
@@ -419,7 +449,10 @@ void DrawPolicyMap(const PolicyScenario& scene)
     if (pixel.x >= min.x && pixel.x <= max.x && pixel.y >= min.y && pixel.y <= max.y)
       draw->AddCircleFilled(pixel, .75f, IM_COL32(128, 153, 171, 104), 5);
   }
-  for (const auto& box : traffic.traffic) DrawBox(draw, box, IM_COL32(189, 209, 224, 155), 1.f, project);
+  for (const auto& box : traffic.traffic) {
+    const bool hit = policy_frame > 0 && traffic.overlap > .5 && rollout::Intersects(traffic.ego, box);
+    DrawBox(draw, box, hit ? IM_COL32(255, 94, 49, 255) : IM_COL32(189, 209, 224, 155), hit ? 3.f : 1.f, project);
+  }
   for (std::size_t side = 0; side < kPolicies.size(); ++side) {
     const auto& trajectory = scene.trajectories[side];
     const auto step = std::min(policy_frame, static_cast<int>(trajectory.size()) - 1);
@@ -428,43 +461,75 @@ void DrawPolicyMap(const PolicyScenario& scene)
       const auto& b = trajectory[i].ego.pose;
       draw->AddLine(project(a[0], a[1]), project(b[0], b[1]), kPolicyColors[side], 2.f);
     }
-    DrawBox(draw, trajectory[step].ego, kPolicyColors[side], 2.f, project);
+    if (policy_frame == step && side != static_cast<std::size_t>(traffic_policy))
+      DrawBox(draw, trajectory[step].ego, (kPolicyColors[side] & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 135), 1.f, project);
   }
+  DrawBox(draw, traffic.ego, kPolicyColors[traffic_policy], 2.5f, project);
+  const ImVec2 tick{min.x + 14.f, max.y - 15.f};
+  const ImVec2 end{tick.x + 5.f * scale, tick.y};
+  constexpr auto ruler = IM_COL32(190, 203, 220, 235);
+  draw->AddLine(tick, end, ruler, 2.f);
+  draw->AddText({end.x + 6.f, end.y - ImGui::GetFontSize() * .5f}, ruler, "5 m");
   draw->PopClipRect();
 }
 
 void DrawPolicyReview()
 {
   if (policy_review.scenarios.empty()) return;
-  ImGui::TextWrapped("%s  ·  %s", policy_review.file.c_str(), policy_review.device.c_str());
-  ImGui::TextDisabled("%d training scenes  ·  %zu held out  ·  %d transitions  ·  %d gradient updates",
-                      policy_review.training_scenes, policy_review.scenarios.size(), policy_review.steps, policy_review.updates);
-  if (policy_review.paired)
-    ImGui::TextDisabled("BC + SAC  ·  %d imitation updates  ·  %d reinforcement updates", policy_review.hybrid_il, policy_review.hybrid_rl);
+  if (ImGui::TreeNode("Run details")) {
+    ImGui::TextWrapped("%s  ·  %s", policy_review.file.c_str(), policy_review.device.c_str());
+    ImGui::TextDisabled("%d training scenes  ·  %zu held out  ·  %d transitions  ·  %d gradient updates",
+                        policy_review.training_scenes, policy_review.scenarios.size(), policy_review.steps, policy_review.updates);
+    if (policy_review.paired)
+      ImGui::TextDisabled("BC + SAC  ·  %d imitation updates  ·  %d reinforcement updates", policy_review.hybrid_il, policy_review.hybrid_rl);
+    ImGui::TreePop();
+  }
   ImGui::SetNextItemWidth(245.f);
   if (ImGui::BeginCombo("Held-out scene", policy_review.scenarios[policy_index].id.c_str())) {
     for (std::size_t i = 0; i < policy_review.scenarios.size(); ++i) {
+      ImGui::PushID(static_cast<int>(i));
       if (ImGui::Selectable(policy_review.scenarios[i].id.c_str(), i == static_cast<std::size_t>(policy_index))) {
         policy_index = static_cast<int>(i);
-        policy_frame = policy_review.scenarios[i].metrics.back().steps;
+        FocusPolicy(traffic_policy);
       }
+      ImGui::PopID();
     }
     ImGui::EndCombo();
   }
   constexpr auto flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
   const auto& labels = policy_review.Labels();
-  const auto width = std::max(760.f, ImGui::GetContentRegionAvail().x);
-  if (!ImGui::BeginTable("Policy metrics", 7, flags | ImGuiTableFlags_ScrollX,
-                         {0, ImGui::GetTextLineHeightWithSpacing() * 5.f}, width)) return;
-  for (auto label : {"Policy", "Simulated", "Episode outcome", "Progress", "Comfort", "Step p95", "V-Max score"}) ImGui::TableSetupColumn(label);
-  ImGui::TableHeadersRow();
   const auto& current = policy_review.scenarios[policy_index];
+  const bool replay = !current.trajectories[0].empty();
+  const int common = rollout::CommonSteps(current.trajectories);
+  if (replay) {
+    if (ImGui::GetContentRegionAvail().x > 745.f) ImGui::SameLine(0.f, 22.f);
+    if (common) ImGui::TextDisabled("Select a row to replay  ·  ADE vs Expert over %.1f s", common * .1);
+    else ImGui::TextDisabled("Select a row to view its first event or finish");
+  }
+  const auto width = std::max(890.f, ImGui::GetContentRegionAvail().x);
+  if (!ImGui::BeginTable("Policy metrics", common ? 8 : 7, flags | ImGuiTableFlags_ScrollX,
+                         {0, ImGui::GetTextLineHeightWithSpacing() * 5.f}, width)) return;
+  for (auto label : {"Policy", "Simulated", "Episode outcome"}) ImGui::TableSetupColumn(label);
+  if (common) ImGui::TableSetupColumn("ADE");
+  for (auto label : {"Progress", "Comfort", "Step p95", "V-Max score"}) ImGui::TableSetupColumn(label);
+  ImGui::TableHeadersRow();
+  if (common && ImGui::TableGetHoveredColumn() == 3)
+    ImGui::SetTooltip("Mean distance to Expert over the first %.1f s shared by all policies", common * .1);
+  if (ImGui::TableGetHoveredColumn() == (common ? 6 : 5))
+    ImGui::SetTooltip("Policy and simulator step, excluding the first step of each scene");
   for (std::size_t step = 0; step < kPolicies.size(); ++step) {
     const auto& item = current.metrics[step];
     ImGui::TableNextColumn();
     const auto color = ImGui::ColorConvertU32ToFloat4(kPolicyColors[step]);
-    if (step == 0 || policy_review.paired) ImGui::TextColored(color, "%s", labels[step]);
-    else ImGui::TextColored(color, "%s · %d steps", labels[step], step == 1 ? policy_review.first_steps : policy_review.steps);
+    std::string name = labels[step];
+    if (step && !policy_review.paired) name += " · " + std::to_string(step == 1 ? policy_review.first_steps : policy_review.steps) + " steps";
+    if (replay) {
+      ImGui::PushStyleColor(ImGuiCol_Text, color);
+      if (ImGui::Selectable(name.c_str(), static_cast<int>(step) == traffic_policy,
+                            ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_DontClosePopups))
+        FocusPolicy(static_cast<int>(step));
+      ImGui::PopStyleColor();
+    } else ImGui::TextColored(color, "%s", name.c_str());
     ImGui::TableNextColumn();
     ImGui::Text("%.1f s", item.steps * .1);
     ImGui::TableNextColumn();
@@ -476,6 +541,12 @@ void DrawPolicyReview()
       if (!item.overlap && !item.offroad && !item.red_light) ImGui::TextUnformatted("Ended early");
     }
     ImGui::TableNextColumn();
+    if (common) {
+      const auto ade = rollout::ExpertADE(current.trajectories, step);
+      if (ade) ImGui::Text("%.2f m", *ade);
+      else ImGui::TextDisabled("Reference");
+      ImGui::TableNextColumn();
+    }
     if (item.progress) ImGui::Text("%.1f%%", *item.progress * 100.);
     else ImGui::TextDisabled("–");
     ImGui::TableNextColumn();
@@ -484,7 +555,6 @@ void DrawPolicyReview()
     ImGui::TableNextColumn();
     if (item.step_ms) ImGui::Text("%.2f ms", *item.step_ms);
     else ImGui::TextDisabled("–");
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Policy and simulator step, excluding the first step of each scene");
     ImGui::TableNextColumn();
     if (item.score) ImGui::Text("%.3f", *item.score);
     else ImGui::TextDisabled("–");
@@ -537,9 +607,8 @@ void OpenWaymaxReview(const fs::path& report)
   if (type == "VMaxPpoPilot" || type == "VMaxMatchedPolicy") {
     policy_review = ReadPolicyReview(data);
     experiment = policy_review.paired ? 1 : 0;
-    traffic_policy = 2;
     policy_index = 0;
-    policy_frame = policy_review.scenarios.front().metrics.back().steps;
+    FocusPolicy(2);
     select_policy_tab = true;
   } else {
     review = ReadReview(data);
@@ -607,6 +676,7 @@ void DrawWaymaxReview(const fs::path& default_cache)
   ImGui::BeginDisabled(worker.Running() || picker.Active());
   if (ImGui::Button("Close")) {
     playing = false;
+    playback.until.reset();
     ImGui::CloseCurrentPopup();
   }
   ImGui::SameLine();
@@ -670,6 +740,7 @@ void DrawWaymaxReview(const fs::path& default_cache)
       }
       ImGui::EndDisabled();
     }
+    playback.until.reset();
     DrawTrafficReview();
     ImGui::EndTabItem();
   }
@@ -699,6 +770,7 @@ void DrawWaymaxReview(const fs::path& default_cache)
       }
       ImGui::EndDisabled();
     }
+    playing = false;
     DrawPolicyReview();
     ImGui::EndTabItem();
   }
