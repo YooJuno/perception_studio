@@ -148,28 +148,33 @@ def fit(recording, targets, output, regularization, epochs=0, residual=False, fe
             "velocity_residual": residual, **report}
 
 
+def predict_features(model, targets, features):
+    x, rig, offsets = features
+    training_scenes = {tuple(scene) for scene in model["scenes"]}
+    if training_scenes & {(row["dataset"], row["scene"]) for row in targets}:
+        raise ValueError("Use whole held-out scenes for evaluation")
+    if list(rig) != model["rig"].tolist() or offsets != model["offsets"].tolist():
+        raise ValueError("The training and evaluation input channels or horizons differ")
+    x = x - model["center"]
+    if "encoder" in model:
+        shared, _ = joint_encode(x / model["feature_scale"], model["encoder"], model["encoder_bias"], len(rig))
+        residual = (shared.reshape(len(x), -1) @ model["planner"] + model["planner_bias"]) * model["waypoint_scale"]
+    else:
+        if "ridge_scale" in model:
+            x = x / model["ridge_scale"]
+        if "sensor_start" in model:
+            weight_sensors(x, targets, offsets, model["sensor_start"].item(), model["full_speed_mps"].item())
+            x -= model["weighted_mean"]
+        residual = x @ model["weights"]
+    prediction = (residual + model["intercept"]).reshape(len(x), -1, 2)
+    if "velocity_residual" in model and model["velocity_residual"].item():
+        prediction += velocity_prior(targets, len(offsets))
+    return prediction
+
+
 def predict(recording, targets, checkpoint, output, features=None):
     with np.load(checkpoint, allow_pickle=False) as model:
-        training_scenes = {tuple(scene) for scene in model["scenes"]}
-        if training_scenes & {(row["dataset"], row["scene"]) for row in targets}:
-            raise ValueError("Use whole held-out scenes for evaluation")
-        x, rig, offsets = examples(recording, targets) if features is None else features
-        if list(rig) != model["rig"].tolist() or offsets != model["offsets"].tolist():
-            raise ValueError("The training and evaluation input channels or horizons differ")
-        x = x - model["center"]
-        if "encoder" in model:
-            shared, _ = joint_encode(x / model["feature_scale"], model["encoder"], model["encoder_bias"], len(rig))
-            residual = (shared.reshape(len(x), -1) @ model["planner"] + model["planner_bias"]) * model["waypoint_scale"]
-        else:
-            if "ridge_scale" in model:
-                x = x / model["ridge_scale"]
-            if "sensor_start" in model:
-                weight_sensors(x, targets, offsets, model["sensor_start"].item(), model["full_speed_mps"].item())
-                x -= model["weighted_mean"]
-            residual = x @ model["weights"]
-        prediction = (residual + model["intercept"]).reshape(len(x), -1, 2)
-        if "velocity_residual" in model and model["velocity_residual"].item():
-            prediction += velocity_prior(targets, len(offsets))
+        prediction = predict_features(model, targets, examples(recording, targets) if features is None else features)
     with output.open("x") as results:
         for row, xy in zip(targets, prediction):
             data = {field: row[field] for field in ("scene", "frame", "timestamp_ns", "timestamp_domain",

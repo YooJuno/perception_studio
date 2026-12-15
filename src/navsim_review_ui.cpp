@@ -2,6 +2,7 @@
 #include "navsim_training_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "fusion_report_job.hpp"
+#include "feedback_review.hpp"
 #include "scene.hpp"
 
 #include <imgui.h>
@@ -108,6 +109,9 @@ int vla_set{}, vla_sample{};
 fs::path root;
 std::vector<ReviewScene> scenes;
 PlanningTable planning;
+std::optional<feedback::Review> feedback_review;
+fs::path last_feedback_image, comparison_root;
+bool running_feedback{};
 std::size_t selected{};
 bool show{}, camera_only{}, preview_dirty{}, show_scores{};
 ImVec2 review_viewport_size{};
@@ -423,10 +427,8 @@ void DrawBranch(const BranchDetails& branch)
   }
 }
 
-void UploadPreview()
+void UploadPreview(const fs::path& path)
 {
-  const auto& scene = scenes.at(selected);
-  const auto path = scene.directory / (camera_only && scene.has_camera ? "front.png" : "review.png");
   std::ifstream source(path, std::ios::binary);
   const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(source), {}};
   if (bytes.empty()) throw std::runtime_error("Cannot read " + path.filename().u8string());
@@ -437,6 +439,19 @@ void UploadPreview()
   if (!renderer) renderer = studio::render::CreateOpenGLRenderer();
   preview = renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows);
 }
+
+void DrawPreview()
+{
+  if (preview.handle) {
+    const auto available = ImGui::GetContentRegionAvail();
+    const auto scale = std::min(available.x / preview.width, available.y / preview.height);
+    if (scale > 0.f) {
+      ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - preview.width * scale) * .5f);
+      ImGui::Image(ImTextureID(preview.handle), {preview.width * scale, preview.height * scale});
+    }
+  }
+}
+
 }
 
 void OpenNavsimReview(const std::filesystem::path& input)
@@ -444,6 +459,16 @@ void OpenNavsimReview(const std::filesystem::path& input)
   auto report_path = input;
   if (fs::is_directory(input) && fs::is_regular_file(input / "comparison.json"))
     report_path /= "comparison.json";
+  const auto feedback_file = fs::is_directory(report_path) ? report_path / "report.json" : report_path;
+  if (feedback_file.filename() == "report.json" && fs::is_regular_file(feedback_file) &&
+      !fs::is_regular_file(feedback_file.parent_path() / "comparison.json") &&
+      !fs::is_regular_file(feedback_file.parent_path() / "metrics.json")) {
+    feedback_review = feedback::Read(feedback_file);
+    last_feedback_image.clear();
+    error.clear();
+    show = true;
+    return;
+  }
   const bool open_scores = fs::is_regular_file(report_path);
   const auto directory = open_scores ? report_path.parent_path() / "review" : input;
   std::vector<ReviewScene> loaded;
@@ -471,6 +496,8 @@ void OpenNavsimReview(const std::filesystem::path& input)
   root = fs::is_directory(directory) ? directory : report_path.parent_path();
   scenes = std::move(loaded);
   planning = std::move(scores);
+  feedback_review.reset();
+  comparison_root = open_scores ? report_path.parent_path() : directory.parent_path();
   show_scores = open_scores;
   selected = 0;
   camera_only = false;
@@ -492,6 +519,7 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
   try {
     if (const auto report = review_worker.Poll()) OpenNavsimReview(report->parent_path());
   } catch (const std::exception& problem) { error = problem.what(); }
+  if (!review_worker.Active()) running_feedback = false;
   if (const auto result = picker.Poll()) {
     const bool import_vla = std::exchange(picking_vla, false);
     try {
@@ -514,7 +542,8 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
   ImGui::SetNextWindowSize({std::min(1240.f, limit.x), std::min(780.f, limit.y)},
                           viewport_changed ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
   review_viewport_size = size;
-  const char* title = !planning.rows.empty() || (!scenes.empty() && scenes[selected].recorded) ?
+  const char* title = feedback_review ? "Sensor feedback###TrajectoryReview" :
+    !planning.rows.empty() || (!scenes.empty() && scenes[selected].recorded) ?
     "Recorded trajectory review###TrajectoryReview" :
     scenes.empty() ? "Trajectory review###TrajectoryReview" : "NAVSIM review###TrajectoryReview";
   if (ImGui::Begin(title, &show)) {
@@ -525,6 +554,28 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       catch (const std::exception& problem) { error = problem.what(); }
     }
     ImGui::EndDisabled();
+    if (feedback_review && (!planning.rows.empty() || !scenes.empty())) {
+      ImGui::SameLine();
+      if (ImGui::Button("Back to comparison")) {
+        feedback_review.reset();
+        preview_dirty = true;
+        preview = {};
+      }
+    }
+    if (feedback_review) {
+      feedback::Draw(*feedback_review);
+      const auto image = feedback_review->Image();
+      if (image != last_feedback_image) {
+        preview = {};
+        last_feedback_image = image;
+        try { UploadPreview(image); }
+        catch (const std::exception& problem) { error = problem.what(); }
+      }
+      if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+      DrawPreview();
+      ImGui::End();
+      return;
+    }
     const bool kitti = session && !session->frames.empty() && session->frames.front().dataset == "kitti-raw";
     if (!session || kitti || (!session->frames.empty() && session->frames.front().dataset == "nuscenes")) {
       const auto source = session ? session->manifest :
@@ -561,6 +612,26 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       if (ImGui::GetContentRegionAvail().x > 520.f) ImGui::SameLine();
       if (ImGui::Button(show_scores ? "View cases" : "View scores")) show_scores = !show_scores;
     }
+    if (planning.sensor_comparison && !reports_root.empty()) {
+      const auto home = reports_root.parent_path();
+      const auto source = session ? session->manifest : home / "datasets" / "nuscenes-mini" / "prepared" / "frames.jsonl";
+      const bool same_source = kitti ? planning.dataset == "KITTI Raw" :
+          planning.dataset == "nuScenes" && (!session || (!session->frames.empty() && session->frames.front().dataset == "nuscenes"));
+      std::error_code ec;
+      const bool ready = fs::is_regular_file(home / "waymax" / "runtime.json", ec);
+      if (ImGui::GetContentRegionAvail().x > 910.f) ImGui::SameLine();
+      ImGui::BeginDisabled(!same_source || picker.Active() || review_worker.Active());
+      if (ImGui::Button(ready ? "Run sensor feedback" : "Prepare Waymax and run")) {
+        try {
+          review_worker.StartSensorFeedback(source, reports_root, comparison_root);
+          running_feedback = true;
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      ImGui::EndDisabled();
+      ImGui::SetItemTooltip("Simulate the ego vehicle with Waymax and reproject recorded camera and LiDAR observations.");
+      if (!same_source) ImGui::TextDisabled("Open the matching %s recording first.", planning.dataset.c_str());
+    }
     if (session && ImGui::CollapsingHeader("Import Alpamayo output")) {
       ImGui::BeginDisabled(picker.Active() || review_worker.Active());
       if (ImGui::Button(vla_manifest.empty() ? "Output manifest…" : "Change output manifest…")) {
@@ -587,7 +658,7 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       ImGui::EndDisabled();
     }
     if (review_worker.Active()) {
-      ImGui::TextDisabled("Preparing trajectories…");
+      ImGui::TextDisabled("%s", running_feedback ? "Simulating sensor feedback…" : "Preparing trajectories…");
       ImGui::SameLine();
       if (ImGui::Button("Stop")) review_worker.Cancel();
     }
@@ -642,18 +713,14 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       if (std::exchange(preview_dirty, false)) {
         preview = {};
         error.clear();
-        try { UploadPreview(); }
+        try {
+          const auto& scene = scenes.at(selected);
+          UploadPreview(scene.directory / (camera_only && scene.has_camera ? "front.png" : "review.png"));
+        }
         catch (const std::exception& problem) { error = problem.what(); }
       }
       if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-      if (preview.handle) {
-        const auto available = ImGui::GetContentRegionAvail();
-        const auto scale = std::min(available.x / preview.width, available.y / preview.height);
-        if (scale > 0.f) {
-          ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - preview.width * scale) * .5f);
-          ImGui::Image(ImTextureID(preview.handle), {preview.width * scale, preview.height * scale});
-        }
-      }
+      DrawPreview();
     } else if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   }
   ImGui::End();
@@ -666,6 +733,7 @@ void ReleaseNavsimReviewImages()
   review_worker.Cancel();
   renderer.reset();
   preview = {};
+  last_feedback_image.clear();
   preview_dirty = !scenes.empty();
 }
 }

@@ -1,0 +1,149 @@
+{
+  "protocol": "One scene held out at a time. KITTI Raw uses a 1 m OXTS uncertainty filter. Recorded actors, simulated ego only.",
+  "shared_ade": "Mean of segment means, excluding initial states, up to the first policy stop in each segment.",
+  "plan_shift": "For each replan, restore one input block to the logged view. Mean distance between the six original and recomputed waypoints, then mean over replans.",
+  "datasets": {
+    "nuscenes": {
+      "waymax_revision": "a64dfec9be8576b60d9cecc94f406d9812d4a7d0",
+      "traffic": "recorded",
+      "annotated_boxes": true,
+      "max_shift_m": 3.0,
+      "max_yaw_deg": 15.0,
+      "minimum_support": 0.7,
+      "skipped_scenes": [
+        "scene-0553"
+      ],
+      "scenes": {
+        "scene-0061": 2,
+        "scene-0103": 2,
+        "scene-0655": 3,
+        "scene-0757": 3,
+        "scene-0796": 2,
+        "scene-0916": 2,
+        "scene-1077": 2,
+        "scene-1094": 2,
+        "scene-1100": 3
+      },
+      "segment_count": 21,
+      "shared_seconds": 66.803845,
+      "policies": {
+        "motion": {
+          "outcomes": {
+            "complete": 9,
+            "pose limit": 12
+          },
+          "mean_shared_ade_m": 0.863219,
+          "compared_segments": 21
+        },
+        "logged": {
+          "outcomes": {
+            "complete": 10,
+            "pose limit": 11
+          },
+          "mean_shared_ade_m": 0.779193,
+          "compared_segments": 21
+        },
+        "fusion": {
+          "outcomes": {
+            "complete": 10,
+            "view limit": 5,
+            "pose limit": 6
+          },
+          "mean_shared_ade_m": 0.78256,
+          "compared_segments": 21,
+          "replans_after_start": 116,
+          "both_deltas_above_1e_7_m": 116,
+          "mean_plan_shift_m": {
+            "camera": 0.0490989,
+            "lidar": 0.0399902
+          }
+        },
+        "blend": {
+          "outcomes": {
+            "complete": 10,
+            "view limit": 5,
+            "pose limit": 6
+          },
+          "mean_shared_ade_m": 0.76603,
+          "compared_segments": 21,
+          "replans_after_start": 116,
+          "both_deltas_above_1e_7_m": 95,
+          "mean_plan_shift_m": {
+            "camera": 0.044857,
+            "lidar": 0.0384721
+          }
+        }
+      }
+    },
+    "kitti-raw": {
+      "waymax_revision": "a64dfec9be8576b60d9cecc94f406d9812d4a7d0",
+      "traffic": "recorded",
+      "annotated_boxes": false,
+      "max_shift_m": 3.0,
+      "max_yaw_deg": 15.0,
+      "minimum_support": 0.7,
+      "skipped_scenes": [
+        "2011_09_26_drive_0019_sync"
+      ],
+      "scenes": {
+        "2011_09_26_drive_0005_sync": 1,
+        "2011_09_26_drive_0018_sync": 4,
+        "2011_09_26_drive_0035_sync": 2,
+        "2011_09_26_drive_0051_sync": 7,
+        "2011_09_26_drive_0084_sync": 6,
+        "2011_09_30_drive_0027_sync": 3,
+        "2011_10_03_drive_0042_sync": 9
+      },
+      "segment_count": 32,
+      "shared_seconds": 108.351542,
+      "policies": {
+        "motion": {
+          "outcomes": {
+            "pose limit": 25,
+            "complete": 7
+          },
+          "mean_shared_ade_m": 0.87664,
+          "compared_segments": 32
+        },
+        "logged": {
+          "outcomes": {
+            "complete": 7,
+            "pose limit": 25
+          },
+          "mean_shared_ade_m": 0.859543,
+          "compared_segments": 32
+        },
+        "fusion": {
+          "outcomes": {
+            "complete": 8,
+            "view limit": 4,
+            "pose limit": 20
+          },
+          "mean_shared_ade_m": 0.853606,
+          "compared_segments": 32,
+          "replans_after_start": 527,
+          "both_deltas_above_1e_7_m": 527,
+          "mean_plan_shift_m": {
+            "camera": 0.033574,
+            "lidar": 0.0370201
+          }
+        },
+        "blend": {
+          "outcomes": {
+            "complete": 8,
+            "view limit": 4,
+            "pose limit": 20
+          },
+          "mean_shared_ade_m": 0.706552,
+          "compared_segments": 32,
+          "replans_after_start": 526,
+          "both_deltas_above_1e_7_m": 447,
+          "mean_plan_shift_m": {
+            "camera": 0.0311637,
+            "lidar": 0.0280161
+          }
+        }
+      }
+    }
+  }
+}

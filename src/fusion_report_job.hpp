@@ -23,6 +23,8 @@ public:
   void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                             const std::filesystem::path& predictions, const std::filesystem::path& reference,
                             const std::string& model);
+  void StartSensorFeedback(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                           const std::filesystem::path& comparison);
   void StartSensorReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                          const std::filesystem::path& kitti_root, bool filter_poses);
   void StartAlpamayoReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,

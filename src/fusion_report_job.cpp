@@ -48,6 +48,13 @@ void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::p
     "--model", model, "--cache", (reports_root / "upstream").u8string()}, "vector_map_review.py");
 }
 
+void FusionReportJob::StartSensorFeedback(const fs::path& manifest, const fs::path& reports_root,
+                                          const fs::path& comparison)
+{
+  StartReport(manifest, reports_root, {"--comparison", comparison.u8string(), "--waymax",
+              (reports_root.parent_path() / "waymax").u8string()}, "planner_feedback.py");
+}
+
 void FusionReportJob::StartSensorReview(const fs::path& manifest, const fs::path& reports_root,
                                         const fs::path& kitti_root, bool filter_poses)
 {

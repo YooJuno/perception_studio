@@ -79,20 +79,28 @@ def cloud(frame):
         points = np.fromfile(path, dtype="<f4").reshape(-1, 4)[:, :3]
         if not np.isfinite(points).all():
             raise ValueError("Invalid KITTI LiDAR coordinates")
-        pose = frame["scan_pose"]
     else:
         points = read_scan(path)
-        pose = rigid_transform(frame["world_from_lidar"])
+    transform = ego_from_scan(frame)
+    return points, points @ transform[:3, :3].T + transform[:3, 3]
+
+
+def ego_from_scan(frame):
+    pose = frame["scan_pose"] if frame["dataset"] == "kitti-raw" else rigid_transform(frame["world_from_lidar"])
     transform = np.linalg.solve(rigid_transform(frame["world_from_ego"]), pose)
     transform[2, 3] += frame.get("ego_height", 0.)
-    return points, points @ transform[:3, :3].T + transform[:3, 3]
+    return transform
 
 
 def lidar_features(frame):
     _, points = cloud(frame)
+    return grid_features(points)
+
+
+def grid_features(points):
     counts = np.histogramdd(points, bins=EDGES)[0]
     if not counts.any():
-        raise ValueError(f"No LiDAR returns in the planning grid for {key(frame)}")
+        raise ValueError("No LiDAR returns in the planning grid")
     return np.log1p(counts.ravel()) / np.log(256.)
 
 

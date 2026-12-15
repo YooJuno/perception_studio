@@ -53,7 +53,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
-  src/navsim_review_ui.cpp src/navsim_training_ui.cpp
+  src/navsim_review_ui.cpp src/feedback_review.cpp src/navsim_training_ui.cpp
   src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_run_ui.cpp src/occupancy_forecast_ui.cpp
   src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include
@@ -122,6 +122,10 @@ if(BUILD_TESTING)
   target_include_directories(perception_grasp_validation_test PRIVATE src)
   target_link_libraries(perception_grasp_validation_test PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
   add_test(NAME perception_grasp_validation COMMAND perception_grasp_validation_test)
+  add_executable(perception_feedback_test tests/check_feedback.cpp)
+  target_include_directories(perception_feedback_test PRIVATE src)
+  target_link_libraries(perception_feedback_test PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME perception_feedback COMMAND perception_feedback_test)
   add_executable(perception_vmax_replay_test tests/check_vmax_replay.cpp)
   target_include_directories(perception_vmax_replay_test PRIVATE src)
   target_link_libraries(perception_vmax_replay_test PRIVATE nlohmann_json::nlohmann_json)
