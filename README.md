@@ -29,10 +29,10 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 | 실행 방식 | 대상과 조건 |
 | --- | --- |
-| 앱에서 설치·실행·검수 | InLiER 재방문 검색, FoundationPose ONNX CPU 비교, Waymax 시뮬레이션 및 V-Max 정책 훈련. 개발 빌드의 Python과 원본 서브모듈, 각 백엔드의 빌드 도구가 필요하다. |
+| 앱에서 설치·실행·검수 | NAVSIM 모방학습과 저장 모델 검증, InLiER 재방문 검색, FoundationPose ONNX CPU 비교, Waymax 시뮬레이션 및 V-Max 정책 훈련. 개발 빌드의 Python과 원본 서브모듈, 각 백엔드의 빌드 도구가 필요하다. |
 | 별도 환경 준비 후 앱에서 실행 | NVIDIA FoundationPose는 원본 소스·가중치·CUDA 확장을 준비하고 앱에서 폴더를 연결한다. DriveMA-2B 원본은 Linux CUDA·vLLM 환경과 Waymo 검증 영상이 필요하다. |
 | 외부 결과를 앱에서 평가 | Alpamayo 2 Edge 궤적, MapTR 벡터 지도, 원본 CUDA 3DGS 렌더. 각각 모델 출력·기준 데이터 또는 학습에 쓰지 않은 시점의 영상이 필요하다. |
-| 별도 스크립트로 실행 | CVT-Occ의 BEVFormer occupancy 추론과 NAVSIM 학습. 결과는 **Occupancy review** 또는 **Trajectory review**에서 확인한다. |
+| 별도 스크립트로 실행 | CVT-Occ의 BEVFormer occupancy 추론. 결과는 **Occupancy review**에서 확인한다. |
 
 
 ## 공개 예제로 시작하기
@@ -702,6 +702,16 @@ Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져�
 
 ## NAVSIM 원본 모방학습 기준선
 
+**Vision → Tools → Driving models → Train a planner**. 좁은 창에선 **Vision tools**에 같은 메뉴가 있다.
+
+1. **Vehicle state**를 선택하고 **Prepare NAVSIM**을 누른다. 앱이 Python 3.9 CPU 환경과 OpenScene Mini를 설치한다. 기존 warmup 지도가 원본과 일치하면 재사용한다. 처음부터 설치할 때는 여유 공간 7 GB를 권장한다.
+2. **Train and evaluate**로 학습한다. 기본 100 epoch. **Training settings**에서 횟수와 CPU 스레드를 바꾸거나, 별도로 준비한 Python 3.9 환경을 연결하고 CUDA를 선택할 수 있다.
+3. 저장 모델을 다시 불러와 전체 검증 궤적을 대조한 뒤 검수 창이 열린다. **Last results**로 같은 모델의 최근 결과를 다시 연다. 체크포인트 저장 후 검증이 중단됐다면 **Finish validation**으로 이어간다.
+
+Mac CPU에서 학습 2,482장면과 별도 기록의 검증 533장면을 사용했다. 4초 예측의 평균 위치 오차(ADE)와 마지막 위치 오차(FDE)는 등속 1.07 / 2.54 m, 학습 후 0.51 / 1.32 m. 저장 모델의 예측 533개가 모두 일치했다. 지도와 시간별 오차 그래프에서 등속보다 오차가 커진 사례도 확인할 수 있다. [실행 기록](docs/experiments/navsim-studio-mini-training.json)
+
+### 스크립트로 재현
+
 `tools/navsim_training.py`는 고정한 NAVSIM 원본 `EgoStatusMLPAgent`, feature·target builder, Lightning 모듈과 Adam·L1 손실로 학습한다. 원본 train/validation 목록에 속하는 로그만 사용하고, 같은 원본 주행의 다른 구간이 두 분할에 섞이는 경우도 거부한다. 카메라 인코더를 사용하지 않는 차량 상태 기반 기준선이다. [원본 모델](https://github.com/autonomousvision/navsim/blob/0a380a9063d7162ec93d0f51e9990ebac585f720/navsim/agents/ego_status_mlp_agent.py)
 
 Python 3.9에서 검증한 CPU 의존성은 `tools/requirements/navsim-cpu.txt`에 고정했다. `pip install -r tools/requirements/navsim-cpu.txt --extra-index-url https://download.pytorch.org/whl/cpu`로 별도 환경에 설치한다. CUDA는 원본 NAVSIM 환경의 PyTorch 2.0.1을 사용하고 `--device cuda:0`으로 선택한다. 아래 준비 도구는 원본 OpenScene Mini 메타데이터와 nuPlan 지도 약 1.5 GB를 내려받아 SHA-256·아카이브 경로·CRC를 확인한다. 이 기준선은 카메라·LiDAR 영상이 필요하지 않다.
@@ -723,6 +733,8 @@ Python 3.9에서 검증한 CPU 의존성은 `tools/requirements/navsim-cpu.txt`�
 학습 전후 파라미터 해시·전체 손실·로그/지도 해시·분할 토큰·검증 예측을 저장한다. 검수 내보내기는 악화가 큰 사례와 남은 큰 오차 사례를 선택하고 원본 지도의 객체·기록 궤적·등속·모델 궤적을 함께 표시한다. 앱에서 전체 점수와 사례를 함께 보고 **Previous case / Next case**로 이동한다. 실제 카메라 영상이 없는 검수에는 카메라 전환을 표시하지 않는다. 이전의 세 모델 궤적 비교와 NAVSIM 반응형 장면 검수도 같은 창에서 연다.
 
 ## NAVSIM 원본 카메라·플래너 공동학습
+
+같은 **Train a planner** 창에서 **Three cameras + vehicle state**를 선택한다. **Prepare NAVSIM**이 전방 영상과 공개 초기 가중치를 준비한다. 처음부터 설치하고 학습하려면 14 GB 이상의 여유 공간을 권장한다. **Training settings**에서 갱신 횟수와 배치 크기를 정한다. 기본 8회 갱신은 동작 확인용이다. 이 경로의 실제 학습 수치는 아래의 별도 실행 기록에서 가져왔다.
 
 `tools/navsim_training_cameras.py`는 고정된 OpenScene 원본 아카이브의 크기·SHA-256을 확인하고 서로 다른 학습·검증 기록의 실제 전방 영상 4,554장을 준비한다. `--agent latent-transfuser`는 같은 고정 NAVSIM의 원본 이미지 전처리·Latent TransFuser·손실·Adam을 사용한다. 실제 LiDAR를 입력하지 않는 구성이다. 카메라 전용 모드에서 존재하지 않는 LiDAR 특징을 요구하는 원본 표시용 callback만 제외한다. [원본 모델](https://github.com/autonomousvision/navsim/tree/0a380a9063d7162ec93d0f51e9990ebac585f720/navsim/agents/transfuser)
 

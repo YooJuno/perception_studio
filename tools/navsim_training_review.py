@@ -54,17 +54,18 @@ def render(scene, row, output, model_name="EgoStatusMLP", model_key="ego_status_
     if not np.allclose(real, row["recorded_xyh"], atol=1e-6, rtol=1e-6):
         raise ValueError("A review trajectory does not match its original scene's future poses")
     paths = [("Constant velocity", row["constant_velocity_xyh"], "#b47726"),
-             ("After updates" if "initial_predicted_xyh" in row else model_name, row["predicted_xyh"], "#247ac3"),
+             (model_name, row["predicted_xyh"], "#247ac3"),
              ("Recorded", row["recorded_xyh"], "#23805c")]
     initial = trajectory_errors([row["initial_predicted_xyh"]], [real]) if "initial_predicted_xyh" in row else None
     if initial:
-        paths.insert(1, ("Before updates", row["initial_predicted_xyh"], "#b44c8c"))
+        paths.insert(1, ("Before training", row["initial_predicted_xyh"], "#b44c8c"))
     model = trajectory_errors([row["predicted_xyh"]], [real])
     baseline = trajectory_errors([row["constant_velocity_xyh"]], [real])
-    delta = model["ade_m"] - (initial or baseline)["ade_m"]
-    figure, axes = plt.subplots(figsize=(9, 7), facecolor="white")
+    delta = model["ade_m"] - (initial if camera and initial else baseline)["ade_m"]
+    figure = plt.figure(figsize=(11, 5.7), facecolor="white")
+    axes = figure.add_axes([.02, .05, .46, .90])
+    errors = figure.add_axes([.565, .16, .40, .45])
     try:
-        figure.subplots_adjust(left=.075, right=.97, top=.78, bottom=.13)
         add_configured_bev_on_ax(axes, scene.map_api, current)
         configure_ax(configure_bev_ax(axes))
         lines, handles = [], []
@@ -78,21 +79,27 @@ def render(scene, row, output, model_name="EgoStatusMLP", model_key="ego_status_
                     "marker": marker, "marker_size": 4 if recorded else 5, "zorder": 3 if recorded else 4 + index})
             handles.append(matplotlib.lines.Line2D([0], [0], color=color, lw=2.5,
                             linestyle=style, marker=marker, label=name))
-            axes.annotate(name + " 4 s", xy=(poses[-1, 1], poses[-1, 0]),
-                          xytext=(-12 if recorded else 14, 13 - (index % 3) * 16), textcoords="offset points",
-                          color=color, fontsize=9, ha="right" if recorded else "left")
+            if not recorded:
+                distance = np.linalg.norm(poses[:, :2] - real[:, :2], axis=1)
+                errors.plot(OFFSETS_NS / 1e9, distance, color=color, lw=2, marker=marker,
+                            linestyle=":" if name == "Before training" else "-")
             lines.append({"id": "trajectory-" + str(index), "class_name": name,
                           "points": [[0., 0., 0.]] + [[float(x), float(y), 0.] for x, y, _ in poses]})
         bounds = np.vstack([np.asarray(path[1])[:, :2] for path in paths])
         forward, lateral = bounds.T
         axes.set_xlim(max(8., float(lateral.max()) + 5), min(-8., float(lateral.min()) - 5))
         axes.set_ylim(min(-6., float(forward.min()) - 4), max(12., float(forward.max()) + 6))
-        axes.set_title("Original map and objects · rear-axle trajectories · 4 s", loc="left", fontsize=11)
-        figure.text(.075, .94, "NAVSIM held-out trajectory", fontsize=18, fontweight="bold", color="#192b42")
-        figure.text(.075, .895, scene.scene_metadata.log_name + "  ·  " + row["token"], fontsize=8, color="#4a5c71")
-        figure.text(.075, .85, f"ADE / FDE:  Constant velocity {baseline['ade_m']:.2f} / {baseline['fde_m']:.2f} m"
-                    f"     {model_name} {model['ade_m']:.2f} / {model['fde_m']:.2f} m", fontsize=10)
-        figure.legend(handles=handles, loc="lower center", ncol=len(paths), frameon=False)
+        figure.text(.52, .89, "Position error by forecast time", size=16, weight="bold", color="#192b42")
+        figure.legend(handles=handles, loc="upper left", bbox_to_anchor=(.51, .85),
+                      ncol=2, frameon=False, fontsize=11)
+        errors.set_xlabel("Time ahead (s)", fontsize=11)
+        errors.set_ylabel("Error (m)", fontsize=11)
+        errors.set_xticks(OFFSETS_NS / 1e9)
+        errors.set_ylim(bottom=0)
+        errors.set_axisbelow(True)
+        errors.grid(axis="y", color="#dce4ed")
+        for side in ("top", "right"):
+            errors.spines[side].set_visible(False)
         output.mkdir(parents=True)
         figure.savefig(output / "review.png", dpi=145)
     finally:
@@ -109,7 +116,7 @@ def render(scene, row, output, model_name="EgoStatusMLP", model_key="ego_status_
     if initial:
         case_models["initial_model"] = initial
     write_json(output / "metrics.json", {"token": row["token"], "protocol": "recorded_pose_open_loop",
-               "scene": scene.scene_metadata.log_name, "event": ("Update regression" if initial else "Model regression") if delta > 0 else "Trajectory error",
+               "scene": scene.scene_metadata.log_name, "event": ("Worse than before training" if camera and initial else "Worse than constant velocity") if delta > 0 else "Trajectory error",
                "delta": delta, "camera_available": camera, "map": scene.scene_metadata.map_name,
                "models": case_models})
     if camera:
@@ -150,7 +157,7 @@ def export(args, stage):
         raise ValueError("Expected unique native NAVSIM validation trajectories and physical time offsets")
     summary = json.loads((args.run / names[1]).read_text())
     initial_summary = None
-    if camera and kind == "NavsimOriginalTraining":
+    if kind == "NavsimOriginalTraining":
         initial_names = ("initial-validation/predictions.jsonl", "initial-validation/summary.json")
         for name in initial_names:
             if record["artifacts"][name] != sha256(args.run / name):
@@ -178,10 +185,9 @@ def export(args, stage):
         initial_metrics = trajectory_errors([row["initial_predicted_xyh"] for row in rows], targets)
         if initial_metrics != initial_summary[model_name]:
             raise ValueError("The initial validation summary differs from saved trajectories")
-        models["initial_model"] = {**initial_metrics, "frames": len(rows), "display_name": "Before updates"}
-        models[model_key]["display_name"] = "After updates"
+        models["initial_model"] = {**initial_metrics, "frames": len(rows), "display_name": "Before training"}
         order.insert(1, "initial_model")
-    selected = choose_cases(rows, args.count, "initial_predicted_xyh" if initial_summary else "constant_velocity_xyh")
+    selected = choose_cases(rows, args.count, "initial_predicted_xyh" if camera and initial_summary else "constant_velocity_xyh")
     os.environ["NUPLAN_MAPS_ROOT"] = str(source.maps)
     sys.path.insert(0, str(UPSTREAM))
     from hydra.utils import instantiate
@@ -199,16 +205,16 @@ def export(args, stage):
     if set(scenes.tokens) != set(scene_filter.tokens):
         raise ValueError("Selected review cases are missing from the original held-out logs")
     for index, row in enumerate(selected):
-        print(f"Rendering {index + 1}/{len(selected)} {row['token']}", flush=True)
+        print(f"NAVSIM | Rendering comparison {index + 1} / {len(selected)}", flush=True)
         render(scenes.get_scene_from_token(row["token"]), row, stage / "review" / row["token"], model_name, model_key, camera)
     write_json(stage / "comparison.json", {"protocol": "recorded_pose_open_loop", "dataset": "OpenScene Mini",
                "scope": summary["scope"], "model_order": order, "models": models,
-               "case_selection": "Largest update regressions followed by largest remaining errors" if initial_summary else "Largest regressions followed by largest model displacement errors",
+               "case_selection": "Largest update regressions followed by largest remaining errors" if camera and initial_summary else "Largest regressions vs constant velocity followed by largest model displacement errors",
                "review_tokens": [row["token"] for row in selected]})
     return {"type": "NavsimTrainingReview", "schema_version": 1, "source": actual["source"],
             "validation_run_sha256": sha256(record_path), "dataset": dataset,
             "runtime": {"python": platform.python_version()},
-            "artifacts": {str(path.relative_to(stage)): sha256(path) for path in stage.rglob("*") if path.is_file()}}
+            "artifacts": {path.relative_to(stage).as_posix(): sha256(path) for path in stage.rglob("*") if path.is_file()}}
 
 
 def main():

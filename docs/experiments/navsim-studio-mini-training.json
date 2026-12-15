@@ -1,0 +1,70 @@
+{
+  "dataset": "OpenScene Mini",
+  "revision": "a76f840b65e972bc45e56c2adced897498e9a026",
+  "source": {
+    "repository": "https://github.com/autonomousvision/navsim",
+    "revision": "0a380a9063d7162ec93d0f51e9990ebac585f720",
+    "agent_config_sha256": "2c0862ae5e9f7016eca0857576ab65c0981c95141943021edc24f5f918297848",
+    "training_config_sha256": "5589b98078cec6191a0f9a0a32282fa3df0721ca9ea9409bed0dc0ce80e62fe1",
+    "split_config_sha256": "3c2182f5ed60442710f34d8ce6bab5b4eae9a38ae5ac3f5615e470aa4c6cd150"
+  },
+  "runtime": {
+    "python": "3.9.25",
+    "torch": "2.0.1",
+    "lightning": "2.2.1",
+    "nuplan": "1.2.0",
+    "device": "cpu",
+    "threads": 8
+  },
+  "scope": "Held-out original recordings; displacement errors, no closed-loop or EPDMS scoring",
+  "method": "EgoStatusMLPAgent",
+  "horizon_seconds": 4,
+  "interval_seconds": 0.5,
+  "train_logs": 44,
+  "validation_logs": 10,
+  "excluded_logs": 10,
+  "training": {
+    "seed": 0,
+    "epochs": 100,
+    "configured_max_epochs": 100,
+    "optimizer_steps": 3900,
+    "training_samples": 2482,
+    "validation_samples": 533,
+    "batch_size": 64,
+    "data_workers": 0,
+    "precision": "32-true"
+  },
+  "fit_seconds": 63.228825042000004,
+  "before": {
+    "samples": 533,
+    "ade_m": 8.530958240997586,
+    "fde_m": 15.09756766680631,
+    "mean_heading_error_rad": 0.08669993061247927
+  },
+  "constant_velocity": {
+    "samples": 533,
+    "ade_m": 1.066291044660194,
+    "fde_m": 2.5370951148121015,
+    "mean_heading_error_rad": 0.037947385190284254
+  },
+  "after": {
+    "samples": 533,
+    "ade_m": 0.5086578543587958,
+    "fde_m": 1.3241949921262852,
+    "mean_heading_error_rad": 0.026463972993597346
+  },
+  "checkpoint_sha256": "c2455fad39593cda1c3b3d12b661bfe96ab6b634ff7e2b8d4e814fe4db871c97",
+  "reload_max_absolute_difference": 0.0,
+  "case_selection": "Largest regressions vs constant velocity followed by largest model displacement errors",
+  "case_tokens": [
+    "a6703a51b02751e4",
+    "9166678ba1575a3e",
+    "c3b1a8a365de5560",
+    "85d60c7346675cca",
+    "64a07926a82c588e",
+    "dcbf1cf262365995",
+    "243ea67f27195c7c",
+    "639929a485e1582f"
+  ],
+  "comparison_sha256": "50ea2c357a83d933d8f9e181044777cc78746e3227e4e51ce6615cc8aa769030"
+}

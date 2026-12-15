@@ -1,4 +1,5 @@
 #include "navsim_review_ui.hpp"
+#include "navsim_training_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "scene.hpp"
 
@@ -384,11 +385,14 @@ void OpenNavsimReview(const std::filesystem::path& input)
 
 void DrawNavsimReviewMenu(bool busy)
 {
+  if (ImGui::MenuItem("Train a planner…", nullptr, false, !busy)) OpenNavsimTraining();
   if (ImGui::MenuItem("Trajectory review…", nullptr, false, !busy)) show = true;
 }
 
 void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, const fs::path& reports_root)
 {
+  DrawNavsimTraining(reports_root.empty() ? fs::path{} : reports_root.parent_path() / "navsim-training",
+                     picker.Active() || vla_worker.Active());
   try {
     if (const auto report = vla_worker.Poll()) OpenNavsimReview(report->parent_path());
   } catch (const std::exception& problem) { error = problem.what(); }

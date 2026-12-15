@@ -97,7 +97,7 @@ def source_inputs(args):
     files = {path.stem: path for path in args.logs.glob("*.pkl")}
     selected = split_logs(files, yaml.safe_load(official_path.read_text()))
     used = selected["train_logs"] + selected["val_logs"]
-    maps = {str(path.relative_to(args.maps)): sha256(path) for path in args.maps.rglob("*") if path.is_file()}
+    maps = {path.relative_to(args.maps).as_posix(): sha256(path) for path in args.maps.rglob("*") if path.is_file()}
     if not (args.maps / "nuplan-maps-v1.0.json").is_file() or not any(name.endswith(".gpkg") for name in maps):
         raise ValueError("Use the extracted official nuPlan maps directory")
     record = {"source": {"repository": REPOSITORY, "revision": REVISION,
@@ -119,7 +119,7 @@ def source_inputs(args):
                 raise ValueError("An original training camera or metadata recording changed")
             if name.startswith("sensor_blobs/mini/"):
                 relative = path.relative_to(args.sensors.resolve())
-                camera_hashes[str(relative)] = checksum
+                camera_hashes[relative.as_posix()] = checksum
         if not camera_hashes:
             raise ValueError("The joint camera agent requires real original front images")
         record["source"]["agent_settings"] = {"latent": True}
@@ -195,6 +195,7 @@ def train(args, stage):
     cfg.original_sensor_path = str(args.sensors)
     cfg.cache_path = str(stage / "training_cache")
     cfg.force_cache_computation = True
+    print("NAVSIM | Preparing training and validation scenes", flush=True)
     train_data, val_data = build_datasets(cfg, agent)
     # Keep the seeded shuffle independent of the filesystem's directory enumeration order.
     for data in (train_data, val_data):
@@ -217,6 +218,7 @@ def train(args, stage):
     agent.to(device)
     initial = stage / "initial-validation"
     initial.mkdir()
+    print("NAVSIM | Evaluating the initial model", flush=True)
     with torch.random.fork_rng(devices=[]):
         initial_scores = evaluate(agent, val_data, val_loader, device, initial, model_name)
     lightning = AgentLightningModule(agent=agent)
@@ -224,6 +226,12 @@ def train(args, stage):
 
     class RecordLoss(pl.Callback):
         gradients = None
+
+        def on_train_batch_start(self, trainer, module, batch, batch_idx):
+            if args.max_steps:
+                print(f"NAVSIM | Training · step {trainer.global_step + 1} / {min(args.max_steps, args.epochs * len(train_loader))}", flush=True)
+            elif batch_idx == 0:
+                print(f"NAVSIM | Training · epoch {trainer.current_epoch + 1} / {args.epochs}", flush=True)
 
         def on_before_optimizer_step(self, trainer, module, optimizer):
             if not branches:
@@ -272,6 +280,7 @@ def train(args, stage):
     trainer.save_checkpoint(str(stage / "trained.ckpt"))
     final = stage / "trained-validation"
     final.mkdir()
+    print("NAVSIM | Evaluating the trained model", flush=True)
     final_scores = evaluate(agent.to(device), val_data, val_loader, device, final, model_name)
     # Verify that the published checkpoint, not only the live module, reproduces the validation predictions.
     reloaded = instantiate(agent_config(args))
@@ -293,7 +302,7 @@ def train(args, stage):
                             "optimizer_steps": trainer.global_step,
                             "training_samples": len(train_tokens), "validation_samples": len(val_tokens),
                             "batch_size": batch_size, "data_workers": 0, "precision": params["precision"]},
-                  artifacts={str(path.relative_to(stage)): sha256(path) for path in stage.rglob("*")
+                  artifacts={path.relative_to(stage).as_posix(): sha256(path) for path in stage.rglob("*")
                              if path.is_file() and "training_cache" not in path.parts})
     if camera_agent(args):
         record["runtime"]["adapters"] = ["Omit original visualization-only callback requiring a missing LiDAR feature"]

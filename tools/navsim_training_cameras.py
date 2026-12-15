@@ -12,12 +12,12 @@ import yaml
 
 if __package__:
     from .navsim_training import CONFIG, check_source, split_logs
-    from .navsim_training_data import DATA_REVISION
+    from .navsim_training_data import DATA_REVISION, tls_context
     from .navsim_cameras import extract_cameras, original_camera_files
     from .spatial_retrieval_inputs import download, sha256, write_json
 else:
     from navsim_training import CONFIG, check_source, split_logs
-    from navsim_training_data import DATA_REVISION
+    from navsim_training_data import DATA_REVISION, tls_context
     from navsim_cameras import extract_cameras, original_camera_files
     from spatial_retrieval_inputs import download, sha256, write_json
 
@@ -40,7 +40,7 @@ def prepare(args):
     for name, size, checksum in (INDEX, ARCHIVE):
         path = args.cache / PurePosixPath(name).name
         print("Checking/downloading " + path.name, flush=True)
-        download(BASE + "/" + name, path, checksum)
+        download(BASE + "/" + name, path, checksum, ssl_context=tls_context())
         if path.stat().st_size != size:
             raise ValueError("An original camera release asset changed size")
         assets[name] = {"url": BASE + "/" + name, "bytes": size, "sha256": checksum}
@@ -81,7 +81,7 @@ def prepare(args):
                   "scope": "One original complete training recording and one disjoint validation recording; three front cameras",
                   "source_inputs_sha256": sha256(args.inputs / "provenance.json"), "assets": assets,
                   "split": selected, "raw_frames": len(tokens), "images": len(requested),
-                  "artifacts": {str(path.relative_to(stage)): sha256(path) for path in stage.rglob("*") if path.is_file()}}
+                  "artifacts": {path.relative_to(stage).as_posix(): sha256(path) for path in stage.rglob("*") if path.is_file()}}
         write_json(stage / "provenance.json", record)
         if os.path.lexists(args.output):
             raise FileExistsError("Another process created the camera training input directory")

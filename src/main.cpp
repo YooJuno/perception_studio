@@ -12,6 +12,7 @@
 #include "loop_maps.hpp"
 #include "loop_maps_ui.hpp"
 #include "navsim_review_ui.hpp"
+#include "navsim_training_ui.hpp"
 #include "waymax_review_ui.hpp"
 #include "stride_review_ui.hpp"
 #include "drivema_review_ui.hpp"
@@ -190,6 +191,7 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio lidar --dynamic-map-review REPORT.json\n"
                 << "       perception_studio --session-quality PATH [--max-skew-ms MS]\n"
                 << "       perception_studio --export-reviewed-scene PATH --labels DIR --scene NAME --output DIR [--frame TOKEN ...] [--track-revision FILE] [--road-labels REPORT] [--allow-empty]\n"
+                << "       perception_studio vision --navsim-training\n"
                 << "       perception_studio vision --navsim-review DIRECTORY\n"
                 << "       perception_studio vision --waymax-review REPORT.json\n"
                 << "       perception_studio vision --vmax-example RUNTIME_DIRECTORY\n"
@@ -293,6 +295,10 @@ int Run(std::vector<std::string> args)
       else perception::industrial::OpenJob(path);
       args.erase(args.begin() + 1, args.begin() + 3);
     }
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--navsim-training") {
+    perception::OpenNavsimTraining();
+    args.erase(args.begin() + 1);
   }
   if (workspace == Workspace::Vision && args.size() > 1 &&
       (args[1] == "--navsim-review" || args[1] == "--trajectory-review")) {
