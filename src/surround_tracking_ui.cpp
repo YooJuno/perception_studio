@@ -38,7 +38,7 @@ FusionReportJob job;
 std::unique_ptr<studio::render::Renderer> renderer;
 std::array<CameraImage, 2> images;
 Json report;
-bool can_mode{}, visible{}, requested{}, near_only{true}, playing{}, parked{};
+bool can_mode{}, visible{}, requested{}, near_only{true}, playing{}, parked{}, occluded{};
 const char* model = "kf";
 int frame{}, camera{}, event_index{-1};
 double last_step{};
@@ -85,6 +85,24 @@ void Load(const fs::path& file)
         switches += changed;
         transfers += transfer;
         kept += transfer && !changed;
+      }
+      if (scores.contains("occlusion")) {
+        const auto& stats = scores.at("occlusion");
+        const auto& cases = stats.at("events");
+        if (!cases.is_array() || stats.at("observed_both") != cases.size() ||
+            stats.at("observed_before").get<std::size_t>() < cases.size() ||
+            stats.at("total").get<std::size_t>() < stats.at("observed_before").get<std::size_t>())
+          throw std::runtime_error("Invalid visibility counts.");
+        int retained = 0;
+        for (const auto& item : cases) {
+          const int i = item.at("before").get<int>(), j = item.at("index").get<int>();
+          if (i < 0 || j >= int(frames.size()) || j < 2 || i >= j-1 || frames.at(i).at("scene") != frames.at(j).at("scene") ||
+              item.at("old_camera").get<std::size_t>() >= 6 || item.at("camera").get<std::size_t>() >= 6 ||
+              item.at("switched") != (item.at("id") != item.at("old_id")))
+            throw std::runtime_error("Invalid visibility event.");
+          retained += item.at("id") == item.at("old_id");
+        }
+        if (stats.at("retained") != retained) throw std::runtime_error("Invalid ID retention count.");
       }
       if (scores.contains("drift")) {
         if (!scores.at("drift").is_array() || scores.at("drift").size() != scores.at("parked_drift").get<std::size_t>() ||
@@ -368,6 +386,12 @@ void Review(const fs::path& raw)
     if (result.contains("false_stops"))
       ImGui::TextWrapped("Cars moving above 1 m/s · %d/%d estimated at or below 0.5 m/s",
           result.at("false_stops").get<int>(), result.at("moving_pairs").get<int>());
+    if (result.contains("occlusion")) {
+      const auto& stats = result.at("occlusion");
+      ImGui::TextWrapped("Low visibility · %d intervals, %d observed before, %d on both sides, %d same ID",
+        stats.at("total").get<int>(), stats.at("observed_before").get<int>(),
+        stats.at("observed_both").get<int>(), stats.at("retained").get<int>());
+    }
     const auto& runtime = report.at("timing");
     const auto& timer = can_mode ? runtime.at(std::string(model) + "_ms")
                                 : runtime.at(stationary ? "stop_filter_ms" : fused ? "fusion_ms" : "camera_ms");
@@ -389,10 +413,10 @@ void Review(const fs::path& raw)
   auto next = [&](bool change) {
     const int n = int(events.size());
     for (int i = 1; i <= n; ++i) {
-      const int pos = ((parked ? -1 : event_index) + i) % n;
+      const int pos = ((parked || occluded ? -1 : event_index) + i) % n;
       const auto& item = events.at(pos);
       if (!item.at(change ? "transfer" : "switched").get<bool>()) continue;
-      parked = false;
+      parked = occluded = false;
       event_index = pos;
       frame = item.at("index").get<int>();
       camera = item.at("camera").is_null() ? 0 : item.at("camera").get<int>();
@@ -407,11 +431,24 @@ void Review(const fs::path& raw)
   ImGui::BeginDisabled(result.at("switches") == 0);
   if (ImGui::Button("Next ID switch")) next(false);
   ImGui::EndDisabled();
+  if (result.contains("occlusion") && !result.at("occlusion").at("events").empty()) {
+    SameLineIfFits("After occlusion");
+    if (ImGui::Button("After occlusion")) {
+      const auto& cases = result.at("occlusion").at("events");
+      event_index = occluded ? (event_index+1) % int(cases.size()) : 0;
+      parked = playing = false;
+      occluded = true;
+      frame = cases.at(event_index).at("index").get<int>();
+      camera = cases.at(event_index).at("camera").get<int>();
+    }
+    ImGui::SetItemTooltip("Visibility falls from at least 60%% to 0–40%% and returns to at least 60%%. Observed endpoints only. ID changes first.");
+  }
   if (result.contains("drift") && !result.at("drift").empty()) {
     SameLineIfFits("Parked car drift");
     if (ImGui::Button("Parked car drift")) {
       const auto& drifts = result.at("drift");
       event_index = parked ? (event_index+1) % int(drifts.size()) : 0;
+      occluded = false;
       parked = true;
       playing = false;
       const auto& issue = drifts.at(event_index);
@@ -426,12 +463,18 @@ void Review(const fs::path& raw)
     if (ImGui::Button("Back to scene")) event_index = -1;
   }
   if (event_index >= 0) {
-    const auto& event = (parked ? result.at("drift") : events).at(event_index);
+    const auto& event = (parked ? result.at("drift") : occluded ? result.at("occlusion").at("events") : events).at(event_index);
     const auto& prior = frames.at(event.at("before").get<int>());
     const auto& current = frames.at(frame);
     const bool changed = !parked && event.at("switched").get<bool>();
     const auto color = changed || parked ? amber : aqua;
-    if (parked) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color),
+    if (occluded) {
+      const auto& stats = result.at("occlusion");
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s   ·   #%d to #%d   ·   %.2f s   ·   %d/%d kept",
+        changed ? "ID switched" : "ID kept", event.at("old_id").get<int>(), event.at("id").get<int>(),
+        (current.at("timestamp_ns").get<long long>() - prior.at("timestamp_ns").get<long long>()) * 1.e-9,
+        stats.at("retained").get<int>(), stats.at("observed_both").get<int>());
+    } else if (parked) ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color),
         "Parked label   ·   Track speed %.2f m/s   ·   %d/%d pairs above 0.5 m/s",
         event.at("speed").get<double>(), result.at("parked_drift").get<int>(), result.at("parked_pairs").get<int>());
     else ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s   ·   #%d to #%d   ·   %.2f s",

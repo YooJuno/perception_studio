@@ -263,6 +263,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 - **검수** — Next view change는 연속 프레임의 대표 카메라 전환, Next ID switch는 ID 변경, Parked car drift는 주차 차량 라벨에 연속 대응한 동일 ID의 추정 속도가 0.5 m/s를 넘는 장면. Position error and timing에서 지연 및 오차 확인.
 - **평가** — 추적 완료 후에만 정답 사용. 같은 종류·수평 거리 2 m 이내에서 TrackEval 1.3.0의 CLEAR와 Identity로 대응. 추적기마다 대응 표본 수가 다르며 nuScenes 공식 순위용 점수와 별도. Fusion Stop은 위치 변화가 작은 차량의 속도를 0 쪽으로 보정. 30 m에서 실제 변위 기준 속도 1 m/s 초과인 연속 관측 421쌍 중 2쌍을 0.5 m/s 이하로 추정.
 
+**가림 전후 ID** · Tracking → After occlusion에서 ID가 바뀐 사례부터 전후 영상과 확대 화면 확인. [nuScenes Mini 가시성별 결과](docs/experiments/surround-visibility.json). 동일 씬·거리 안에서 같은 객체의 주석이 연속되고, 가시성이 60% 이상에서 0–40% 구간을 거쳐 60% 이상으로 돌아온 경우만 포함. 양 끝에서 실제로 관측해 정답과 연결한 경우만 ID 유지 여부를 비교. 예측만 이어진 프레임은 제외.
+
+15 m 이내 404프레임에서 가림 구간 27건. Fusion KF는 직전에 24건, 양쪽에서 21건을 관측했고 17건에서 같은 ID를 유지. Camera KF는 각각 12건, 7건, 3건. 가시성 라벨은 사후 평가에만 사용.
+
 **주차** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. [DMPR-PS](https://github.com/Teoge/DMPR-PS) 원본 모델·구획 연결 로직과 [VPS-Net](https://github.com/weili1457355863/VPS-Net)의 분류기·추가 주석 사용. 모델 소스, 가중치, 테스트 데이터는 최초 실행 시 약 733 MB 다운로드 후 해시 검증. 관련 연구의 원본 코드와 데이터는 앱 저장소에 재배포하지 않음. Quick test는 조건별 2장씩 같은 자료 사용.
 
 - [전체 2,338장](docs/experiments/parking-vision.json)에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응. 검출 2,092개 중 2,071개 일치, 정답 2,168개. 정밀도 99.0%, 재현율 95.5%. 사선 구획 재현율 65.4%.

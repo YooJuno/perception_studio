@@ -1,0 +1,116 @@
+{
+  "surround-tracking": {
+    "frames": 404,
+    "metrics": {
+      "15": {
+        "kf": {
+          "total": 27,
+          "observed_before": 12,
+          "observed_both": 7,
+          "retained": 3
+        },
+        "ekf": {
+          "total": 27,
+          "observed_before": 13,
+          "observed_both": 7,
+          "retained": 3
+        },
+        "depth_kf": {
+          "total": 27,
+          "observed_before": 24,
+          "observed_both": 21,
+          "retained": 17
+        },
+        "depth_ekf": {
+          "total": 27,
+          "observed_before": 24,
+          "observed_both": 21,
+          "retained": 17
+        },
+        "depth_stop": {
+          "total": 27,
+          "observed_before": 23,
+          "observed_both": 20,
+          "retained": 16
+        }
+      },
+      "30": {
+        "kf": {
+          "total": 167,
+          "observed_before": 40,
+          "observed_both": 22,
+          "retained": 6
+        },
+        "ekf": {
+          "total": 167,
+          "observed_before": 41,
+          "observed_both": 21,
+          "retained": 6
+        },
+        "depth_kf": {
+          "total": 167,
+          "observed_before": 90,
+          "observed_both": 64,
+          "retained": 35
+        },
+        "depth_ekf": {
+          "total": 167,
+          "observed_before": 91,
+          "observed_both": 65,
+          "retained": 36
+        },
+        "depth_stop": {
+          "total": 167,
+          "observed_before": 90,
+          "observed_both": 64,
+          "retained": 34
+        }
+      }
+    }
+  },
+  "surround-pose-tracking": {
+    "frames": 394,
+    "metrics": {
+      "15": {
+        "depth_kf": {
+          "total": 25,
+          "observed_before": 22,
+          "observed_both": 19,
+          "retained": 15
+        },
+        "bicycle": {
+          "total": 25,
+          "observed_before": 22,
+          "observed_both": 18,
+          "retained": 13
+        },
+        "four": {
+          "total": 25,
+          "observed_before": 22,
+          "observed_both": 19,
+          "retained": 14
+        }
+      },
+      "30": {
+        "depth_kf": {
+          "total": 152,
+          "observed_before": 82,
+          "observed_both": 59,
+          "retained": 34
+        },
+        "bicycle": {
+          "total": 152,
+          "observed_before": 77,
+          "observed_both": 57,
+          "retained": 32
+        },
+        "four": {
+          "total": 152,
+          "observed_before": 76,
+          "observed_both": 57,
+          "retained": 33
+        }
+      }
+    }
+  }
+}

@@ -78,15 +78,17 @@ def attach_labels(rows, root):
     categories = nusc._index(nusc._records(tables / "category.json"), "token", "category")
     labels = nusc._load_annotations(tables, {r["sample"] for r in rows}, categories)
     parked_tags = {a["token"] for a in nusc._records(tables / "attribute.json") if a["name"] == "vehicle.parked"}
-    parked = {(a["sample_token"], a["instance_token"]) for a in nusc._records(tables / "sample_annotation.json")
-              if parked_tags.intersection(a["attribute_tokens"])}
+    attributes = {(a["sample_token"], a["instance_token"]):
+                  (bool(parked_tags.intersection(a["attribute_tokens"])), a["visibility_token"])
+                  for a in nusc._records(tables / "sample_annotation.json")}
     for row in rows:
         row["gt"] = []
         for a in labels.get(row["sample"], ()):
             name = CATEGORY.get(a.category_name)
             if name in ("car", "pedestrian"):
+                parked, visibility = attributes[row["sample"], a.instance_token]
                 row["gt"].append(dict(id=a.instance_token, kind="person" if name == "pedestrian" else name,
-                                      xy=a.translation[:2], parked=(row["sample"], a.instance_token) in parked))
+                                      xy=a.translation[:2], parked=parked, visibility=visibility))
 
 
 def evaluate(rows, root, runtime, output, weights):
