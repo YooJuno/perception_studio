@@ -62,6 +62,7 @@ void Load(const fs::path& file)
   const bool with_depth = data.at("schema_version") == 2;
   if (with_depth) models.insert(models.end(), {"depth_kf", "depth_ekf"});
   if (with_depth && data.at("metrics").at("15").contains("depth_stop")) models.push_back("depth_stop");
+  if (with_depth && data.at("metrics").at("15").contains("depth_visual")) models.push_back("depth_visual");
   if (with_depth && data.at("metrics").at("15").contains("depth_link")) models.push_back("depth_link");
   if (can_mode) {
     if (!with_depth) throw std::runtime_error("Expected synchronized camera, LiDAR and CAN tracks.");
@@ -372,8 +373,8 @@ void Scores(const Json& scores)
                     compact ? "Kept" : "View changes", "Missed", compact ? "FP" : "False positives"})
     ImGui::TableSetupColumn(name);
   ImGui::TableHeadersRow();
-  const std::array<const char*,8> methods{"kf","depth_kf","ekf","depth_ekf","depth_stop","depth_link","bicycle","four"};
-  const std::array<const char*,8> names{"Camera KF",can_mode ? "Recorded" : "Fusion KF","Camera EKF","Fusion EKF","Fusion Stop","Fusion Link","Bicycle","4-wheel"};
+  const std::array<const char*,9> methods{"kf","depth_kf","ekf","depth_ekf","depth_stop","depth_link","depth_visual","bicycle","four"};
+  const std::array<const char*,9> names{"Camera KF",can_mode ? "Recorded" : "Fusion KF","Camera EKF","Fusion EKF","Fusion Stop","Fusion Link","Fusion HSV","Bicycle","4-wheel"};
   for (std::size_t i = 0; i < methods.size(); ++i) {
     if (!scores.contains(methods[i])) continue;
     const auto& s = scores.at(methods[i]);
@@ -386,6 +387,7 @@ void Scores(const Json& scores)
       else event_index = -1;
       model = methods[i];
     }
+    if (std::string_view(methods[i]) == "depth_visual") ImGui::SetItemTooltip("Fusion KF with color similarity between current and last observed crops. No future frames.");
     if (i == 5) ImGui::SetItemTooltip("Offline Fusion KF. Reconnects fragments using motion in both directions and camera appearance.");
     if (i == 4) ImGui::SetItemTooltip("Fusion KF with soft velocity correction for cars whose positions remain close.");
     ImGui::TableNextColumn(); ImGui::Text("%.1f%%", 100*s.at("idf1").get<double>());
@@ -421,6 +423,7 @@ void Review(const fs::path& raw)
   const auto& result = metrics.at(model);
   const std::string_view filter(model);
   const bool stationary = filter == "depth_stop";
+  const bool visual = filter == "depth_visual";
   const bool linked = filter == "depth_link";
   const bool turning = filter == "ekf" || filter == "depth_ekf";
   const bool fused = filter != "kf" && filter != "ekf";
@@ -440,7 +443,7 @@ void Review(const fs::path& raw)
     }
     const auto& runtime = report.at("timing");
     const auto& timer = can_mode ? runtime.at(std::string(model) + "_ms")
-                                : runtime.at(linked ? "link_scene_ms" : stationary ? "stop_filter_ms" : fused ? "fusion_ms" : "camera_ms");
+                                : runtime.at(visual ? "visual_filter_ms" : linked ? "link_scene_ms" : stationary ? "stop_filter_ms" : fused ? "fusion_ms" : "camera_ms");
     if (can_mode) {
       const auto& params = report.at("parameters");
       ImGui::TextWrapped("Vehicle model · %.2f m wheelbase, %.2f m track, %.3f m wheel radius, %.1f steering ratio",
@@ -452,7 +455,7 @@ void Review(const fs::path& raw)
     ImGui::TextWrapped("%s / %s   ·   p50 %.1f ms   ·   p95 %.1f ms   ·   %s",
         runtime.at("system").get_ref<const std::string&>().c_str(), runtime.at("machine").get_ref<const std::string&>().c_str(),
         timer.at("p50").get<double>(), timer.at("p95").get<double>(),
-        can_mode ? "Projection and Fusion KF only" : linked ? "Offline linking per scene, after Fusion KF" : stationary ? "Stop filter only, excluding detection and projection" : "KF + EKF after detection");
+        can_mode ? "Projection and Fusion KF only" : visual ? "Decode, color and KF after projection" : linked ? "Offline linking per scene, after Fusion KF" : stationary ? "Stop filter only, excluding detection and projection" : "KF + EKF after detection");
     ImGui::TreePop();
   }
   const auto& events = result.at("events");
@@ -473,12 +476,14 @@ void Review(const fs::path& raw)
   if (result.contains("crossings")) {
     const auto& cases = result.at("crossings").at("events");
     ImGui::BeginDisabled(cases.empty());
-    const auto advance = [&](bool missing_only) {
+    enum class Selection { All, Missing, Changed };
+    const auto advance = [&](Selection selection) {
       const int count = int(cases.size());
       for (int step = 1; step <= count; ++step) {
         const int pos = ((selectedGroup == EventGroup::Crossing ? event_index : -1) + step) % count;
         const auto& entry = cases.at(pos);
-        if (missing_only && !entry.at("old_id").is_null() && !entry.at("id").is_null()) continue;
+        if (selection == Selection::Changed && !entry.contains("kf_outcome")) continue;
+        if (selection == Selection::Missing && !entry.at("old_id").is_null() && !entry.at("id").is_null()) continue;
         event_index = pos;
         selectedGroup = EventGroup::Crossing;
         frame = entry.at("index").get<int>();
@@ -487,24 +492,32 @@ void Review(const fs::path& raw)
         break;
       }
     };
-    if (ImGui::Button("Next view change")) advance(false);
+    if (ImGui::Button("Next view change")) advance(Selection::All);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Reference center changes camera at 60%% or higher visibility. ID switches first, then missing observations.");
+    if (result.at("crossings").value("different", 0) > 0) {
+      SameLineIfFits("Compare KF");
+      if (ImGui::Button("Compare KF")) advance(Selection::Changed);
+      ImGui::SetItemTooltip("Jump to the next view change where this model and Fusion KF differ.");
+    }
     if (selectedGroup == EventGroup::Crossing && event_index >= 0 && result.at("crossings").at("missing") != 0) {
       SameLineIfFits("Next missing");
-      if (ImGui::Button("Next missing")) advance(true);
+      if (ImGui::Button("Next missing")) advance(Selection::Missing);
     }
   } else {
     ImGui::BeginDisabled(result.at("handoffs") == 0);
     if (ImGui::Button("Next view change")) next(true);
     ImGui::EndDisabled();
   }
-  SameLineIfFits("Next ID switch");
-  ImGui::BeginDisabled(result.at("switches") == 0);
-  if (ImGui::Button("Next ID switch")) next(false);
-  ImGui::EndDisabled();
+  const bool in_crossing = selectedGroup == EventGroup::Crossing && event_index >= 0;
+  if (!in_crossing) {
+    SameLineIfFits("Next ID switch");
+    ImGui::BeginDisabled(result.at("switches") == 0);
+    if (ImGui::Button("Next ID switch")) next(false);
+    ImGui::EndDisabled();
+  }
   auto cycle = [&](const char* label, EventGroup group, const Json& cases, const char* help) {
-    if (cases.empty()) return;
+    if (in_crossing || cases.empty()) return;
     SameLineIfFits(label);
     if (ImGui::Button(label)) {
       event_index = selectedGroup == group ? (event_index+1) % int(cases.size()) : 0;
@@ -551,8 +564,11 @@ void Review(const fs::path& raw)
     const auto color = changed || missing || parked || (joining && event.at("same") != true) ? amber : aqua;
     if (crossing) {
       const auto& stats = result.at("crossings");
+      std::string outcome = missing ? "Missing view" : changed ? "ID switched" : "ID kept";
+      if (event.contains("kf_outcome"))
+        outcome += "   ·   Fusion KF " + event.at("kf_outcome").get<std::string>();
       ImGui::TextWrapped("%s   ·   %d kept, %d switched, %d missing   ·   White ring = projected label center",
-          missing ? "Missing view" : changed ? "ID switched" : "ID kept", stats.at("retained").get<int>(),
+          outcome.c_str(), stats.at("retained").get<int>(),
           stats.at("switched").get<int>(), stats.at("missing").get<int>());
     } else if (joining) {
       const auto& same = event.at("same");
@@ -640,7 +656,7 @@ void Review(const fs::path& raw)
         row.at("scene").get_ref<const std::string&>().c_str(), drift.at("bicycle").get<double>(), drift.at("four").get<double>());
     ImGui::SetItemTooltip("Distance to the recorded vehicle pose after aligning the first frame of each scene.");
   } else ImGui::TextWrapped("%s   ·   %s   ·   Gray tracks are predictions.%s",
-                     row.at("scene").get_ref<const std::string&>().c_str(), linked ? "Offline linked KF" : stationary ? "Stop-aware KF" : turning ? "EKF" : "KF", fused ? " Yellow dots show supporting LiDAR returns." : "");
+                     row.at("scene").get_ref<const std::string&>().c_str(), visual ? "Color-assisted KF" : linked ? "Offline linked KF" : stationary ? "Stop-aware KF" : turning ? "EKF" : "KF", fused ? " Yellow dots show supporting LiDAR returns." : "");
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x <= 1 || area.y <= 1) return;
   const bool wide = area.x > 800.f;

@@ -6,6 +6,12 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 
+if __package__:
+    from .surround_appearance import association_cost
+else:
+    from surround_appearance import association_cost
+
+
 def motion(state, dt):
     """Exact planar propagation and its Jacobian in Cartesian velocity coordinates."""
     x = state.copy()
@@ -36,6 +42,7 @@ class Track:
         self.id, self.kind = ident, obj["kind"]
         self.last = self.seen = now
         self.views = obj["views"]
+        self.appearance = obj.get("appearance")
         self.trail = [obj["xy"].tolist()]
         self.hits = 1
         self.stop_mode = stop_mode and self.kind == "car"
@@ -108,6 +115,7 @@ class Track:
             k.errorCovPost = cov - gain @ proj @ cov
         self.seen = self.last
         self.views = obj["views"]
+        self.appearance = obj.get("appearance")
         self.hits += 1
         self.trail = (self.trail + [k.statePost[:2, 0].tolist()])[-10:]
 
@@ -146,6 +154,8 @@ class Tracker:
                 d2 = delta @ np.linalg.solve(cov, delta)
                 if d2 <= 9.21:
                     costs[i, j] = d2 + np.linalg.slogdet(cov)[1]
+                    if t.appearance:
+                        costs[i, j] += association_cost(t.appearance, obj.get("appearance"))
         used = set()
         for i, j in zip(*linear_sum_assignment(costs)):
             if costs[i, j] < 1.e6:

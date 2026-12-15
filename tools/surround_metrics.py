@@ -193,11 +193,41 @@ def review_links(frames, radius, endpoint_labels):
                 conflict=sum(e["same"] is False for e in events), unscored=sum(e["same"] is None for e in events))
 
 
+def compare_crossings(scores):
+    def key(event):
+        return (event["index"], event["camera"], tuple(event["old_uv"]), tuple(event["uv"]))
+
+    def outcome(event):
+        if event["old_id"] is None or event["id"] is None:
+            return "missing"
+        return "switched" if event["switched"] else "kept"
+
+    baseline = scores["depth_kf"]["crossings"]["events"]
+    lookup = {key(e): outcome(e) for e in baseline}
+    if len(lookup) != len(baseline):
+        raise ValueError("Ambiguous crossing reference")
+    for method, result in scores.items():
+        if method == "depth_kf":
+            continue
+        stats = result["crossings"]
+        if {key(e) for e in stats["events"]} != lookup.keys():
+            raise ValueError("Tracking methods have different crossing references")
+        count = 0
+        for event in stats["events"]:
+            prior = lookup[key(event)]
+            if prior != outcome(event):
+                event["kf_outcome"] = prior
+                count += 1
+        stats["different"] = count
+
+
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     data = json.loads(path.read_text())
     methods = (("depth_kf", "bicycle", "four") if data["type"] == "PoseTracking" else
                ("kf", "ekf", "depth_kf", "depth_ekf", "depth_stop"))
+    if "depth_visual" in data["frames"][0]:
+        methods += ("depth_visual",)
     data["metrics"] = {}
     for radius in (15,30):
         labels = {}
@@ -205,5 +235,6 @@ if __name__ == "__main__":
         if "depth_link" in data["frames"][0]:
             scores["depth_link"] = evaluate(data["frames"],"depth_link",radius)
             scores["depth_link"]["links"] = review_links(data["frames"],radius,labels)
+        compare_crossings(scores)
         data["metrics"][str(radius)] = scores
     path.write_text(json.dumps(data, allow_nan=False, separators=(",", ":")))

@@ -1,6 +1,7 @@
 """Reproducible multi-camera KF and EKF comparison on nuScenes Mini."""
 import argparse
 from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 import json
 from pathlib import Path
 import subprocess
@@ -12,6 +13,7 @@ import cv2
 import numpy as np
 
 if __package__:
+    from .surround_appearance import describe
     from .surround_relink import relink
     from .surround_depth import load_scan
     from .fusion_comparison import CATEGORY, nusc
@@ -20,6 +22,7 @@ if __package__:
     from .surround_filter import Tracker
     from .tracking_evaluation import TRACK_EVAL, scoring_python
 else:
+    from surround_appearance import describe
     from surround_relink import relink
     from surround_depth import load_scan
     from fusion_comparison import CATEGORY, nusc
@@ -30,6 +33,11 @@ else:
 
 
 def track(frames, root, *, fusion=False):
+    with ThreadPoolExecutor(max_workers=3) as workers:
+        return _track(frames, root, fusion, workers)
+
+
+def _track(frames, root, fusion, workers):
     groups = defaultdict(list)
     for frame in frames:
         groups[frame["scene"]].append(frame)
@@ -37,7 +45,8 @@ def track(frames, root, *, fusion=False):
     for scene, group in groups.items():
         models = dict(kf=Tracker(False), ekf=Tracker(True))
         if fusion:
-            models.update(depth_kf=Tracker(False), depth_ekf=Tracker(True), depth_stop=Tracker(False, stop_mode=True))
+            models.update(depth_kf=Tracker(False), depth_ekf=Tracker(True), depth_stop=Tracker(False, stop_mode=True),
+                          depth_visual=Tracker(False))
         for frame in group:
             row = frame_metadata(frame, root)
             time = frame["timestamp_ns"]
@@ -52,9 +61,13 @@ def track(frames, root, *, fusion=False):
                 if name == "depth_stop":
                     row["fusion_ms"] = (clock.perf_counter() - start)*1000
                     start = clock.perf_counter()
+                if name == "depth_visual":
+                    row["stop_filter_ms"] = (clock.perf_counter() - start)*1000
+                    start = clock.perf_counter()
+                    objects = describe(objects, frame["cameras"], workers)
                 row[name] = model.step(elapsed, objects)
             if fusion:
-                row["stop_filter_ms"] = (clock.perf_counter() - start)*1000
+                row["visual_filter_ms"] = (clock.perf_counter() - start)*1000
             output.append(row)
     if not output:
         raise ValueError("No camera keyframes available")
@@ -131,7 +144,7 @@ def evaluate(rows, root, runtime, output, weights):
     data["timing"] = dict(system=platform.system(), machine=platform.machine(), opencv=cv2.__version__,
                           scope="Six views after detection, both filters, including scan I/O for fusion",
                           **{k: dict(zip(("p50", "p95"), np.percentile([r[k] for r in rows], [50,95])))
-                             for k in ("camera_ms", "fusion_ms", "stop_filter_ms")})
+                             for k in ("camera_ms", "fusion_ms", "stop_filter_ms", "visual_filter_ms")})
     data["timing"]["link_scene_ms"] = link_time
     score_report(data, runtime, output)
 

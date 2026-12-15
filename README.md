@@ -263,12 +263,22 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Fusion EKF | 70.1% | 136 | 341 | 0.24 m | 0.67 m/s |
 | Fusion Stop | 70.8% | 113 | 336 | 0.22 m | 0.05 m/s |
 | Fusion Link · 오프라인 | 72.9% | 100 | 339 | 0.23 m | 0.70 m/s |
+| Fusion HSV | 70.6% | 112 | 339 | 0.23 m | 0.65 m/s |
 
 - **입력** — YOLOX-s 검출, 보정값, 기록된 차량 자세. Camera는 상자 하단의 평지 투영, Fusion은 상자 안의 LiDAR 깊이 군집과 물체 폭을 이용한 중심 추정. 지지가 부족한 경우 기존 투영 사용. 노란 점은 추정에 쓴 반사점, 회색은 검출이 끊긴 동안의 예측 위치.
 - **카메라 전환** — Next view change에서 전후 영상을 열고 모델 행을 바꾸면 같은 대상을 비교. Next missing으로 한쪽 이상에서 대응을 놓친 장면 확인. 흰 원은 3D 라벨 중심을 투영한 위치. 이전 보고서는 Run again으로 갱신.
 - **[전환 평가](docs/experiments/surround-crossings.json)** — 750 ms 이내 연속 라벨의 가시성이 모두 60% 이상일 때, 중심과 영상 가장자리 사이의 정규화 여유가 가장 큰 카메라가 바뀐 경우를 집계. 가시성은 장면 단위이며 카메라별 가림이나 촬영 시차에 따른 물체 이동은 별도 보정하지 않음. 양쪽 지정 영상에서 같은 ID가 관측돼야 유지로 인정. 15 m 이내 287건에서 Camera KF는 유지 120·변경 18·미대응 149건, Fusion KF는 유지 211·변경 15·미대응 61건.
 - **검수** — Next ID switch는 ID 변경, Parked car drift는 주차 차량 라벨에 연속 대응한 동일 ID의 추정 속도가 0.5 m/s를 넘는 장면. Position error and timing에서 지연 및 오차 확인.
 - **평가** — 추적 완료 후에만 정답 사용. 같은 종류·수평 거리 2 m 이내에서 TrackEval 1.3.0의 CLEAR와 Identity로 대응. 추적기마다 대응 표본 수가 다르며 nuScenes 공식 순위용 점수와 별도. Fusion Stop은 위치 변화가 작은 차량의 속도를 0 쪽으로 보정. 30 m에서 실제 변위 기준 속도 1 m/s 초과인 연속 관측 421쌍 중 2쌍을 0.5 m/s 이하로 추정.
+
+**색 정보로 ID 비교** · Tracking → Sensors → **Fusion HSV → Compare KF**. 전환 결과가 달라진 장면에서 **Fusion KF** 행을 누르면 같은 대상의 기존 추적 결과를 확인할 수 있다. HSV는 위치·속도 조건을 통과한 후보에 대해 직전 관측과 현재 영상의 중앙 영역 색 분포를 비교한다. 여러 카메라에 보일 때는 가장 유사한 조합을 사용한다. 색을 구분하기 어려운 차량, 잘린 상자, 조명 변화에서 잘못 연결될 수 있다.
+
+| 전환 시 ID 유지 | Fusion KF | Fusion HSV | HSV만 성공 | KF만 성공 |
+| --- | ---: | ---: | ---: | ---: |
+| 15 m | 211 / 287 | 213 / 287 | 15 | 13 |
+| 30 m | 345 / 589 | 354 / 589 | 24 | 15 |
+
+[측정 결과](docs/experiments/surround-appearance.json)에서 전체 ID 변경은 30 m 기준 477 → 449건, 15 m 기준 108 → 112건. 기본 선택은 Fusion KF 유지. macOS arm64에서 영상 읽기·색 추출·필터의 중앙값은 직렬 22.5 ms, 3개 작업 스레드 11.7 ms. 검출·깊이 투영 제외. 두 실행의 404프레임 추적 결과가 일치했다.
 
 **CPU 처리 시간** · Tracking → Sensors → Profile CPU에서 Run serial과 Run auto로 OpenCV 병렬 처리 끔·자동 비교. 모델 준비와 1회 예열 후 10개 씬의 첫 3프레임씩 총 30묶음 측정. 각 묶음은 6장 읽기와 디코딩, 캐시 없는 YOLOX-s 순차 추론, LiDAR 읽기·투영, Fusion KF. 영상 표시와 사후 평가 시간 제외. Copy report는 입력 및 가중치 해시와 측정 환경을 포함한 JSON 복사.
 
