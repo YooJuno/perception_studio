@@ -219,7 +219,7 @@ def reference_version(dataset, source_manifest, version):
     raise ValueError("Choose the source nuScenes release with --version")
 
 
-def audit(dataset, filtered, version=None):
+def audit(dataset, filtered, version=None, alignment_runner=None):
     dataset, filtered = dataset.resolve(strict=True), filtered.resolve(strict=True)
     summary_path = filtered / "summary.json"
     run = json.loads(summary_path.read_text(encoding="utf-8"))
@@ -241,6 +241,7 @@ def audit(dataset, filtered, version=None):
     if len(clean_frames) != run["frames"] or [row["sample_token"] for row in clean_frames] != list(by_sample):
         raise ValueError("Filtered manifest does not match the source scene and keyframe order")
     annotations, groups = load_reference(metadata, set(by_sample))
+    references = {}
     rows = []
     instances = {}
     for clean in clean_frames:
@@ -266,8 +267,12 @@ def audit(dataset, filtered, version=None):
         lidar_from_world = np.linalg.inv(world_from_lidar)
         frame_annotations = annotations.get(original["sample_token"], ())
         boxes = []
+        if alignment_runner:
+            references[original["frame"]] = []
         for annotation in frame_annotations:
             box = labeled_box(annotation, lidar_from_world)
+            if alignment_runner and annotation.category_name.startswith("vehicle."):
+                references[original["frame"]].append({**box, "motion": groups[original["sample_token"], annotation.instance_token]})
             geometry = {"center_m": box["center"], "size_m": box["size"], "orientation_xyzw": box["orientation_xyzw"]}
             boxes.append((geometry, groups[original["sample_token"], annotation.instance_token]))
         counts, per_box = count_scan(xyz, removed, boxes)
@@ -300,7 +305,7 @@ def audit(dataset, filtered, version=None):
         filter_inputs["filter_settings"].update(motion_source=motion["source"],
                                                 motion_detector_score_threshold=motion["detector_score_threshold"])
         filter_inputs["motion_estimation"] = motion
-    return {
+    report = {
         "type": "StaticMapAnnotationAudit", "schema_version": 1, "dataset_only": True, "dataset_version": version,
         "scene": run["scene"], "summary": totals, "frames": rows, "instance_summary": instance_statistics,
         "reference": {
@@ -310,7 +315,15 @@ def audit(dataset, filtered, version=None):
             "tables_sha256": {name: digest(metadata / name) for name in REFERENCE_TABLES},
         },
         "inputs": filter_inputs,
-    }, instance_rows
+    }
+    if alignment_runner:
+        if __package__:
+            from . import object_alignment_audit
+        else:
+            import object_alignment_audit
+        report["vehicle_alignment"] = object_alignment_audit.evaluate(
+            alignment_runner, filtered, rows, references, filter_inputs["source_recording_sha256"], by_sample)
+    return report, instance_rows
 
 
 def write_audit(report, instance_rows, output):
@@ -321,6 +334,16 @@ def write_audit(report, instance_rows, output):
     with TemporaryDirectory(prefix=".static-map-audit-", dir=output.parent) as temporary:
         staged = Path(temporary) / "result"
         staged.mkdir()
+        if "vehicle_alignment" in report:
+            details = report["vehicle_alignment"]
+            file = staged / "vehicle-alignment.json"
+            file.write_text(json.dumps(details, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+            vehicle = {"summary": details["summary"], "file": file.name, "sha256": digest(file),
+                       "object_index_sha256": details["object_index_sha256"], "runner_sha256": details["runner_sha256"],
+                       "association": details["association"]}
+            for method in ("stationary", "oriented"):
+                vehicle[method] = {"summary": details[method]["summary"]}
+            report = {**report, "vehicle_alignment": vehicle}
         (staged / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         with (staged / "frames.csv").open("w", newline="", encoding="utf-8") as stream:
             writer = csv.DictWriter(stream, fieldnames=list(report["frames"][0]))
@@ -338,6 +361,7 @@ def main():
     parser.add_argument("dataset", type=Path, help="Official nuScenes root with raw scans and metadata")
     parser.add_argument("filtered", type=Path, help="Folder produced by static_scene.py")
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--alignment-runner", type=Path, help="Score vehicle ICP with the Perception Studio executable")
     parser.add_argument("--version", choices=VERSIONS, help="Defaults to the prepared import release or the only installed release")
     args = parser.parse_args()
     def cancelled(signum, _):
@@ -346,7 +370,7 @@ def main():
     try:
         if args.output.exists():
             raise FileExistsError(f"Choose a new audit output folder: {args.output}")
-        report, instance_rows = audit(args.dataset, args.filtered, args.version)
+        report, instance_rows = audit(args.dataset, args.filtered, args.version, args.alignment_runner)
         write_audit(report, instance_rows, args.output)
     except (KeyError, TypeError, ValueError, OSError, np.linalg.LinAlgError) as error:
         parser.exit(1, f"Static map annotation audit: {error}\n")

@@ -1,0 +1,235 @@
+{
+  "dataset": "nuScenes v1.0-mini",
+  "split": "mini_val",
+  "profile": "studio",
+  "review_revision": 2,
+  "approved_only": false,
+  "remove_object_ground": false,
+  "object_voxel_m": 0.03,
+  "box_inset_m": 0.05,
+  "validation": "Last measured crop in its original coordinates, 0.06 m nearest-neighbor threshold",
+  "association": "One same-class box within 2 m in LiDAR XY, unique claim, same instance as anchor",
+  "aggregate_unit": "Each reference voxel for shape. Each matched proposal for pose.",
+  "methods": {
+    "original": "Original detected and reviewed poses",
+    "adjusted": "Gated PCL ICP to the densest earlier crop",
+    "oriented": "Common stationary orientation with original centers",
+    "stationary": "Common stationary orientation and median world center"
+  },
+  "scenes": {
+    "scene-0103": {
+      "frames": 40,
+      "object_index_sha256": "69463030b3523cf6b6a3d3708666d9bbb721d6765df9f0af0673731e327fb202",
+      "all_vehicles": {
+        "tracks": 34,
+        "reference_voxels": 5532,
+        "matched": {
+          "original": 1786,
+          "adjusted": 1800
+        }
+      },
+      "stationary_subset": {
+        "tracks": 6,
+        "reference_voxels": 2703,
+        "matched": {
+          "original": 1173,
+          "adjusted": 1210,
+          "oriented": 1167,
+          "stationary": 692
+        }
+      },
+      "pose_vs_reference": {
+        "adjusted": {
+          "scored": 78,
+          "skipped": {},
+          "proposals": 78,
+          "reference_motion": {
+            "moving_box": 25,
+            "stationary_box": 53
+          },
+          "center_m": {
+            "original": 0.18154295126086775,
+            "adjusted": 0.1880932486528718,
+            "improved": 42
+          },
+          "heading_deg": {
+            "original": 24.21667385423038,
+            "adjusted": 24.65658914893033,
+            "improved": 31
+          },
+          "axis_deg": {
+            "original": 1.6410549758843556,
+            "adjusted": 2.3582614398654953,
+            "improved": 23
+          },
+          "opposite_heading": {
+            "original": 10,
+            "adjusted": 10
+          }
+        },
+        "oriented": {
+          "scored": 41,
+          "skipped": {},
+          "proposals": 41,
+          "reference_motion": {
+            "stationary_box": 41
+          },
+          "center_m": {
+            "original": 0.2135553735644505,
+            "adjusted": 0.2135553735644505,
+            "improved": 0
+          },
+          "heading_deg": {
+            "original": 1.474920209279536,
+            "adjusted": 1.1100523338952515,
+            "improved": 25
+          },
+          "axis_deg": {
+            "original": 1.474920209279536,
+            "adjusted": 1.1100523338952515,
+            "improved": 25
+          },
+          "opposite_heading": {
+            "original": 0,
+            "adjusted": 0
+          }
+        },
+        "stationary": {
+          "scored": 41,
+          "skipped": {},
+          "proposals": 41,
+          "reference_motion": {
+            "stationary_box": 41
+          },
+          "center_m": {
+            "original": 0.2135553735644505,
+            "adjusted": 0.20551589954726626,
+            "improved": 24
+          },
+          "heading_deg": {
+            "original": 1.474920209279536,
+            "adjusted": 1.1100523338952515,
+            "improved": 25
+          },
+          "axis_deg": {
+            "original": 1.474920209279536,
+            "adjusted": 1.1100523338952515,
+            "improved": 25
+          },
+          "opposite_heading": {
+            "original": 0,
+            "adjusted": 0
+          }
+        }
+      }
+    },
+    "scene-0916": {
+      "frames": 41,
+      "object_index_sha256": "3f5398158287b046122005e133ba9a3bfc03a648c6e4cf4e1c78b38945d96e13",
+      "all_vehicles": {
+        "tracks": 44,
+        "reference_voxels": 2125,
+        "matched": {
+          "original": 753,
+          "adjusted": 711
+        }
+      },
+      "stationary_subset": {
+        "tracks": 10,
+        "reference_voxels": 626,
+        "matched": {
+          "original": 216,
+          "adjusted": 193,
+          "oriented": 234,
+          "stationary": 263
+        }
+      },
+      "pose_vs_reference": {
+        "adjusted": {
+          "scored": 116,
+          "skipped": {
+            "no_unique_match": 8
+          },
+          "proposals": 124,
+          "reference_motion": {
+            "stationary_box": 106,
+            "moving_box": 10
+          },
+          "center_m": {
+            "original": 0.20665718269441097,
+            "adjusted": 0.20341395954236355,
+            "improved": 60
+          },
+          "heading_deg": {
+            "original": 44.74815908723704,
+            "adjusted": 44.981923892055754,
+            "improved": 47
+          },
+          "axis_deg": {
+            "original": 2.0536953482161833,
+            "adjusted": 2.306567067039143,
+            "improved": 49
+          },
+          "opposite_heading": {
+            "original": 28,
+            "adjusted": 28
+          }
+        },
+        "oriented": {
+          "scored": 81,
+          "skipped": {},
+          "proposals": 81,
+          "reference_motion": {
+            "stationary_box": 81
+          },
+          "center_m": {
+            "original": 0.2143381908478572,
+            "adjusted": 0.2143381908478572,
+            "improved": 0
+          },
+          "heading_deg": {
+            "original": 28.714121456318097,
+            "adjusted": 27.95674027968942,
+            "improved": 50
+          },
+          "axis_deg": {
+            "original": 3.104962269143133,
+            "adjusted": 2.2261980144840616,
+            "improved": 52
+          },
+          "opposite_heading": {
+            "original": 12,
+            "adjusted": 12
+          }
+        },
+        "stationary": {
+          "scored": 81,
+          "skipped": {},
+          "proposals": 81,
+          "reference_motion": {
+            "stationary_box": 81
+          },
+          "center_m": {
+            "original": 0.2143381908478572,
+            "adjusted": 0.23514584482355194,
+            "improved": 29
+          },
+          "heading_deg": {
+            "original": 28.714121456318097,
+            "adjusted": 27.95674027968942,
+            "improved": 50
+          },
+          "axis_deg": {
+            "original": 3.104962269143133,
+            "adjusted": 2.2261980144840616,
+            "improved": 52
+          },
+          "opposite_heading": {
+            "original": 12,
+            "adjusted": 12
+          }
+        }
+      }
+    }
+  }
+}

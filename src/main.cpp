@@ -4,6 +4,7 @@
 #include "perception/mapping_review.hpp"
 #include "static_map.hpp"
 #include "static_map_ui.hpp"
+#include "object_alignment.hpp"
 #include "dynamic_map_review_ui.hpp"
 #include "perception/session.hpp"
 #include "perception/session_quality.hpp"
@@ -158,6 +159,10 @@ int Run(std::vector<std::string> args)
   std::signal(SIGPIPE, SIG_IGN);
 #endif
   if (const auto status = perception::industrial::RunCommand(args)) return *status;
+  if (args.size() > 1 && args[1] == "--check-object-alignment") {
+    if (args.size() != 3) throw std::runtime_error("--check-object-alignment needs a static background result folder");
+    return perception::CheckObjectAlignment(std::filesystem::u8path(args[2]));
+  }
   if (args.size() > 1 && args[1] == "--session-quality") return perception::PrintSessionQuality(args);
   if (args.size() > 1 && args[1] == "--export-reviewed-scene") return perception::ExportReviewedSceneCommand(args);
   auto workspace = Workspace::Vision;
@@ -197,7 +202,8 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio --bop FOLDER --image ID --foundationpose [--view N --instance N] [--foundationpose-backend onnx-cpu|nvidia-cuda]\n"
                 << "       perception_studio --bop FOLDER --image ID --foundationpose --segmentation METHOD --model N (--candidate N | --target-pixel X,Y) [--view N --instance N]\n"
                 << "       perception_studio --bop FOLDER --image ID --segmentation sam2.1-tiny|sam2.1-meta-tiny --prompt-pixel X,Y [--model N] [--foundationpose --instance N]\n"
-                << "       perception_studio vision --object-clouds RESULT [--gap TRACK FRAME]\n"
+                << "       perception_studio --check-object-alignment RESULT\n"
+                << "       perception_studio vision --object-clouds RESULT [--gap TRACK FRAME | --align TRACK]\n"
                 << "       perception_studio vision --mini-download\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;
@@ -230,7 +236,11 @@ int Run(std::vector<std::string> args)
   }
   if (args.size() > 1 && args[1] == "--object-clouds") {
     if (args.size() < 3) throw std::runtime_error("--object-clouds needs a static background result folder");
-    if (args.size() > 3 && args[3] == "--gap") {
+    if (args.size() > 3 && args[3] == "--align") {
+      if (args.size() < 5 || args[4].empty()) throw std::runtime_error("--align needs a vehicle track ID");
+      perception::OpenStaticResult(std::filesystem::u8path(args[2]), args[4]);
+      args.erase(args.begin() + 1, args.begin() + 5);
+    } else if (args.size() > 3 && args[3] == "--gap") {
       if (args.size() < 6) throw std::runtime_error("--gap needs a track ID and frame token");
       perception::OpenStaticResult(std::filesystem::u8path(args[2]), args[4], args[5]);
       args.erase(args.begin() + 1, args.begin() + 6);

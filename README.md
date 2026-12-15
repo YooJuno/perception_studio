@@ -130,7 +130,7 @@ LiDAR 라벨 작업의 재현 기준점은 `cc9fbef`. nuScenes 원본 가져오�
 
 이후 원본 BEVFormer Mini 평가·짧은 학습·학습 전후 모델 비교, CVPR 2026 MonoIA KITTI 추론, SpatialRetrievalAD 지도 평가, 원본 Occupancy Mini-val 평가, NAVSIM 원본 차량 상태·카메라 공동학습과 저장 모델 재검증을 추가했다. 카메라 공동학습은 8회 갱신의 제한 실행이며 본격 학습, 지도·Occupancy 모델 CUDA 실행, 폐루프/RL·VLA 학습은 후속 작업이다. [검증 내역](docs/ROADMAP.md)
 
-### 다음 작업의 입출력과 완료 기준
+### LiDAR 라벨 생성과 검증 기준
 
 1. **입력 연결.** nuScenes `scene-0103`, `scene-0916`의 원본 스캔, `frames.jsonl`의 스캔 시각·`world_from_lidar`, 저장한 `ReviewedTracklets`를 씬·LiDAR 토큰·정수 나노초로 연결한다. 트랙 리뷰는 카메라 키프레임에 있으므로 첫 구현도 같은 키프레임에서 시작한다. [트랙 변환과 평가](tools/nuscenes_track_review.py) · [트랙 검수 코어](src/track_review.cpp)
 2. **객체별 누적.** 검수 트랙에서 실제 스캔의 박스 안 점을 잘라내고, 스캔마다 박스 중심·회전을 적용해 동일한 객체 좌표계로 옮긴다. 원본 LiDAR 토큰과 트랙 ID, 관측·트래커 예측·보간 이력을 보존한다. 가림 구간은 다른 시점의 실측 점으로 채우고, 실측이 없는 구간은 미관측으로 남긴다. 박스 겹침과 지면·옆 차량의 점 혼입을 사례로 확인한다. [박스 내부 점 판정](tools/static_scene.py) · [승인 묶음 로더](tools/reviewed_scene_dataset.py)
@@ -236,7 +236,7 @@ python3 -m venv .venv
 cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release \
   -DPython3_EXECUTABLE="$PWD/.venv/bin/python"
 cmake --build build --target perception_studio perception_track_review_test --parallel 4
-ctest --test-dir build -R '^(perception_(version|session|review_bundle|track_review|industrial|data)|vision_runtime|lidar_runtime)$' --output-on-failure
+ctest --test-dir build -R '^(perception_(version|session|review_bundle|track_review|industrial|vehicle_alignment|data)|vision_runtime|lidar_runtime)$' --output-on-failure
 ```
 
 빌드한 앱은 이 저장소의 `tools/`와 configure에서 지정한 Python 환경을 사용한다. Dataset lab의 NeRF·Gaussian CPU와 SuperPoint·LightGlue 환경은 앱의 **Downloads…**에서 준비한다.
@@ -952,6 +952,25 @@ nuScenes 결과의 **Annotation check → Evaluate official boxes**에서 같은
 **Browse saved audit...**에서 같은 원본 스캔과 공식 주석으로 평가한 `report.json`을 열면 현재 A와 저장 B의 이동점 제거율·정지점 보존율·참조 밖 제거점 수를 나란히 확인한다. 두 보고서에 같은 방식의 객체별 집계가 있으면 평균도 표시한다.
 
 **Missed moving objects**는 점이 전부 남거나 일부 남은 이동 객체를 구분해 남은 점이 많은 순으로 각각 최대 10개를 보여준다. 객체마다 점이 가장 많이 남은 스캔을 골라 **Original**과 **Filtered**로 같은 프레임을 연다. 스캔 뷰어는 nuScenes 원본과 필터 결과를 모두 점당 5필드 형식으로 읽는다. 이전 보고서는 공식 박스 평가를 다시 실행하면 이 목록이 생긴다.
+
+### 차량별 자세 정합과 검증
+
+**Static background… → Object clouds → Vehicle alignment**에서 실측 스캔이 세 장 이상인 승용차·트럭·버스를 선택한다. 표에서 방법을 바꾸면 같은 시점에서 마지막 스캔과 맞는 점과 어긋난 점을 확인할 수 있다. 마지막 스캔은 정합 기준 선택과 보정 계산에서 제외한다. 사용자가 승인한 박스와 원본 트랙은 그대로 유지한다.
+
+- **Original poses** — 앞선 스캔별 복셀 중심을 원래 객체 좌표에서 누적한다. 방법 간 점 수를 맞추기 위해 전체 점군을 다시 복셀화하지 않는다.
+- **PCL ICP** — 앞선 스캔 중 점이 가장 많은 관측에 정합한다. 후보마다 점의 20%를 별도로 남겨 개선 여부를 검사한다. 이동 20cm·회전 7°를 넘거나 관측이 부족하면 원래 자세를 유지한다. **ICP decisions**에서 관측별 판정을 확인한다.
+- **Stationary axis / Stationary pose** — 1초 이상에 걸친 앞선 관측 5개 이상에서 월드 중심과 방향이 일관될 때만 표시한다. 방향만 맞추거나 중심까지 중앙값으로 맞춘다. 원래 차량의 앞뒤 방향은 유지한다.
+
+**Annotation check → Evaluate official boxes**에서 보정 전후의 3D 중심·방향·차체 축 오차를 공식 nuScenes 주석과 대조한다. 원래 박스의 XY 중심 2m 이내에 같은 종류의 참조 객체가 하나만 있고 기준 스캔과 같은 인스턴스일 때 채점한다. 중복 배정은 제외한다. **Copy vehicle report path**로 변환 행렬, 보정 제외 사유, 관측별 오차를 담은 `vehicle-alignment.json` 경로를 복사한다.
+
+| nuScenes Mini 검증 두 장면 | 원래 자세 | PCL ICP | 방향만 조정 | 중심·방향 조정 |
+| --- | ---: | ---: | ---: | ---: |
+| 전체 차량 78개 트랙, 6cm 안에 일치한 복셀 / 7,657 | 2,539 | 2,511 | — | — |
+| 정차 조건을 만족한 16개 트랙, 일치한 복셀 / 3,329 | 1,389 | 1,403 | 1,401 | 955 |
+| 정차 차량 관측 122건, 평균 중심 오차 | 21.41cm | — | 21.41cm | 22.52cm |
+| 같은 122건, 평균 차체 축 오차 | 2.56° | — | 1.85° | 1.85° |
+
+ICP가 보정을 제안한 202건 중 공식 박스와 대응한 194건의 평균 중심 오차는 19.66cm에서 19.73cm로 늘었다. 별도 스캔의 점과 잘 맞아도 공식 박스 오차가 커질 수 있어 결과는 검수용으로 제공한다. [장면별 평가 결과](docs/experiments/vehicle-alignment-mini-val.json)
 
 ### 원저자 Mapping 연구
 

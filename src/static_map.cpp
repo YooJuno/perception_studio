@@ -180,6 +180,8 @@ fs::path StartStaticAnnotationAudit(lidar_viewer::TrainingJob& job, const fs::pa
       (fs::u8path(PERCEPTION_TOOLS) / "static_map_annotation_audit.py").u8string(),
       fs::absolute(dataset).u8string(), fs::absolute(filtered).u8string(), "--output", output.u8string()};
     if (!release.empty()) args.insert(args.end(), {"--version", release});
+    if (fs::is_regular_file(filtered / "objects/index.json"))
+      args.insert(args.end(), {"--alignment-runner", lidar_viewer::ExecutablePath().u8string()});
     job.StartCommand(args, run / "worker.log");
     return output / "report.json";
   }

@@ -2,6 +2,7 @@
 #include "static_map.hpp"
 #include "mapping_canvas.hpp"
 #include "object_gap_preview.hpp"
+#include "object_alignment_ui.hpp"
 #include "perception/workspace.hpp"
 
 #include <lidar_viewer/file_dialog.hpp>
@@ -61,7 +62,11 @@ std::vector<std::optional<ObjectPurity>> object_purity;
 std::array<char, 120> object_search{};
 int object_index{}, observation_index{}, object_display = 1;
 bool repeated_shape{};
-using ObjectPointSets = std::array<std::vector<Vec3>, 3>;
+struct ObjectPointSets {
+  std::array<std::vector<Vec3>, 3> points;
+  std::optional<ObjectAlignment> alignment;
+  auto& operator[](std::size_t index) { return points.at(index); }
+};
 ObjectPointSets object_points;
 std::future<ObjectPointSets> object_loading;
 std::optional<ObjectGapPreview> object_gap;
@@ -103,6 +108,7 @@ void LoadObjectPoints()
 {
   const auto& track = object_report.at("tracks").at(object_index);
   const auto& row = track.at("observations").at(observation_index);
+  if (object_display == 3 && !CanAlignVehicle(track)) object_display = 1;
   object_gap.reset();
   if (row.contains("visibility")) object_gap = ReadObjectGapPreview(row);
   else if (object_display == 2) object_display = 1;
@@ -112,7 +118,9 @@ void LoadObjectPoints()
   if (repeat.empty()) repeated_shape = false;
   const bool has_points = track.at("points").get<std::size_t>() > 0;
   object_points = {};
-  object_loading = std::async(std::launch::async, [accumulated, single, repeat, has_points] {
+  const auto voxel = object_report.value("voxel_m", 0.);
+  object_loading = std::async(std::launch::async, [accumulated, single, repeat, has_points, folder = filtered,
+      vehicle = object_display == 3 ? track : nlohmann::json{}, voxel] {
     ObjectPointSets points;
     const std::array<fs::path, 3> paths{single, has_points ? accumulated : fs::path{}, repeat};
     for (std::size_t i = 0; i < paths.size(); ++i) {
@@ -120,6 +128,7 @@ void LoadObjectPoints()
       const auto frame = LoadFramePoints(FrameHandle{paths[i], InputFormat::Pcd});
       for (const auto& point : frame.points) points[i].push_back({point.x, point.y, point.z});
     }
+    if (!vehicle.is_null()) points.alignment = AlignVehicle(folder, vehicle, voxel);
     return points;
   });
 }
@@ -236,6 +245,12 @@ void ReadObjects(std::string_view selected_track = {}, std::string_view selected
     for (std::size_t i = 0; i < tracks.size(); ++i) {
       const auto& track = tracks[i];
       if (track.at("track_id").get_ref<const std::string&>() != selected_track) continue;
+      if (selected_frame.empty() && CanAlignVehicle(track)) {
+        object_index = static_cast<int>(i);
+        object_display = 3;
+        LoadObjectPoints();
+        return;
+      }
       const auto& rows = track.at("observations");
       for (std::size_t j = 0; j < rows.size(); ++j) {
         const auto& row = rows[j];
@@ -247,6 +262,7 @@ void ReadObjects(std::string_view selected_track = {}, std::string_view selected
         return;
       }
     }
+    if (selected_frame.empty()) throw std::runtime_error("Choose a vehicle track with at least three measured scans");
     throw std::runtime_error("This result has no ray evidence for the selected track and frame");
   }
   for (std::size_t i = 1; i < tracks.size(); ++i)
@@ -270,6 +286,7 @@ nlohmann::json LoadAnnotationAudit(const fs::path& file)
       !report.at("frames").is_array() || !report.at("summary").is_object()) {
     throw std::runtime_error("Invalid nuScenes annotation evaluation");
   }
+  if (report.contains("vehicle_alignment")) ValidateVehiclePoseAudit(report.at("vehicle_alignment"));
   return report;
 }
 
@@ -633,7 +650,7 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
   const auto& track = tracks.at(object_index);
   const auto& observations = track.at("observations");
   const auto count = static_cast<int>(observations.size());
-  if (count > 1) {
+  if (object_display != 3 && count > 1) {
     auto scan = observation_index + 1;
     const auto format = "%d of " + std::to_string(count);
     ImGui::SetNextItemWidth(220.f);
@@ -657,12 +674,18 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
         LoadObjectPoints();
       }
     }
-  } else {
+  } else if (count == 1) {
     ImGui::TextDisabled("1 track scan");
   }
   ImGui::RadioButton("Single scan", &object_display, 0);
   ImGui::SameLine();
   ImGui::RadioButton("Accumulated", &object_display, 1);
+  if (CanAlignVehicle(track)) {
+    SameLineIfFits("Vehicle alignment");
+    if (ImGui::RadioButton("Vehicle alignment", &object_display, 3) && !object_points.alignment && !object_loading.valid())
+      LoadObjectPoints();
+    ImGui::SetItemTooltip("Compare earlier crops against the last measured scan without changing reviewed labels.");
+  }
   if (object_gap) {
     SameLineIfFits("Ray evidence");
     ImGui::RadioButton("Ray evidence", &object_display, 2);
@@ -670,13 +693,18 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
   ImGui::SameLine();
   if (ImGui::Checkbox("Top view", &object_view.top))
     object_view.Fit(object_display == 2 && object_gap ? object_gap->box : object_points[1]);
-  if (object_display != 0 && track.value("repeat_points", std::size_t{})) {
+  if ((object_display == 1 || object_display == 2) && track.value("repeat_points", std::size_t{})) {
     SameLineIfFits("Seen in 2+ scans");
     ImGui::Checkbox("Seen in 2+ scans", &repeated_shape);
     if (const auto radius = object_report.value("repeat_support_radius_m", 0.); radius > 0.)
       ImGui::SetItemTooltip("Keeps geometry with another scan within %.0f mm.", 1000. * radius);
   }
   ImGui::EndDisabled();
+  if (object_display == 3) {
+    if (object_loading.valid()) ImGui::TextDisabled("Aligning vehicle scans...");
+    else if (object_points.alignment) DrawVehicleAlignment(*object_points.alignment, object_view);
+    return false;
+  }
   const auto& observation = observations.at(observation_index);
   ImGui::Text("%zu measured returns from %zu scans · %zu accumulated voxels",
     track.at("measured_points").get<std::size_t>(), track.at("measured_scans").get<std::size_t>(),
@@ -836,6 +864,12 @@ bool DrawAnnotationAudit(bool busy, void (*open_recording)(fs::path, std::string
   const auto scene_name = scene_value.is_string() ? scene_value.get<std::string>() : "Selected scenes";
   ImGui::Text("%s · %s · %zu evaluated scans", scene_name.c_str(),
     annotation_audit.at("dataset_version").get_ref<const std::string&>().c_str(), totals.at("frames").get<std::size_t>());
+  if (annotation_audit.contains("vehicle_alignment")) {
+    DrawVehiclePoseAudit(annotation_audit.at("vehicle_alignment"));
+    if (const auto path = audit_file.parent_path() / "vehicle-alignment.json"; fs::is_regular_file(path)) {
+      if (ImGui::SmallButton("Copy vehicle report path")) ImGui::SetClipboardText(path.u8string().c_str());
+    }
+  }
   ImGui::BeginDisabled(busy || auditing.Running() || progress || picker.Active());
   if (ImGui::Button("Browse saved audit...")) {
     picking = PickInput::AnnotationComparison;
