@@ -14,7 +14,7 @@ struct ImGuiStyle;
 
 namespace perception {
 enum class Workspace { Vision, Lidar };
-enum class SessionReview { Labels, DatasetTracks, SceneDetection, CameraLidar };
+enum class SessionReview { Labels, DatasetTracks, SceneDetection, CameraLidar, Revisits };
 struct PreparedSession;
 struct PreparedVisionInput {
   std::string name;

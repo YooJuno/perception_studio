@@ -97,9 +97,10 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
       if (value == "labels") session_review = perception::SessionReview::Labels;
       else if (value == "dataset-tracks") session_review = perception::SessionReview::DatasetTracks;
       else if (value == "detection") session_review = perception::SessionReview::SceneDetection;
+      else if (value == "revisits") session_review = perception::SessionReview::Revisits;
       else if (value == "camera-lidar" && workspace == Workspace::Vision)
         session_review = perception::SessionReview::CameraLidar;
-      else throw std::runtime_error("--session-review needs labels, dataset-tracks, detection or camera-lidar (Vision)");
+      else throw std::runtime_error("--session-review needs labels, dataset-tracks, detection, revisits or camera-lidar (Vision)");
     } else {
       review_root = std::filesystem::absolute(std::filesystem::u8path(value));
     }
@@ -177,7 +178,7 @@ int Run(std::vector<std::string> args)
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
                 << "       perception_studio [vision|lidar] --session PATH [--session-frame N | --session-report FILE] [--session-labels DIR]\n"
-                << "       perception_studio vision --session PATH --session-review labels|dataset-tracks|detection|camera-lidar [--session-frame N]\n"
+                << "       perception_studio vision --session PATH --session-review labels|dataset-tracks|detection|camera-lidar|revisits [--session-frame N]\n"
                 << "       perception_studio vision --session PATH --session-road-labels REPORT [--session-frame N]\n"
                 << "       perception_studio vision --session PATH --session-track-coverage RUN [--session-frame N]\n"
                 << "       perception_studio vision --import-nuscenes DIRECTORY [--release VERSION] [--scene NAME ...]\n"
@@ -385,8 +386,14 @@ int Run(std::vector<std::string> args)
     const auto& candidates = review.candidates;
     std::cout << (review.kiss_matcher ? "KISS-Matcher alignments: " : review.map_closures ? "MapClosures candidates: " : "Loop candidates: ")
               << candidates.size() << '\n';
+    if (review.search) {
+      const auto& run = *review.search;
+      std::cout << "InLiER best per scan: " << run.best_pairs.size() << '\n'
+                << "Returned with matching pose: " << run.matches << " / " << run.positives << '\n'
+                << "Candidates on non-revisit scans: " << run.alerts << " / " << run.negatives << '\n';
+    }
     if (!candidates.empty()) {
-      const auto& first = candidates.front();
+      const auto& first = candidates.at(review.search ? review.search->best_pairs.front() : 0);
       const auto scan = perception::BuildLoopOverlay(first);
       std::cout << "Anchor " << first.anchor.label << " | " << scan.anchor.points.size() << " points\n"
                 << "Query " << first.query.label << " | " << scan.query.points.size() << " points\n"

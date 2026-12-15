@@ -192,6 +192,12 @@ void ResetLoopOptimizer()
   if (picker.Active()) picker.Cancel();
 }
 
+void UseSearchTrajectory(const std::filesystem::path& trajectory)
+{
+  std::error_code status;
+  if (std::filesystem::is_regular_file(trajectory, status)) trajectories = {trajectory};
+}
+
 bool LoopOptimizerBusy()
 {
   return picker.Active() || running.valid() || reading.valid() || measuring.valid() || LoopMapsBusy() || LoopRpeBusy() ||
@@ -237,7 +243,8 @@ std::optional<int> DrawLoopOptimizer(const std::filesystem::path& saved_review, 
   std::optional<std::size_t> removed;
   for (std::size_t index = 0; index < trajectories.size(); ++index) {
     ImGui::PushID(static_cast<int>(index));
-    ImGui::TextUnformatted(trajectories[index].u8string().c_str());
+    ImGui::TextUnformatted(trajectories[index].filename().u8string().c_str());
+    ImGui::SetItemTooltip("%s", trajectories[index].u8string().c_str());
     ImGui::SameLine();
     if (ImGui::SmallButton("Remove")) removed = index;
     ImGui::PopID();

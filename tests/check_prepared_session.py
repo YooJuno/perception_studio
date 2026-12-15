@@ -104,6 +104,26 @@ def run_session_check(executable):
                                      capture_output=True, text=True)
         if opened_loop.returncode or "Query in anchor coordinates: 3 0 0 m" not in opened_loop.stdout:
             raise RuntimeError(opened_loop.stderr or opened_loop.stdout or "The loop transform was not applied")
+        search = {**loop, "limits": {"reference_distance_m": 12},
+                  "search": {"method": "InLiER", "scene": "fixture", "odometry": "GICP", "scans": 2, "gaps": 0,
+                             "longest_interval_s": 1e-7, "threshold": .35, "exclusion_s": 1e-8, "departure_m": 24,
+                             "coverage": {"accepted_scans": 2, "queries_with_candidate": 1, "reference_missing": 1,
+                                          "outside_window": 1, "nearby_only": 0, "revisit_queries": 0,
+                                          "consistent_queries": 0, "nonrevisit_queries": 0, "nonrevisit_with_candidate": 0}}}
+        # The other scene occupies manifest row 2, even though only two scans were searched.
+        pair = {**loop["candidates"][0], "anchor": {**anchor, "session_frame": 1},
+                "query": {**query, "session_frame": 3}}
+        search["candidates"] = [pair, {**pair, "score": .8, "T_anchor_lidar_from_query_lidar":
+                                        [[1,0,0,4], [0,1,0,0], [0,0,1,0], [0,0,0,1]]}]
+        loop_file.write_text(json.dumps(search))
+        command = [executable, "lidar", "--inspect-loop", str(loop_file)]
+        check = subprocess.run(command, capture_output=True, text=True)
+        if check.returncode or "InLiER best per scan: 1" not in check.stdout or "Query in anchor coordinates: 4 0 0 m" not in check.stdout:
+            raise RuntimeError(check.stderr or check.stdout or "Did not select the highest-scoring pair")
+        search["search"]["coverage"]["queries_with_candidate"] = 2
+        loop_file.write_text(json.dumps(search))
+        if not subprocess.run(command, capture_output=True).returncode:
+            raise RuntimeError("Accepted duplicate queries in the InLiER summary")
         kiss = {**loop["candidates"][0], "type": "KissMatcherAlignment", "schema_version": 1, "dataset_only": True,
                 "units": "meters", "status": "estimated", "algorithm": {"name": "KISS-Matcher", "version": "1.0.2"},
                 "registration": {"rotation_inliers": 9, "final_inliers": 7, "elapsed_ms": 4.1, "upstream_valid": True},

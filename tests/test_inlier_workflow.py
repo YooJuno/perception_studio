@@ -1,0 +1,63 @@
+"""Single-session place recognition must distinguish stops, revisits and missing poses."""
+
+from pathlib import Path
+from types import SimpleNamespace
+from tempfile import TemporaryDirectory
+import json
+import unittest
+
+from tools.inlier_workflow import coverage, run
+
+SECOND = 1_000_000_000
+
+
+def match(first, second, consistent=True):
+    return {"anchor": {"timestamp_ns": first * SECOND}, "query": {"timestamp_ns": second * SECOND},
+            "reference_check": {"status": "consistent" if consistent else "inconsistent"}}
+
+
+class RevisitWorkflowTests(unittest.TestCase):
+    def test_scan_counts_deduplicate_pairs_and_require_departure_before_return(self):
+        stamps = [i*SECOND for i in range(8)]
+        positions = {t: [x, 0, 0] for t, x in zip(stamps, [0, 0, 1, 1, 50, 2, 60, 99])}
+        rows = [match(0, 3), match(0, 5), match(1, 5), match(0, 7, False)]
+        result = coverage(stamps, positions, rows, 2, 12.)
+        self.assertEqual(result["outside_window"], 3)
+        self.assertEqual(result["nearby_only"], 1)
+        self.assertEqual(result["revisit_queries"], 1)
+        self.assertEqual(result["consistent_queries"], 1)
+        self.assertEqual(result["nonrevisit_queries"], 3)
+        self.assertEqual(result["nonrevisit_with_candidate"], 1)
+        self.assertEqual([r["reference_check"]["visit"] for r in rows],
+                         ["nearby_only", "returned", "returned", "outside_radius"])
+
+    def test_exact_time_boundary_and_missing_poses(self):
+        stamps = [i*SECOND for i in range(5)]
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            coverage(stamps, {}, [match(0, 2)], 2, 12.)
+        with self.assertRaisesRegex(ValueError, "excluded"):
+            coverage(stamps, {}, [match(0, 6)], 2, 12.)
+        result = coverage(stamps, {0: (0,0,0)}, [], 2, 12.)
+        self.assertEqual((result["reference_missing"], result["nonrevisit_queries"]), (2, 0))
+
+    def test_static_pair_does_not_receive_credit_for_an_earlier_visit(self):
+        stamps = [i*SECOND for i in range(140)]
+        truth = {t: (0, 0, 0) for t in stamps}
+        truth[65*SECOND] = (25, 0, 0)
+        result = coverage(stamps, truth, [match(68, 139)], 30, 12.)
+        self.assertGreater(result["revisit_queries"], 0)
+        self.assertEqual(result["consistent_queries"], 0)
+
+    def test_invalid_search_stops_before_mapping(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            inputs = root / "frames.jsonl"
+            rows = [{"scene": "one", "timestamp_domain": "clock", "timestamp_ns": i*SECOND} for i in range(4)]
+            args = SimpleNamespace(recording=inputs, scene="one", threshold=.35, exclusion_seconds=3.)
+            inputs.write_text("".join(json.dumps(row)+"\n" for row in rows))
+            with self.assertRaisesRegex(ValueError, "shorter"):
+                run(args)
+            rows[1]["timestamp_domain"] = "other"
+            inputs.write_text("".join(json.dumps(row)+"\n" for row in rows))
+            with self.assertRaisesRegex(ValueError, "clock"):
+                run(args)

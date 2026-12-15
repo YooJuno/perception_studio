@@ -36,7 +36,8 @@ def stage_recording(recording, trajectory, scene, output):
     for _, frame in selected:
         scan = manifest.parent / Path(frame.get("lidar") or frame["cloud"])
         extension = scan.suffix.lower()
-        fields = {"kitti-raw": 4, "nuscenes": 5}.get(frame.get("dataset"))
+        fields = {"kitti-raw": 4, "kitti-odometry": 4, "kitti": 4, "boreas-objects-v1": 4,
+                  "nuscenes": 5}.get(frame.get("dataset"))
         if not scan.is_file() or not scan.stat().st_size:
             raise ValueError(f"Missing or empty LiDAR scan: {scan}")
         if extension == ".bin" and (not fields or scan.stat().st_size % (4 * fields)):

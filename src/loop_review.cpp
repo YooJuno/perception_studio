@@ -37,6 +37,7 @@ FrameHandle ResolveEndpoint(const Json& endpoint, std::map<std::filesystem::path
     return entry.scene == scene && entry.token == token;
   });
   if (frame == frames.end() || !timestamp.is_number_integer() ||
+      (endpoint.contains("session_frame") && endpoint.at("session_frame") != std::distance(frames.begin(), frame) + 1) ||
       frame->timestamp_ns != timestamp.get<std::int64_t>() || frame->timestamp_domain != domain) {
     throw std::runtime_error("A loop endpoint does not match the source frame and timestamp");
   }
@@ -220,6 +221,50 @@ LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
     review.original = std::move(document);
     review.decisions.resize(review.candidates.size(), LoopDecision::Unreviewed);
   }
+  if (review.original.contains("search")) {
+    const auto& run = review.original.at("search");
+    const auto& c = run.at("coverage");
+    auto count = [](const Json& value) {
+      if (!value.is_number_unsigned() || value.get<std::uint64_t>() > 1'000'000'000)
+        throw std::runtime_error("Invalid scan count in revisit report");
+      return value.get<std::size_t>();
+    };
+    auto& info = review.search.emplace();
+    info.scans = count(run.at("scans"));
+    info.accepted = count(c.at("accepted_scans"));
+    info.queries = count(c.at("queries_with_candidate"));
+    info.positives = count(c.at("revisit_queries"));
+    info.matches = count(c.at("consistent_queries"));
+    info.negatives = count(c.at("nonrevisit_queries"));
+    info.alerts = count(c.at("nonrevisit_with_candidate"));
+    info.nearby = count(c.at("nearby_only"));
+    info.missing = count(c.at("reference_missing"));
+    info.gaps = count(run.at("gaps"));
+    info.exclusion_s = Metric(run.at("exclusion_s"));
+    info.score = Metric(run.at("threshold"));
+    info.longest_interval_s = Metric(run.at("longest_interval_s"));
+    info.radius_m = Metric(review.original.at("limits").at("reference_distance_m"));
+    info.departure_m = Metric(run.at("departure_m"));
+    std::map<std::size_t, int> by_query;
+    for (std::size_t i = 0; i < review.candidates.size(); ++i) {
+      const auto& row = review.original.at("candidates").at(i);
+      const auto query = count(row.at("query").at("session_frame"));
+      const auto anchor = count(row.at("anchor").at("session_frame"));
+      if (anchor == 0 || query <= anchor || row.at("query").at("scene") != run.at("scene") ||
+          row.at("anchor").at("scene") != run.at("scene"))
+        throw std::runtime_error("Mismatched scans in the InLiER report");
+      auto [it, added] = by_query.emplace(query, static_cast<int>(i));
+      if (!added && review.candidates[i].score > review.candidates[it->second].score)
+        it->second = static_cast<int>(i);
+    }
+    for (const auto& entry : by_query) info.best_pairs.push_back(entry.second);
+    if (info.queries != by_query.size() || run.at("method") != "InLiER" || run.at("odometry") != "GICP" ||
+        info.queries > review.candidates.size() || info.accepted > info.scans ||
+        info.matches > info.positives || info.alerts > info.negatives ||
+        info.matches + info.alerts > info.queries ||
+        info.positives + info.negatives + info.nearby + info.missing + count(c.at("outside_window")) != info.accepted)
+      throw std::runtime_error("The revisit summary does not match the scan counts");
+  }
   return review;
 }
 
@@ -251,7 +296,20 @@ LoopOverlay BuildLoopOverlay(const LoopCandidate& candidate)
 {
   lidar_viewer::mapping::Options options;
   options.voxel_m = .25f;
-  return {lidar_viewer::mapping::LoadScanOverlay(candidate.anchor, options, {}),
-          lidar_viewer::mapping::LoadScanOverlay(candidate.query, options, candidate.anchor_from_query)};
+  LoopOverlay pair;
+  pair.anchor = lidar_viewer::mapping::LoadScanOverlay(candidate.anchor, options, {});
+  pair.unaligned = lidar_viewer::mapping::LoadScanOverlay(candidate.query, options, {});
+  pair.query = pair.unaligned;
+  const auto& pose = candidate.anchor_from_query;
+  const auto& q = pose.orientation_xyzw;
+  const Eigen::Matrix3f rotation = Eigen::Quaternionf(q[3], q[0], q[1], q[2]).toRotationMatrix();
+  const auto project = [&](Vec3& p) {
+    const Eigen::Vector3f v = rotation * Eigen::Vector3f(p.x, p.y, p.z);
+    p = {v.x() + pose.position.x, v.y() + pose.position.y, v.z() + pose.position.z};
+  };
+  for (auto& point : pair.query.points) project(point);
+  project(pair.query.origin);
+  for (auto& axis : pair.query.axis_ends) project(axis);
+  return pair;
 }
 }

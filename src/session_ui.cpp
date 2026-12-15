@@ -463,6 +463,13 @@ void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace wo
 void OpenPreparedSessionReview(SessionReview view)
 {
   if (!active_session) throw std::runtime_error("Open a prepared session first");
+  if (view == SessionReview::Revisits) {
+    const auto directory = DrivingDatasets();
+    if (!CanRunLidarResearch(active_session->frames.at(active_frame)) || directory.empty())
+      throw std::runtime_error("Choose a supported LiDAR recording and a writable Studio data directory.");
+    OpenLidarResearch(active_session, active_frame, directory.parent_path() / "mapping-research", true);
+    return;
+  }
   if (view == SessionReview::CameraLidar) {
     OpenCameraLidarPreview(active_session, active_frame);
     return;
@@ -717,7 +724,7 @@ void DrawSessionMenu(bool busy)
   }
   if (CanRunLidarResearch(active)) {
     const auto directory = DrivingDatasets();
-    if (ImGui::MenuItem("Mapping research...", nullptr, false, available && !directory.empty()))
+    if (ImGui::MenuItem(LidarResearchLabel(active), nullptr, false, available && !directory.empty()))
       OpenLidarResearch(active_session, active_frame, directory.parent_path() / "mapping-research");
   }
   if (CanDetectScene(*active_session, active_frame) && ImGui::MenuItem("Scene detection...", nullptr, false, available)) {

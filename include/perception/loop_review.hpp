@@ -23,7 +23,13 @@ struct LoopCandidate {
 };
 
 struct LoopOverlay {
-  lidar_viewer::mapping::ScanOverlay anchor, query;
+  lidar_viewer::mapping::ScanOverlay anchor, query, unaligned;
+};
+
+struct RevisitSearch {
+  std::size_t scans{}, accepted{}, queries{}, positives{}, matches{}, negatives{}, alerts{}, gaps{}, nearby{}, missing{};
+  double exclusion_s{}, score{}, longest_interval_s{}, radius_m{}, departure_m{};
+  std::vector<int> best_pairs;  // Zero-based source indices, one per query in recording order.
 };
 
 struct KissMatcherStatistics {
@@ -46,6 +52,7 @@ struct LoopReviewDocument {
   std::vector<LoopDecision> decisions;
   std::optional<KissMatcherStatistics> kiss_matcher;
   std::optional<MapClosuresStatistics> map_closures;
+  std::optional<RevisitSearch> search;
 };
 
 std::vector<LoopCandidate> ReadLoopReview(const std::filesystem::path& path);

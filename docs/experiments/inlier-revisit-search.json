@@ -1,0 +1,166 @@
+{
+  "method": "InLiER",
+  "revision": "d053dc96c69114257303a8b2231647bc4e0ebb36",
+  "runtime": {
+    "inlier": "1.2.1",
+    "numpy": "2.5.5",
+    "small_gicp": "1.0.1",
+    "PyYAML": "6.0.5",
+    "tqdm": "4.70.1",
+    "matplotlib": "3.11.2",
+    "scipy": "1.18.1"
+  },
+  "odometry": "GICP",
+  "departure_m": 24.0,
+  "exclusion_s": 30.0,
+  "limits": {
+    "reference_distance_m": 12.0,
+    "translation_error_m": 2.0,
+    "rotation_error_deg": 5.0
+  },
+  "scope": "Prepared recording subsets. Reference poses used only after search. Not a benchmark.",
+  "query_rule": "Count each registered scan once. Compare to measured poses strictly more than 30 s earlier. Within 12 m, require an intervening distance over 24 m from the query to count a return. At least one such consistent pair counts as a hit. Out-of-window and missing references are separate.",
+  "gap_rule": "Intervals between registered scans over five times the median interval.",
+  "runs": [
+    {
+      "gaps": 2,
+      "longest_interval_s": 39.592944957,
+      "scene": "2011_09_30_drive_0027_sync",
+      "scans": 346,
+      "threshold": 0.35,
+      "coverage": {
+        "accepted_scans": 346,
+        "outside_window": 120,
+        "reference_missing": 2,
+        "revisit_queries": 86,
+        "consistent_queries": 4,
+        "nonrevisit_queries": 138,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 4,
+        "nearby_only": 0,
+        "reference_scans": 343
+      },
+      "pairs": 8,
+      "pair_status": {
+        "consistent": 6,
+        "unavailable": 2
+      },
+      "pair_visit": {
+        "returned": 6,
+        "missing_reference": 2
+      },
+      "median_over_measured_pairs": {
+        "translation_error_m": 0.29637,
+        "rotation_error_deg": 0.27134
+      }
+    },
+    {
+      "gaps": 2,
+      "longest_interval_s": 39.592944957,
+      "scene": "2011_09_30_drive_0027_sync",
+      "scans": 346,
+      "threshold": 0.15,
+      "coverage": {
+        "accepted_scans": 346,
+        "outside_window": 120,
+        "reference_missing": 2,
+        "revisit_queries": 86,
+        "consistent_queries": 4,
+        "nonrevisit_queries": 138,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 6,
+        "nearby_only": 0,
+        "reference_scans": 343
+      },
+      "pairs": 10,
+      "pair_status": {
+        "inconsistent": 2,
+        "consistent": 6,
+        "unavailable": 2
+      },
+      "pair_visit": {
+        "outside_radius": 1,
+        "returned": 7,
+        "missing_reference": 2
+      },
+      "median_over_measured_pairs": {
+        "translation_error_m": 0.30089,
+        "rotation_error_deg": 0.27134
+      }
+    },
+    {
+      "gaps": 0,
+      "longest_interval_s": 0.103815022,
+      "scene": "2011_10_03_drive_0042_sync",
+      "scans": 540,
+      "threshold": 0.35,
+      "coverage": {
+        "accepted_scans": 540,
+        "outside_window": 290,
+        "reference_missing": 1,
+        "revisit_queries": 0,
+        "consistent_queries": 0,
+        "nonrevisit_queries": 249,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 0,
+        "nearby_only": 0,
+        "reference_scans": 539
+      },
+      "pairs": 0,
+      "pair_status": {},
+      "pair_visit": {}
+    },
+    {
+      "gaps": 0,
+      "longest_interval_s": 0.103815022,
+      "scene": "2011_10_03_drive_0042_sync",
+      "scans": 540,
+      "threshold": 0.15,
+      "coverage": {
+        "accepted_scans": 540,
+        "outside_window": 290,
+        "reference_missing": 1,
+        "revisit_queries": 0,
+        "consistent_queries": 0,
+        "nonrevisit_queries": 249,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 0,
+        "nearby_only": 0,
+        "reference_scans": 539
+      },
+      "pairs": 0,
+      "pair_status": {},
+      "pair_visit": {}
+    },
+    {
+      "gaps": 0,
+      "longest_interval_s": 0.208302,
+      "scene": "boreas-objects-long-71s",
+      "scans": 348,
+      "threshold": 0.35,
+      "coverage": {
+        "accepted_scans": 348,
+        "outside_window": 145,
+        "reference_missing": 0,
+        "revisit_queries": 0,
+        "consistent_queries": 0,
+        "nonrevisit_queries": 92,
+        "nonrevisit_with_candidate": 0,
+        "queries_with_candidate": 87,
+        "nearby_only": 111,
+        "reference_scans": 348
+      },
+      "pairs": 1543,
+      "pair_status": {
+        "consistent": 1543
+      },
+      "pair_visit": {
+        "nearby_only": 1543
+      },
+      "median_over_measured_pairs": {
+        "translation_error_m": 0.00678,
+        "rotation_error_deg": 0.02486
+      }
+    }
+  ]
+}

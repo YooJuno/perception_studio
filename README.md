@@ -990,7 +990,7 @@ ICP가 보정을 제안한 202건 중 공식 박스와 대응한 194건의 평�
 
 ### 원저자 Mapping 연구
 
-준비된 녹화를 연 뒤 **Mapping research...**에서 **Align two scans** 또는 **Find revisits in recording**을 선택한다. 도구를 내려받을 때 고정한 공식 휠과 SHA-256을 확인한다. Linux x86-64와 Python 3.12를 사용한다. 결과는 원본 보고서와 함께 저장되며 **Open loop review...**에서 다시 열 수 있다.
+준비한 주행의 [재방문 후보 찾기](#재방문-후보-찾기)는 InLiER를 사용한다. Linux x86-64와 Python 3.12에서는 지원하는 녹화에 따라 KISS-Matcher와 MapClosures도 선택할 수 있다. 두 도구는 설치 시 공식 휠의 SHA-256을 확인한다.
 
 - **KISS-Matcher**는 ICRA 2025 원저자의 v1.0.2 배포본을 쓰고 두 스캔을 0.3 m 기본 설정으로 정합한다. 뷰어는 원본 알고리즘의 유효 여부와 inlier 수, 데이터셋 기준 자세 오차를 각각 표시한다. [공식 배포본](https://pypi.org/project/kiss-matcher/1.0.2/) · [고정 소스](https://github.com/MIT-SPARK/KISS-Matcher/tree/e3440b63340af7414ebd0fdde04e40f02ff4e7d2)
 - **MapClosures**는 IJRR 2026 원저자의 v2.2.0, 내부 KISS-ICP와 기본 재방문 설정을 사용한다. `kitti-odometry` 기록에는 원본 KITTI 스캔 전처리를 적용한다. KITTI 07 전체를 실행해 6개 지역 지도와 1건의 재방문 후보를 얻었다. 공식 기록 자세는 재방문 추정 뒤 오차를 계산하는 데 쓴다. [논문](https://www.ipb.uni-bonn.de/pdfs/gupta2026ijrr.pdf) · [공식 릴리스](https://github.com/PRBonn/MapClosures/releases/tag/v2.2.0)
@@ -1071,7 +1071,16 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 
 ## 재방문 후보 찾기
 
-InLiER v1.2.1의 원본 실행기로 준비된 녹화에서 재방문 후보를 찾는다. 입력에는 LiDAR 원본 스캔과 앱 Mapping에서 얻은 시각 있는 오도메트리를 사용한다. 출력에는 후보의 양쪽 프레임, 시각, 점수와 query LiDAR 좌표를 anchor LiDAR 좌표로 옮기는 6DoF 변환을 담는다. [InLiER](https://github.com/LTU-RAI/InLiER/tree/v1.2.1)
+1. 시각이 기록된 KITTI Raw, nuScenes 또는 Boreas Objects 주행을 열고 작업 공간 메뉴에서 **Find revisits…**를 고른다. **Align scans or find revisits…**가 보이면 **Find revisits → Method → InLiER**를 선택한다.
+2. 처음에는 **Install InLiER**로 [원본 v1.2.1](https://github.com/LTU-RAI/InLiER/tree/v1.2.1)을 전용 환경에 설치한다. Git, C++ 빌드 도구와 초기화된 `modules/inlier`가 필요하다. **Search recording**은 현재 씬의 GICP 궤적을 계산하고 원본 스캔에서 재방문 후보를 찾는다. 기록된 기준 자세는 검색 후 검증에만 사용한다.
+3. **Best per scan**은 같은 시점의 후보 중 점수가 가장 높은 한 쌍을 보여 준다. **Aligned**를 끄면 정합 전 두 스캔을 센서 원점에서 비교할 수 있다. **Next mismatch**로 기준 자세와 다른 쌍을 확인하고 **Approve** 또는 **Reject**로 판정한다.
+4. **Export revision**으로 저장한다. 같은 녹화에서 **Resume review**로 이어서 검토하거나 **Open last search**로 최근 검색을 연다. 등록 스캔 간격이 중앙값의 5배를 넘는 곳은 경고하고 궤적을 **Pose graph**에 자동 입력하지 않는다.
+
+**Search details**의 재방문은 30초보다 오래된 위치에서 12m 이내로 돌아오고 중간에 현재 위치에서 24m 넘게 벗어난 경우다. 짧은 녹화에서는 제외 시간을 녹화 길이의 60%로 줄인다. 정합 오차 2m·5° 이내의 후보가 하나라도 있는 시점을 한 번만 센다.
+
+[실제 녹화 3개 검증 결과](docs/experiments/inlier-revisit-search.json)에서 KITTI 주거지 발췌 구간은 재방문 86시점 중 4시점만 일치했다. 두 공백 중 긴 쪽은 39.6초였다. 최소 점수를 0.35에서 0.15로 낮추면 불일치 두 쌍만 늘었다. KITTI 고속도로의 비교 가능한 249시점은 후보가 없었다. Boreas의 근접 후보 1,543쌍은 중간 이탈을 확인하지 못해 재방문으로 세지 않았다.
+
+### 기존 궤적으로 직접 실행
 
 ```sh
 git submodule update --init modules/inlier
@@ -1079,7 +1088,7 @@ python3 -m venv .venv-inlier
 .venv-inlier/bin/python -m pip install cmake==3.29.6 scikit-build-core pybind11
 PATH="$PWD/.venv-inlier/bin:$PATH" .venv-inlier/bin/python -m pip install \
   --no-build-isolation --config-settings cmake.define.CMAKE_DISABLE_FIND_PACKAGE_nanoflann=TRUE \
-  ./modules/inlier tqdm
+  ./modules/inlier tqdm matplotlib scipy
 
 "$python" tools/loop_closures.py "$prepared" \
   --trajectory /tmp/odometry-maps/Mapping-GICP-1/trajectory.csv \
