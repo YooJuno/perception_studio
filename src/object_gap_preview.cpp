@@ -78,9 +78,6 @@ void DrawObjectGapPreview(const ObjectGapPreview& preview, const std::vector<Vec
   bool default_pose = false;
   if (!original) original = &default_pose;
   if (rebuilt) {
-    ImGui::Checkbox("Original pose", original);
-    ImGui::SetItemTooltip("Compare the same endpoint cloud at the original box pose and the interpolated pose.");
-    ImGui::SameLine();
     ImGui::TextColored(kColors[*original ? 2 : 1], "%s", *original ? "Original" : "Reconstructed");
     if (rebuilt->observed) {
       ImGui::SameLine();

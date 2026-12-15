@@ -95,6 +95,8 @@ static void Regression()
   row["box_lidar"]["orientation_xyzw"] = {0,0,half,half};
   const auto pixels = ProjectGapReturns(row, cameras[0]);
   Check(pixels[0].size() == 1 && std::abs(pixels[0][0][0] - 320) < 1e-6 && std::abs(pixels[0][0][1] - 260) < 1e-6);
+  const auto instance = ProjectGapPoints(row, cameras[0], {{1,0,-5},{0,0,-11},{100,0,-5}});
+  Check(instance.size()==3 && instance[0] && *instance[0]==pixels[0][0] && !instance[1] && !instance[2]);
   track["observations"][2]["box_lidar"]["center_m"] = {0,0,-10};
   Check(gaps.Cameras(track, 2).empty());
   track["observations"][2]["timestamp_domain"] = "unrelated";

@@ -134,7 +134,8 @@ std::optional<std::array<double,2>> VehicleFrontPixel(const SessionCameraGeometr
   return std::array<double,2>{pixel.x(),pixel.y()};
 }
 
-GapPixels ProjectGapReturns(const Json& row, const GapImage& camera)
+namespace {
+auto GapProjector(const Json& row, const GapImage& camera)
 {
   const auto& box = row.at("box_lidar");
   const auto center = box.at("center_m").get<std::array<double, 3>>();
@@ -143,22 +144,45 @@ GapPixels ProjectGapReturns(const Json& row, const GapImage& camera)
   if (!std::isfinite(rotation.norm()) || std::abs(rotation.norm() - 1.) > 1e-5)
     throw std::runtime_error("Invalid gap orientation");
   const Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::RowMajor>> ext(camera.geometry.camera_from_lidar.data());
-  const Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> intr(camera.geometry.intrinsics.data());
+  const Eigen::Matrix3d intr =
+    Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>>(camera.geometry.intrinsics.data());
+  const Eigen::Matrix3d camera_from_object = ext.topLeftCorner<3,3>() * rotation.toRotationMatrix();
+  const Eigen::Vector3d origin = ext.topLeftCorner<3,3>() * Eigen::Map<const Eigen::Vector3d>(center.data()) +
+                                 ext.topRightCorner<3,1>();
+  return [camera_from_object, origin, intr, size = camera.dimensions](double x, double y, double z)
+      -> std::optional<GapPixel> {
+    const Eigen::Vector3d point = camera_from_object * Eigen::Vector3d(x,y,z) + origin;
+    if (point.z() <= .05) return {};
+    const Eigen::Vector2d pixel = (intr * point).hnormalized();
+    if (!pixel.allFinite() || pixel.x() < 0. || pixel.y() < 0. || pixel.x() >= size[0] || pixel.y() >= size[1])
+      return {};
+    return GapPixel{pixel.x(),pixel.y()};
+  };
+}
+}
+
+std::vector<std::optional<GapPixel>> ProjectGapPoints(const Json& row, const GapImage& camera,
+                                                    const std::vector<std::array<float,3>>& local)
+{
+  const auto project = GapProjector(row, camera);
+  std::vector<std::optional<GapPixel>> pixels;
+  pixels.reserve(local.size());
+  for (const auto& point : local) pixels.push_back(project(point[0],point[1],point[2]));
+  return pixels;
+}
+
+GapPixels ProjectGapReturns(const Json& row, const GapImage& camera)
+{
+  const auto project = GapProjector(row, camera);
   const auto& examples = row.at("visibility").at("examples");
   constexpr const char* names[]{"foreground", "inside", "through"};
   GapPixels result;
   for (int k = 0; k < 3; ++k) {
     const auto it = examples.find(names[k]);
     if (it == examples.end()) continue;
-    for (const auto& sample : *it) {
-      const Eigen::Vector3d xyz(sample.at(0).get<double>(), sample.at(1).get<double>(), sample.at(2).get<double>());
-      const Eigen::Vector3d lidar = rotation * xyz + Eigen::Map<const Eigen::Vector3d>(center.data());
-      const Eigen::Vector3d point = ext.topLeftCorner<3,3>() * lidar + ext.topRightCorner<3,1>();
-      if (point.z() <= .05) continue;
-      const Eigen::Vector2d pixel = (intr * point).hnormalized();
-      if (pixel.allFinite() && pixel.x() >= 0. && pixel.y() >= 0. && pixel.x() < camera.dimensions[0] &&
-          pixel.y() < camera.dimensions[1]) result[k].push_back({pixel.x(), pixel.y()});
-    }
+    for (const auto& sample : *it)
+      if (auto pixel = project(sample.at(0).get<double>(), sample.at(1).get<double>(), sample.at(2).get<double>()))
+        result[k].push_back(*pixel);
   }
   return result;
 }

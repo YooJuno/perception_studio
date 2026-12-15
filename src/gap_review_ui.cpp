@@ -23,6 +23,14 @@ using Json = nlohmann::json;
 namespace fs = std::filesystem;
 namespace canvas = lidar_viewer::mapping_ui;
 
+struct InstancePixel {
+  GapPixel pixel;
+  std::array<bool,2> matches;
+};
+constexpr ImU32 matched_color = IM_COL32(88,239,168,255);
+constexpr ImU32 missed_color = IM_COL32(255,123,103,255);
+constexpr ImU32 instance_color = IM_COL32(255,194,93,255);
+
 struct Photo {
   cv::Mat pixels;
   std::string label;
@@ -30,6 +38,8 @@ struct Photo {
   std::string message;
   double offset_ms{};
   GapPixels samples;
+  std::vector<InstancePixel> instance;
+  bool has_matches{}, has_instance{};
   std::vector<std::array<double, 4>> edges, estimated;
 };
 struct Context {
@@ -57,7 +67,7 @@ struct Browser {
 } state;
 
 Photo ReadPhoto(std::string label, const std::vector<GapImage>& options, const Json* gap = nullptr,
-                const std::optional<ReviewBox>& estimate = {})
+                const RebuiltGap* reconstruction = nullptr)
 {
   Photo output;
   output.label = std::move(label);
@@ -70,7 +80,17 @@ Photo ReadPhoto(std::string label, const std::vector<GapImage>& options, const J
       if (encoded.empty()) continue;
       const auto image = cv::imdecode(encoded, cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
       if (image.cols != option.dimensions[0] || image.rows != option.dimensions[1] || image.empty()) continue;
-      const auto& box = option.projection.bounds;
+      auto box = option.projection.bounds;
+      std::optional<BoxProjection> estimated;
+      if (reconstruction) {
+        estimated = ProjectReviewBox(reconstruction->box, {SessionCamera{}, option.geometry, "gap"});
+        if (estimated) {
+          for (int i = 0; i < 2; ++i) {
+            box[i] = std::min(box[i],estimated->bounds[i]);
+            box[i+2] = std::max(box[i+2],estimated->bounds[i+2]);
+          }
+        }
+      }
       const double width = std::max({200., (box[2] - box[0]) * 1.8, (box[3] - box[1]) * 2.25});
       const int w = std::min(image.cols, int(std::ceil(width)));
       const int h = std::min(image.rows, int(std::ceil(width * .65)));
@@ -81,15 +101,29 @@ Photo ReadPhoto(std::string label, const std::vector<GapImage>& options, const J
       cv::cvtColor(crop, output.pixels, cv::COLOR_BGR2RGBA);
       for (const auto& e : option.projection.edges)
         output.edges.push_back({(e[0]-x)/w, (e[1]-y)/h, (e[2]-x)/w, (e[3]-y)/h});
-      if (estimate) {
-        if (auto box = ProjectReviewBox(*estimate, {SessionCamera{}, option.geometry, "gap"}))
-          for (const auto& e : box->edges)
-            output.estimated.push_back({(e[0]-x)/w, (e[1]-y)/h, (e[2]-x)/w, (e[3]-y)/h});
-      }
+      if (estimated)
+        for (const auto& e : estimated->edges)
+          output.estimated.push_back({(e[0]-x)/w, (e[1]-y)/h, (e[2]-x)/w, (e[3]-y)/h});
       if (gap) {
         output.samples = ProjectGapReturns(*gap, option);
         for (auto& group : output.samples)
           for (auto& point : group) point = {(point[0]-x)/w, (point[1]-y)/h};
+      }
+      if (gap && reconstruction && !reconstruction->reference.empty()) {
+        output.has_instance = true;
+        output.has_matches = !reconstruction->reference_matches.empty();
+        std::vector<std::array<float,3>> local;
+        local.reserve(reconstruction->reference.size());
+        for (const auto& point : reconstruction->reference) local.push_back({point.x,point.y,point.z});
+        const auto image_points = ProjectGapPoints(*gap, option, local);
+        for (std::size_t j = 0; j < image_points.size(); ++j) {
+          if (!image_points[j]) continue;
+          const auto& uv = *image_points[j];
+          const GapPixel pixel{(uv[0]-x)/w,(uv[1]-y)/h};
+          if (pixel[0] < 0. || pixel[0] >= 1. || pixel[1] < 0. || pixel[1] >= 1.) continue;
+          const auto matches = output.has_matches ? reconstruction->reference_matches[j] : std::array<bool,2>{};
+          output.instance.push_back({pixel,matches});
+        }
       }
       output.channel = option.channel;
       output.offset_ms = option.offset_ms;
@@ -102,7 +136,7 @@ Photo ReadPhoto(std::string label, const std::vector<GapImage>& options, const J
 }
 
 Context LoadContext(const fs::path& folder, Json track, GapRun run, std::size_t row, const GapIndex& index,
-                    std::optional<ReviewBox> estimate)
+                    std::optional<RebuiltGap> reconstruction)
 {
   Context result;
   const auto& rows = track.at("observations");
@@ -117,7 +151,7 @@ Context LoadContext(const fs::path& folder, Json track, GapRun run, std::size_t 
   const Eigen::Vector3d ray = rotation.conjugate() * Eigen::Map<const Eigen::Vector3d>(center.data());
   result.side_yaw = static_cast<float>(std::atan2(ray.y(), -ray.x()));
   auto cameras = index.Cameras(track, row);
-  result.photos[1] = ReadPhoto("Gap", cameras, &rows.at(row), estimate);
+  result.photos[1] = ReadPhoto("Gap", cameras, &rows.at(row), reconstruction ? &*reconstruction : nullptr);
   const auto adjacent = [&](std::optional<std::size_t> neighbor, std::string label) {
     if (!neighbor) {
       Photo missing;
@@ -181,13 +215,13 @@ void Request(const Json& tracks, std::optional<std::size_t> selected = {})
   state.data.reset();
   state.enlarged = -1;
   state.textures = {};
-  std::optional<ReviewBox> estimate;
+  std::optional<RebuiltGap> reconstruction;
   if (state.recovery) {
     const auto* frame = state.recovery->Find(run.track, state.row);
-    if (frame && !frame->predicted.empty() && frame->status != "id_change") estimate = frame->box;
+    if (frame && !frame->predicted.empty() && frame->status != "id_change") reconstruction = *frame;
   }
   state.reading = std::async(std::launch::async, LoadContext, state.index->session.manifest.parent_path(),
-                             track, run, state.row, std::cref(*state.index), estimate);
+                             track, run, state.row, std::cref(*state.index), std::move(reconstruction));
 }
 
 void Filter(const Json& tracks, int track = -1, int row = -1)
@@ -222,7 +256,8 @@ void DrawPhoto(int i, float w, float h, bool comparing)
 {
   const auto& photo = state.data->photos[i];
   const bool interpolated = comparing && i == 1 && !state.recovery->original_pose;
-  const auto label = interpolated ? (photo.estimated.empty() ? "Outside crop" : "Reconstructed") : photo.label;
+  const auto label = interpolated ? "Reconstructed" : comparing && i == 1 ? "Original pose" : photo.label;
+  const int pose = interpolated ? 1 : 0;
   auto& texture = state.textures[i];
   if (!texture.handle && !photo.pixels.empty()) {
     auto& renderer = state.renderers[i];
@@ -273,7 +308,28 @@ void DrawPhoto(int i, float w, float h, bool comparing)
           draw->AddCircleFilled(pos, 1.65f, colors[group], 8);
         }
       }
+      if (comparing && i == 1) {
+        for (const auto& point : photo.instance) {
+          const auto pos = project(point.pixel[0], point.pixel[1]);
+          const auto color = !photo.has_matches ? instance_color : point.matches[pose] ? matched_color : missed_color;
+          draw->AddCircleFilled(pos, 3.f, IM_COL32(0,0,0,215), 8);
+          draw->AddCircleFilled(pos, 2.f, color, 8);
+        }
+      }
       draw->PopClipRect();
+    }
+    if (comparing && i == 1 && state.outline && photo.has_instance) {
+      if (photo.instance.empty()) ImGui::TextDisabled("No instance returns in this crop");
+      else if (!photo.has_matches) {
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(instance_color), "%zu instance returns", photo.instance.size());
+      } else {
+        const auto hits = std::count_if(photo.instance.begin(), photo.instance.end(),
+                                        [&](const auto& point) { return point.matches[pose]; });
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(matched_color), "%zu within 20 cm", std::size_t(hits));
+        if (w >= 180.f) ImGui::SameLine();
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(missed_color), "%zu farther", photo.instance.size()-hits);
+        ImGui::SetItemTooltip("Labeled LiDAR samples visible in this crop. The 3D score uses every measured point.");
+      }
     }
   } else {
     draw->PushClipRect(lo, hi, true);
@@ -417,6 +473,11 @@ bool DrawGapReview(const fs::path& folder, const Json& tracks, const std::string
   if (photos) {
     SameLineIfFits("Overlay");
     ImGui::Checkbox("Overlay", &state.outline);
+  }
+  if (comparing) {
+    SameLineIfFits("Original pose");
+    ImGui::Checkbox("Original pose", &recovery->original_pose);
+    ImGui::SetItemTooltip("Switch the pose in the image and 3D view.");
   }
   if (frame && allow_open) {
     SameLineIfFits("Open source scan");

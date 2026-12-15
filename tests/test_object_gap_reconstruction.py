@@ -68,6 +68,16 @@ class GapTests(unittest.TestCase):
         result = gap.assess(17007, 17007, codes, points, points + 1, points)
         self.assertEqual((result["observed"], result["original_hits"], result["recovered_hits"]), (1, 0, 1))
 
+    def test_preview_flags_follow_reference_sampling(self):
+        points = np.column_stack((np.arange(4097), np.zeros((4097, 2))))
+        codes = np.full(len(points), 17007)
+        assessment = gap.assess(17007, 17007, codes, points, points[::2], points[1::2])
+        self.assertEqual((assessment["original_hits"], assessment["recovered_hits"]), (2049, 2048))
+        sampled = np.array(assessment["reference"])
+        flags = np.array(assessment["reference_matches"])
+        np.testing.assert_array_equal(flags[:, 0], sampled[:, 0] % 2 == 0)
+        np.testing.assert_array_equal(flags[:, 1], sampled[:, 0] % 2 == 1)
+
     def test_no_gap_points_in_prediction_and_changed_scan_rejected(self):
         with TemporaryDirectory() as temp:
             root = Path(temp)

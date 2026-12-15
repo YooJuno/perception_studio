@@ -11,6 +11,7 @@ struct RebuiltGap {
   ReviewBox box{};
   std::vector<Vec3> corners;
   std::vector<Vec3> original, predicted, reference;
+  std::vector<std::array<bool,2>> reference_matches;
   int observed{}, original_hits{}, recovered_hits{}, instance{};
 };
 

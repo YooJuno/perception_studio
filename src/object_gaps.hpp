@@ -24,7 +24,10 @@ std::vector<GapImage> VehicleViews(const SessionFrame& frame, const ReviewBox& b
 
 std::optional<std::array<double,2>> VehicleFrontPixel(const SessionCameraGeometry& camera, const ReviewBox& box);
 
-using GapPixels = std::array<std::vector<std::array<double,2>>, 3>;
+using GapPixel = std::array<double,2>;
+std::vector<std::optional<GapPixel>> ProjectGapPoints(const nlohmann::json& row, const GapImage& camera,
+                                                    const std::vector<std::array<float,3>>& local);
+using GapPixels = std::array<std::vector<GapPixel>, 3>;
 GapPixels ProjectGapReturns(const nlohmann::json& row, const GapImage& camera);
 
 struct GapIndex {

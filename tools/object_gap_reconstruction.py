@@ -85,8 +85,12 @@ def dominant(codes, categories, label):
     return None
 
 
+def preview_stride(length):
+    return max(1, (length + 2047) // 2048)
+
+
 def preview(points):
-    return points[:: max(1, (len(points) + 2047) // 2048)].round(4).tolist()
+    return points[::preview_stride(len(points))].round(4).tolist()
 
 
 def assess(first, last, codes, target, baseline, prediction):
@@ -99,15 +103,16 @@ def assess(first, last, codes, target, baseline, prediction):
     if not len(observed):
         return dict(result, status="no_returns")
 
-    def matches(points):
-        return int(np.count_nonzero(cKDTree(points).query(observed)[0] <= RADIUS))
-
+    original = cKDTree(baseline).query(observed)[0] <= RADIUS
+    recovered = cKDTree(prediction).query(observed)[0] <= RADIUS
+    stride = preview_stride(len(observed))
     return dict(
         result,
         status="scored",
-        original_hits=matches(baseline),
-        recovered_hits=matches(prediction),
+        original_hits=int(original.sum()),
+        recovered_hits=int(recovered.sum()),
         reference=preview(observed),
+        reference_matches=np.column_stack((original[::stride], recovered[::stride])).tolist(),
     )
 
 

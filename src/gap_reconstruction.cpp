@@ -107,6 +107,23 @@ void GapReconstruction::Load(const fs::path& file, const GapIndex& index, const 
         std::min(frame.original_hits, frame.recovered_hits) < 0 ||
         std::max(frame.original_hits, frame.recovered_hits) > frame.observed)
       throw std::runtime_error("Invalid instance score");
+    if (auto matches = entry.find("reference_matches"); matches != entry.end()) {
+      if (!matches->is_array() || matches->size() != frame.reference.size())
+        throw std::runtime_error("Instance labels differ from preview points");
+      std::array<int,2> totals{};
+      for (const auto& pair : *matches) {
+        if (!pair.is_array() || pair.size() != 2 || !pair[0].is_boolean() || !pair[1].is_boolean())
+          throw std::runtime_error("Invalid instance preview match");
+        const auto flags = pair.get<std::array<bool,2>>();
+        frame.reference_matches.push_back(flags);
+        totals[0] += flags[0];
+        totals[1] += flags[1];
+      }
+      const auto omitted = frame.observed - int(frame.reference.size());
+      if (frame.original_hits < totals[0] || frame.original_hits > totals[0] + omitted ||
+          frame.recovered_hits < totals[1] || frame.recovered_hits > totals[1] + omitted)
+        throw std::runtime_error("Instance preview counts differ from scores");
+    }
   }
   frames = std::move(parsed);
   verified = checked;
@@ -154,9 +171,13 @@ bool GapReconstruction::Controls(const fs::path& folder, const GapIndex& index, 
         ImGui::Checkbox("Reconstruction", &show);
         ImGui::SetItemTooltip("Show the two adjacent scans at the estimated pose. Turn off to inspect raw rays.");
       }
-      if (mini && !verified && !job.Active()) {
-        if (ImGui::GetContentRegionAvail().x > 340.f) ImGui::SameLine();
-        if (ImGui::Button("Verify with Mini")) job.StartGapReconstruction(folder, true);
+      const bool legacy = verified && std::any_of(frames.begin(), frames.end(), [](const auto& entry) {
+        return entry.second.status == "scored" && entry.second.reference_matches.empty();
+      });
+      if (mini && (!verified || legacy) && !job.Active()) {
+        if (!frames.empty() && ImGui::GetContentRegionAvail().x > 340.f) ImGui::SameLine();
+        if (ImGui::Button(legacy ? "Refresh verification" : "Verify with Mini"))
+          job.StartGapReconstruction(folder, true);
         ImGui::SetItemTooltip("Reconstruct and check instance IDs with nuScenes Panoptic Mini (2.1 MB).");
       }
     }

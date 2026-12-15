@@ -1263,7 +1263,8 @@ KITTI 00 예제의 141개 스캔에서 정적 지도 15,987,036점을 생성했�
 
 - **Reconstruct** — 앞뒤 객체 점군을 객체 좌표계에서 합치고, 실측 시각에 따라 월드 좌표의 중심과 회전을 보간. 원본 파일과 승인 상태 유지. **Original pose**로 같은 점군을 기존 박스 위치에 놓고 카메라 투영과 3D 결과 비교.
 - **Verify with Mini** — 복원과 함께 [nuScenes Mini의 객체별 주석](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/panoptic/generate_panoptic_labels.py) 약 2.1 MB를 받아 해시 확인. 앞뒤 박스에서 같은 클래스의 단일 객체가 각각 3점 이상이면서 과반인 경우만 ID 판정. **ID changed**로 서로 다른 객체를 연결한 후보 확인.
-- **ID verified** — 누락 시점에 같은 객체로 표시된 주황색 실측점 전체가 기준. 원본 위치의 파란 점군과 복원 위치의 녹색 점군에 각각 20 cm 이내로 대응하는 실측점 수 비교. **Lower coverage**에서 대응점이 줄어든 사례 확인. **Reconstruction**을 끄면 기존 반사점 검수 화면으로 복귀.
+- **ID verified** — 해당 객체에 속한 실측점과 복원 점군의 대응 확인. 가운데 영상에서 녹색 점은 선택한 자세의 복원 점군과 20 cm 이내, 붉은 점은 20 cm 초과. **Original pose**를 전환해 카메라와 점군에서 같은 위치를 비교한다. 영상에는 해당 영역에 들어온 표본을 표시하고 3D 점수는 해당 객체의 실측점 전체로 계산한다.
+- **Lower coverage**로 대응점이 줄어든 사례 이동. 기존 검증 결과는 **Refresh verification**으로 점별 대응을 다시 계산한다. **Reconstruction**을 끄면 기존 반사점 검수로 복귀.
 
 [Mini 검수본 두 장면](docs/experiments/nuscenes-gap-reconstruction.json)의 39개 구간, 객체별 44프레임 중 36건을 채점. ID 불일치 2건, 근거 부족 4건, 해당 객체의 실측점이 없는 2건은 제외. 대응점은 475/808개에서 565/808개로 증가. 19건 개선, 14건 동일, 3건 악화. 이 수치는 관측된 표면에 대한 위치 일치도이며, 완전히 가려진 면의 정확도는 알 수 없다. 결과는 객체 폴더의 `reconstruction/runs`에 저장.
 
