@@ -285,7 +285,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 - **Review most errors** — 표에서 분류 항목을 선택하면 누락과 과검출 합계가 가장 큰 프레임과 그 안의 카메라로 이동. Label errors에서 분홍색은 누락, 노란색은 과검출. 체크를 풀면 분할 영상 확인.
 - **집계 단위** — 한 픽셀에 겹친 점 중 가장 가까운 점만 채택. 카메라가 겹치면 광축에 가장 가까운 시점으로 한 번만 집계. 자차와 노이즈 제외. 도로는 주행 가능 표면, 교통 참여자는 사람과 탈것을 묶어 비교. 카메라와 LiDAR의 시차·가림·분류 기준 차이가 포함된 투영 일치도.
-- [10개 씬 첫 프레임](docs/experiments/surround-lidarseg-scenes.json)에서 영상 60장, 유효 점 192,777개. 도로 IoU 73.6%, 보도 28.2%, 교통 참여자 55.1%.
+- [전체 404프레임](docs/experiments/surround-lidarseg-all.json)에서 영상 2,424장, 유효 점 8,058,182개. 도로 IoU 78.6%, 보도 35.4%, 교통 참여자 64.5%. 보도는 정밀도 57.3%, 재현율 48.0%로 누락이 많음. [10개 씬의 첫 프레임](docs/experiments/surround-lidarseg-scenes.json)만 선택한 결과는 전체 평가의 해당 10개 프레임과 일치.
 
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 

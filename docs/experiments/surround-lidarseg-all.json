@@ -1,0 +1,506 @@
+{
+  "type": "SurroundLidarseg",
+  "schema_version": 1,
+  "scope": "all",
+  "labels_sha256": "c268ecd7bfbcc5e3b66c716998fdecbc0a91a1f98f825dbd794f357957209945",
+  "weights": "5651662ddb59fc9ec6e343cb6a0535e8339885b2a5ca9661dc5721454e9ed7e9",
+  "revision": "d3b7801ed329668d5bff04cd33365fa37f538c3b",
+  "cameras": [
+    {
+      "name": "CAM_FRONT",
+      "points": 1108828,
+      "classes": [
+        {
+          "name": "Road",
+          "labels": 603497,
+          "predictions": 621180,
+          "matched": 589871,
+          "iou": 0.9292145946950722,
+          "precision": 0.9495975401654915,
+          "recall": 0.9774215944735434
+        },
+        {
+          "name": "Sidewalk",
+          "labels": 43452,
+          "predictions": 35401,
+          "matched": 17368,
+          "iou": 0.282475400504188,
+          "precision": 0.4906076099545211,
+          "recall": 0.39970542207493326
+        },
+        {
+          "name": "Road users",
+          "labels": 68738,
+          "predictions": 67691,
+          "matched": 53480,
+          "iou": 0.644733510952513,
+          "precision": 0.7900607170820345,
+          "recall": 0.7780267101166749
+        },
+        {
+          "name": "Other",
+          "labels": 393141,
+          "predictions": 384556,
+          "matched": 358865,
+          "iou": 0.8568232608778699,
+          "precision": 0.9331930850123259,
+          "recall": 0.9128149951289741
+        }
+      ],
+      "confusion": [
+        [
+          589871,
+          5851,
+          2881,
+          4894
+        ],
+        [
+          13279,
+          17368,
+          827,
+          11978
+        ],
+        [
+          5836,
+          603,
+          53480,
+          8819
+        ],
+        [
+          12194,
+          11579,
+          10503,
+          358865
+        ]
+      ]
+    },
+    {
+      "name": "CAM_FRONT_LEFT",
+      "points": 1185254,
+      "classes": [
+        {
+          "name": "Road",
+          "labels": 226791,
+          "predictions": 270034,
+          "matched": 203233,
+          "iou": 0.6922293522984277,
+          "precision": 0.752620040439352,
+          "recall": 0.896124625756754
+        },
+        {
+          "name": "Sidewalk",
+          "labels": 109647,
+          "predictions": 70078,
+          "matched": 46806,
+          "iou": 0.3521392727901955,
+          "precision": 0.6679128970575644,
+          "recall": 0.42687898437713756
+        },
+        {
+          "name": "Road users",
+          "labels": 111619,
+          "predictions": 115716,
+          "matched": 94550,
+          "iou": 0.7120533192755206,
+          "precision": 0.8170866604445366,
+          "recall": 0.8470780064325966
+        },
+        {
+          "name": "Other",
+          "labels": 737197,
+          "predictions": 729426,
+          "matched": 675542,
+          "iou": 0.8539479522324516,
+          "precision": 0.926128215884819,
+          "recall": 0.9163656390354274
+        }
+      ],
+      "confusion": [
+        [
+          203233,
+          10453,
+          3671,
+          9434
+        ],
+        [
+          29342,
+          46806,
+          3133,
+          30366
+        ],
+        [
+          2465,
+          520,
+          94550,
+          14084
+        ],
+        [
+          34994,
+          12299,
+          14362,
+          675542
+        ]
+      ]
+    },
+    {
+      "name": "CAM_FRONT_RIGHT",
+      "points": 1167441,
+      "classes": [
+        {
+          "name": "Road",
+          "labels": 345184,
+          "predictions": 380944,
+          "matched": 303650,
+          "iou": 0.7187356501403623,
+          "precision": 0.7970987861732958,
+          "recall": 0.8796757671270974
+        },
+        {
+          "name": "Sidewalk",
+          "labels": 83583,
+          "predictions": 87761,
+          "matched": 45857,
+          "iou": 0.36543227585327565,
+          "precision": 0.5225213933296111,
+          "recall": 0.5486402737398753
+        },
+        {
+          "name": "Road users",
+          "labels": 126111,
+          "predictions": 132828,
+          "matched": 106286,
+          "iou": 0.6962588353979287,
+          "precision": 0.8001776733821182,
+          "recall": 0.8427972183235404
+        },
+        {
+          "name": "Other",
+          "labels": 612563,
+          "predictions": 565908,
+          "matched": 529224,
+          "iou": 0.8151350718601703,
+          "precision": 0.9351767425093831,
+          "recall": 0.8639503202119618
+        }
+      ],
+      "confusion": [
+        [
+          303650,
+          23394,
+          4563,
+          13577
+        ],
+        [
+          25952,
+          45857,
+          1570,
+          10204
+        ],
+        [
+          6230,
+          692,
+          106286,
+          12903
+        ],
+        [
+          45112,
+          17818,
+          20409,
+          529224
+        ]
+      ]
+    },
+    {
+      "name": "CAM_BACK",
+      "points": 1708753,
+      "classes": [
+        {
+          "name": "Road",
+          "labels": 699120,
+          "predictions": 745977,
+          "matched": 656995,
+          "iou": 0.8336420920134704,
+          "precision": 0.8807175020141371,
+          "recall": 0.9397456802837854
+        },
+        {
+          "name": "Sidewalk",
+          "labels": 96152,
+          "predictions": 89091,
+          "matched": 45615,
+          "iou": 0.3266894892141977,
+          "precision": 0.5120045795871637,
+          "recall": 0.4744051085780847
+        },
+        {
+          "name": "Road users",
+          "labels": 228797,
+          "predictions": 241036,
+          "matched": 186701,
+          "iou": 0.6594132771993275,
+          "precision": 0.7745772415738728,
+          "recall": 0.8160115735783249
+        },
+        {
+          "name": "Other",
+          "labels": 684684,
+          "predictions": 632649,
+          "matched": 582531,
+          "iou": 0.7927727469440747,
+          "precision": 0.9207807172697657,
+          "recall": 0.850802706065864
+        }
+      ],
+      "confusion": [
+        [
+          656995,
+          17253,
+          17789,
+          7083
+        ],
+        [
+          32759,
+          45615,
+          2691,
+          15087
+        ],
+        [
+          13119,
+          1029,
+          186701,
+          27948
+        ],
+        [
+          43104,
+          25194,
+          33855,
+          582531
+        ]
+      ]
+    },
+    {
+      "name": "CAM_BACK_LEFT",
+      "points": 1516752,
+      "classes": [
+        {
+          "name": "Road",
+          "labels": 166626,
+          "predictions": 226480,
+          "matched": 136571,
+          "iou": 0.5323679030151831,
+          "precision": 0.6030157188272696,
+          "recall": 0.8196259887412529
+        },
+        {
+          "name": "Sidewalk",
+          "labels": 158002,
+          "predictions": 98857,
+          "matched": 68445,
+          "iou": 0.36326918381861223,
+          "precision": 0.6923637172886088,
+          "recall": 0.43319071910482143
+        },
+        {
+          "name": "Road users",
+          "labels": 168870,
+          "predictions": 128905,
+          "matched": 98976,
+          "iou": 0.4978697075941026,
+          "precision": 0.7678212637213452,
+          "recall": 0.5861076567774027
+        },
+        {
+          "name": "Other",
+          "labels": 1023254,
+          "predictions": 1062510,
+          "matched": 943103,
+          "iou": 0.8253567768568281,
+          "precision": 0.8876179988894222,
+          "recall": 0.921670474779478
+        }
+      ],
+      "confusion": [
+        [
+          136571,
+          13270,
+          8416,
+          8369
+        ],
+        [
+          35851,
+          68445,
+          4446,
+          49260
+        ],
+        [
+          7071,
+          1045,
+          98976,
+          61778
+        ],
+        [
+          46987,
+          16097,
+          17067,
+          943103
+        ]
+      ]
+    },
+    {
+      "name": "CAM_BACK_RIGHT",
+      "points": 1371154,
+      "classes": [
+        {
+          "name": "Road",
+          "labels": 347798,
+          "predictions": 362848,
+          "matched": 308329,
+          "iou": 0.7663832251682131,
+          "precision": 0.8497470014992504,
+          "recall": 0.8865174612849988
+        },
+        {
+          "name": "Sidewalk",
+          "labels": 83549,
+          "predictions": 100223,
+          "matched": 51704,
+          "iou": 0.3914952903049944,
+          "precision": 0.515889566267224,
+          "recall": 0.6188464254509329
+        },
+        {
+          "name": "Road users",
+          "labels": 141646,
+          "predictions": 146747,
+          "matched": 118502,
+          "iou": 0.6975178202494541,
+          "precision": 0.8075258778714386,
+          "recall": 0.8366067520438276
+        },
+        {
+          "name": "Other",
+          "labels": 798161,
+          "predictions": 761336,
+          "matched": 717441,
+          "iou": 0.8520110301452635,
+          "precision": 0.9423447728729497,
+          "recall": 0.8988675217155436
+        }
+      ],
+      "confusion": [
+        [
+          308329,
+          17923,
+          6345,
+          15201
+        ],
+        [
+          19187,
+          51704,
+          1773,
+          10885
+        ],
+        [
+          4349,
+          986,
+          118502,
+          17809
+        ],
+        [
+          30983,
+          29610,
+          20127,
+          717441
+        ]
+      ]
+    }
+  ],
+  "points": 8058182,
+  "classes": [
+    {
+      "name": "Road",
+      "labels": 2389016,
+      "predictions": 2607463,
+      "matched": 2198649,
+      "iou": 0.7858408123438522,
+      "precision": 0.8432138826130994,
+      "recall": 0.9203157283165956
+    },
+    {
+      "name": "Sidewalk",
+      "labels": 574385,
+      "predictions": 481411,
+      "matched": 275795,
+      "iou": 0.3535828800219487,
+      "precision": 0.572888862115739,
+      "recall": 0.4801570375270942
+    },
+    {
+      "name": "Road users",
+      "labels": 845781,
+      "predictions": 832923,
+      "matched": 658495,
+      "iou": 0.6454510791416269,
+      "precision": 0.7905832832086519,
+      "recall": 0.778564427434525
+    },
+    {
+      "name": "Other",
+      "labels": 4249000,
+      "predictions": 4136385,
+      "matched": 3806706,
+      "iou": 0.8313983137931268,
+      "precision": 0.9202977962641292,
+      "recall": 0.8959063309013886
+    }
+  ],
+  "confusion": [
+    [
+      2198649,
+      88144,
+      43665,
+      58558
+    ],
+    [
+      156370,
+      275795,
+      14440,
+      127780
+    ],
+    [
+      39070,
+      4875,
+      658495,
+      143341
+    ],
+    [
+      213374,
+      112597,
+      116323,
+      3806706
+    ]
+  ],
+  "report_sha256": "86ef781b8bf541c99913d4146d473989fb3b908c6450bd3d522d9598b19d9799",
+  "frames_scored": 404,
+  "key": "Rows are lidarseg label groups, columns are projected SegFormer groups, in the order listed in classes. Count one return in one camera. Other includes non-target background classes. Exclude noise and ego.",
+  "review": {
+    "Road": {
+      "scene": "scene-1077",
+      "sample": "db0173c29e1e43d1b5535f48e541efdf",
+      "frame": 305,
+      "errors": 8685
+    },
+    "Sidewalk": {
+      "scene": "scene-0757",
+      "sample": "cd9964f8c3d34383b16e9c2997de1ed0",
+      "frame": 162,
+      "errors": 4179
+    },
+    "Road users": {
+      "scene": "scene-0757",
+      "sample": "c15f8261acfd4013a735798770fad71a",
+      "frame": 187,
+      "errors": 5149
+    }
+  }
+}
