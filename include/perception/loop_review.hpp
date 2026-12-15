@@ -29,6 +29,8 @@ struct LoopOverlay {
 struct RevisitSearch {
   std::size_t scans{}, accepted{}, queries{}, positives{}, matches{}, negatives{}, alerts{}, gaps{}, nearby{}, missing{};
   double exclusion_s{}, score{}, longest_interval_s{}, radius_m{}, departure_m{};
+  std::size_t window{1}, full_windows{}, single_matches{}, single_alerts{}, single_queries{};
+  double seconds{}, single_seconds{};
   std::vector<int> best_pairs;  // Zero-based source indices, one per query in recording order.
 };
 

@@ -25,7 +25,7 @@ struct Dialog {
   fs::path directory, pending_report, search_runs, recent;
   std::string scene, error, phase;
   double next_phase_read{};
-  int method{}, anchor = 1, query = 2;
+  int method{}, anchor = 1, query = 2, accumulation{};
   bool show{}, preparing{}, supports_kiss{}, supports_maps{}, timed{};
   float duration{}, exclusion = 30.f, threshold = .35f;
 };
@@ -85,6 +85,7 @@ void Start(bool prepare)
     if (inlier) {
       command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
                                      "--exclusion-seconds", std::to_string(dialog.exclusion),
+                                     "--submap-scans", std::to_string(1 + 2 * dialog.accumulation),
                                      "--threshold", std::to_string(dialog.threshold)});
     } else if (dialog.method == 0) {
       const auto& anchor = dialog.session->frames.at(dialog.frames.at(dialog.anchor - 1));
@@ -216,6 +217,10 @@ void DrawLidarResearch(bool busy)
     const bool align = dialog.method == 0, inlier = dialog.method == 2;
     if (inlier) {
       ImGui::TextDisabled("InLiER 1.2.1   ·   GICP odometry   ·   %.1f s", dialog.duration);
+      ImGui::SetNextItemWidth(218.f);
+      ImGui::Combo("Scan input", &dialog.accumulation, "Single scan\0Compare 1 and 3 scans\0Compare 1 and 5 scans\0");
+      if (dialog.accumulation)
+        ImGui::TextWrapped("Same GICP poses for both searches. Accumulation restarts after recording gaps.");
       if (ImGui::TreeNode("Search settings")) {
         ImGui::SetNextItemWidth(190.f);
         ImGui::SliderFloat("Ignore recent scans", &dialog.exclusion, .1f, std::max(.1f, dialog.duration - .1f),
@@ -238,10 +243,10 @@ void DrawLidarResearch(bool busy)
     }
     std::error_code status;
     const bool installed = fs::is_regular_file(dialog.directory / "models" / kMethods[dialog.method] / "SOURCE.json", status);
-    bool start = false;
+    bool start = false, open_recent = false;
     if (installed) {
       ImGui::BeginDisabled(!usable || (align && dialog.anchor == dialog.query));
-      start = PrimaryAction(align ? "Align scans" : "Search recording");
+      start = PrimaryAction(align ? "Align scans" : inlier && dialog.accumulation ? "Compare searches" : "Search recording");
       ImGui::EndDisabled();
     } else {
       ImGui::BeginDisabled(!usable);
@@ -251,12 +256,13 @@ void DrawLidarResearch(bool busy)
     if (inlier && !dialog.recent.empty()) {
       const auto label = dialog.recent.filename() == "loops.json" ? "Resume review" : "Open last search";
       SameLineIfFits(label);
-      if (ImGui::Button(label)) {
-        OpenLoopReview(dialog.recent);
-        ImGui::CloseCurrentPopup();
-      }
+      open_recent = ImGui::Button(label);
     }
     ImGui::EndDisabled();
+    if (open_recent) {
+      OpenLoopReview(dialog.recent);
+      ImGui::CloseCurrentPopup();
+    }
     if (!worker.Running() && !busy && inlier && installed && !dialog.error.empty()) {
       SameLineIfFits("Reinstall");
       if (ImGui::Button("Reinstall")) Start(true);
@@ -266,10 +272,16 @@ void DrawLidarResearch(bool busy)
       if (inlier && ImGui::GetTime() >= dialog.next_phase_read) {
         dialog.next_phase_read = ImGui::GetTime() + .5;
         const auto tail = worker.LogTail(4096);
-        if (tail.find("Checking candidate transforms") != std::string::npos) dialog.phase = "Checking reference poses…";
+        const auto search = tail.rfind("Searching for revisits");
+        const auto checking = tail.rfind("Checking candidate transforms");
+        if (checking != std::string::npos && (search == std::string::npos || checking > search))
+          dialog.phase = "Checking reference poses…";
+        else if (dialog.accumulation && search != std::string::npos)
+          dialog.phase = tail.find(" 1 scan(s)", search) != std::string::npos ?
+            "1 / 2   Single scans…" : "2 / 2   Accumulated scans…";
         else if (tail.find("GICP refinement") != std::string::npos) dialog.phase = "Refining scan pairs…";
-        else if (tail.find("Searching for revisits") != std::string::npos ||
-                 tail.find("Encoding query") != std::string::npos) dialog.phase = "Searching earlier scans…";
+        else if (!dialog.accumulation && (search != std::string::npos || tail.find("Encoding query") != std::string::npos))
+          dialog.phase = "Searching earlier scans…";
         else if (tail.find("Building wheel for inlier") != std::string::npos) dialog.phase = "Building InLiER…";
       }
       ImGui::TextDisabled("%s", worker.Stopping() ? "Canceling..." : inlier ? dialog.phase.c_str() : dialog.preparing ? "Preparing the tool..." :

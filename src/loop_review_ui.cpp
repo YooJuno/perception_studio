@@ -223,6 +223,16 @@ void DrawLoopReview()
       ImGui::EndDisabled();
       ImGui::SetItemTooltip("Highest InLiER score for each of %zu query scans. Decisions stay with the original pairs.", info.queries);
     }
+    if (info.window > 1) {
+      if (info.positives)
+        ImGui::TextWrapped("Matched revisits   %zu / %zu single   ·   %zu / %zu accumulated",
+                           info.single_matches, info.positives, info.matches, info.positives);
+      else
+        ImGui::TextWrapped("Scans with candidates   %zu single   ·   %zu accumulated   ·   No confirmed returns",
+                           info.single_queries, info.queries);
+      ImGui::TextDisabled("1 scan   %.1f s   ·   Up to %zu scans   %.1f s", info.single_seconds, info.window, info.seconds);
+      ImGui::SetItemTooltip("Search time without GICP odometry. Reviewing the accumulated results below.");
+    }
     if (info.gaps) {
       ImGui::TextColored({1,.72f,.40f,1}, "%zu recording gaps   ·   longest %.1f s", info.gaps, info.longest_interval_s);
       ImGui::SetItemTooltip("Over five times the median scan interval. Inspect the trajectory before adding it to the pose graph.");
@@ -230,11 +240,17 @@ void DrawLoopReview()
     if (ImGui::TreeNode("Search details")) {
       ImGui::TextWrapped("GICP   %zu / %zu registered   ·   Minimum score %.2f   ·   Excluded %.1f s",
                          info.accepted, info.scans, info.score, info.exclusion_s);
-      if (info.positives) {
+      if (info.window > 1)
+        ImGui::TextWrapped("%zu / %zu full windows   ·   Current scan and up to %zu earlier scans",
+                           info.full_windows, info.accepted, info.window - 1);
+      if (info.positives && info.window == 1) {
         ImGui::TextWrapped("Reference revisits   %zu / %zu with a matching pose", info.matches, info.positives);
         ImGui::SetItemTooltip("Returned within %.1f m after leaving a %.1f m radius.", info.radius_m, info.departure_m);
       }
-      if (info.negatives)
+      if (info.negatives && info.window > 1)
+        ImGui::TextWrapped("No nearby reference   %zu / %zu single   ·   %zu / %zu accumulated with a candidate",
+                           info.single_alerts, info.negatives, info.alerts, info.negatives);
+      else if (info.negatives)
         ImGui::TextWrapped("No nearby reference   %zu / %zu with a candidate", info.alerts, info.negatives);
       if (info.nearby || info.missing)
         ImGui::TextWrapped("No recorded departure   %zu   ·   Missing reference   %zu", info.nearby, info.missing);

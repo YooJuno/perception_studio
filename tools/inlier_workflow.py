@@ -8,14 +8,17 @@ import shutil
 import signal
 import subprocess
 import sys
+import time
 from statistics import median
 from tempfile import TemporaryDirectory
 
 if __package__:
+    from .inlier_submaps import windows
     from .lidar_research_workflow import TOOLS, install_lock, prepare_runtime, run_process, status
     from .mapping_evaluation import read_estimate, reference_poses
     from .research_results import records
 else:
+    from inlier_submaps import windows
     from lidar_research_workflow import TOOLS, install_lock, prepare_runtime, run_process, status
     from mapping_evaluation import read_estimate, reference_poses
     from research_results import records
@@ -162,6 +165,27 @@ def coverage(stamps, truth, candidates, exclusion_s, radius):
     return counts
 
 
+def search(args, cli, recording, trajectory, output, count, accepted, truth):
+    status(f"Searching for revisits with InLiER · {count} scan(s) per keyframe")
+    with TemporaryDirectory(dir=output.parent) as tmp:
+        folder = Path(tmp) / "search"
+        started = time.monotonic()
+        run_process([sys.executable, "-Es", TOOLS / "loop_closures.py", recording, "--scene", args.scene,
+                     "--trajectory", trajectory, "--threshold", args.threshold, "--inlier", cli,
+                     "--submap-scans", count, "--exclusion-seconds", args.exclusion_seconds, "--output", folder])
+        seconds = time.monotonic() - started
+        closures = output / "closures.jsonl"
+        shutil.copyfile(folder / "closures.jsonl", closures)
+    status("Checking candidate transforms against recorded reference poses")
+    run_process([sys.executable, "-Es", TOOLS / "loop_validation.py", closures, "--output", output / "report.json"])
+    report = json.loads((output / "report.json").read_text())
+    counts = coverage(accepted, truth, report["candidates"], args.exclusion_seconds,
+                      report["limits"]["reference_distance_m"])
+    ranges = windows(accepted, count, args.exclusion_seconds)
+    return report, {"coverage": counts, "submap_scans": count, "search_seconds": seconds,
+                    "full_windows": sum(len(r) == count for r in ranges)}
+
+
 def run(args):
     recording = args.recording.resolve(strict=True)
     if recording.is_file():
@@ -202,16 +226,15 @@ def run(args):
         accepted = [stamp for stamp in stamps if stamp in poses]
         if len(accepted) < 2 or (accepted[-1]-accepted[0])/1e9 <= args.exclusion_seconds:
             raise ValueError("Too few registered scans. Shorten the exclusion time or use a longer drive.")
-        status("Searching for revisits with InLiER")
         os.environ["MPLBACKEND"] = "Agg"
-        run_process([sys.executable, "-Es", TOOLS / "loop_closures.py", recording, "--scene", args.scene,
-                     "--trajectory", trajectory, "--threshold", args.threshold, "--inlier", cli,
-                     "--exclusion-seconds", args.exclusion_seconds, "--output", stage / "search"])
-        closures = result / "closures.jsonl"
-        shutil.copyfile(stage / "search/closures.jsonl", closures)
-        status("Checking candidate transforms against recorded reference poses")
-        run_process([sys.executable, "-Es", TOOLS / "loop_validation.py", closures, "--output", result / "report.json"])
-        report = json.loads((result / "report.json").read_text())
+        truth = reference_poses(frames)
+        count = args.submap_scans
+        baseline = None
+        if count > 1:
+            single = result / "single"
+            single.mkdir()
+            _, baseline = search(args, cli, recording, trajectory, single, 1, accepted, truth)
+        report, data = search(args, cli, recording, trajectory, result, count, accepted, truth)
         intervals = [b-a for a,b in zip(accepted, accepted[1:])]
         gap_limit = 5 * median(intervals)
         report["search"] = {"gaps": sum(dt > gap_limit for dt in intervals),
@@ -220,8 +243,9 @@ def run(args):
                             "method": "InLiER", **metadata, "odometry": "GICP", "scene": args.scene,
                             "recording": str(recording / "frames.jsonl"),
                             "scans": len(stamps), "exclusion_s": args.exclusion_seconds, "threshold": args.threshold,
-                            "coverage": coverage(accepted, reference_poses(frames), report["candidates"],
-                                                 args.exclusion_seconds, report["limits"]["reference_distance_m"])}
+                            **data}
+        if baseline:
+            report["search"]["single_scan"] = baseline
         (result / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
         result.rename(output)
     return output / "report.json"
@@ -237,6 +261,7 @@ def main():
     parser.add_argument("--output", type=Path)
     parser.add_argument("--exclusion-seconds", type=float, default=30.)
     parser.add_argument("--threshold", type=float, default=.35)
+    parser.add_argument("--submap-scans", type=int, choices=range(1, 6), default=1)
     args = parser.parse_args()
     def cancel(*_):
         raise KeyboardInterrupt

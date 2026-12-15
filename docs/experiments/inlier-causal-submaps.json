@@ -1,0 +1,141 @@
+{
+  "method": "InLiER",
+  "revision": "d053dc96c69114257303a8b2231647bc4e0ebb36",
+  "scope": "Two KITTI Raw excerpts, not a dataset benchmark. Same Studio GICP poses per recording. Measured reference poses for scoring only.",
+  "accumulation": "Original InLiER build_submap in current scan coordinates, stride one, earlier scans only. Stop at > 5x median registered interval or age >= exclusion.",
+  "scoring": "One hit per registered query returning within 12 m after leaving a 24 m radius, with at least one consistent pair. Missing references counted separately.",
+  "timings": "Single wall-time observations including staging and retrieval, excluding Studio odometry and reference validation. Other work ran concurrently. Five-scan search timed separately on identical timestamp/status/pose columns.",
+  "runs": [
+    {
+      "scene": "2011_09_30_drive_0027_sync",
+      "threshold": 0.35,
+      "exclusion_s": 30.0,
+      "scans": 346,
+      "gaps": 2,
+      "longest_interval_s": 39.592944957,
+      "reference_limits": {
+        "reference_distance_m": 12.0,
+        "translation_error_m": 2.0,
+        "rotation_error_deg": 5.0
+      },
+      "groups": [
+        {
+          "scans_per_window": 1,
+          "full_windows": 346,
+          "coverage": {
+            "accepted_scans": 346,
+            "outside_window": 120,
+            "reference_missing": 2,
+            "revisit_queries": 86,
+            "consistent_queries": 4,
+            "nonrevisit_queries": 138,
+            "nonrevisit_with_candidate": 0,
+            "queries_with_candidate": 4,
+            "nearby_only": 0,
+            "reference_scans": 343
+          },
+          "pairs": {
+            "consistent": 6,
+            "unavailable": 2
+          },
+          "search_seconds": 10.993
+        },
+        {
+          "scans_per_window": 3,
+          "full_windows": 340,
+          "coverage": {
+            "accepted_scans": 346,
+            "outside_window": 120,
+            "reference_missing": 2,
+            "revisit_queries": 86,
+            "consistent_queries": 11,
+            "nonrevisit_queries": 138,
+            "nonrevisit_with_candidate": 0,
+            "queries_with_candidate": 11,
+            "nearby_only": 0,
+            "reference_scans": 343
+          },
+          "pairs": {
+            "consistent": 29,
+            "unavailable": 2
+          },
+          "search_seconds": 28.097
+        },
+        {
+          "scans_per_window": 5,
+          "full_windows": 334,
+          "coverage": {
+            "accepted_scans": 346,
+            "outside_window": 120,
+            "reference_missing": 2,
+            "revisit_queries": 86,
+            "consistent_queries": 9,
+            "nonrevisit_queries": 138,
+            "nonrevisit_with_candidate": 0,
+            "queries_with_candidate": 13,
+            "nearby_only": 0,
+            "reference_scans": 343
+          },
+          "pairs": {
+            "unavailable": 4,
+            "consistent": 19
+          },
+          "search_seconds": 44.585
+        }
+      ],
+      "timestamp_status_pose_sha256": "ac06dee517f94622fde5a6502366818ab87b5355161de3f617600f0729829cd8"
+    },
+    {
+      "scene": "2011_10_03_drive_0042_sync",
+      "threshold": 0.35,
+      "exclusion_s": 30.0,
+      "scans": 540,
+      "gaps": 0,
+      "longest_interval_s": 0.103815022,
+      "reference_limits": {
+        "reference_distance_m": 12.0,
+        "translation_error_m": 2.0,
+        "rotation_error_deg": 5.0
+      },
+      "groups": [
+        {
+          "scans_per_window": 1,
+          "full_windows": 540,
+          "coverage": {
+            "accepted_scans": 540,
+            "outside_window": 290,
+            "reference_missing": 1,
+            "revisit_queries": 0,
+            "consistent_queries": 0,
+            "nonrevisit_queries": 249,
+            "nonrevisit_with_candidate": 0,
+            "queries_with_candidate": 0,
+            "nearby_only": 0,
+            "reference_scans": 539
+          },
+          "pairs": {},
+          "search_seconds": 18.302
+        },
+        {
+          "scans_per_window": 3,
+          "full_windows": 538,
+          "coverage": {
+            "accepted_scans": 540,
+            "outside_window": 290,
+            "reference_missing": 1,
+            "revisit_queries": 0,
+            "consistent_queries": 0,
+            "nonrevisit_queries": 249,
+            "nonrevisit_with_candidate": 0,
+            "queries_with_candidate": 0,
+            "nearby_only": 0,
+            "reference_scans": 539
+          },
+          "pairs": {},
+          "search_seconds": 47.94
+        }
+      ],
+      "timestamp_status_pose_sha256": "c7dc1ed04cf884a75637c9af053ed0324b442dd6211bba933800c71cf887d35f"
+    }
+  ]
+}

@@ -7,6 +7,7 @@ import json
 import unittest
 
 from tools.inlier_workflow import coverage, run
+from tools.inlier_submaps import windows, Clouds
 
 SECOND = 1_000_000_000
 
@@ -17,6 +18,22 @@ def match(first, second, consistent=True):
 
 
 class RevisitWorkflowTests(unittest.TestCase):
+    def test_causal_windows_stop_at_gaps_and_never_consume_future_scans(self):
+        stamps = [n * SECOND for n in (0, 1, 2, 3, 22, 23, 24, 25)]
+        ranges = windows(stamps, 3, 30)
+        self.assertEqual([list(r) for r in ranges],
+                         [[0], [1, 0], [2, 1, 0], [3, 2, 1], [4], [5, 4], [6, 5, 4], [7, 6, 5]])
+        self.assertEqual([list(r) for r in windows(stamps, 1, 30)], [[i] for i in range(8)])
+
+    def test_short_exclusion_does_not_share_points_with_database(self):
+        stamps = [i * SECOND for i in range(6)]
+        self.assertEqual(list(windows(stamps, 5, 2)[5]), [5, 4])
+        for count, times in ((0, stamps), (6, stamps), (3, [1, 1]), (3, [2, 1])):
+            with self.assertRaises(ValueError):
+                windows(times, count, 10)
+        with self.assertRaisesRegex(ValueError, "GICP pose"):
+            Clouds(None, [1, 2], [1], [range(1)])
+
     def test_scan_counts_deduplicate_pairs_and_require_departure_before_return(self):
         stamps = [i*SECOND for i in range(8)]
         positions = {t: [x, 0, 0] for t, x in zip(stamps, [0, 0, 1, 1, 50, 2, 60, 99])}

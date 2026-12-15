@@ -118,6 +118,7 @@ def main():
     parser.add_argument("--inlier", default="inlier", help="Path to the pinned InLiER executable")
     parser.add_argument("--threshold", required=True, type=float)
     parser.add_argument("--exclusion-seconds", type=float, default=30)
+    parser.add_argument("--submap-scans", type=int, choices=range(1, 6), default=1)
     args = parser.parse_args()
     try:
         if not 0 < args.threshold <= 1 or not np.isfinite(args.exclusion_seconds) or args.exclusion_seconds <= 0:
@@ -127,6 +128,8 @@ def main():
             raise ValueError("Install the pinned InLiER submodule and set --inlier to its executable")
         if bool(args.prior_recording) != bool(args.prior_trajectory) or (args.prior_scene and not args.prior_recording):
             raise ValueError("Cross-session mode needs --prior-recording and --prior-trajectory together")
+        if args.prior_recording and args.submap_scans != 1:
+            raise ValueError("Causal scan windows are for single-session search.")
         output = args.output.resolve()
         output.mkdir(parents=True)
         query = stage_recording(args.recording, args.trajectory, args.scene, output / "query")
@@ -141,6 +144,13 @@ def main():
             prior = query
             command.extend(("--dataset", str(output / "query"), "--n-scans", "1", "--stride", "1",
                             "--exclusion", f"seconds={args.exclusion_seconds}"))
+        if args.submap_scans > 1:
+            python = Path(executable).with_name("python.exe" if Path(executable).suffix == ".exe" else "python")
+            if not python.is_file():
+                raise ValueError("Choose the InLiER executable in the installed runtime.")
+            command = [python, "-IB", Path(__file__).with_name("inlier_submaps.py"), output,
+                       "--threshold", str(args.threshold), "--scans", str(args.submap_scans),
+                       "--exclusion-seconds", str(args.exclusion_seconds)]
         subprocess.run(command, check=True)
         reports = list((output / "inlier").rglob("closures_*.csv"))
         if len(reports) != 1:

@@ -240,6 +240,30 @@ LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
     info.nearby = count(c.at("nearby_only"));
     info.missing = count(c.at("reference_missing"));
     info.gaps = count(run.at("gaps"));
+    if (run.contains("submap_scans")) {
+      info.window = count(run.at("submap_scans"));
+      info.full_windows = count(run.at("full_windows"));
+      info.seconds = Metric(run.at("search_seconds"));
+      if (!info.window || info.window > 5 || info.full_windows > info.accepted ||
+          (info.window > 1) != run.contains("single_scan"))
+        throw std::runtime_error("Invalid scan accumulation summary");
+      if (info.window > 1) {
+        const auto& base = run.at("single_scan");
+        const auto& ref = base.at("coverage");
+        for (const auto key : {"accepted_scans", "revisit_queries", "nonrevisit_queries",
+                               "outside_window", "nearby_only", "reference_missing", "reference_scans"})
+          if (count(c.at(key)) != count(ref.at(key)))
+            throw std::runtime_error("The two searches use different reference scans");
+        info.single_matches = count(ref.at("consistent_queries"));
+        info.single_alerts = count(ref.at("nonrevisit_with_candidate"));
+        info.single_queries = count(ref.at("queries_with_candidate"));
+        info.single_seconds = Metric(base.at("search_seconds"));
+        if (count(base.at("submap_scans")) != 1 || count(base.at("full_windows")) != info.accepted ||
+            info.single_queries > info.accepted || info.single_matches > info.positives ||
+            info.single_alerts > info.negatives || info.single_matches + info.single_alerts > info.single_queries)
+          throw std::runtime_error("Invalid single-scan reference counts");
+      }
+    }
     info.exclusion_s = Metric(run.at("exclusion_s"));
     info.score = Metric(run.at("threshold"));
     info.longest_interval_s = Metric(run.at("longest_interval_s"));
