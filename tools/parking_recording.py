@@ -12,6 +12,12 @@ def finite(value, limit):
     return type(value) in (int, float) and math.isfinite(value) and abs(value) <= limit
 
 
+def slot_polygon(slot):
+    if len(slot) == 5:
+        return None
+    return [slot[:2], slot[2:4], slot[5:7], slot[7:9]]
+
+
 def read_clip(folder):
     manifest = folder / "frames.jsonl"
     if manifest.exists():
@@ -54,11 +60,17 @@ def read_clip(folder):
             if not isinstance(slots, list) or len(slots) > 32:
                 raise ValueError(f"Expected at most 32 parking slots at row {i}")
             for slot in slots:
-                if (not isinstance(slot, list) or len(slot) != 5
+                if (not isinstance(slot, list) or len(slot) not in (5, 9)
                         or not all(finite(x, 600) and 0 <= x < 600 for x in slot[:4])
                         or math.dist(slot[:2], slot[2:4]) < 1
                         or slot[4] not in (None, 0, 1)):
-                    raise ValueError(f"Expected [x1, y1, x2, y2, occupied] at row {i}")
+                    raise ValueError(f"Expected [x1, y1, x2, y2, occupied] with optional back corners at row {i}")
+                if len(slot) == 9:
+                    if not all(finite(x, 2400) for x in slot[5:]):
+                        raise ValueError(f"Invalid back corners at row {i}")
+                    polygon = np.asarray(slot_polygon(slot), dtype=np.float32)
+                    if not cv2.isContourConvex(polygon) or abs(cv2.contourArea(polygon)) < 1.0:
+                        raise ValueError(f"Expected a convex slot in entrance-to-back order at row {i}")
     return entries, not manifest.exists()
 
 
@@ -148,9 +160,12 @@ def run(home, folder, output):
             slots = entry.get("slots")
             row["truth"] = None if slots is None else [[s[:2], s[2:4]] for s in slots]
             row["occupied"] = [s[4] for s in slots or []]
+            if any(len(s) == 9 for s in slots or []):
+                row["truth_polygons"] = [slot_polygon(s) for s in slots]
             row["gear"] = entry.get("gear")
         metrics = track(rows, images, seq.PPM)
         evaluate(rows, metrics)
+        seq.score_geometry(rows, metrics, seq.PPM)
         report = dict(
             type="ParkingSequence", schema_version=1, recording="local", quick=False, assumed_10hz=assumed,
             detector="VPS-Net", vps_revision=seq.VPS_REVISION, device=device, frames=rows, metrics=metrics,

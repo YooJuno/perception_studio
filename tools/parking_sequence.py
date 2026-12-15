@@ -15,11 +15,13 @@ if __package__:
     from .parking_data import acquire, TestArchive, VPS_REVISION
     from .parking_occupancy import load_classifier
     from .parking_geometry import load_detector
+    from .parking_geometry_scores import score_geometry
     from .nuscenes_download import install_lock
 else:
     from parking_data import acquire, TestArchive, VPS_REVISION
     from parking_occupancy import load_classifier
     from parking_geometry import load_detector
+    from parking_geometry_scores import score_geometry
     from nuscenes_download import install_lock
 
 REVISION = "f30877abb31698f2ebe6fb11c7b31d8f8c519838"
@@ -91,15 +93,35 @@ def last_available(rows, stamp, tolerance_ns=50_000_000):
     return rows[i, 1:] if i >= 0 and stamp - rows[i, 0] <= tolerance_ns else None
 
 
-def reference(data):
-    accepted = []
-    for a, b, *_ in data["slots"]:
+def reference_geometry(data):
+    entrances, polygons = [], []
+    for a, b, *metadata in data["slots"]:
         if not all(1 <= i <= len(data["marks"]) for i in (a, b)):
-            return None  # Incomplete references. Replay the image but exclude it from scoring.
-        pair = (np.asarray([data["marks"][int(i) - 1][:2] for i in (a, b)]) - CROP) * SCALE
-        if np.all((pair >= 0) & (pair < 600)):
-            accepted.append(pair.tolist())
-    return accepted
+            return None, None
+        left, right = [data["marks"][int(i) - 1] for i in (a, b)]
+        pair = (np.asarray([left[:2], right[:2]]) - CROP) * SCALE
+        if not np.all((pair >= 0) & (pair < 600)):
+            continue
+        entrances.append(pair.tolist())
+        shape = None
+        if len(left) >= 4 and len(right) >= 4:
+            back = (np.asarray([right[2:4], left[2:4]]) - CROP) * SCALE
+            vectors = back[::-1] - pair
+            norm = np.linalg.norm(vectors, axis=1)
+            width = np.linalg.norm(pair[1] - pair[0])
+            # Score orientation only when both sides and the annotated angle agree.
+            if (len(metadata) == 2 and np.isfinite(back).all() and width > 0 and min(norm) > PPM and
+                    vectors[0] @ vectors[1] > np.cos(np.deg2rad(8)) * np.prod(norm)):
+                cosines = vectors @ (pair[1] - pair[0]) / (width * norm)
+                angles = np.rad2deg(np.arccos(np.clip(cosines, -1., 1.)))
+                if np.max(np.abs(angles - float(metadata[1]))) <= 4.0:
+                    shape = np.vstack((pair, back)).tolist()
+        polygons.append(shape)
+    return entrances, polygons
+
+
+def reference(data):
+    return reference_geometry(data)[0]
 
 
 def analyze(home, quick, recording="data3"):
@@ -184,7 +206,7 @@ def analyze(home, quick, recording="data3"):
                 if i % 5 == 0:
                     print(f"Parking {i+1}/{len(times)}", flush=True)
             for row in rows:
-                row["truth"] = reference(
+                row["truth"], row["truth_polygons"] = reference_geometry(
                     json.loads(z.read(base + "label/" + str(row["timestamp_ns"]) + ".json"))
                 )
     return rows, device
@@ -200,6 +222,7 @@ def run(home, output, quick, recording="data3"):
         else:
             from parking_tracks import track
         metrics = track(rows, root / "images", PPM)
+        score_geometry(rows, metrics, PPM)
         report = dict(
             type="ParkingSequence",
             schema_version=1,

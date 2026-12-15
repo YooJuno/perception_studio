@@ -295,6 +295,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 [30 m 이내 관측 3,207건](docs/experiments/surround-axes.json) 중 후보 1,408건, 채점 1,262건. OpenCV 최소 면적 사각형과 [PythonRobotics L자 피팅](https://github.com/AtsushiSakai/PythonRobotics/tree/ef64608ceb0012f2a0b3d532fddc80243e807cfa/Mapping/rectangle_fitting)의 중앙값은 각각 4.83°와 1.73°, 90백분위는 56.08°와 60.09°. Next large error는 L자 오차 30° 이상, Next disagreement는 두 방법의 추정 차이 20° 이상인 사례로 이동.
 
+**차량 앞뒤 방향** · **Tracking → Vehicle axis → Heading**. 시속 3.6 km 이상이고 속도 벡터가 L자 축에서 25° 이내면 **Motion sign**으로 앞뒤를 추정한다. **Track continuity**는 연속 두 관측에서 방향이 일치하면 초기화하고, 이후 축 변화가 40° 이내이며 관측 간격이 0.8초 이하일 때 앞뒤를 유지한다. 실제 후진에서도 속도 방향과 차량 앞면 방향이 달라질 수 있어 **Next reversed heading**에서 공식 박스와 영상으로 확인한다. **Next retained heading**은 현재 속도에서 방향 근거가 부족한 사례로 이동한다. 기존 결과는 **Run again**으로 갱신한다.
+
+두 방법 모두 추정한 182건에서 뒤집힌 방향이 각각 5건. 연속 추정으로 추가 표시된 35건에서는 6건이 뒤집혔다. [두 방식의 범위와 오차](docs/experiments/stradvision-heading-slot-shape.json)
+
 **추적 누락 검수** · [객체 점군 누적](#검수-트랙의-객체-점군-누적)에서 **Review gaps → Verify with Mini**로 앞뒤 실측의 객체 ID와 복원 위치 대조.
 
 **주행 영상 분할 검수** · Road and obstacles → Compare with LiDAR labels → 10 scene starts 또는 All 404 frames → Evaluate. [nuScenes lidarseg Mini](https://www.nuscenes.org/tutorials/nuscenes_lidarseg_panoptic_tutorial.html) 주석 약 1.8 MB를 별도 내려받아 해시 검증. 평가 중단 후 재실행 시 저장된 분할 마스크 재사용.
@@ -332,6 +336,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Sequence scores → Next gain / Next loss**로 단일 프레임과 대응 여부가 달라진 입구 확인. 같은 프레임의 정답 입구를 기준으로 비교하므로 한 장에서 추가와 누락이 함께 발생할 수 있다. 구획별 고유 개수와 구분. Data 3은 위 표에 첫 120프레임도 포함. 이전 결과는 같은 녹화를 다시 실행하면 새 모드가 표시된다.
 
+**Parking video → Slot shape**에서 입구와 안쪽 경계를 겹쳐 확인한다. 흰색은 주석, 청록색은 검출. **Sequence scores**에는 매칭된 구획의 안쪽 방향과 입구 폭 오차가 표시된다. **Largest angle error**로 선택한 방식에서 방향 차이가 가장 큰 프레임으로 이동. 입구 두 점이 각각 0.4 m 이내로 대응하고, 주석 양쪽 선과 기록된 각도가 일치하는 경우만 계산한다.
+
+Data 1·3의 3,296프레임에서 네 방식의 형상 비교 16,589건을 원본 라벨로 대조. VPS-Net의 방향 오차 중앙값은 각각 0.81°·1.05°, 입구 폭은 3.7·3.9 cm. 방식별 검출 범위와 채점 건수는 다르다. [방식별 자세·폭 검증](docs/experiments/stradvision-heading-slot-shape.json)
+
 **Parking video → Local recording → Open BEV folder...** · 자차 중심, 전방이 위인 600 × 600 px 합성 영상. 1 m당 약 45.24 px. JPG·PNG 2~3,000장, 파일당 최대 4 MB. 기본값은 파일명 사전순, 10 Hz. 앱에서 **Input format → Copy example row**로 입력 예시 복사.
 
 ```json
@@ -339,7 +347,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 ```
 
 - 영상 폴더 안에 선택 파일 `frames.jsonl` 추가. 한 줄당 사진 한 장, 파일명과 증가하는 나노초 시각 필수. `wheel_kmh`는 부호 있는 네 바퀴 속도, `gyro_z`는 rad/s. 센서는 해당 프레임 시각까지 들어온 값을 사용.
-- `slots`는 입구의 두 픽셀 좌표와 점유 상태(0 빈자리, 1 점유, null 미상). 왼쪽에서 오른쪽으로 그은 입구라면 주차면 안쪽은 화면 위쪽. `[]`는 입구 없음, 필드 생략은 채점 제외.
+- `slots`는 입구의 두 픽셀 좌표와 점유 상태(0 빈자리, 1 점유, null 미상). 왼쪽에서 오른쪽으로 그은 입구라면 주차면 안쪽은 화면 위쪽. `[]`는 입구 없음, 필드 생략은 채점 제외. 주차면 형상도 채점하려면 두 번째 점 쪽 뒤 모서리와 첫 번째 점 쪽 뒤 모서리를 순서대로 붙인다. 예를 들어 `[50,120,150,120,1,150,20,50,20]` 형식. 뒤 모서리는 촬영 범위 밖일 수 있다.
 - **Next reverse**는 기어 R과 네 바퀴 각각 −0.9 km/h 이하를 모두 충족한 프레임으로 이동. **Sequence scores**에서 선택 모델의 후진 입구 채점 건수 확인. **VPS-Net → Occupancy error**로 점유 오판 이동. false vacant는 대응된 입구 중 점유 상태를 빈자리로 분류한 건수. 미검출·미분류와 분리.
 - 실제 Data 1의 50장으로 로컬 폴더 재입력과 채점 확인. 후진·점유 동시 채점은 테스트용 입력으로 검증. 두 조건의 실제 정답이 함께 있는 녹화 성능은 미측정.
 

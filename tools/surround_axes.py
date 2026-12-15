@@ -1,4 +1,4 @@
-"""Estimate the undirected vehicle axis from camera-selected returns, then score against nuScenes."""
+"""Compare LiDAR axes and motion-based headings against official nuScenes poses."""
 
 import argparse
 import hashlib
@@ -17,11 +17,13 @@ if __package__:
     from .perception_data import nusc_frames, nusc
     from .nuscenes_download import tls_context, install_lock
     from .surround_depth import load_scan
+    from .surround_heading import compare_headings, heading_error, heading_step, longitudinal_motion
     from .tracking_evaluation import scoring_python, TRACK_EVAL
 else:
     from perception_data import nusc_frames, nusc
     from nuscenes_download import tls_context, install_lock
     from surround_depth import load_scan
+    from surround_heading import compare_headings, heading_error, heading_step, longitudinal_motion
     from tracking_evaluation import scoring_python, TRACK_EVAL
 
 REVISION = "ef64608ceb0012f2a0b3d532fddc80243e807cfa"
@@ -99,6 +101,7 @@ def proposals(frame, row, index):
                 id=obj["id"],
                 camera=view["camera"],
                 xy=obj["xy"],
+                velocity=obj["velocity"],
                 points=np.round(pts, 3).tolist(),
                 area=(angle + (90 if sides[1] > sides[0] else 0)) % 180,
             )
@@ -157,11 +160,29 @@ def run(home, source, output):
         values = json.loads((folder / "angles.json").read_text())
         for proposal, angle in zip(out, values, strict=True):
             proposal["lshape"] = angle
-        # No reference boxes, instance IDs or headings enter either fit.
+        history = {}
+        active_scene = None
+        for row, group in zip(rows, candidates, strict=True):
+            if active_scene != row["scene"]:
+                active_scene = row["scene"]
+                history.clear()
+            current = {}
+            for proposal in group:
+                ident = proposal["id"]
+                motion, heading, state = heading_step(
+                    proposal["lshape"], proposal["velocity"], row["timestamp_ns"], history.get(ident)
+                )
+                if state is not None:
+                    current[ident] = state
+                proposal["motion"] = motion
+                proposal["heading"] = heading
+                proposal["longitudinal_mps"] = longitudinal_motion(heading, proposal["velocity"])[0] if heading is not None else None
+            history = current
+        # Reference poses and IDs are used only for scoring the completed estimates.
         headings = {}
         for a in nusc._records(root / "v1.0-mini/sample_annotation.json"):
             r = nusc._rotation_matrix(a["rotation"])
-            headings[a["sample_token"], a["instance_token"]] = float(np.degrees(np.arctan2(r[3], r[0])) % 180)
+            headings[a["sample_token"], a["instance_token"]] = float(np.degrees(np.arctan2(r[3], r[0])) % 360)
         samples = []
         for row, group in zip(rows, candidates, strict=True):
             gt = [
@@ -172,10 +193,13 @@ def run(home, source, output):
             for i, j in match(group, gt):
                 sample = group[i]
                 truth = headings[row["sample"], gt[j]["id"]]
-                sample["reference"] = truth
+                sample["reference_heading"] = truth
+                sample["reference"] = truth % 180
                 sample["ego_deg"] = float(np.degrees(row["ego"][2]))
                 for k in ("area", "lshape"):
                     sample[k + "_error"] = axis_error(sample[k], truth)
+                for k in ("motion", "heading"):
+                    sample[k + "_error"] = heading_error(sample[k], truth) if sample[k] is not None else None
                 sample["returns"] = len(sample["points"])
                 sample["points"] = sample["points"][:: max(1, (sample["returns"] + 159) // 160)]
                 samples.append(sample)
@@ -189,6 +213,7 @@ def run(home, source, output):
             observed=count,
             supported=len(out),
             metrics=summarize(samples),
+            heading_metrics=compare_headings(samples),
             frames=samples,
         )
         stage = folder / "result"

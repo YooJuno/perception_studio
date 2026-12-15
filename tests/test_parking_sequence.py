@@ -3,7 +3,8 @@ import cv2
 import numpy as np
 
 from tools.parking_markings import detect
-from tools.parking_sequence import closest, reference
+from tools.parking_sequence import closest, reference, reference_geometry
+from tools.parking_geometry_scores import geometry_error
 from tools.parking_tracks import motion_prior, associate, registration, update, link, warp
 
 
@@ -18,6 +19,18 @@ class SequenceTests(unittest.TestCase):
         np.testing.assert_allclose(reference(labels), [[[0, 0], [300, 300]]])
         for idx in [0, 4]:
             self.assertIsNone(reference(dict(marks=marks, slots=[[1, idx, 1, 90]])))
+
+    def test_directed_shape_and_incomplete_side_labels(self):
+        labels = dict(marks=[[47, 500, 47, 250], [247, 500, 247, 250]], slots=[[1, 2, 1, 90]])
+        entries, shapes = reference_geometry(labels)
+        self.assertEqual(shapes[0][:2], entries[0])
+        error = geometry_error(shapes[0], shapes[0], 45)
+        self.assertEqual(error, dict(direction_deg=0, width_m=0))
+        other = np.asarray(shapes[0])
+        other[2:, 1] = 2 * other[0, 1] - other[2:, 1]
+        self.assertEqual(geometry_error(other, shapes[0], 45)["direction_deg"], 180)
+        labels["slots"][0][-1] = 45
+        self.assertEqual(reference_geometry(labels), (entries, [None]))
 
     def test_wheel_data_missing_and_reverse(self):
         rows = np.array([[1, -4], [11, 4]])

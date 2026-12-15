@@ -4,6 +4,7 @@ import unittest
 from unittest.mock import patch
 
 from tools.surround_axes import axis_error, match, summarize, upstream
+from tools.surround_heading import heading_error, heading_step, longitudinal_motion
 
 
 class AxisTests(unittest.TestCase):
@@ -12,6 +13,28 @@ class AxisTests(unittest.TestCase):
         self.assertEqual(axis_error(-1.0, 179.0), 0.0)
         self.assertEqual(axis_error(90.0, 0.0), 90.0)
         self.assertEqual(axis_error(-190.0, 10.0), 20.0)
+
+    def test_heading_holds_while_stopped_and_backing_then_resets_on_gap(self):
+        _, first, state = heading_step(1, (3, 0), 0, None)
+        self.assertIsNone(first)
+        _, confirmed, state = heading_step(179, (3, 0), 500_000_000, state)
+        self.assertEqual(confirmed, 359)
+        _, stopped, state = heading_step(1, (0, 0), 1_000_000_000, state)
+        self.assertEqual(stopped, 1)
+        motion, backing, state = heading_step(2, (-2, 0), 1_500_000_000, state)
+        self.assertEqual(motion, 182)
+        self.assertEqual(heading_error(backing, motion), 180)
+        self.assertLess(longitudinal_motion(backing, (-2, 0))[0], 0)
+        _, reset, _ = heading_step(3, (-2, 0), 2_500_000_000, state)
+        self.assertIsNone(reset)
+
+    def test_sign_not_seeded_from_lateral_motion_or_one_frame_flip(self):
+        motion, _, state = heading_step(0, (0, 3), 0, None)
+        self.assertIsNone(motion)
+        self.assertIsNone(state)
+        _, _, state = heading_step(0, (2, 0), 0, None)
+        _, heading, _ = heading_step(0, (-2, 0), 500_000_000, state)
+        self.assertIsNone(heading)
 
     def test_match_once_ignore_outside_two_meters(self):
         rows = [dict(xy=[x, 0]) for x in [0, 0.2, 7, 14]]

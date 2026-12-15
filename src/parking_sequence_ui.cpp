@@ -246,7 +246,7 @@ int SequenceStart(const Json &report)
 
 void SequenceView(const std::filesystem::path &images, const Json &report, int &index, PhotoRenderer photo)
 {
-  static bool playing{}, showTruth = true;
+  static bool playing{}, showTruth = true, showGeometry{};
   static int preferred = 0;
   static const Json *previous = nullptr;
   if (previous != &report) {
@@ -287,6 +287,13 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   const bool local = report.value("recording", "") == "local";
   const bool vps = selected == 3;
   const auto &summary = stats.at(method.metric);
+  const auto geometry = summary.find("geometry");
+  const bool hasGeometry = geometry != summary.end();
+  if (hasGeometry) {
+    SameLineIfFits("Slot shape");
+    ImGui::Checkbox("Slot shape", &showGeometry);
+    ImGui::SetItemTooltip("Compare the reference markings in white with the predicted entrance and sides.");
+  }
   const auto &motion = causal ? summary : stats;
   const char *detections = method.boxes;
   const char *pairs = method.pairs;
@@ -355,9 +362,13 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
     if (motion.contains("wheel_fallbacks"))
       ImGui::TextWrapped("Wheel + IMU fallback on %d intervals. Wheel readings assumed in km/h.",
                          motion.at("wheel_fallbacks").get<int>());
+    if (hasGeometry)
+      ImGui::TextWrapped("Slot shape   ·   %d scored   ·   Direction median %.1f° / p90 %.1f°   ·   Width median %.0f cm   ·   %d wrong side",
+                         geometry->at("matched").get<int>(), geometry->at("direction_median").get<double>(),
+                         geometry->at("direction_p90").get<double>(), 100 * geometry->at("width_median").get<double>(),
+                         geometry->at("wrong_side").get<int>());
     if (!local)
-      ImGui::TextWrapped("Both entrance points within 0.4 m. Track IDs and occupancy are predictions. Labels "
-                         "cover entrances only.");
+      ImGui::TextWrapped("Both entrance points within 0.4 m. Track IDs and occupancy are predictions.");
     ImGui::TreePop();
   }
   if (stats.contains("motion_check"))
@@ -408,6 +419,25 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
       seek("Next reverse", [](const Json &r) { return r.at("reverse").get<bool>(); });
     if (vps && summary.at("all_occupancy").at("classified") != summary.at("all_occupancy").at("correct"))
       seek("Occupancy error", [](const Json &r) { return !r.at("occupancy_errors").empty(); });
+  }
+  if (hasGeometry && showGeometry) {
+    SameLineIfFits("Largest angle error");
+    if (ImGui::Button("Largest angle error")) {
+      double worst = -1.;
+      for (int next = 0; next < count; ++next) {
+        const auto &row = frames.at(next);
+        if (!row.contains("geometry") || !row.at("geometry").contains(method.metric)) continue;
+        for (const auto &item : row.at("geometry").at(method.metric)) {
+          const auto angle = item.at("direction_deg").get<double>();
+          if (angle > worst) {
+            worst = angle;
+            index = next;
+          }
+        }
+      }
+      playing = false;
+    }
+    ImGui::SetItemTooltip("Go to the largest difference in the direction into a matched slot.");
   }
   if (summary.at("matched") != 0) {
     SameLineIfFits("Next match");
@@ -476,7 +506,13 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
     ImGui::SetItemTooltip(
         "Image alignment was unreliable. Motion uses wheel readings and measured yaw rate.");
   }
-  if (matches.is_null())
+  const Json *shapeErrors = nullptr;
+  if (hasGeometry && showGeometry && row.contains("geometry") && row.at("geometry").contains(method.metric))
+    shapeErrors = &row.at("geometry").at(method.metric);
+  if (shapeErrors)
+    ImGui::TextWrapped("White · reference    Teal · match    Red · %sdirection error over 20°",
+                       showTruth ? "missed or " : "");
+  else if (matches.is_null())
     ImGui::TextDisabled("No reference labels for this frame. Excluded from scores.");
   else
     ImGui::TextWrapped("Teal · matched    Amber · extra    %s%s+ · reacquired",
@@ -503,6 +539,17 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
       ++j;
     }
   }
+  auto outline = [&](const Json &polygon, ImU32 color) {
+    ImVec2 corners[4];
+    for (int k = 0; k < 4; ++k) {
+      const auto point = polygon.at(k).get<std::array<float,2>>();
+      corners[k] = {a.x + side * point[0] / 600, a.y + side * point[1] / 600};
+    }
+    draw->AddPolyline(corners, 4, color, ImDrawFlags_Closed, 2);
+  };
+  if (shapeErrors)
+    for (const auto &error : *shapeErrors)
+      outline(row.at("truth_polygons").at(error.at("reference").get<std::size_t>()), IM_COL32_WHITE);
   int i = 0;
   for (const auto &obj : row.at(detections)) {
     std::string caption = "#" + std::to_string(obj.at("id").get<int>());
@@ -518,12 +565,24 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
     const bool wrong = local && vps && std::any_of(row.at("occupancy_errors").begin(),
                                                    row.at("occupancy_errors").end(),
                                                    [&](const Json &id) { return id == i; });
+    bool angleError = false;
+    if (shapeErrors) {
+      const auto match = std::find_if(shapeErrors->begin(), shapeErrors->end(),
+                                      [&](const Json &item) { return item.at("prediction") == i; });
+      if (match != shapeErrors->end()) {
+        const auto angle = match->at("direction_deg").get<double>();
+        angleError = angle > 20.;
+        caption = "#" + std::to_string(obj.at("id").get<int>()) + "  " +
+                  std::to_string(std::lround(angle)) + "°";
+        outline(obj.at("polygon"), angleError ? red : teal);
+      }
+    }
     if (wrong)
       caption += " (wrong)";
     if (obj.at("recovered") == true)
       caption += " +";
     Entrance(obj.at("polygon"),
-             wrong ? red
+             wrong || angleError ? red
              : matches.is_null() ? IM_COL32_WHITE
              : matched(i, 0)   ? teal
                                : amber,

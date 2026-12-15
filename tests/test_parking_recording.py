@@ -3,7 +3,7 @@ from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
 
-from tools.parking_recording import evaluate, read_clip
+from tools.parking_recording import evaluate, read_clip, slot_polygon
 
 
 class RecordingTests(unittest.TestCase):
@@ -32,6 +32,17 @@ class RecordingTests(unittest.TestCase):
         self.assertFalse(assumed)
         self.assertNotIn("slots", entries[0])
         self.assertEqual(entries[1]["slots"][0][-1], 0)
+
+    def test_optional_back_corners_and_reversed_order(self):
+        shape = [10, 100, 90, 100, 1, 90, 0, 10, 0]
+        plain = [150, 100, 220, 100, None]
+        self.manifest(slots=[shape, plain])
+        entries, _ = read_clip(self.folder)
+        self.assertEqual(slot_polygon(entries[1]["slots"][0]), [[10, 100], [90, 100], [90, 0], [10, 0]])
+        self.assertIsNone(slot_polygon(entries[1]["slots"][1]))
+        self.manifest(slots=[[10, 100, 90, 100, 1, 10, 0, 90, 0]])
+        with self.assertRaisesRegex(ValueError, "convex slot"):
+            read_clip(self.folder)
 
     def test_reject_bad_rows(self):
         for bad in [

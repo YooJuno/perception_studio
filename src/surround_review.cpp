@@ -601,7 +601,7 @@ void ParkingVideo(const fs::path &home)
       if (ImGui::Button("Copy example row"))
         ImGui::SetClipboardText(example);
       ImGui::TextUnformatted("Each slot uses two entrance points in pixels followed by 0 for vacant, 1 for occupied or null for unknown. "
-                             "Slot depth extends to the left of the directed entrance in the image. "
+                             "For slot shape, append the back corner on the second point's side, then the one on the first point's side. "
                              "Omit slots for unscored frames. An empty list means no entrances.");
       ImGui::PopTextWrapPos();
       ImGui::EndPopup();

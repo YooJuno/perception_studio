@@ -1,0 +1,101 @@
+{
+  "heading": {
+    "dataset": "nuScenes v1.0-mini",
+    "scenes": 10,
+    "keyframes": 404,
+    "scored_axes": 1262,
+    "method": "Resolve the original PythonRobotics L-shape axis sign from Fusion KF velocity. Continuity requires two coherent motion observations, no missing fit in between, a gap of at most 0.8 s, and axis change within 40 degrees.",
+    "reference": "Official sample_annotation rotation. One-to-one car center association within 2 m.",
+    "metrics": {
+      "motion": {
+        "count": 365,
+        "median": 2.1689999997359592,
+        "p90": 170.1051487850408,
+        "reversed": 40,
+        "common_reversed": 5
+      },
+      "heading": {
+        "count": 217,
+        "median": 1.9620000009889509,
+        "p90": 14.914178786683683,
+        "reversed": 11,
+        "common_reversed": 5
+      },
+      "common": 182,
+      "retained": 35,
+      "opposing_motion": 0
+    },
+    "retained_reversals": 6,
+    "report_sha256": "7908147418adf745ee4acaa93f5e0d37b77f27cb694273b82b2866ea1457e11c"
+  },
+  "parking": {
+    "dataset": "ParkRecon3D BEV Data 1 and Data 3",
+    "frames": {
+      "data1": 1426,
+      "data3": 1870
+    },
+    "method": "Match both directed entrance endpoints within 0.4 m. Score the angle between entrance-midpoint-to-back-midpoint vectors and absolute entrance width error. Require consistent sides and agreement with the annotated angle. Results include only geometrically valid matched slots and can contain repeats.",
+    "metrics": {
+      "data1": {
+        "vps": {
+          "matched": 389,
+          "direction_median": 0.8118322191640687,
+          "direction_p90": 2.9965450200624058,
+          "wrong_side": 0,
+          "width_median": 0.03729240653212588
+        },
+        "markings": {
+          "matched": 1442,
+          "direction_median": 0.9442637985603604,
+          "direction_p90": 4.077058721079267,
+          "wrong_side": 0,
+          "width_median": 0.03285030329888418
+        },
+        "temporal": {
+          "matched": 2263,
+          "direction_median": 0.5793015364618148,
+          "direction_p90": 1.6412325995736636,
+          "wrong_side": 0,
+          "width_median": 0.044015269805586
+        },
+        "causal": {
+          "matched": 1476,
+          "direction_median": 0.5604154462832158,
+          "direction_p90": 1.596317601328313,
+          "wrong_side": 0,
+          "width_median": 0.040274374574848996
+        }
+      },
+      "data3": {
+        "vps": {
+          "matched": 357,
+          "direction_median": 1.0546354475663775,
+          "direction_p90": 4.066779967635168,
+          "wrong_side": 0,
+          "width_median": 0.039282214116007956
+        },
+        "markings": {
+          "matched": 3093,
+          "direction_median": 0.5160747338915648,
+          "direction_p90": 1.693803298102321,
+          "wrong_side": 0,
+          "width_median": 0.02449277870558653
+        },
+        "temporal": {
+          "matched": 4400,
+          "direction_median": 0.45543244320300535,
+          "direction_p90": 1.3538679708330916,
+          "wrong_side": 0,
+          "width_median": 0.03041813650877509
+        },
+        "causal": {
+          "matched": 3169,
+          "direction_median": 0.4893939855916873,
+          "direction_p90": 1.4642621777319493,
+          "wrong_side": 0,
+          "width_median": 0.027826139387194675
+        }
+      }
+    }
+  }
+}

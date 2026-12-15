@@ -12,6 +12,7 @@
 | --- | --- | --- |
 | 구현·측정 | 카메라 단독·LiDAR 깊이 융합, KF·EKF·정차 보정 | [404프레임](experiments/surround-tracking.json)에서 거리별 IDF1, 누락, 정차 오차와 이동 중 속도 과소 추정 비교 |
 | 구현·측정 | 차량 축 방향 | [1,262건](experiments/surround-axes.json)에서 L자 피팅·최소 면적 비교. 앞뒤 구분은 제외 |
+| 구현·측정 | 차량 앞뒤 방향 및 저속 방향 유지 | [nuScenes Mini 10개 씬](experiments/stradvision-heading-slot-shape.json)에서 두 방식이 추정한 182건 중 반전 각각 5건. 현재 속도의 근거 없이 연속 추정한 35건 중 반전 6건. |
 | 구현·측정 | DMPR-PS·VPS-Net 구획 및 점유 상태 | [PS2.0 전체 테스트 2,338장](experiments/parking-vision.json), [사선 방향과 빈자리 오판 비교](experiments/parking-vps.json) |
 | 구현·측정 | SegFormer 분할과 LiDAR 점유 격자 | [6개 카메라의 도로 관측과 장애물](experiments/surround-semantics.json), [404프레임의 lidarseg 대응](experiments/surround-lidarseg-all.json). 클래스별 누락·과검출 검수 |
 | 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. |
@@ -22,6 +23,7 @@
 | 구현·측정 | 현재·직전 영상 색상과 운동 기반 ID 대응 | [Fusion HSV와 KF](experiments/surround-appearance.json)의 전환별 유지·변경·누락 검수. 30 m에서 유지 345 → 354건. 15 m에서는 전체 ID 변경 증가 |
 | 구현·측정 | Fusion Link 오프라인 ID 연결 | [기존 KF와 연결 후 비교](experiments/surround-relink.json). 30 m 범위에서 정답 ID가 다른 연결 1건, 판정 불가 3건 |
 | 구현·측정 | ParkRecon3D 연속 구획 추적 | [두 녹화 3,296프레임](experiments/parking-temporal.json)에서 단일·다중 프레임별 입구 검출 비교. ID와 점유 변화는 진단용 |
+| 구현·측정 | 연속 BEV 주차면 방향과 입구 폭 검수 | [ParkRecon3D 3,296프레임](experiments/stradvision-heading-slot-shape.json), 4개 방식에서 대응된 형상 16,589건 확인. 각도 최대 오차 이동과 원본 라벨 표시. |
 | 구현·측정 | Dragon Lake Parking 관측 공백 | [5,235개 구간](experiments/parking-gaps.json)에서 KF·EKF 비교. 차체 방향 기반 후진 추정 18개, 주석 궤적만 사용 |
 | 구현·측정 | 주차장 영상 단독 운동 추정 | [3,294구간 중 1,545구간 정합](experiments/parking-motion.json). 휠·IMU와 비교, 최대 속도 차이 장면 검수 |
 | 구현·측정 | 후진 중 검출과 ID 유지 | [nuScenes 전방 영상·CAN](experiments/reverse-tracking.json) 3개 씬, 후진 18프레임. 주차장 후진 장면은 전방 평가 대상이 없어 교차로·공사 구간을 포함. |
