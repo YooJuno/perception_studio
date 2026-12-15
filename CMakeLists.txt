@@ -33,24 +33,26 @@ add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
 add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp
-  src/track_review.cpp src/fusion_results.cpp)
+  src/track_review.cpp src/fusion_results.cpp src/road_label_results.cpp)
 target_include_directories(perception_review_core PUBLIC include)
-target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json PRIVATE ${OpenCV_LIBS})
+target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json
+  PRIVATE ${OpenCV_LIBS} OpenSSL::Crypto)
 
 add_executable(perception_studio MACOSX_BUNDLE
   src/main.cpp src/boreas_examples_ui.cpp src/industrial.cpp src/industrial_bop_results.cpp src/industrial_calibration.cpp src/industrial_cli.cpp
   src/industrial_consistency.cpp src/industrial_consistency_ui.cpp src/industrial_fusion.cpp src/industrial_dataset.cpp
   src/industrial_foundationpose.cpp src/industrial_mask_model.cpp
-  src/industrial_study.cpp src/industrial_study_ui.cpp
+  src/industrial_study.cpp src/industrial_study_ui.cpp src/drivema_review_ui.cpp src/grasp_review_ui.cpp
   src/industrial_mask_preview.cpp src/industrial_pose.cpp src/industrial_segmentation.cpp src/industrial_ui.cpp
   src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp src/lidar_research_ui.cpp
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
   src/map_pair.cpp src/mapping_review.cpp src/mapping_review_ui.cpp src/session_mapping.cpp src/session_motion.cpp
-  src/static_map.cpp src/static_map_ui.cpp
+  src/static_map.cpp src/static_map_ui.cpp src/object_gap_preview.cpp src/dynamic_map_review_ui.cpp
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
-  src/navsim_review_ui.cpp src/occupancy_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
+  src/navsim_review_ui.cpp src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_forecast_ui.cpp
+  src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include
   "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"
   "${PERCEPTION_ROOT}/modules/lidar/src/viewer/panels")

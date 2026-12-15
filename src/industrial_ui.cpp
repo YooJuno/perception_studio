@@ -1,6 +1,7 @@
 #include "industrial_mask_preview.hpp"
 #include "industrial_consistency.hpp"
 #include "industrial_study.hpp"
+#include "grasp_review_ui.hpp"
 #include "dataset_download.hpp"
 
 #include <imgui.h>
@@ -62,6 +63,9 @@ std::optional<Dataset> dataset;
 std::optional<Result> result;
 std::optional<Result> study_result;
 std::optional<Result> consistency_result;
+std::optional<Result> held_out_preview;
+int held_out_fold = 0;
+bool check_held_out_pose = false;
 std::vector<std::filesystem::path> consistency_paths;
 double consistency_position_mm = 1000 * kDefaultViewPositionM;
 double consistency_rotation_deg = kDefaultViewRotationDeg;
@@ -240,6 +244,9 @@ void OpenConsistencyResult(Result completed)
     fusion_tolerance_mm = report.at("fusion").at("correspondence_m").get<double>() * 1000;
   }
   consistency_result = std::move(completed);
+  check_held_out_pose = consistency_result->report.contains("held_out_pose_validation");
+  held_out_preview.reset();
+  held_out_fold = 0;
   reviewing_consistency = true;
   show_baseline_pose = false;
   pan = {};
@@ -280,7 +287,8 @@ void Poll()
           } else if (download_status.dataset_id == "pose-baseline-14") {
             OpenDataset(download_status.result_path / "itodd");
           } else if (download_status.dataset_id == "xyzibd-multiview") {
-            OpenDataset(download_status.result_path / "xyzibd");
+            if (reviewing_consistency) saved = "XYZ-IBD calibrated captures are ready";
+            else OpenDataset(download_status.result_path / "xyzibd");
           } else if (download_status.dataset_id == "usda-handeye") {
             OpenJob(download_status.result_path / "ds1-camera0.json");
           } else {
@@ -494,6 +502,7 @@ void StartDownload(const char* id)
       (key == "efficient-sam" || key == "sam2.1-tiny" ? 95'000'000 : 1'900'000'000);
     if (key == "fast-foundationstereo") limit = 130'000'000;
     if (key == "eth3d-stereo-training") limit = 35'000'000;
+    if (key == "xyzibd-multiview") limit = 400'000'000;
     if (key == "mapanything-apache") limit = 6'000'000'000;
     awaiting_download = downloader->Start(id, cache, limit);
     download_status = downloader->Get();
@@ -744,27 +753,53 @@ void DrawDataset()
   ImGui::EndDisabled();
 }
 
-void DrawClouds(const Result& preview, const char* observed_label = "Measured", const char* model_label = "Aligned CAD")
+void DrawClouds(const Result& preview, const char* observed_label = "Measured", const char* model_label = "Aligned CAD",
+                const char* aligned_label = "FoundationPose", const char* baseline_label = "PCL CAD fit",
+                bool frame_cad = false)
 {
   if (preview.observed.empty()) return;
   if (!preview.baseline_model.empty() && !preview.aligned_model.empty()) {
-    if (ImGui::RadioButton("FoundationPose", !show_baseline_pose)) show_baseline_pose = false;
+    if (ImGui::RadioButton(aligned_label, !show_baseline_pose)) show_baseline_pose = false;
     ImGui::SameLine();
-    if (ImGui::RadioButton("PCL CAD fit", show_baseline_pose)) show_baseline_pose = true;
+    if (ImGui::RadioButton(baseline_label, show_baseline_pose)) show_baseline_pose = true;
   } else if (!preview.baseline_model.empty()) {
-    ImGui::TextUnformatted("PCL CAD fit");
+    ImGui::TextUnformatted(baseline_label);
   } else if (preview.report.contains("pose_comparison")) {
     ImGui::TextUnformatted("FoundationPose");
   }
   const auto& cad = (show_baseline_pose && !preview.baseline_model.empty()) || preview.aligned_model.empty() ?
                     preview.baseline_model : preview.aligned_model;
   const auto& report = preview.report;
-  std::optional<Pose> tcp;
+  std::optional<Pose> tcp, symmetric_tcp;
+  bool virtual_tcp = false;
   const bool unconfirmed_tcp = report.contains("T_base_tcp_candidate");
   const auto* tcp_key = unconfirmed_tcp ? "T_base_tcp_candidate" : "T_base_tcp_goal";
   if (!show_baseline_pose && report.contains(tcp_key)) {
     const auto base_camera = ReadPose(report.at("T_base_camera_at_capture"), "T_base_camera_at_capture");
     tcp = base_camera.inverse() * ReadPose(report.at(tcp_key), tcp_key);
+  }
+  if (const auto symmetry = report.find("cad_symmetry");
+      !show_baseline_pose && symmetry != report.end() && report.contains("object") &&
+      report.at("object").contains("T_camera_object") && ImGui::TreeNodeEx("CAD symmetry", ImGuiTreeNodeFlags_DefaultOpen)) {
+    try {
+      Pose object_tcp = Pose::Identity();
+      if (report.contains("guidance") && report.at("guidance").contains("T_object_tcp")) {
+        object_tcp = ReadPose(report.at("guidance").at("T_object_tcp"), "T_object_tcp");
+      } else {
+        static float offset_mm[]{30.f, 0.f, 0.f};
+        ImGui::SetNextItemWidth(215.f);
+        ImGui::DragFloat3("Virtual TCP in CAD (mm)", offset_mm, .5f, -500.f, 500.f, "%.1f", ImGuiSliderFlags_AlwaysClamp);
+        object_tcp.translation() = .001 * Eigen::Vector3d(offset_mm[0], offset_mm[1], offset_mm[2]);
+        virtual_tcp = true;
+      }
+      const auto range = BopTcpSymmetryRange(*symmetry, object_tcp);
+      ImGui::Text("Maximum TCP shift %.2f mm  ·  Maximum rotation %.1f°",
+                  range.max_translation_m * 1000., range.max_rotation_deg);
+      const auto camera_object = ReadPose(report.at("object").at("T_camera_object"), "T_camera_object");
+      if (virtual_tcp) tcp = camera_object * object_tcp;
+      if (tcp) symmetric_tcp = camera_object * range.alternate;
+    } catch (const std::exception& problem) { ImGui::TextWrapped("%s", problem.what()); }
+    ImGui::TreePop();
   }
   ImGui::PushStyleColor(ImGuiCol_Text, kScan);
   ImGui::Checkbox(observed_label, &show_scan);
@@ -824,8 +859,13 @@ void DrawClouds(const Result& preview, const char* observed_label = "Measured", 
     min.x = std::min(min.x, p.x); min.y = std::min(min.y, p.y);
     max.x = std::max(max.x, p.x); max.y = std::max(max.y, p.y);
   };
-  if (show_scan || !show_cad) std::for_each(preview.observed.begin(), preview.observed.end(), include);
-  if (show_cad) std::for_each(cad.begin(), cad.end(), include);
+  if (frame_cad && !cad.empty()) {
+    std::for_each(preview.aligned_model.begin(), preview.aligned_model.end(), include);
+    std::for_each(preview.baseline_model.begin(), preview.baseline_model.end(), include);
+  } else {
+    if (show_scan || !show_cad) std::for_each(preview.observed.begin(), preview.observed.end(), include);
+    if (show_cad) std::for_each(cad.begin(), cad.end(), include);
+  }
   Vec3 tcp_axes[4];
   if (tcp) {
     const auto length = std::clamp(.18f * std::max(max.x - min.x, max.y - min.y), .005f, .06f);
@@ -836,6 +876,12 @@ void DrawClouds(const Result& preview, const char* observed_label = "Measured", 
       tcp_axes[i] = {static_cast<float>(point.x()), static_cast<float>(point.y()), static_cast<float>(point.z())};
       include(tcp_axes[i]);
     }
+  }
+  Vec3 symmetric_point;
+  if (symmetric_tcp) {
+    const auto point = symmetric_tcp->translation().cast<float>().eval();
+    symmetric_point = {point.x(), point.y(), point.z()};
+    include(symmetric_point);
   }
   const float scale = zoom * .88f * std::min(width / std::max(.001f, max.x - min.x),
                                             height / std::max(.001f, max.y - min.y));
@@ -867,11 +913,20 @@ void DrawClouds(const Result& preview, const char* observed_label = "Measured", 
     }
     draw->AddCircleFilled(at, 3.f, IM_COL32_WHITE);
     const ImVec2 label{at.x + 8, at.y + 8};
-    const auto* title = unconfirmed_tcp ? "TCP candidate" : "TCP";
+    const auto* title = virtual_tcp ? "Virtual TCP" : unconfirmed_tcp ? "TCP candidate" : "TCP";
     const auto text_size = ImGui::CalcTextSize(title);
     draw->AddRectFilled({label.x - 4, label.y - 2}, {label.x + text_size.x + 4, label.y + text_size.y + 2},
                         IM_COL32(13, 22, 31, 240), 3);
     draw->AddText(label, IM_COL32_WHITE, title);
+  }
+  if (tcp && symmetric_tcp) {
+    const auto at = pixel(symmetric_point);
+    const auto nominal = pixel(tcp_axes[0]);
+    constexpr ImU32 color = IM_COL32(255, 190, 104, 255);
+    draw->AddLine(nominal, at, color, 1.5f);
+    draw->AddCircle(at, 6.f, color, 0, 2.f);
+    if ((nominal.x - at.x) * (nominal.x - at.x) + (nominal.y - at.y) * (nominal.y - at.y) > 24.f * 24.f)
+      draw->AddText({at.x + 8.f, at.y - 16.f}, color, "Equivalent TCP");
   }
   draw->PopClipRect();
 }
@@ -1769,11 +1824,114 @@ void DrawStudyActions()
   ImGui::EndDisabled();
 }
 
+const char* HeldOutFoldStatus(const Json& fold)
+{
+  const auto& status = fold.at("status");
+  if (status == "measured") return "Measured";
+  if (status == "fit_views_disagree") return "Fitting poses disagree";
+  if (status == "fit_outside_limits") return "Correction exceeds fit limits";
+  if (status == "icp_failed") return "ICP did not converge";
+  return "Insufficient points";
+}
+
+void DrawHeldOutPoseValidation(const Json& validation, const Json& views)
+{
+  if (!ImGui::CollapsingHeader("Held-out depth check", ImGuiTreeNodeFlags_DefaultOpen)) return;
+  const auto& folds = validation.at("folds");
+  if (folds.empty()) {
+    ImGui::TextDisabled("%s", validation.at("status") == "too_many_views" ?
+      "Use up to 12 calibrated capture reports." : "Add three distinct captures with the same saved CAD and depth samples.");
+  } else {
+    const auto view_label = [&](const Json& fold) -> const std::string& {
+      return views.at(fold.at("held_out_view").get<std::size_t>()).at("label").get_ref<const std::string&>();
+    };
+    const auto& selected = folds.at(held_out_fold);
+    ImGui::SetNextItemWidth(std::min(360.f, ImGui::GetContentRegionAvail().x * .6f));
+    if (ImGui::BeginCombo("Held-out capture", view_label(selected).c_str())) {
+      for (std::size_t i = 0; i < folds.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::Selectable(view_label(folds.at(i)).c_str(), held_out_fold == static_cast<int>(i))) {
+          held_out_fold = static_cast<int>(i);
+          held_out_preview.reset();
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    const auto& fold = folds.at(held_out_fold);
+    const auto initial = fold.find("initial");
+    ImGui::TextDisabled("%zu fitting views · %s", fold.at("fit_views").size(), HeldOutFoldStatus(fold));
+    if (initial != fold.end()) {
+      const auto& before = initial->at("held_out");
+      if (const auto refined = fold.find("refined"); refined != fold.end()) {
+        const auto& after = refined->at("held_out");
+        ImGui::Text("Held-out RMSE %.2f to %.2f mm   |   Inliers %.1f to %.1f%%",
+          before.at("cad_sample_rmse_m").get<double>() * 1000, after.at("cad_sample_rmse_m").get<double>() * 1000,
+          before.at("inlier_fraction").get<double>() * 100, after.at("inlier_fraction").get<double>() * 100);
+        ImGui::TextDisabled("Pose correction %.2f mm / %.2f deg · Inlier tolerance %.2f mm",
+          refined->at("position_change_m").get<double>() * 1000, refined->at("rotation_change_deg").get<double>(),
+          validation.at("correspondence_m").get<double>() * 1000);
+        if (refined->contains("bop_reference")) {
+          const auto& before_pose = initial->at("bop_reference");
+          const auto& after_pose = refined->at("bop_reference");
+          ImGui::Text("BOP pose error %.2f to %.2f mm   |   %.2f to %.2f deg",
+            before_pose.at("position_error_m").get<double>() * 1000, after_pose.at("position_error_m").get<double>() * 1000,
+            before_pose.at("rotation_error_deg").get<double>(), after_pose.at("rotation_error_deg").get<double>());
+        }
+      } else {
+        ImGui::Text("Initial held-out RMSE %.2f mm", before.at("cad_sample_rmse_m").get<double>() * 1000);
+      }
+      if (!held_out_preview) {
+        try { held_out_preview = HeldOutPosePreview(validation, held_out_fold); }
+        catch (const std::exception& problem) { held_out_preview = Result{}; error = problem.what(); }
+        show_baseline_pose = false;
+      }
+      ImGui::PushID("Held-out overlay");
+      DrawClouds(*held_out_preview, "Held-out depth", "CAD surface", "Refined pose", "Initial pose", true);
+      ImGui::PopID();
+    }
+  }
+  if (!validation.at("excluded").empty() && ImGui::TreeNode("Unavailable depth views")) {
+    for (const auto& exclusion : validation.at("excluded")) {
+      const auto index = exclusion.at("view").get<std::size_t>();
+      ImGui::TextWrapped("%s — %s", views.at(index).at("label").get_ref<const std::string&>().c_str(),
+                         exclusion.at("reason").get_ref<const std::string&>().c_str());
+    }
+    ImGui::TreePop();
+  }
+}
+
+void DrawXyzPoseValidationExample()
+{
+  if (!ImGui::TreeNode("XYZ-IBD example")) return;
+  std::error_code status;
+  if (!std::filesystem::is_regular_file(IndustrialCache() / "xyzibd-multiview/SOURCE.json", status)) {
+    if (ImGui::Button("Download calibrated captures")) StartDownload("xyzibd-multiview");
+  } else if (!FoundationPoseInstalled()) {
+    if (NvidiaFoundationPoseSelected()) {
+      if (ImGui::Button("Use ONNX CPU")) SetFoundationPoseBackend("onnx-cpu");
+    } else if (ImGui::Button("Install FoundationPose ONNX CPU")) StartDownload("foundationpose");
+  } else {
+    static int capture_index = 1;
+    constexpr int captures[]{0, 12, 25, 37};
+    ImGui::SetNextItemWidth(115);
+    ImGui::Combo("Capture", &capture_index, "0\0" "12\0" "25\0" "37\0");
+    if (ImGui::Button("Run XYZ-IBD pose check")) {
+      error.clear();
+      saved.clear();
+      checking_consistency = std::async(std::launch::async, RunXyzPoseValidation, captures[capture_index],
+                                        fusion_voxel_mm * .001, fusion_tolerance_mm * .001);
+    }
+  }
+  ImGui::TreePop();
+}
+
 void DrawConsistencyPage()
 {
-  ImGui::TextWrapped("Compare saved poses of one stationary part and fuse its observed depth in the same robot base.");
   ImGui::BeginDisabled(Busy());
   if (!consistency_result) {
+    ImGui::TextWrapped("Compare depth captures of the same stationary part in a shared coordinate frame.");
+    DrawXyzPoseValidationExample();
     if (ImGui::Button("Add pose report…")) PickPath(Pick::PoseReport);
     if (!consistency_paths.empty()) {
       ImGui::SameLine();
@@ -1794,6 +1952,8 @@ void DrawConsistencyPage()
     ImGui::SameLine();
     ImGui::SetNextItemWidth(95);
     changed |= ImGui::InputDouble("CAD tolerance (mm)", &fusion_tolerance_mm, 0., 0., "%.2f");
+    ImGui::Checkbox("Check held-out depth", &check_held_out_pose);
+    if (ImGui::IsItemHovered()) ImGui::SetTooltip("Refine with the other views and score each omitted capture. Requires 3–12 distinct captures.");
     if (changed) {
       consistency_result.reset();
       error.clear();
@@ -1818,7 +1978,8 @@ void DrawConsistencyPage()
       error.clear();
       saved.clear();
       checking_consistency = std::async(std::launch::async, PoseConsistencyResult, consistency_paths,
-        consistency_position_mm * .001, consistency_rotation_deg, true, fusion_voxel_mm * .001, fusion_tolerance_mm * .001);
+        consistency_position_mm * .001, consistency_rotation_deg, true, fusion_voxel_mm * .001,
+        fusion_tolerance_mm * .001, check_held_out_pose);
     }
     ImGui::EndDisabled();
   } else {
@@ -1830,14 +1991,22 @@ void DrawConsistencyPage()
         consistency_position_mm, consistency_rotation_deg, fusion_voxel_mm, fusion_tolerance_mm);
     }
   }
-  if (consistency_paths.size() >= 3) {
+  if (consistency_paths.size() >= 3 && !(consistency_result && consistency_result->report.contains("xyzibd_example"))) {
     if (ImGui::Button("Score virtual TCP…")) PickPath(Pick::GuidanceDataset);
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("Select the source BOP dataset for these reports. Uses their shared object-to-TCP transform.");
   }
   ImGui::EndDisabled();
   if (checking_consistency.valid()) ImGui::TextUnformatted("Comparing poses and accumulating observed points…");
   if (consistency_result) {
-    DrawPoseConsistency(consistency_result->report);
+    const auto& report = consistency_result->report;
+    if (report.contains("held_out_pose_validation")) {
+      if (const auto source = report.find("xyzibd_example"); source != report.end()) {
+        ImGui::TextDisabled("XYZ-IBD · BOP world · Capture %d · Object instance 2", source->at("capture").get<int>());
+      }
+      DrawHeldOutPoseValidation(report.at("held_out_pose_validation"), report.at("pose_consistency").at("views"));
+      if (!ImGui::CollapsingHeader("Multi-view fusion results")) return;
+    }
+    DrawPoseConsistency(report);
     DrawClouds(*consistency_result);
   }
 }
@@ -1882,6 +2051,11 @@ void DrawWindow()
     reviewing_consistency = false;
     error.clear();
     saved.clear();
+  }
+  SameLineIfFits("Grasp review…");
+  if (ImGui::Button("Grasp review…")) {
+    perception::OpenGraspReview();
+    ImGui::CloseCurrentPopup();
   }
   ImGui::EndDisabled();
   ImGui::Separator();

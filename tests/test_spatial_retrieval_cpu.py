@@ -18,7 +18,8 @@ class SatelliteProjectionTests(unittest.TestCase):
                 satellite_projection_views(invalid)
 
 
-@unittest.skipUnless(importlib.util.find_spec("torch"), "Run in the original MapTR PyTorch environment")
+@unittest.skipUnless(importlib.util.find_spec("torch") and importlib.util.find_spec("mmdet3d"),
+                     "Run in the original MapTR PyTorch and MMDetection3D environment")
 class ReferencePoolingTests(unittest.TestCase):
     def test_original_published_bevpool_values_and_gradients(self):
         import torch

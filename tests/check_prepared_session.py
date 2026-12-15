@@ -148,9 +148,21 @@ def run_loop_map_check(executable):
 
         assert coordinates("initial.pcd") == [(10., 2., 0.)]
         assert coordinates("optimized.pcd") == [(10., 2., 0.), (12., 2., 0.)]
-        assert (result / "comparison.json").is_file()
+        comparison = result / "comparison.json"
+        saved = json.loads(comparison.read_text())
+        assert saved["pose_graph_snapshot"] == graph
+        inspect = [executable, "lidar", "--inspect-loop-maps", str(comparison)]
         rows[1]["timestamp_ns"] = 11
         report.write_text(json.dumps(graph))
+        assert "1 initial / 2 optimized points | 0.2 m voxels | 2 saved poses" in subprocess.check_output(inspect, text=True)
+        bad = {**saved, "maps": [dict(saved["maps"][0], points=9), saved["maps"][1]]}
+        comparison.write_text(json.dumps(bad))
+        damaged = subprocess.run(inspect, capture_output=True, text=True)
+        assert damaged.returncode != 0 and "Point count does not match" in damaged.stderr
+        saved.pop("pose_graph_snapshot")
+        comparison.write_text(json.dumps(saved))
+        legacy = subprocess.check_output(inspect, text=True)
+        assert "1 initial / 2 optimized points" in legacy and "saved poses" not in legacy
         invalid = subprocess.run(command, capture_output=True, text=True)
         assert invalid.returncode != 0 and "does not match a unique source scan" in invalid.stderr
         assert list(directory.glob("maps-*")) == [result]
@@ -163,6 +175,35 @@ def run_loop_map_check(executable):
         absolute = Path(subprocess.check_output(command, text=True).strip())
         assert coordinates("initial.pcd", absolute) == [(110., 2., 0.)]
         assert coordinates("optimized.pcd", absolute) == [(111., 2., 0.), (112., 2., 0.)]
+
+        # Both graphs share scans, but changing one pose only invalidates its own saved maps.
+        second = directory / "second-graph"
+        second.mkdir()
+        (second / "summary.json").write_text(report.read_text())
+        queue = directory / "map-queue"
+        helper = Path(__file__).resolve().parents[1] / "tools/loop_map_queue.py"
+        refresh = [sys.executable, str(helper), "--queue", str(queue), "--runner", executable,
+                   "--graph", str(directory), "--graph", str(second), "--voxel", ".2"]
+
+        def update(expected):
+            subprocess.run(refresh, check=True, capture_output=True, text=True)
+            jobs = json.loads((queue / "queue.json").read_text())["jobs"]
+            assert [job["status"] for job in jobs] == expected
+            return [Path(job["output"]) / "maps-1" for job in jobs]
+
+        first, other = update(["complete", "complete"])
+        assert update(["cached", "cached"]) == [first, other]
+        rows[1]["optimized"][0] = 103
+        report.write_text(json.dumps(graph))
+        revised, unchanged = update(["complete", "cached"])
+        assert unchanged == other and revised != first
+        assert coordinates("optimized.pcd", revised) == [(111., 2., 0.), (113., 2., 0.)]
+        assert coordinates("optimized.pcd", first) == [(111., 2., 0.), (112., 2., 0.)]
+        # Changing a referenced cloud invalidates both graphs, even with unchanged poses.
+        (directory / "prior/scan.bin").write_bytes(struct.pack("<4f", 13, 2, 0, .5))
+        revised, rebuilt = update(["complete", "complete"])
+        assert rebuilt != other
+        assert sorted(coordinates("optimized.pcd", revised)) == [(113., 2., 0.), (114., 2., 0.)]
 
 
 def run_motion_check(executable):

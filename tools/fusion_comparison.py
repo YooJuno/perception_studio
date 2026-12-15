@@ -58,7 +58,7 @@ def sensor_path(manifest, path):
     return (manifest.parent / path).resolve(strict=True)
 
 
-def checked_capture(manifest, dataset_root, release, scenes):
+def checked_capture(manifest, dataset_root, release, scenes, *, use_prepared_geometry=False):
     rows = list(records(manifest))
     known_scenes = list(dict.fromkeys(row["scene"] for row in rows))
     selected = set(scenes or known_scenes)
@@ -74,9 +74,10 @@ def checked_capture(manifest, dataset_root, release, scenes):
         source = expected[token]
         frame_id = row["frame"]
         keys = ("dataset", "scene", "frame", "timestamp_ns", "timestamp_domain")
+        lidar_pose = rigid_transform(row["world_from_lidar"])
         if (any(type(row[key]) is not type(source[key]) or row[key] != source[key] for key in keys)
                 or sensor_path(manifest, row["lidar"]) != Path(source["lidar"]).resolve(strict=True)
-                or not np.allclose(rigid_transform(row["world_from_lidar"]), source["world_from_lidar"], atol=1e-6, rtol=0)):
+                or (not use_prepared_geometry and not np.allclose(lidar_pose, source["world_from_lidar"], atol=1e-6, rtol=0))):
             raise ValueError(f"LiDAR capture differs from the official metadata: {frame_id}")
         scan_size = Path(source["lidar"]).stat().st_size
         if scan_size == 0 or scan_size % nusc.SCAN_POINT_BYTES:
@@ -84,15 +85,23 @@ def checked_capture(manifest, dataset_root, release, scenes):
         cameras = nusc._index(row["cameras"], "camera_id", f"prepared cameras for {frame_id}")
         if set(cameras) != set(CAMERAS):
             raise ValueError(f"Six calibrated cameras are needed: {frame_id}")
+        streams = []
         for official in source["cameras"]:
             camera = cameras[official["camera_id"]]
             matrix = np.asarray(camera["K"], dtype=float)
+            transform = rigid_transform(camera["T_camera_source"])
             ids = ("calibrated", "calibration_id", "sample_data_token", "timestamp_ns", "timestamp_domain", "image_size")
             if (any(type(camera[key]) is not type(official[key]) or camera[key] != official[key] for key in ids)
                     or sensor_path(manifest, camera["image"]) != Path(official["image"]).resolve(strict=True)
-                    or matrix.shape != (3, 3) or not np.allclose(matrix, official["K"], atol=1e-6, rtol=0)
-                    or not np.allclose(rigid_transform(camera["T_camera_source"]), official["T_camera_source"], atol=1e-6, rtol=0)):
+                    or matrix.shape != (3, 3) or not np.isfinite(matrix).all()
+                    or min(matrix[0, 0], matrix[1, 1]) <= 0 or not np.allclose(matrix[2], (0, 0, 1), atol=1e-12, rtol=0)
+                    or (not use_prepared_geometry and (not np.allclose(matrix, official["K"], atol=1e-6, rtol=0)
+                        or not np.allclose(transform, official["T_camera_source"], atol=1e-6, rtol=0)))):
                 raise ValueError(f"Camera capture or calibration differs from the official metadata: {frame_id} {camera['camera_id']}")
+            streams.append({**official, "K": matrix, "T_camera_source": transform})
+        if use_prepared_geometry:
+            source = {**source, "cameras": streams, "world_from_lidar": lidar_pose,
+                      "world_from_ego": rigid_transform(row["world_from_ego"])}
         output.append(source)
     return output
 

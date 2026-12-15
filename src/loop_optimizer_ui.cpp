@@ -30,6 +30,7 @@ std::optional<LoopOptimizationResult> impact;
 std::filesystem::path solved_revision;
 std::vector<std::filesystem::path> solved_trajectories;
 std::string error;
+bool update_after_solve{}, pending_map_update{};
 }
 
 LoopOptimizationResult OptimizeLoopTrajectories(const std::filesystem::path& review,
@@ -48,7 +49,7 @@ LoopOptimizationResult AnalyzeLoopImpact(const std::filesystem::path& graph, int
 }
 
 namespace {
-void Poll(const std::filesystem::path& saved_review, std::size_t approved)
+void Poll(const std::filesystem::path& saved_review, bool awaiting_export, std::size_t approved)
 {
   try {
     if (auto selected = picker.Poll()) {
@@ -64,6 +65,11 @@ void Poll(const std::filesystem::path& saved_review, std::size_t approved)
     }
     if (running.valid() && running.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       result = running.get();
+      if (pending_map_update && !awaiting_export && solved_revision == saved_review &&
+          result->report.value("solver_success", false)) {
+        OpenLoopMapUpdate(result->directory, LoopMapVoxel(), false);
+      }
+      pending_map_update = false;
     }
     if (measuring.valid() && measuring.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       impact = measuring.get();
@@ -181,6 +187,7 @@ void ResetLoopOptimizer()
   solved_revision.clear();
   reading_revision.clear();
   solved_trajectories.clear();
+  pending_map_update = false;
   error.clear();
   if (picker.Active()) picker.Cancel();
 }
@@ -194,7 +201,7 @@ bool LoopOptimizerBusy()
 std::optional<int> DrawLoopOptimizer(const std::filesystem::path& saved_review, bool awaiting_export,
                                      std::size_t approved, int selected_approved)
 {
-  Poll(saved_review, approved);
+  Poll(saved_review, awaiting_export, approved);
   PollLoopRpe();
   if (auto fused = PollLoopGnss()) {
     ResetLoopMaps();
@@ -237,6 +244,7 @@ std::optional<int> DrawLoopOptimizer(const std::filesystem::path& saved_review, 
   }
   if (removed) trajectories.erase(trajectories.begin() + static_cast<std::ptrdiff_t>(*removed));
   ImGui::BeginDisabled(trajectories.empty() || saved_review.empty() || awaiting_export || !approved);
+  ImGui::Checkbox("Update 3D maps after optimization", &update_after_solve);
   if (ImGui::Button("Optimize poses")) {
     ResetLoopMaps();
     ResetLoopRpe();
@@ -246,6 +254,7 @@ std::optional<int> DrawLoopOptimizer(const std::filesystem::path& saved_review, 
     impact.reset();
     solved_revision = saved_review;
     solved_trajectories = trajectories;
+    pending_map_update = update_after_solve;
     try {
       running = std::async(std::launch::async, OptimizeLoopTrajectories, saved_review, trajectories);
     } catch (const std::exception& problem) {
@@ -290,7 +299,7 @@ std::optional<int> DrawLoopOptimizer(const std::filesystem::path& saved_review, 
       DrawLoopGnss(result->directory, stale || LoopOptimizerBusy());
     }
     DrawLoopRpe(result->directory, stale);
-    DrawLoopMapControls(result->directory, report.at("pose_count").get<std::size_t>(), stale);
+    DrawLoopMapControls(result->directory, stale);
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   DrawLoopMapDialog();

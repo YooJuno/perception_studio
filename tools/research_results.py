@@ -2,6 +2,7 @@
 
 import argparse
 from collections import defaultdict
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -298,12 +299,40 @@ def import_alpamayo(targets, manifest, step_ns, trajectory_set, sample):
         captures[key] = row
     for target in targets:
         key = (target["scene"], target["frame"])
-        row = captures.pop(key)
+        row = captures.pop(key, None)
+        if row is None:
+            raise ValueError(f"Missing Alpamayo output for {key}")
         if row["timestamp_ns"] != target["timestamp_ns"] or row["timestamp_domain"] != target["timestamp_domain"]:
             raise ValueError(f"VLA t0 differs from the trajectory target for {key}")
         path = manifest.parent / row["output"]
         coordinates = load_file(path)["pred_xyz"]
-        yield vla_trajectory(target, coordinates, step_ns, trajectory_set, sample)
+        result = vla_trajectory(target, coordinates, step_ns, trajectory_set, sample)
+        summary = manifest.parent / row["summary"] if row.get("summary") else path.with_name("output.json")
+        if row.get("summary") or summary.is_file():
+            if summary.stat().st_size > 1024 * 1024:
+                raise ValueError("Alpamayo's output.json exceeds the review size limit")
+            payload = summary.read_bytes()
+            details = json.loads(payload)
+            if details.get("pred_xyz_shape") != list(coordinates.shape) or details.get("finite") is not True:
+                raise ValueError(f"Alpamayo output.json does not describe the trajectory tensor for {key}")
+            if "sample_id" in row and details.get("sample_id") != row["sample_id"]:
+                raise ValueError(f"Alpamayo sample identity differs from the manifest for {key}")
+            provenance = {"trajectory_set": trajectory_set, "sample": sample, "output_json_sha256": sha256(payload).hexdigest()}
+            text = details.get("text", {})
+            for source, name in (("cot", "causal_explanation"), ("answer", "answer")):
+                if source not in text:
+                    continue
+                candidates = np.asarray(text[source], dtype=object)
+                if candidates.shape != coordinates.shape[:3] or not all(isinstance(item, str) for item in candidates.flat):
+                    raise ValueError(f"Alpamayo text does not align with trajectory candidates for {key}")
+                message = candidates[0, trajectory_set, sample].strip()
+                if message:
+                    provenance[name] = message
+            nav = details.get("input_source", {}).get("nav_text")
+            if isinstance(nav, str) and nav.strip():
+                provenance["navigation_instruction"] = nav.strip()
+            result["vla"] = provenance
+        yield result
     if captures:
         raise ValueError("VLA manifest includes frames outside the evaluation set")
 

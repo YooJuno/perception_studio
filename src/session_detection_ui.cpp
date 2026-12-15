@@ -1,4 +1,6 @@
 #include "session_detection_ui.hpp"
+#include "camera_lidar_preview.hpp"
+#include "loop_maps_ui.hpp"
 #include "session_labels.hpp"
 #include "nuscenes_track_review_ui.hpp"
 #include "session_review_bundle_ui.hpp"
@@ -6,6 +8,7 @@
 
 #include <imgui.h>
 #include <lidar_viewer/config.hpp>
+#include <lidar_viewer/file_dialog.hpp>
 #include <lidar_viewer/learned_detector.hpp>
 #include <lidar_viewer/platform.hpp>
 #include <lidar_viewer/training_job.hpp>
@@ -49,22 +52,33 @@ struct DetectionRun {
   std::vector<ReviewCase> cases;
 };
 
+struct ApprovedBundle {
+  fs::path directory;
+  const char* name;
+  std::size_t frames, boxes;
+  bool roads;
+};
+
 struct DetectionDialog {
   std::shared_ptr<const PreparedSession> session;
   std::size_t frame{}, model{};
   float score = .35f;
-  bool show{}, sweeps{}, running{}, cancelled{}, all_scenes{};
+  float map_voxel = .4f;
+  bool show{}, sweeps{}, running{}, cancelled{}, all_scenes{}, export_approved{}, checked_approvals{}, build_roads{};
   double next_log_poll{};
-  fs::path job, python_root;
+  fs::path job, python_root, road_report;
+  std::vector<fs::path> map_graphs, map_reports;
   std::map<std::string_view, DetectorModelInstallation> installations;
   std::optional<DetectionRun> result;
-  std::string error, progress;
+  std::vector<ApprovedBundle> bundles;
+  std::string error, progress, export_error;
   json queue;
   ImVec2 viewport_size{};
 };
 
 DetectionDialog dialog;
 lidar_viewer::TrainingJob worker;
+lidar_viewer::FileDialog graph_picker;
 
 const std::string& Scene() { return dialog.session->frames.at(dialog.frame).scene; }
 
@@ -164,6 +178,26 @@ fs::path QueueDirectory(const fs::path& cache)
   return cache / "queues" / key.str();
 }
 
+void ReadApprovedBundles(const fs::path& directory)
+{
+  std::ifstream stream(directory / "exports.json");
+  const auto exports = json::parse(stream);
+  if (exports.at("type") != "ApprovedSceneExports" || exports.at("schema_version") != 1 || exports.at("scene") != Scene())
+    throw std::runtime_error("The approved exports belong to another scene or format.");
+  std::vector<ApprovedBundle> bundles;
+  for (const auto& bundle : exports.at("bundles")) {
+    const auto folder = bundle.at("folder").get<std::string>();
+    const char* name = folder == "reviewed-frames" ? "Reviewed frames" : folder == "reviewed-tracks" ? "Reviewed tracks" : nullptr;
+    const auto path = directory / fs::u8path(folder);
+    if (!name || !fs::is_regular_file(path / "bundle.json"))
+      throw std::runtime_error("An approved export is missing or has an unknown type.");
+    bundles.push_back({path, name, bundle.at("frames").get<std::size_t>(),
+                       bundle.at("approved_boxes").get<std::size_t>(), bundle.value("road_labels", false)});
+  }
+  dialog.bundles = std::move(bundles);
+  dialog.checked_approvals = true;
+}
+
 void ReadQueue()
 {
   const auto path = dialog.job / "queue.json";
@@ -176,11 +210,30 @@ void ReadQueue()
           fs::weakly_canonical(dialog.session->manifest.parent_path())) {
     throw std::runtime_error("The processing queue belongs to another recording.");
   }
+  dialog.bundles.clear();
+  dialog.road_report.clear();
+  dialog.map_reports.clear();
+  dialog.checked_approvals = false;
+  dialog.export_error.clear();
   for (const auto& job : report.at("jobs")) {
     const auto status = job.at("status").get<std::string>();
-    if (job.at("scene") == Scene() && job.at("stage") == "camera_labels" &&
-        (status == "complete" || status == "cached") && job.contains("output")) {
-      dialog.result = ReadRun(fs::u8path(job.at("output").get<std::string>()) / "result");
+    if ((status != "complete" && status != "cached") || !job.contains("output")) continue;
+    const auto output = fs::u8path(job.at("output").get<std::string>());
+    if (job.at("stage") == "loop_maps") {
+      const auto comparison = output / "maps-1" / "comparison.json";
+      if (fs::is_regular_file(comparison)) dialog.map_reports.push_back(comparison);
+    } else if (job.at("scene") != Scene()) continue;
+    else if (job.at("stage") == "camera_labels") dialog.result = ReadRun(output / "result");
+    else if (job.at("stage") == "road_labels") {
+      const auto road_report = output / "result" / "report.json";
+      if (fs::is_regular_file(road_report)) dialog.road_report = road_report;
+    }
+    else if (job.at("stage") == "training_export") {
+      try {
+        ReadApprovedBundles(output);
+      } catch (const std::exception&) {
+        dialog.export_error = "Could not open the saved export. Update results to rebuild it.";
+      }
     }
   }
   dialog.queue = std::move(report);
@@ -204,9 +257,21 @@ void StartDetection(const fs::path& directory)
   } else scenes.insert(Scene());
   for (const auto& scene : scenes) command.insert(command.end(), {"--scene", scene});
   if (dialog.sweeps) command.emplace_back("--sweeps");
+  if (dialog.export_approved) command.emplace_back("--export-approved");
+  if (dialog.build_roads) {
+    const auto cache = directory.parent_path() / "datasets" / "nuscenes-road-map-v1.3";
+    command.insert(command.end(), {"--road-map-cache", cache.u8string()});
+  }
+  for (const auto& graph : dialog.map_graphs) command.insert(command.end(), {"--map-graph", graph.u8string()});
+  if (!dialog.map_graphs.empty()) command.insert(command.end(), {"--map-voxel", std::to_string(dialog.map_voxel)});
   worker.StartCommand(command, dialog.job / "run.log");
   dialog.result.reset();
   dialog.queue = {};
+  dialog.bundles.clear();
+  dialog.road_report.clear();
+  dialog.map_reports.clear();
+  dialog.checked_approvals = false;
+  dialog.export_error.clear();
   dialog.running = true;
   dialog.cancelled = false;
   dialog.next_log_poll = 0.;
@@ -267,14 +332,20 @@ void DrawQueue()
   ImGui::Text("%zu / %zu steps complete  ·  %zu reused", completed, jobs.size(), reused);
   if (!ImGui::BeginTable("Scene processing steps", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
       ImGuiTableFlags_SizingStretchProp, {0.f, std::min(170.f, ImGui::GetFrameHeightWithSpacing() * (jobs.size() + 1))})) return;
-  ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthFixed, 95.f);
+  ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed, 95.f);
   ImGui::TableSetupColumn("Step", ImGuiTableColumnFlags_WidthStretch);
   ImGui::TableSetupColumn("State", ImGuiTableColumnFlags_WidthFixed, 85.f);
   ImGui::TableSetupScrollFreeze(0, 1);
   ImGui::TableHeadersRow();
   for (const auto& job : jobs) {
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(job.at("scene").get_ref<const std::string&>().c_str());
+    if (job.contains("graph")) {
+      const auto graph = fs::u8path(job.at("graph").get<std::string>());
+      ImGui::TextUnformatted(graph.filename().u8string().c_str());
+      ImGui::SetItemTooltip("%s", graph.u8string().c_str());
+    } else {
+      ImGui::TextUnformatted(job.at("scene").get_ref<const std::string&>().c_str());
+    }
     ImGui::TableNextColumn();
     ImGui::TextWrapped("%s", job.at("name").get_ref<const std::string&>().c_str());
     ImGui::TableNextColumn();
@@ -284,6 +355,72 @@ void DrawQueue()
         state == "cancelled" ? "Stopped" : state == "outdated" ? "Changed" : "Failed");
   }
   ImGui::EndTable();
+}
+
+void DrawMapSettings()
+{
+  if (auto file = graph_picker.Poll()) {
+    if (!file->error.empty()) dialog.error = file->error;
+    if (!file->path.empty()) {
+      try {
+        const auto path = fs::canonical(file->path);
+        std::ifstream stream(path);
+        const auto graph = json::parse(stream);
+        if (path.filename() != "summary.json" || graph.value("type", "") != "LoopPoseGraph" ||
+            graph.value("schema_version", 0) != 1 || !graph.contains("scan_poses"))
+          throw std::runtime_error("Choose a pose graph summary.json with scan poses.");
+        if (std::find(dialog.map_graphs.begin(), dialog.map_graphs.end(), path.parent_path()) == dialog.map_graphs.end())
+          dialog.map_graphs.push_back(path.parent_path());
+        dialog.error.clear();
+      } catch (const std::exception& error) {
+        dialog.error = error.what();
+      }
+    }
+  }
+  if (!ImGui::TreeNode("3D maps")) return;
+  ImGui::BeginDisabled(graph_picker.Active());
+  if (ImGui::Button("Add pose graph…")) {
+    try {
+      graph_picker.OpenFile(dialog.map_graphs.empty() ? dialog.session->manifest.parent_path() : dialog.map_graphs.back());
+    } catch (const std::exception& error) {
+      dialog.error = error.what();
+    }
+  }
+  ImGui::EndDisabled();
+  std::optional<std::size_t> remove;
+  for (std::size_t i = 0; i < dialog.map_graphs.size(); ++i) {
+    const auto& graph = dialog.map_graphs[i];
+    ImGui::PushID(static_cast<int>(i));
+    ImGui::TextUnformatted(graph.filename().u8string().c_str());
+    ImGui::SetItemTooltip("%s", graph.u8string().c_str());
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Remove")) remove = i;
+    ImGui::PopID();
+  }
+  if (remove) dialog.map_graphs.erase(dialog.map_graphs.begin() + static_cast<std::ptrdiff_t>(*remove));
+  if (!dialog.map_graphs.empty()) {
+    ImGui::SetNextItemWidth(115);
+    ImGui::SliderFloat("Voxel (m)", &dialog.map_voxel, .2f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
+  }
+  ImGui::TreePop();
+}
+
+void DrawApprovedBundles()
+{
+  if (!dialog.export_error.empty()) ImGui::TextWrapped("%s", dialog.export_error.c_str());
+  if (!dialog.checked_approvals) return;
+  if (dialog.bundles.empty()) {
+    ImGui::TextDisabled("No approved boxes in this detection result.");
+    return;
+  }
+  for (const auto& bundle : dialog.bundles) {
+    ImGui::PushID(bundle.name);
+    ImGui::TextWrapped("%s · %zu frame%s · %zu box%s%s", bundle.name, bundle.frames, bundle.frames == 1 ? "" : "s",
+                       bundle.boxes, bundle.boxes == 1 ? "" : "es", bundle.roads ? " · Road labels" : "");
+    SameLineIfFits("Copy bundle path");
+    if (ImGui::SmallButton("Copy bundle path")) ImGui::SetClipboardText(bundle.directory.u8string().c_str());
+    ImGui::PopID();
+  }
 }
 
 void ReviewFrame(std::size_t frame, const DetectionRun& run)
@@ -398,6 +535,12 @@ void DrawSceneDetection(const fs::path& cache)
         dialog.score = settings.at("score").get<float>();
         dialog.sweeps = settings.at("sweeps").get<bool>();
         dialog.all_scenes = request.at("scenes").size() > 1;
+        dialog.export_approved = request.value("export_approved", false);
+        dialog.build_roads = request.value("road_labels", false);
+        if (const auto maps = request.find("map_queue"); maps != request.end()) {
+          dialog.map_voxel = maps->at("voxel_m").get<float>();
+          for (const auto& graph : maps->at("graphs")) dialog.map_graphs.push_back(fs::u8path(graph.get<std::string>()));
+        }
       } else dialog.sweeps = true;
     } catch (const std::exception& error) {
       dialog.error = error.what();
@@ -439,6 +582,10 @@ void DrawSceneDetection(const fs::path& cache)
     ImGui::SliderFloat("Minimum score", &dialog.score, .10f, 1.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     ImGui::Checkbox("Track at full LiDAR rate", &dialog.sweeps);
     ImGui::Checkbox("Process all scenes in this recording", &dialog.all_scenes);
+    ImGui::Checkbox("Build road labels", &dialog.build_roads);
+    ImGui::SetItemTooltip("The first run downloads the official nuScenes map expansion (399 MB).");
+    ImGui::Checkbox("Export approved training bundles", &dialog.export_approved);
+    DrawMapSettings();
     ImGui::EndDisabled();
     if (dialog.running) {
       ImGui::BeginDisabled(dialog.cancelled);
@@ -447,7 +594,7 @@ void DrawSceneDetection(const fs::path& cache)
       ImGui::TextWrapped("%s", dialog.cancelled ? "Cancelling…" : dialog.progress.empty() ?
                          "Checking scene inputs…" : dialog.progress.c_str());
     } else {
-      ImGui::BeginDisabled(!Installed(dialog.model) || cache.empty());
+      ImGui::BeginDisabled(!Installed(dialog.model) || cache.empty() || graph_picker.Active());
       if (PrimaryAction("Update results")) {
         try { StartDetection(cache); }
         catch (const std::exception& error) { dialog.error = error.what(); }
@@ -458,6 +605,24 @@ void DrawSceneDetection(const fs::path& cache)
       if (dialog.cancelled) ImGui::TextDisabled("%s", dialog.progress.c_str());
     }
     DrawQueue();
+    if (!dialog.running) {
+      ImGui::BeginDisabled(LoopMapsBusy());
+      for (std::size_t i = 0; i < dialog.map_reports.size(); ++i) {
+        const auto label = dialog.map_reports.size() == 1 ? std::string("Open 3D maps…")
+            : "Open 3D maps " + std::to_string(i + 1) + "…";
+        if (ImGui::Button(label.c_str())) {
+          OpenSavedLoopMaps(dialog.map_reports[i]);
+          ImGui::CloseCurrentPopup();
+          break;
+        }
+      }
+      ImGui::EndDisabled();
+    }
+    if (!dialog.running && !dialog.road_report.empty() && ImGui::Button("Review road labels…")) {
+      OpenCameraLidarPreview(dialog.session, dialog.frame, {}, {}, dialog.road_report);
+      ImGui::CloseCurrentPopup();
+    }
+    DrawApprovedBundles();
     if (!dialog.running && dialog.result) DrawRun(*dialog.result);
   } catch (const std::exception& error) {
     dialog.error = error.what();

@@ -12,8 +12,10 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 if __package__:
+    from .nuscenes_download import install_lock
     from .spatial_retrieval_inputs import download, read_json, safe_asset, sha256, tables, write_json, VERSION
 else:
+    from nuscenes_download import install_lock
     from spatial_retrieval_inputs import download, read_json, safe_asset, sha256, tables, write_json, VERSION
 
 
@@ -196,13 +198,49 @@ def ground_truth_scene(recording, source, sample):
     return validate_scene(scene)
 
 
+def prepare_directory(args):
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".occ3d-mini-", dir=args.output.parent) as directory:
+        stage = Path(directory) / "result"
+        stage.mkdir()
+        record = prepare(args, stage)
+        write_json(stage / "provenance.json", record)
+        if os.path.lexists(args.output):
+            raise FileExistsError("Another process created the output directory")
+        stage.rename(args.output)
+
+
+def install(args):
+    if not (args.dataset_root / VERSION / "sample.json").is_file():
+        raise ValueError("Select the original nuScenes Mini folder containing v1.0-mini")
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with install_lock(args.output.parent / f".{args.output.name}.lock"):
+        if args.output.is_dir():
+            provenance = read_json(args.output / "provenance.json")
+            if (provenance.get("type") == "Occ3DMiniInputs" and provenance.get("schema_version") == 1
+                    and provenance["dataset"]["tables_sha256"] == tables(args.dataset_root)):
+                return
+            raise ValueError("The installed labels have a different nuScenes Mini source")
+        args.source.mkdir(parents=True, exist_ok=True)
+        with install_lock(args.source / ".download.lock"):
+            try:
+                check_files(args.source)
+            except (OSError, ValueError):
+                needed = sum(size for name, (size, _) in FILES.items()
+                             if not (args.source / name).is_file() or (args.source / name).stat().st_size != size)
+                if shutil.disk_usage(args.source).free < needed + 100_000_000:
+                    raise ValueError("Occ3D needs enough free space for its 2.89 GB source archives")
+                fetch(args)
+        prepare_directory(args)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="action", required=True)
-    for name in ("fetch", "prepare", "scene"):
+    for name in ("fetch", "prepare", "install", "scene"):
         command = commands.add_parser(name)
         command.add_argument("--source", type=Path, required=True)
-        if name == "prepare":
+        if name in ("prepare", "install"):
             command.add_argument("--dataset-root", type=Path, required=True)
         if name == "scene":
             command.add_argument("--recording", type=Path, required=True)
@@ -217,6 +255,10 @@ def main():
         if args.action == "fetch":
             fetch(args)
             return
+        if args.action == "install":
+            install(args)
+            print(args.output)
+            return
         if os.path.lexists(args.output):
             raise FileExistsError("Choose a new Occ3D Mini input directory")
         args.output.parent.mkdir(parents=True, exist_ok=True)
@@ -228,14 +270,7 @@ def main():
             save_scene(args.output, ground_truth_scene(args.recording, args.source, args.sample))
             print(args.output)
             return
-        with TemporaryDirectory(prefix=".occ3d-mini-", dir=args.output.parent) as directory:
-            stage = Path(directory) / "result"
-            stage.mkdir()
-            record = prepare(args, stage)
-            write_json(stage / "provenance.json", record)
-            if os.path.lexists(args.output):
-                raise FileExistsError("Another process created the output directory")
-            stage.rename(args.output)
+        prepare_directory(args)
         print(args.output)
     except (AssertionError, KeyError, OSError, RuntimeError, TypeError, ValueError, tarfile.TarError) as error:
         parser.exit(1, f"Occ3D inputs: {error}\n")

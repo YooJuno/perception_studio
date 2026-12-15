@@ -14,7 +14,7 @@ struct ImGuiStyle;
 
 namespace perception {
 enum class Workspace { Vision, Lidar };
-enum class SessionReview { Labels, DatasetTracks, SceneDetection };
+enum class SessionReview { Labels, DatasetTracks, SceneDetection, CameraLidar };
 struct PreparedSession;
 struct PreparedVisionInput {
   std::string name;
@@ -51,6 +51,8 @@ void OpenIndustrialWorkspace();
 void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace workspace,
                         std::filesystem::path review_root = {}, bool open_scene = false);
 void OpenPreparedSessionReview(SessionReview review);
+void OpenPreparedRoadLabels(const std::filesystem::path& report);
+void OpenPreparedTrackCoverage(const std::filesystem::path& run);
 std::vector<std::string> WorkspaceSessionInput(Workspace workspace);
 bool PreparedVisionFrameRequestPending();
 std::optional<PreparedVisionFrameRequest> TakePreparedVisionFrameRequest();

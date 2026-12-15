@@ -12,11 +12,13 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
+    from .processing_queue import stable_hash
     from .research_results import records
     from .perception_data import (
         DETECTOR_CLASSES, _rotation_quaternion, kitti_pose_tracks, rigid_transform, world_lidar_at_scan,
     )
 else:
+    from processing_queue import stable_hash
     from research_results import records
     from perception_data import (
         DETECTOR_CLASSES, _rotation_quaternion, kitti_pose_tracks, rigid_transform, world_lidar_at_scan,
@@ -35,11 +37,6 @@ STAGES = {
 }
 VERSIONS = ("mapping_profile", "detector_model", "tracking_profile", "label_profile")
 ARTIFACTS = ("teacher_predictions", "reviewed_labels", "reference_map")
-
-
-def stable_hash(value):
-    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False, allow_nan=False, separators=(",", ":"))
-    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
 @lru_cache(maxsize=16384)

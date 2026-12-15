@@ -1,11 +1,15 @@
 """Check the Studio export command and the training reader on a relocatable bundle."""
 
+from hashlib import sha256
 import json
 from pathlib import Path
 import struct
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path[:0] = [str(ROOT), str(ROOT / "modules/vision/python")]
@@ -81,6 +85,117 @@ def fixture(root):
     return scene, recording, labels, frames
 
 
+def road_fixture(recording, frames, root):
+    (root / "bev").mkdir(parents=True)
+    rows = {}
+    layers = ("lane_divider", "road_divider", "ped_crossing", "drivable_boundary")
+    for index, frame in enumerate(frames, 1):
+        token = frame["frame"]
+        mask = np.zeros((320, 320), dtype=np.uint8)
+        mask[:index, :] = 255
+        relative = f"bev/{token}.png"
+        assert cv2.imwrite(str(root / relative), mask)
+        rows[token] = {"scene": frame["scene"], "timestamp_ns": frame["timestamp_ns"],
+                       "bev_drivable": relative, "drivable_cells": int(np.count_nonzero(mask)),
+                       "bev_sha256": sha256((root / relative).read_bytes()).hexdigest(),
+                       "world_xy_from_bev": [[1, 0, index], [0, 1, 8], [0, 0, 1]],
+                       "bev_vectors_xy_m": {layer: [[-2, 0, 2, 0]] if layer == "lane_divider" else []
+                                            for layer in layers},
+                       "cameras": {camera["camera_id"]: {"image_size": camera["image_size"],
+                           "layers": {layer: {"projected": [[0, 3, 22, 31]], "depth_occluded": []}
+                                      for layer in layers}} for camera in frame["cameras"]}}
+    report = root / "report.json"
+    write_json(report, {"type": "NuScenesRoadLabels", "schema_version": 1,
+                        "prepared_sha256": sha256((recording / "frames.jsonl").read_bytes()).hexdigest(),
+                        "map": {"archive_sha256": "9dbc80a095b6b28d9b79fc9a43471a750dc92ca78c6d0db288fd92b34be5a144"},
+                        "bev": {"shape": [320, 320], "cell_m": .25, "origin_ego_xy_m": [-40, -40],
+                                "vector_order": ["x0", "y0", "x1", "y1"]},
+                        "visibility": {"depth_cell_px": 8}, "frames": rows})
+    return report
+
+
+def check_road_bundle(executable):
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        scene, recording, labels, frames = fixture(root)
+        report = road_fixture(recording, frames, root / "source road labels")
+        cmd = [executable, "--export-reviewed-scene", str(recording), "--labels", str(labels), "--scene", scene,
+               "--frame", frames[0]["frame"], "--frame", frames[2]["frame"]]
+        missing = json.loads(report.read_text())
+        del missing["frames"][frames[2]["frame"]]
+        partial_report = report.with_name("incomplete.json")
+        write_json(partial_report, missing)
+        output = root / "combined bundle"
+        failed = subprocess.run([*cmd, "--road-labels", str(partial_report), "--output", str(output)],
+                                capture_output=True, text=True)
+        assert failed.returncode and "does not cover selected frame" in failed.stderr and not output.exists(), failed
+        assert not list(root.glob(".combined bundle-export-*"))
+        source_mask = report.parent / f"bev/{frames[0]['frame']}.png"
+        original = source_mask.read_bytes()
+        flipped = np.flipud(cv2.imread(str(source_mask), cv2.IMREAD_GRAYSCALE))
+        assert cv2.imwrite(str(source_mask), flipped)
+        failed = subprocess.run([*cmd, "--road-labels", str(report), "--output", str(output)],
+                                capture_output=True, text=True)
+        assert failed.returncode and "mask digest differs" in failed.stderr and not output.exists(), failed
+        source_mask.write_bytes(original)
+        subprocess.run([*cmd, "--road-labels", str(report), "--output", str(output)],
+                       check=True, capture_output=True, text=True)
+        # A scene artifact must remain usable when another scene in the recording changes.
+        manifest = recording / "frames.jsonl"
+        original_manifest = manifest.read_bytes()
+        scoped = json.loads(report.read_text())
+        scoped["prepared_scene"] = {"scene": scene, "sha256": sha256(original_manifest).hexdigest()}
+        scoped_report = report.with_name("scoped.json")
+        write_json(scoped_report, scoped)
+        other = {**frames[0], "scene": "scene-0002", "frame": "f" * 32}
+        manifest.write_bytes(original_manifest + (json.dumps(other) + "\n").encode())
+        independent = root / "different unrelated scene"
+        subprocess.run([*cmd, "--road-labels", str(scoped_report), "--output", str(independent)],
+                       check=True, capture_output=True, text=True)
+        assert ReviewedSceneDataset(independent)[0]["road_labels"]["bev_drivable"].sum() == 320
+        manifest.write_bytes(manifest.read_bytes().replace(b'"sample-1"', b'"edited-sample-1"'))
+        changed = root / "changed selected scene"
+        failed = subprocess.run([*cmd, "--road-labels", str(scoped_report), "--output", str(changed)],
+                                capture_output=True, text=True)
+        assert failed.returncode and "different recording" in failed.stderr and not changed.exists(), failed
+        manifest.write_bytes(original_manifest)
+        first, camera = frames[0], frames[0]["cameras"][0]
+        transform = [row[:] for row in camera["T_camera_source"]]
+        transform[0][3] += .1
+        write_json(labels / scene / first["frame"] / "CAM_FRONT.json", {
+            "type": "PseudoLabelReview", "scene_id": first["frame"], "timestamp_ns": first["timestamp_ns"],
+            "timestamp_domain": first["timestamp_domain"], "camera_id": "CAM_FRONT", "time_alignment_verified": True,
+            "image_timestamp_ns": camera["timestamp_ns"], "image_timestamp_domain": camera["timestamp_domain"],
+            "image_size": camera["image_size"], "calibration": {**camera, "T_camera_source": transform},
+        })
+        write_revision(labels, first, 3, ["accepted", "rejected", "unreviewed"])
+        incompatible = root / "different calibration"
+        failed = subprocess.run([*cmd, "--road-labels", str(report), "--output", str(incompatible)],
+                                capture_output=True, text=True)
+        assert failed.returncode and "different camera calibration" in failed.stderr and not incompatible.exists(), failed
+        report.parent.rename(root / "roads offline")
+        recording.rename(root / "sensors offline")
+        moved = root / "training folder"
+        output.rename(moved)
+        dataset = ReviewedSceneDataset(moved)
+        assert len(dataset) == 2 and len(list((moved / "road-labels/bev").glob("*.png"))) == 2
+        for index, expected_rows in enumerate((1, 3)):
+            sample = dataset[index]
+            road = sample["road_labels"]
+            assert road["coverage"] == "map_projection" and sample["coverage"] == "reviewed_candidates"
+            assert road["bev_drivable"][:expected_rows].all() and not road["bev_drivable"][expected_rows:].any()
+            assert road["world_xy_from_bev"][0, 2] == expected_rows
+            assert road["bev_vectors_xy_m"]["lane_divider"].tolist() == [[-2, 0, 2, 0]]
+            assert road["cameras"]["CAM_FRONT"]["layers"]["lane_divider"]["projected"] == [[0, 3, 22, 31]]
+        (moved / f"road-labels/bev/{frames[0]['frame']}.png").write_bytes(b"replaced")
+        try:
+            dataset[0]
+        except ValueError as error:
+            assert "mask differs from its export receipt" in str(error)
+        else:
+            raise AssertionError("Accepted a modified mask in the exported bundle")
+
+
 def check_review_bundle(executable):
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -91,8 +206,19 @@ def check_review_bundle(executable):
         subprocess.run([*cmd, "--output", str(output), *selection], check=True, capture_output=True, text=True)
         assert subprocess.run([*cmd, "--output", str(output), *selection], capture_output=True).returncode
         rejected = root / "rejected"
-        bad = subprocess.run([*cmd, "--output", str(rejected), "--frame", frames[1]["frame"]], capture_output=True, text=True)
+        bad = subprocess.run([*cmd, "--output", str(rejected), "--allow-empty", "--frame", frames[1]["frame"]],
+                             capture_output=True, text=True)
         assert bad.returncode and "no saved approvals" in bad.stderr and not rejected.exists(), bad
+
+        no_approvals = root / "no approvals"
+        no_approvals.mkdir()
+        empty_scene, empty_recording, empty_labels, empty_frames = fixture(no_approvals)
+        for frame in empty_frames:
+            write_revision(empty_labels, frame, 3, ["rejected", "rejected", "unreviewed"])
+        empty = subprocess.run([executable, "--export-reviewed-scene", str(empty_recording),
+                                "--labels", str(empty_labels), "--scene", empty_scene,
+                                "--output", str(rejected), "--allow-empty"], capture_output=True, text=True)
+        assert empty.returncode == 0 and "No approved boxes" in empty.stdout and not rejected.exists(), empty
 
         damaged = root / "partial"
         scan = Path(frames[2]["lidar"])
@@ -169,4 +295,5 @@ def check_track_bundle(executable):
 
 if __name__ == "__main__":
     check_review_bundle(sys.argv[1])
+    check_road_bundle(sys.argv[1])
     check_track_bundle(sys.argv[1])

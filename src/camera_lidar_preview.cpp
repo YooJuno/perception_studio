@@ -3,8 +3,10 @@
 #include "fusion_results.hpp"
 #include "industrial_image.hpp"
 #include "perception/lidar_session.hpp"
+#include "road_label_results.hpp"
 #include "scene.hpp"
 #include "session_detection_ui.hpp"
+#include "session_labels.hpp"
 
 #include <Eigen/Core>
 #include <imgui.h>
@@ -95,6 +97,11 @@ ImU32 IssueColor(FusionIssueKind kind)
   return MissedColor;
 }
 
+struct LoadedRoadReport {
+  std::filesystem::path file;
+  std::shared_ptr<const RoadLabelReport> labels;
+};
+
 struct CameraLidarPreview {
   std::shared_ptr<const PreparedSession> session;
   std::function<void(std::size_t, std::string_view)> use_in_3d;
@@ -104,15 +111,23 @@ struct CameraLidarPreview {
   std::optional<std::vector<KittiPoint>> scan;
   std::unique_ptr<studio::render::Renderer> renderer;
   studio::render::Texture texture;
+  studio::render::Texture road_texture;
   std::vector<ProjectedPoint> points;
   std::shared_ptr<const FusionReport> report;
+  std::vector<LoadedRoadReport> road_reports;
+  std::optional<RoadLabelFrame> road_frame;
   std::optional<FusionResults> results;
   std::optional<IssueReview> issue;
   std::vector<ProjectedBox> boxes;
   std::filesystem::path results_file;
+  std::filesystem::path road_file;
+  std::filesystem::path bundled_labels;
   std::filesystem::path single_submission, pending_single_submission;
   std::string error;
+  std::string boxes_error;
   std::string results_error;
+  std::string road_error;
+  std::string road_job_scene;
   std::string navigation_notice;
   std::string transition_error;
   std::string preferred_camera;
@@ -128,6 +143,8 @@ struct CameraLidarPreview {
   bool show_missed = true;
   bool show_summary = false;
   bool project_boxes = true;
+  bool show_road = false;
+  bool show_bev = false;
 };
 
 struct CachedPreviewReport {
@@ -135,6 +152,8 @@ struct CachedPreviewReport {
   std::shared_ptr<const FusionReport> report;
   std::filesystem::path results_file, single_submission;
   ComparisonSource source;
+  std::vector<LoadedRoadReport> road_reports;
+  bool show_road;
 };
 
 std::optional<CameraLidarPreview> preview;
@@ -160,6 +179,11 @@ void DrawPreviewLayers(CameraLidarPreview& state)
     constexpr char label[] = "LiDAR points";
     SameLineIfWidthFits(CheckboxWidth(label));
     ImGui::Checkbox(label, &state.show_points);
+    if (!state.bundled_labels.empty()) {
+      constexpr char boxes_label[] = "Approved boxes";
+      SameLineIfWidthFits(CheckboxWidth(boxes_label));
+      if (ImGui::Checkbox(boxes_label, &state.show_boxes)) state.project_boxes = true;
+    }
     return;
   }
 
@@ -452,7 +476,8 @@ void DrawFrameNavigation(CameraLidarPreview& state)
 void RefreshBoxes(CameraLidarPreview& state)
 {
   state.boxes.clear();
-  if (!state.show_boxes || !state.results) return;
+  state.boxes_error.clear();
+  if (!state.show_boxes) return;
   const auto& camera = state.frame.cameras[state.camera];
   const ReviewCamera view{camera, *camera.geometry, "session_calibration"};
   const auto add = [&](const ReviewBox& box, std::optional<double> score, ImU32 color, const char* outcome) {
@@ -460,6 +485,17 @@ void RefreshBoxes(CameraLidarPreview& state)
       state.boxes.push_back({std::move(*projection), box.label, score, color, outcome});
     }
   };
+
+  if (!state.results) {
+    if (!state.report && !state.bundled_labels.empty()) {
+      try {
+        const auto saved = LoadLabelReview(state.frame, state.bundled_labels, false);
+        if (!saved.archived) throw std::runtime_error("This frame is missing the exported review receipt.");
+        for (const auto& box : saved.boxes) add(box, {}, IM_COL32(233, 151, 255, 255), "Approved 3D box");
+      } catch (const std::exception& problem) { state.boxes_error = problem.what(); }
+    }
+    return;
+  }
 
   if (state.issue) {
     const auto kind = state.issue->filter.kind;
@@ -531,12 +567,61 @@ void StartPreviewReport(CameraLidarPreview& state, const std::filesystem::path& 
   state.results_error.clear();
 }
 
+void RefreshRoadFrame(CameraLidarPreview& state)
+{
+  state.road_frame.reset();
+  state.road_texture = {};
+  state.road_file.clear();
+  state.road_error.clear();
+  try {
+    for (const auto& report : state.road_reports) {
+      if (auto frame = FindRoadLabels(*report.labels, state.frame, state.frame.cameras.at(state.camera))) {
+        state.road_frame = std::move(frame);
+        state.road_file = report.file;
+        return;
+      }
+    }
+  } catch (const std::exception& problem) {
+    state.road_error = problem.what();
+  }
+}
+
+void LoadRoadReport(CameraLidarPreview& state, const std::filesystem::path& file)
+{
+  auto labels = ReadRoadLabelReport(file, *state.session);
+  auto& reports = state.road_reports;
+  reports.erase(std::remove_if(reports.begin(), reports.end(), [&](const auto& previous) {
+    return previous.file == file;
+  }), reports.end());
+  reports.insert(reports.begin(), {file, std::move(labels)});
+  constexpr std::size_t recent_reports = 8;
+  if (reports.size() > recent_reports) reports.pop_back();
+  state.show_road = true;
+  state.show_bev = false;
+  state.show_points = false;
+  state.show_boxes = !state.bundled_labels.empty() && !state.report;
+  state.project_boxes = true;
+  state.show_summary = false;
+  state.results_error.clear();
+  RefreshRoadFrame(state);
+}
+
+void StartRoadReport(CameraLidarPreview& state, const std::filesystem::path& reports_root)
+{
+  const auto root = reports_root.parent_path();
+  report_job.StartRoadLabels(state.session->manifest, root / "road-labels",
+                             root / "datasets" / "nuscenes-road-map-v1.3", state.frame.scene);
+  state.road_job_scene = state.frame.scene;
+  state.results_error.clear();
+}
+
 void PollPreviewReport()
 {
   if (!report_job.Active()) return;
   try {
     if (const auto file = report_job.Poll(); file && preview) {
-      LoadPreviewReport(*preview, *file, true, std::exchange(preview->pending_single_submission, {}));
+      if (!preview->road_job_scene.empty()) LoadRoadReport(*preview, *file);
+      else LoadPreviewReport(*preview, *file, true, std::exchange(preview->pending_single_submission, {}));
     }
   } catch (const std::exception& problem) {
     if (preview) {
@@ -544,6 +629,7 @@ void PollPreviewReport()
       preview->results_error = problem.what();
     }
   }
+  if (preview && !report_job.Active()) preview->road_job_scene.clear();
 }
 
 void ReadPickedResults(CameraLidarPreview& state, const std::filesystem::path& reports_root)
@@ -555,6 +641,10 @@ void ReadPickedResults(CameraLidarPreview& state, const std::filesystem::path& r
     if (!picked->error.empty()) {
       state.results_error = picked->error;
     } else if (!picked->path.empty()) {
+      if (!compare && IsRoadLabelReport(picked->path)) {
+        LoadRoadReport(state, picked->path);
+        return;
+      }
       const bool provenance = picked->path.filename() == "provenance.json";
       const bool submission = !provenance && IsNuScenesSubmission(picked->path);
       if (compare) {
@@ -589,13 +679,18 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   if (!summary) state.show_summary = false;
   const bool can_build = state.can_build_report && !reports_root.empty();
   if (report_job.Active()) {
-    ImGui::TextDisabled("Preparing report...");
+    if (state.road_job_scene.empty()) ImGui::TextDisabled("Preparing report...");
+    else {
+      ImGui::TextDisabled("Preparing road labels for %s", state.road_job_scene.c_str());
+      SameLineIfFits("Stop");
+      if (ImGui::Button("Stop")) report_job.Cancel();
+    }
   }
   ImGui::BeginDisabled(results_picker.Active() || report_job.Active());
   if (ImGui::Button("Open results...")) {
     try {
-      results_picker.OpenFile(state.results_file.empty() ? std::filesystem::current_path()
-                                                         : state.results_file.parent_path());
+      const auto& current = state.road_reports.empty() ? state.results_file : state.road_reports.front().file;
+      results_picker.OpenFile(current.empty() ? std::filesystem::current_path() : current.parent_path());
       state.pick_comparison = false;
     } catch (const std::exception& problem) {
       state.results_error = problem.what();
@@ -604,7 +699,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   if (ImGui::BeginItemTooltip()) {
     ImGui::TextUnformatted(can_build ? "Open a Studio report, nuScenes prediction JSON, or LCF3D provenance.json."
                                      : "Open a Studio comparison report JSON.");
-    if (can_build) ImGui::TextUnformatted("Attach devkit scores with the evaluation's provenance.json.");
+    if (can_build) ImGui::TextUnformatted("Road label reports and devkit evaluation provenance.json also open here.");
     if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
     ImGui::EndTooltip();
   }
@@ -629,6 +724,33 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
       } catch (const std::exception& problem) {
         state.results_error = problem.what();
       }
+    }
+  }
+  if (can_build && !state.road_frame) {
+    constexpr char label[] = "Build road labels";
+    SameLineIfFits(label);
+    if (ImGui::Button(label)) {
+      try {
+        StartRoadReport(state, reports_root);
+      } catch (const std::exception& problem) {
+        state.results_error = problem.what();
+      }
+    }
+    ImGui::SetItemTooltip("Generate labels for this scene. First use downloads the 399 MB nuScenes map expansion.");
+  } else if (state.road_frame) {
+    constexpr char label[] = "Road labels";
+    SameLineIfWidthFits(CheckboxWidth(label));
+    if (ImGui::Checkbox(label, &state.show_road)) {
+      if (!state.show_road) state.show_bev = false;
+      else state.show_summary = false;
+    }
+    if (state.show_road) {
+      constexpr char bev_label[] = "BEV mask";
+      SameLineIfWidthFits(CheckboxWidth(bev_label));
+      ImGui::Checkbox(bev_label, &state.show_bev);
+      SameLineIfFits("Copy export path");
+      if (ImGui::Button("Copy export path")) ImGui::SetClipboardText(state.road_file.parent_path().u8string().c_str());
+      ImGui::SetItemTooltip("Copy the folder with projected labels and drivable-area PNGs.");
     }
   }
   ImGui::EndDisabled();
@@ -943,6 +1065,7 @@ void LoadCamera(CameraLidarPreview& state)
   state.texture = {};
   state.points.clear();
   state.error.clear();
+  RefreshRoadFrame(state);
   const auto& camera = state.frame.cameras[state.camera];
   const auto& geometry = *camera.geometry;
   try {
@@ -1016,9 +1139,98 @@ void DrawBoxes(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVec2 
   }
 }
 
+constexpr struct RoadStyle {
+  const char* label;
+  ImU32 color;
+} RoadStyles[]{
+  {"Lane divider", IM_COL32(255, 217, 79, 255)},
+  {"Road divider", IM_COL32(255, 135, 112, 255)},
+  {"Crosswalk", IM_COL32(106, 241, 180, 255)},
+  {"Drivable edge", IM_COL32(118, 193, 255, 255)},
+};
+
+void DrawRoadLegend(const RoadLabelFrame& road, bool bev = false)
+{
+  if (bev ? road.bev_vectors.empty() : road.segments.empty()) {
+    if (bev) return;
+    ImGui::TextDisabled("No mapped road features in this camera.");
+    return;
+  }
+  for (std::size_t i = 0; i < std::size(RoadStyles); ++i) {
+    const auto& style = RoadStyles[i];
+    if (i) SameLineIfWidthFits(ImGui::CalcTextSize(style.label).x);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(style.color), "%s", style.label);
+  }
+  if (bev) return;
+  SameLineIfWidthFits(ImGui::CalcTextSize("Depth hint").x);
+  ImGui::TextDisabled("Depth hint");
+  ImGui::SetItemTooltip("Faint marks have nearer LiDAR returns. The map uses a flat ground plane.");
+}
+
+void DrawRoadSegments(const RoadLabelFrame& road, ImDrawList& draw, ImVec2 origin, float scale)
+{
+  for (const auto& segment : road.segments) {
+    const auto& p = segment.pixels;
+    const ImVec2 first{origin.x + p[0] * scale, origin.y + p[1] * scale};
+    const ImVec2 last{origin.x + p[2] * scale, origin.y + p[3] * scale};
+    const auto color = RoadStyles[static_cast<std::size_t>(segment.layer)].color;
+    if (segment.depth_occluded) {
+      draw.AddCircleFilled({(first.x + last.x) * .5f, (first.y + last.y) * .5f}, 1.3f,
+                           (color & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 115));
+    } else {
+      draw.AddLine(first, last, IM_COL32(8, 12, 19, 225), 3.6f);
+      draw.AddLine(first, last, color, 2.f);
+    }
+  }
+}
+
+void DrawRoadMask(CameraLidarPreview& state)
+{
+  if (!state.road_texture.handle && state.road_error.empty()) {
+    try {
+      auto mask = industrial::ReadImage(state.road_frame->bev_mask, cv::IMREAD_GRAYSCALE);
+      if (mask.cols != 320 || mask.rows != 320)
+        throw std::runtime_error("The drivable-area mask has invalid dimensions.");
+      // Align ego forward with the screen top and ego left with the screen left.
+      cv::transpose(mask, mask);
+      cv::flip(mask, mask, -1);
+      cv::Mat rgba(mask.size(), CV_8UC4, cv::Scalar(24, 28, 36, 255));
+      rgba.setTo(cv::Scalar(76, 161, 211, 255), mask);
+      if (!state.renderer) state.renderer = studio::render::CreateOpenGLRenderer();
+      state.road_texture = state.renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows);
+    } catch (const std::exception& problem) {
+      state.road_error = problem.what();
+    }
+  }
+  if (!state.road_texture.handle) return;
+  ImGui::TextUnformatted("Drivable area   ·   80 m × 80 m   ·   Ego forward up");
+  DrawRoadLegend(*state.road_frame, true);
+  const auto available = ImGui::GetContentRegionAvail();
+  const float width = std::min(available.x, available.y);
+  if (width <= 0.f) return;
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - width) * .5f);
+  ImGui::Image(ImTextureID(state.road_texture.handle), {width, width});
+  const auto origin = ImGui::GetItemRectMin();
+  const ImVec2 center{origin.x + width * .5f, origin.y + width * .5f};
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->PushClipRect(origin, ImGui::GetItemRectMax(), true);
+  const float scale = width / 80.f;
+  for (const auto& vector : state.road_frame->bev_vectors) {
+    const auto& p = vector.meters;
+    const auto color = RoadStyles[static_cast<std::size_t>(vector.layer)].color;
+    draw->AddLine({center.x - p[1] * scale, center.y - p[0] * scale},
+                  {center.x - p[3] * scale, center.y - p[2] * scale}, color, 1.5f);
+  }
+  draw->AddTriangleFilled({center.x, center.y - 7.f}, {center.x - 5.f, center.y + 5.f},
+                          {center.x + 5.f, center.y + 5.f}, IM_COL32_WHITE);
+  draw->PopClipRect();
+}
+
 void DrawImage(const CameraLidarPreview& state)
 {
   if (!state.texture.handle) return;
+  const auto* road = state.show_road && state.road_frame ? &*state.road_frame : nullptr;
+  if (road) DrawRoadLegend(*road);
   const auto [width, height] = state.frame.cameras[state.camera].geometry->image_size;
   double first{}, span = 1.;
   if (state.show_points && !state.points.empty()) {
@@ -1037,12 +1249,13 @@ void DrawImage(const CameraLidarPreview& state)
   const ImVec2 size{width * scale, height * scale};
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - size.x) * .5f);
   ImGui::Image(ImTextureID(state.texture.handle), size);
-  if (!state.show_points && !state.show_boxes) return;
+  if (!state.show_points && !state.show_boxes && !road) return;
 
   const auto origin = ImGui::GetItemRectMin();
   const float radius = std::clamp(size.x / 700.f, 1.f, 2.f);
   auto* draw = ImGui::GetWindowDrawList();
   draw->PushClipRect(origin, ImGui::GetItemRectMax(), true);
+  if (road) DrawRoadSegments(*road, *draw, origin, scale);
   if (state.show_points) {
     for (const auto& p : state.points) {
       const double t = (p.range - first) / span;
@@ -1071,13 +1284,17 @@ bool CanPreviewCameraLidar(const SessionFrame& frame, std::string_view camera_ch
 
 void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std::size_t frame_index,
                             std::string_view preferred_camera,
-                            std::function<void(std::size_t, std::string_view)> use_in_3d)
+                            std::function<void(std::size_t, std::string_view)> use_in_3d,
+                            const std::filesystem::path& road_labels)
 {
   if (!session) throw std::runtime_error("A prepared recording is needed for camera and LiDAR preview.");
   CameraLidarPreview next;
   next.session = std::move(session);
   next.use_in_3d = std::move(use_in_3d);
   next.preferred_camera.assign(preferred_camera);
+  std::error_code status;
+  if (std::filesystem::is_regular_file(next.session->manifest.parent_path() / "bundle.json", status))
+    next.bundled_labels = LocalSessionLabels(*next.session);
   SetFrame(next, frame_index);
   if (!preferred_camera.empty() && next.frame.cameras.at(next.camera).channel != preferred_camera)
     throw std::runtime_error("The selected camera image is no longer available for this frame.");
@@ -1087,7 +1304,25 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
     next.results_file = std::move(cached->results_file);
     next.single_submission = std::move(cached->single_submission);
     next.source = cached->source;
+    next.road_reports = std::move(cached->road_reports);
+    next.show_road = cached->show_road;
+    if (next.show_road && !next.road_reports.empty()) {
+      next.show_points = false;
+      next.show_boxes = !next.bundled_labels.empty() && !next.report;
+    }
     ReadPreviewFrameResults(next);
+  }
+  if (!road_labels.empty()) LoadRoadReport(next, road_labels);
+  else if (next.road_reports.empty()) {
+    const auto bundle_report = next.session->manifest.parent_path() / BundledRoadReport;
+    std::error_code error;
+    if (std::filesystem::is_regular_file(bundle_report, error)) {
+      try {
+        LoadRoadReport(next, bundle_report);
+      } catch (const std::exception& problem) {
+        next.results_error = problem.what();
+      }
+    }
   }
   preview = std::move(next);
 }
@@ -1159,13 +1394,21 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   }
   if (!state.transition_error.empty()) ImGui::TextWrapped("%s", state.transition_error.c_str());
 
+  if (std::exchange(state.load_camera, false)) LoadCamera(state);
   if (const auto* summary = DrawComparison(state, reports_root)) {
     DrawReportSummary(state, *summary);
     ImGui::EndPopup();
     return;
   }
-  if (std::exchange(state.load_camera, false)) LoadCamera(state);
+  if (state.show_bev && state.road_frame) {
+    DrawRoadMask(state);
+    if (!state.road_error.empty()) ImGui::TextWrapped("%s", state.road_error.c_str());
+    ImGui::EndPopup();
+    return;
+  }
+  if (!state.road_error.empty()) ImGui::TextWrapped("%s", state.road_error.c_str());
   if (std::exchange(state.project_boxes, false)) RefreshBoxes(state);
+  if (!state.boxes_error.empty()) ImGui::TextWrapped("%s", state.boxes_error.c_str());
   if (state.issue && state.show_boxes) {
     ImGui::TextWrapped("%zu of %zu matching boxes in this camera", state.boxes.size(), state.issue->boxes.size());
   }
@@ -1184,9 +1427,10 @@ void ReleaseCameraLidarPreviewImages()
 {
   results_picker.Cancel();
   report_job.Cancel();
-  if (preview && preview->report) {
+  if (preview && (preview->report || !preview->road_reports.empty())) {
     cached_report = CachedPreviewReport{preview->session, std::move(preview->report), std::move(preview->results_file),
-                                        std::move(preview->single_submission), preview->source};
+                                        std::move(preview->single_submission), preview->source,
+                                        std::move(preview->road_reports), preview->show_road};
   }
   preview.reset();
 }

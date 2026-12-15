@@ -1,6 +1,7 @@
 #include "loop_maps.hpp"
 #include "perception/lidar_session.hpp"
 
+#include <lidar_viewer/data_io.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
@@ -16,7 +17,9 @@ namespace perception {
 namespace {
 using Json = nlohmann::json;
 namespace mapping = lidar_viewer::mapping;
+namespace fs = std::filesystem;
 using FrameKey = std::pair<std::string, std::string>;
+constexpr std::array<const char*, 2> kMapFiles{"initial.pcd", "optimized.pcd"};
 
 struct IndexedRecording {
   explicit IndexedRecording(const std::filesystem::path& path) : session(ReadPreparedSession(path))
@@ -45,16 +48,8 @@ mapping::Pose ReadMapPose(const Json& row)
   return {{values[0], values[1], values[2]}, {values[3], values[4], values[5], values[6]}};
 }
 
-}
-
-LoopMaps RebuildLoopMaps(const std::filesystem::path& graph_path, float voxel,
-                         mapping::Progress& progress)
+const Json& ScanPoses(const Json& document)
 {
-  if (!(voxel >= .2f && voxel <= 2.f)) throw std::runtime_error("Use a voxel size between 0.20 and 2 m");
-  const auto graph = std::filesystem::absolute(graph_path).lexically_normal();
-  std::ifstream stream(graph / "summary.json");
-  if (!stream) throw std::runtime_error("Open a pose graph output folder with summary.json");
-  const auto document = Json::parse(stream);
   if (document.value("type", "") != "LoopPoseGraph" || document.value("schema_version", 0) != 1) {
     throw std::runtime_error("Expected a LoopPoseGraph result");
   }
@@ -64,10 +59,53 @@ LoopMaps RebuildLoopMaps(const std::filesystem::path& graph_path, float voxel,
       rows.size() >= static_cast<std::size_t>(std::numeric_limits<int>::max())) {
     throw std::runtime_error("Graph scan pose count does not match the report");
   }
+  return rows;
+}
 
+void AddScanPoses(LoopMaps& result, const Json& row, std::size_t index)
+{
+  const bool segment_start = row.at("segment_start").get<bool>();
+  if (index == 0 && !segment_start) throw std::runtime_error("The first graph scan must start a trajectory segment");
+  const auto status = segment_start ? mapping::Status::Seed : mapping::Status::Registered;
+  const auto stamp = row.at("timestamp_ns").get<std::int64_t>();
+  result.maps[0].scans.push_back({index, stamp, status, ReadMapPose(row.at("initial"))});
+  result.maps[1].scans.push_back({index, stamp, status, ReadMapPose(row.at("optimized"))});
+}
+
+void BreakPathsAtSegments(LoopMaps& result)
+{
+  // A missing pose tells the shared map view to stop drawing the path.
+  for (auto& map : result.maps) {
+    std::vector<mapping::ScanResult> scans;
+    scans.reserve(map.scans.size());
+    for (auto& scan : map.scans) {
+      if (!scans.empty() && scan.status == mapping::Status::Seed) scans.emplace_back();
+      scans.push_back(std::move(scan));
+    }
+    map.scans = std::move(scans);
+  }
+}
+
+LoopMaps NewMapPair(float voxel)
+{
+  if (!(voxel >= .2f && voxel <= 2.f)) throw std::runtime_error("Use a voxel size between 0.20 and 2 m");
   LoopMaps result;
+  result.voxel_m = voxel;
   result.maps[0].method = result.maps[1].method = mapping::Method::Gicp;
   result.maps[1].loop_corrected = true;
+  return result;
+}
+Json ReadGraph(const fs::path& graph)
+{
+  std::ifstream stream(graph / "summary.json");
+  if (!stream) throw std::runtime_error("Open a pose graph output folder with summary.json");
+  return Json::parse(stream);
+}
+
+std::vector<FrameHandle> ResolveScanInputs(const Json& document, LoopMaps& result,
+                                          const mapping::Progress& progress)
+{
+  const auto& rows = ScanPoses(document);
   for (auto& map : result.maps) map.scans.reserve(rows.size());
   std::vector<FrameHandle> inputs;
   inputs.reserve(rows.size());
@@ -86,15 +124,11 @@ LoopMaps RebuildLoopMaps(const std::filesystem::path& graph_path, float voxel,
         !used.emplace(source, key).second) {
       throw std::runtime_error("A graph pose does not match a unique source scan: " + key.second);
     }
-    const auto initial = ReadMapPose(row.at("initial"));
-    const auto optimized = ReadMapPose(row.at("optimized"));
-    if (inputs.empty() && !row.at("segment_start").get<bool>()) {
-      throw std::runtime_error("The first graph scan must start a trajectory segment");
+    AddScanPoses(result, row, inputs.size());
+    if (!frame->second->timestamp_ns || frame->second->timestamp_domain.empty()) {
+      throw std::runtime_error("A graph scan requires a timestamp and clock domain: " + key.second);
     }
-    const auto status = row.at("segment_start").get<bool>() ? mapping::Status::Seed : mapping::Status::Registered;
-    result.maps[0].scans.push_back({inputs.size(), frame->second->timestamp_ns, status, initial});
-    result.maps[1].scans.push_back({inputs.size(), frame->second->timestamp_ns, status, optimized});
-    inputs.push_back(MakeLidarFrames({frame->second}, 0, 1).front());
+    inputs.push_back(MakeLidarFrame(*frame->second));
   }
 
   const auto& first = *result.maps[0].scans.front().pose;
@@ -104,8 +138,19 @@ LoopMaps RebuildLoopMaps(const std::filesystem::path& graph_path, float voxel,
       first.position.z != first_optimized.position.z || first.orientation_xyzw != first_optimized.orientation_xyzw)) {
     throw std::runtime_error("Graph trajectories must share a fixed first scan pose");
   }
+  return inputs;
+}
+
+LoopMaps RebuildMaps(const fs::path& graph_path, float voxel, mapping::Progress& progress, const fs::path& output)
+{
+  auto result = NewMapPair(voxel);
+  const auto graph = fs::absolute(graph_path).lexically_normal();
+  const auto document = ReadGraph(graph);
+  const auto inputs = ResolveScanInputs(document, result, progress);
+  if (inputs.empty()) return {};
   mapping::Options options;
   options.voxel_m = voxel;
+  const bool absolute_frame = document.contains("gnss");
   // Both GNSS trajectories already use the same navigation frame. Supplying
   // each trajectory as its own reference keeps the map in that frame.
   mapping::FuseTrajectoryMap(result.maps[0], inputs, options, absolute_frame ? &result.maps[0] : nullptr, progress);
@@ -114,35 +159,81 @@ LoopMaps RebuildLoopMaps(const std::filesystem::path& graph_path, float voxel,
   if (result.maps[0].map.empty() || result.maps[1].map.empty()) {
     throw std::runtime_error("The graph scans produced an empty map");
   }
-  result.directory = SaveMapPair(graph, result, {"initial.pcd", "optimized.pcd"},
-    {{"type", "LoopMapComparison"}, {"schema_version", 1}, {"voxel_m", voxel}, {"graph", (graph / "summary.json").u8string()}});
+  result.directory = SaveMapPair(output.empty() ? graph : output, result, kMapFiles,
+    {{"type", "LoopMapComparison"}, {"schema_version", 1}, {"voxel_m", voxel},
+     {"graph", (graph / "summary.json").u8string()}, {"pose_graph_snapshot", document}});
+  BreakPathsAtSegments(result);
+  return result;
+}
+}
 
-  // The shared map view breaks the path at missing poses. Use the same gap
-  // marker at segment boundaries to avoid drawing links between recordings.
-  for (auto& map : result.maps) {
-    for (std::size_t i = map.scans.size() - 1; i > 0; --i) {
-      if (map.scans[i].status == mapping::Status::Seed) {
-        map.scans.insert(map.scans.begin() + static_cast<std::ptrdiff_t>(i), mapping::ScanResult{});
-      }
+LoopMaps ReadLoopMaps(const fs::path& path)
+{
+  const auto report_path = fs::is_directory(path) ? path / "comparison.json" : path;
+  std::ifstream file(report_path);
+  if (!file) throw std::runtime_error("Choose the saved loop map comparison.json");
+  const auto report = Json::parse(file);
+  if (report.value("type", "") != "LoopMapComparison" || report.value("schema_version", 0) != 1 ||
+      !report.at("maps").is_array() || report.at("maps").size() != kMapFiles.size()) {
+    throw std::runtime_error("Expected a saved loop map comparison");
+  }
+  auto result = NewMapPair(report.at("voxel_m").get<float>());
+  result.directory = fs::absolute(report_path).parent_path();
+  for (std::size_t i = 0; i < kMapFiles.size(); ++i) {
+    const auto& metadata = report.at("maps").at(i);
+    if (metadata.at("file") != kMapFiles[i]) throw std::runtime_error("Unexpected saved loop map file");
+    const auto frame = LoadFramePoints(FrameHandle{result.directory / kMapFiles[i], InputFormat::Pcd});
+    if (frame.points.empty() || frame.points.size() != metadata.at("points").get<std::size_t>()) {
+      throw std::runtime_error(std::string("Point count does not match ") + kMapFiles[i]);
     }
+    auto& map = result.maps[i];
+    map.map.reserve(frame.points.size());
+    for (const auto& p : frame.points) map.map.push_back({p.x, p.y, p.z});
+    map.map_limit_reached = metadata.at("voxel_limit_reached").get<bool>();
+  }
+  if (const auto archive = report.find("pose_graph_snapshot"); archive != report.end()) {
+    const auto& rows = ScanPoses(*archive);
+    for (std::size_t i = 0; i < rows.size(); ++i) AddScanPoses(result, rows[i], i);
+    BreakPathsAtSegments(result);
   }
   return result;
 }
 
 int RebuildLoopMapsCommand(const std::vector<std::string>& args)
 {
-  if (args.size() != 3 && (args.size() != 5 || args[3] != "--voxel")) {
-    throw std::runtime_error("Use --rebuild-loop-maps GRAPH [--voxel M]");
-  }
+  if (args.size() < 3 || args.size() % 2 == 0)
+    throw std::runtime_error("Use --rebuild-loop-maps GRAPH [--voxel M] [--output DIRECTORY]");
   float voxel = .4f;
-  if (args.size() == 5) {
-    std::size_t length{};
-    voxel = std::stof(args[4], &length);
-    if (length != args[4].size()) throw std::runtime_error("Provide the voxel size in metres");
+  fs::path output;
+  for (std::size_t i = 3; i < args.size(); i += 2) {
+    if (args[i] == "--voxel") {
+      std::size_t length{};
+      voxel = std::stof(args[i + 1], &length);
+      if (length != args[i + 1].size()) throw std::runtime_error("Provide the voxel size in metres");
+    } else if (args[i] == "--output") {
+      output = fs::absolute(fs::u8path(args[i + 1]));
+      if (!fs::is_directory(output)) throw std::runtime_error("The loop map output directory must exist");
+    } else {
+      throw std::runtime_error("Unknown loop map option: " + args[i]);
+    }
   }
   mapping::Progress progress;
-  const auto result = RebuildLoopMaps(std::filesystem::u8path(args[2]), voxel, progress);
+  const auto result = RebuildMaps(fs::u8path(args[2]), voxel, progress, output);
   std::cout << result.directory.u8string() << '\n';
+  return 0;
+}
+
+int ListLoopMapInputsCommand(const std::vector<std::string>& args)
+{
+  if (args.size() != 3) throw std::runtime_error("Use --loop-map-inputs GRAPH");
+  const auto graph = fs::u8path(args[2]);
+  mapping::Progress progress;
+  auto maps = NewMapPair(.4f);
+  auto rows = Json::array();
+  for (const auto& scan : ResolveScanInputs(ReadGraph(graph), maps, progress)) {
+    rows.push_back({{"cloud", fs::canonical(scan.path).u8string()}, {"format", static_cast<int>(scan.format)}});
+  }
+  std::cout << rows.dump() << '\n';
   return 0;
 }
 }

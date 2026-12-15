@@ -58,6 +58,7 @@ bool NvidiaFoundationPoseSelected();
 ObjectFit EstimateFoundationPose(const Json& config, const std::filesystem::path& root, const DepthInput& depth,
                                 const cv::Mat& mask);
 Result CompareFoundationPose(const Dataset& dataset, std::size_t view, int image, int instance);
+Json XyzBopCapture(const Dataset& dataset, std::size_t index, int image, int instance);
 Result CompareFoundationPoseCandidate(const Dataset& dataset, std::size_t view, int image, int model,
                                       const SegmentedFrame& frame, std::optional<std::size_t> candidate,
                                       std::optional<int> reference = {});

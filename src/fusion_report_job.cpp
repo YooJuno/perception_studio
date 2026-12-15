@@ -35,12 +35,80 @@ void FusionReportJob::StartEvaluation(const fs::path& manifest, const fs::path& 
                                       "--official-evaluation", evaluation_directory.u8string()});
 }
 
-void FusionReportJob::StartReport(const fs::path& manifest, const fs::path& reports_root,
-                                  const std::vector<std::string>& options)
+void FusionReportJob::StartRoadLabels(const fs::path& manifest, const fs::path& reports_root,
+                                      const fs::path& cache, const std::string& scene)
 {
-  if (Active()) throw std::runtime_error("A comparison report is already being created.");
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "fusion_comparison.py";
-  if (!fs::is_regular_file(script)) throw std::runtime_error("The comparison helper is missing from this build.");
+  StartReport(manifest, reports_root, {"--cache", cache.u8string(), "--scene", scene}, "nuscenes_road_labels.py");
+}
+
+void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::path& reports_root,
+                                           const fs::path& predictions, const fs::path& reference, const std::string& model)
+{
+  StartReport(manifest, reports_root, {"--predictions", predictions.u8string(), "--reference", reference.u8string(),
+    "--model", model, "--cache", (reports_root / "upstream").u8string()}, "vector_map_review.py");
+}
+
+void FusionReportJob::StartAlpamayoReview(const fs::path& manifest, const fs::path& reports_root,
+                                          const fs::path& associations, int trajectory_set, int sample)
+{
+  StartReport(manifest, reports_root, {"--vla-manifest", associations.u8string(),
+    "--trajectory-set", std::to_string(trajectory_set), "--sample", std::to_string(sample)}, "planner_review.py");
+}
+
+void FusionReportJob::StartOccupancyForecast(const fs::path& manifest, const fs::path& reports_root,
+                                             const fs::path& labels, const std::string& scene,
+                                             const std::vector<fs::path>& tracks)
+{
+  std::vector<std::string> options{"--labels", labels.u8string()};
+  if (!scene.empty()) options.insert(options.end(), {"--scene", scene});
+  for (const auto& file : tracks) options.insert(options.end(), {"--tracks", file.u8string()});
+  StartReport(manifest, reports_root, options, "occupancy_forecast.py");
+}
+
+void FusionReportJob::StartDriveMa(const fs::path& cache, const fs::path& predictions, int repeat)
+{
+  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  std::vector<std::string> options;
+  if (!predictions.empty()) options = {"--predictions", predictions.u8string(), "--repeat", std::to_string(repeat)};
+  StartReport(cache, cache / "runs", options, "drivema_review.py");
+}
+
+void FusionReportJob::StartOccupancyStress(const fs::path& manifest, const fs::path& reports_root,
+                                           const fs::path& labels, const std::string& scene)
+{
+  StartReport(manifest, reports_root, {"--labels", labels.u8string(), "--scene", scene,
+                                     "--cache", (reports_root / "occstress").u8string()}, "occupancy_stress.py");
+}
+
+void FusionReportJob::StartLoWorld(const fs::path& manifest, const fs::path& reports_root,
+                                  const fs::path& labels, const std::string& scene)
+{
+  StartReport(manifest, reports_root, {"--labels", labels.u8string(), "--scene", scene,
+                                     "--cache", (reports_root / "lo-world").u8string()}, "lo_world_review.py");
+}
+
+void FusionReportJob::RunDriveMa(const fs::path& cache, const fs::path& images, const fs::path& checkpoint, int captures)
+{
+  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  std::vector<std::string> options{"--images", images.u8string(), "--limit", std::to_string(captures)};
+  if (!checkpoint.empty()) options.insert(options.end(), {"--checkpoint", checkpoint.u8string()});
+  StartReport(cache, cache / "runs", options, "drivema_inference.py");
+}
+
+void FusionReportJob::StartGraspReview(const fs::path& cache, const fs::path& dataset)
+{
+  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  std::vector<std::string> options;
+  if (!dataset.empty()) options = {"--dataset", dataset.u8string()};
+  StartReport(cache, cache / "runs", options, "grasp_review.py");
+}
+
+void FusionReportJob::StartReport(const fs::path& manifest, const fs::path& reports_root,
+                                  const std::vector<std::string>& options, const char* script_name)
+{
+  if (Active()) throw std::runtime_error("A report is already being created.");
+  const auto script = fs::u8path(PERCEPTION_TOOLS) / script_name;
+  if (!fs::is_regular_file(script)) throw std::runtime_error("The report helper is missing from this build.");
 #ifdef _WIN32
   const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
 #else
@@ -81,7 +149,7 @@ std::optional<fs::path> FusionReportJob::Poll()
     if (const auto newline = log.find_last_of("\r\n"); newline != std::string::npos) log.erase(0, newline + 1);
     throw std::runtime_error(log);
   }
-  throw std::runtime_error("The comparison helper did not publish a report.");
+  throw std::runtime_error("The helper did not publish a report.");
 }
 
 void FusionReportJob::Cancel()

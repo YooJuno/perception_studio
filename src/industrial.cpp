@@ -316,6 +316,12 @@ void AddGuidance(Json& report, const Calibration& calibration, const Pose& camer
   if (object.contains("T_object_tcp")) {
     const auto object_tcp = ReadPose(object.at("T_object_tcp"), "T_object_tcp");
     guidance["T_object_tcp"] = WritePose(object_tcp);
+    if (const auto definitions = report.find("cad_symmetry"); definitions != report.end()) {
+      const auto range = BopTcpSymmetryRange(*definitions, object_tcp);
+      guidance["cad_symmetry"] = {{"max_tcp_displacement_m", range.max_translation_m},
+                                    {"max_tcp_rotation_deg", range.max_rotation_deg},
+                                    {"T_object_tcp_alternative", WritePose(range.alternate)}};
+    }
     const Pose tcp = base_object * object_tcp;
     const bool accepted = TcpReferenceMatches(guidance, object, tcp);
     report[accepted ? "T_base_tcp_goal" : "T_base_tcp_candidate"] = WritePose(tcp);
@@ -371,6 +377,11 @@ Result RunJob(const std::filesystem::path& file)
     if (config.at("dataset_study").contains("metrics")) return ReadDatasetStudy(config, root);
     return RunDatasetStudy(absolute_file);
   }
+  if (config.contains("xyzibd_pose_check")) {
+    const auto& options = config.at("xyzibd_pose_check");
+    return RunXyzPoseValidation(options.value("capture", 12), options.value("voxel_m", .001),
+                                options.value("correspondence_m", .005));
+  }
   if (config.contains("observation") && config.contains("object") &&
       config.at("object").contains("T_camera_object") && !config.contains("pose_report")) {
     return RestoreObservedPose(config);
@@ -388,7 +399,7 @@ Result RunJob(const std::filesystem::path& file)
     const auto fusion = options.value("fusion", Json::object());
     auto result = PoseConsistencyResult(paths, options.value("max_position_difference_m", kDefaultViewPositionM),
       options.value("max_rotation_difference_deg", kDefaultViewRotationDeg), fusion.value("enabled", true),
-      fusion.value("voxel_m", .001), fusion.value("correspondence_m", .005));
+      fusion.value("voxel_m", .001), fusion.value("correspondence_m", .005), fusion.value("check_held_out", false));
     result.report["job"] = absolute_file.u8string();
     return result;
   }

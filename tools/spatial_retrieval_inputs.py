@@ -92,13 +92,13 @@ def checked_assets(root, dataset_root):
     return files
 
 
-def download(url, path, checksum=None):
+def download(url, path, checksum=None, *, ssl_context=None):
     if path.is_file() and checksum and sha256(path) == checksum:
         return
     path.parent.mkdir(parents=True, exist_ok=True)
     temporary = path.with_suffix(path.suffix + ".part")
     digest = hashlib.sha256()
-    with urllib.request.urlopen(url, timeout=60) as source, temporary.open("wb") as target:
+    with urllib.request.urlopen(url, timeout=60, context=ssl_context) as source, temporary.open("wb") as target:
         for block in iter(lambda: source.read(4 * 1024 * 1024), b""):
             target.write(block)
             digest.update(block)

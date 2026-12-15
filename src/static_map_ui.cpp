@@ -1,6 +1,7 @@
 #include "static_map_ui.hpp"
 #include "static_map.hpp"
 #include "mapping_canvas.hpp"
+#include "object_gap_preview.hpp"
 #include "perception/workspace.hpp"
 
 #include <lidar_viewer/file_dialog.hpp>
@@ -59,8 +60,11 @@ struct ObjectPurity {
 std::vector<std::optional<ObjectPurity>> object_purity;
 std::array<char, 120> object_search{};
 int object_index{}, observation_index{}, object_display = 1;
-std::array<std::vector<Vec3>, 2> object_points;
-std::future<std::array<std::vector<Vec3>, 2>> object_loading;
+bool repeated_shape{};
+using ObjectPointSets = std::array<std::vector<Vec3>, 3>;
+ObjectPointSets object_points;
+std::future<ObjectPointSets> object_loading;
+std::optional<ObjectGapPreview> object_gap;
 canvas::MapView object_view;
 float voxel = .4f;
 int selected = 1, inspected{}, result_page{};
@@ -99,13 +103,18 @@ void LoadObjectPoints()
 {
   const auto& track = object_report.at("tracks").at(object_index);
   const auto& row = track.at("observations").at(observation_index);
+  object_gap.reset();
+  if (row.contains("visibility")) object_gap = ReadObjectGapPreview(row);
+  else if (object_display == 2) object_display = 1;
   const auto accumulated = ObjectFile(track.at("cloud").get<std::string>());
   const auto single = row.value("points", 0) > 0 ? ObjectFile(row.at("cloud").get<std::string>()) : fs::path{};
+  const auto repeat = track.contains("repeat_cloud") ? ObjectFile(track.at("repeat_cloud").get<std::string>()) : fs::path{};
+  if (repeat.empty()) repeated_shape = false;
   const bool has_points = track.at("points").get<std::size_t>() > 0;
   object_points = {};
-  object_loading = std::async(std::launch::async, [accumulated, single, has_points] {
-    std::array<std::vector<Vec3>, 2> points;
-    const std::array<fs::path, 2> paths{single, has_points ? accumulated : fs::path{}};
+  object_loading = std::async(std::launch::async, [accumulated, single, repeat, has_points] {
+    ObjectPointSets points;
+    const std::array<fs::path, 3> paths{single, has_points ? accumulated : fs::path{}, repeat};
     for (std::size_t i = 0; i < paths.size(); ++i) {
       if (paths[i].empty()) continue;
       const auto frame = LoadFramePoints(FrameHandle{paths[i], InputFormat::Pcd});
@@ -190,14 +199,20 @@ std::vector<std::optional<ObjectPurity>> ReadObjectPurity(const fs::path& file,
   }
 }
 
-void ReadObjects()
+void ReadObjects(std::string_view selected_track = {}, std::string_view selected_frame = {})
 {
   object_report = {};
   object_purity.clear();
   object_search.fill('\0');
   object_points = {};
+  object_gap.reset();
+  object_display = 1;
+  repeated_shape = false;
   const auto path = filtered / "objects/index.json";
-  if (!fs::is_regular_file(path)) return;
+  if (!fs::is_regular_file(path)) {
+    if (!selected_track.empty()) throw std::runtime_error("This result has no object cloud index");
+    return;
+  }
   const auto size = fs::file_size(path);
   if (size > 32 * 1024 * 1024) throw std::runtime_error("Object cloud index is too large");
   std::ifstream stream(path, std::ios::binary);
@@ -217,6 +232,23 @@ void ReadObjects()
   object_report = std::move(report);
   object_index = observation_index = 0;
   const auto& tracks = object_report.at("tracks");
+  if (!selected_track.empty()) {
+    for (std::size_t i = 0; i < tracks.size(); ++i) {
+      const auto& track = tracks[i];
+      if (track.at("track_id").get_ref<const std::string&>() != selected_track) continue;
+      const auto& rows = track.at("observations");
+      for (std::size_t j = 0; j < rows.size(); ++j) {
+        const auto& row = rows[j];
+        if (row.at("frame").get_ref<const std::string&>() != selected_frame || !row.contains("visibility")) continue;
+        object_index = static_cast<int>(i);
+        observation_index = static_cast<int>(j);
+        object_display = 2;
+        LoadObjectPoints();
+        return;
+      }
+    }
+    throw std::runtime_error("This result has no ray evidence for the selected track and frame");
+  }
   for (std::size_t i = 1; i < tracks.size(); ++i)
     if (tracks[i].at("points").get<std::size_t>() > tracks[object_index].at("points").get<std::size_t>())
       object_index = static_cast<int>(i);
@@ -394,7 +426,7 @@ fs::path StaticResultFolder(const fs::path& source)
   return path;
 }
 
-void LoadStaticResult(const fs::path& source)
+void LoadStaticResult(const fs::path& source, std::string_view selected_track = {}, std::string_view selected_frame = {})
 {
   const auto folder = StaticResultFolder(source);
   auto loaded = ReadStaticSceneSummary(folder);
@@ -402,7 +434,7 @@ void LoadStaticResult(const fs::path& source)
   summary = std::move(loaded);
   error.clear();
   result.reset();
-  ReadObjects();
+  ReadObjects(selected_track, selected_frame);
   ReadAnnotationContext();
   result_page = object_report.is_null() ? 0 : 1;
   if (summary->posed_frames >= 2) Build();
@@ -414,6 +446,16 @@ void Poll()
     object_points = object_loading.get();
     std::vector<Vec3> bounds = object_points[1];
     bounds.insert(bounds.end(), object_points[0].begin(), object_points[0].end());
+    if (object_gap) {
+      bounds.insert(bounds.end(), object_gap->box.begin(), object_gap->box.end());
+      if (object_display == 2) {
+        const auto corner = object_gap->box.back();
+        const float limit = 9.f * canvas::Dot(corner, corner);
+        for (const auto& group : object_gap->returns)
+          for (const auto& point : group)
+            if (canvas::Dot(point, point) <= limit) bounds.push_back(point);
+      }
+    }
     object_view.Fit(bounds);
   }
   if (auto picked = picker.Poll()) {
@@ -560,12 +602,12 @@ const char* ObjectObservationLabel(std::string_view status, std::string_view evi
   if (status == "empty") return "No returns inside crop";
   if (status == "rejected") return "Rejected crop";
   if (status == "unapproved") return "Crop awaits approval";
-  if (evidence == "predicted_gap") return "Predicted position without measured returns";
-  if (evidence == "interpolated") return "Interpolated position without measured returns";
+  if (evidence == "predicted_gap") return "Tracker prediction";
+  if (evidence == "interpolated") return "Interpolated position";
   return "No measured returns";
 }
 
-void DrawObjects()
+bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
 {
   ImGui::BeginDisabled(object_loading.valid());
   const auto& tracks = object_report.at("tracks");
@@ -599,14 +641,41 @@ void DrawObjects()
       observation_index = scan - 1;
       LoadObjectPoints();
     }
+    int gap = -1;
+    for (int offset = 1; offset < count; ++offset) {
+      const auto index = (static_cast<std::size_t>(observation_index) + static_cast<std::size_t>(offset)) % observations.size();
+      if (observations[index].contains("visibility")) {
+        gap = static_cast<int>(index);
+        break;
+      }
+    }
+    if (gap >= 0) {
+      SameLineIfFits("Next evidence frame");
+      if (ImGui::SmallButton("Next evidence frame")) {
+        observation_index = gap;
+        object_display = 2;
+        LoadObjectPoints();
+      }
+    }
   } else {
     ImGui::TextDisabled("1 track scan");
   }
   ImGui::RadioButton("Single scan", &object_display, 0);
   ImGui::SameLine();
   ImGui::RadioButton("Accumulated", &object_display, 1);
+  if (object_gap) {
+    SameLineIfFits("Ray evidence");
+    ImGui::RadioButton("Ray evidence", &object_display, 2);
+  }
   ImGui::SameLine();
-  if (ImGui::Checkbox("Top view", &object_view.top)) object_view.Fit(object_points[1]);
+  if (ImGui::Checkbox("Top view", &object_view.top))
+    object_view.Fit(object_display == 2 && object_gap ? object_gap->box : object_points[1]);
+  if (object_display != 0 && track.value("repeat_points", std::size_t{})) {
+    SameLineIfFits("Seen in 2+ scans");
+    ImGui::Checkbox("Seen in 2+ scans", &repeated_shape);
+    if (const auto radius = object_report.value("repeat_support_radius_m", 0.); radius > 0.)
+      ImGui::SetItemTooltip("Keeps geometry with another scan within %.0f mm.", 1000. * radius);
+  }
   ImGui::EndDisabled();
   const auto& observation = observations.at(observation_index);
   ImGui::Text("%zu measured returns from %zu scans · %zu accumulated voxels",
@@ -635,16 +704,55 @@ void DrawObjects()
   ImGui::TextUnformatted(ObjectObservationLabel(observation.at("status").get_ref<const std::string&>(),
     observation.at("evidence").get_ref<const std::string&>()));
   ImGui::SetItemTooltip("LiDAR frame %s", observation.at("frame").get_ref<const std::string&>().c_str());
+  if (object_gap) {
+    SameLineIfFits("Open source scan");
+    ImGui::BeginDisabled(busy || object_loading.valid());
+    const bool open = ImGui::SmallButton("Open source scan");
+    ImGui::EndDisabled();
+    if (open) {
+      open_recording(summary->original, observation.at("frame").get_ref<const std::string&>());
+      return true;
+    }
+  }
   if (observation.value("overlap_points", 0) > 0)
     ImGui::TextDisabled("%zu ambiguous overlapping returns excluded", observation.at("overlap_points").get<std::size_t>());
   if (const auto removed = observation.value("ground_points_removed", std::size_t{}))
     ImGui::TextDisabled("%zu ground-classified returns removed", removed);
+  if (const auto check = track.find("held_out_shape"); check != track.end() && check->is_object() &&
+      ImGui::TreeNode("Held-out scan check")) {
+    const auto n = check->at("reference_voxels").get<std::size_t>();
+    ImGui::TextDisabled("%zu test voxels · %.0f mm match radius", n, check->at("tolerance_m").get<double>() * 1000.);
+    for (const auto* name : {"all_observed", "repeat_observed"}) {
+      const auto& score = check->at(name);
+      const auto label = std::string_view(name) == "all_observed" ? "All measured voxels" : "Seen in 2+ training scans";
+      if (!score.is_null()) {
+        ImGui::Text("%s · %zu / %zu matched · %.0f mm median", label, score.at("within_tolerance").get<std::size_t>(),
+                    n, score.at("median_distance_m").get<double>() * 1000.);
+      }
+    }
+    ImGui::BeginDisabled(busy || object_loading.valid());
+    const bool open = ImGui::SmallButton("Open held-out scan");
+    ImGui::EndDisabled();
+    ImGui::TreePop();
+    if (open) {
+      open_recording(summary->original, check->at("frame").get_ref<const std::string&>());
+      return true;
+    }
+  }
   ImGui::TextDisabled("Object coordinates in metres · geometric box crops");
   if (object_loading.valid()) ImGui::TextDisabled("Reading object clouds...");
-  const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
-  canvas::DrawMap(object_view, geometry, geometry, {}, object_points[object_display], false, 0, 0, inspected, 1.f);
-  if (track.at("points").get<std::size_t>() && ImGui::SmallButton("Copy accumulated PCD path"))
-    ImGui::SetClipboardText(ObjectFile(track.at("cloud").get<std::string>()).u8string().c_str());
+  const auto& shape = object_points[repeated_shape ? 2 : 1];
+  if (object_display == 2 && object_gap) {
+    DrawObjectGapPreview(*object_gap, shape, object_view, inspected);
+  } else {
+    const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
+    const auto& points = object_display == 0 ? object_points[0] : shape;
+    canvas::DrawMap(object_view, geometry, geometry, {}, points, false, 0, 0, inspected, 1.f);
+  }
+  const auto file = repeated_shape ? "repeat_cloud" : "cloud";
+  if (track.at("points").get<std::size_t>() && ImGui::SmallButton("Copy object PCD path"))
+    ImGui::SetClipboardText(ObjectFile(track.at(file).get<std::string>()).u8string().c_str());
+  return false;
 }
 
 struct AnnotationScanTarget {
@@ -899,10 +1007,7 @@ bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
       ImGui::RadioButton("Annotation check", &result_page, 2);
     }
     ImGui::EndDisabled();
-    if (result_page == 1) {
-      DrawObjects();
-      return false;
-    }
+    if (result_page == 1) return DrawObjects(busy, open_recording);
     if (result_page == 2) return DrawAnnotationAudit(busy, open_recording);
   }
   if (!result) return false;
@@ -930,11 +1035,11 @@ bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
 }
 }
 
-void OpenStaticResult(const fs::path& folder)
+void OpenStaticResult(const fs::path& folder, std::string_view selected_track, std::string_view selected_frame)
 {
   if (filtering.Running() || auditing.Running() || rebuilding.valid() || object_loading.valid())
     throw std::runtime_error("Wait for the current static background job");
-  LoadStaticResult(folder);
+  LoadStaticResult(folder, selected_track, selected_frame);
   show = true;
 }
 
@@ -970,6 +1075,7 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
   annotation_comparison.reset();
   can_audit = false;
   object_points = {};
+  object_gap.reset();
   result_page = 0;
   profile.fill('\0');
   std::copy_n(selected_profile.begin(), std::min(selected_profile.size(), profile.size() - 1), profile.begin());
@@ -993,7 +1099,8 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
   const auto condition = viewport_changed ? ImGuiCond_Always : ImGuiCond_Appearing;
   if (opening || viewport_changed) ImGui::SetNextWindowPos(viewport->GetWorkCenter(), condition, {.5f, .5f});
   ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, limit);
-  ImGui::SetNextWindowSize({std::min(1030.f, limit.x), std::min(680.f, limit.y)}, condition);
+  ImGui::SetNextWindowSize({std::min(1030.f, limit.x), std::min(object_report.is_null() ? 680.f : 790.f, limit.y)},
+                           condition);
   if (!ImGui::BeginPopupModal(kTitle)) return;
   dialog_viewport_size = size;
   try {

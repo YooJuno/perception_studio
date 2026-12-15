@@ -92,10 +92,8 @@ std::vector<int> AvailableImages(const DatasetView& view)
   return available;
 }
 
-Pose BopPose(const Json& gt)
+Pose BopPose(const Json& rotation, const Json& position)
 {
-  const auto& rotation = gt.at("cam_R_m2c");
-  const auto& position = gt.at("cam_t_m2c");
   Eigen::Matrix3d basis;
   Eigen::Vector3d position_mm;
   for (int i = 0; i < 3; ++i) {
@@ -108,9 +106,23 @@ Pose BopPose(const Json& gt)
   return BopInputPose(basis, position_mm);
 }
 
-Pose ClosestSymmetry(const Json& info, const Pose& error)
+Pose BopPose(const Json& gt)
 {
+  return BopPose(gt.at("cam_R_m2c"), gt.at("cam_t_m2c"));
+}
+
+struct ContinuousSymmetry {
+  Eigen::Vector3d axis, offset;
+};
+
+struct BopSymmetries {
   std::vector<Pose> discrete{Pose::Identity()};
+  std::vector<ContinuousSymmetry> continuous;
+};
+
+BopSymmetries ReadBopSymmetries(const Json& info)
+{
+  BopSymmetries symmetries;
   for (const auto& symmetry : info.value("symmetries_discrete", Json::array())) {
     Json rows = Json::array();
     for (int row = 0; row < 3; ++row) {
@@ -118,35 +130,85 @@ Pose ClosestSymmetry(const Json& info, const Pose& error)
                       symmetry.at(row * 4 + 3).get<double>() * .001});
     }
     rows.push_back({0, 0, 0, 1});
-    discrete.push_back(ReadPose(rows, "BOP discrete symmetry"));
+    symmetries.discrete.push_back(ReadPose(rows, "BOP discrete symmetry"));
   }
+  for (const auto& spin : info.value("symmetries_continuous", Json::array())) {
+    const auto vector = [&](const char* key) {
+      const auto& entries = spin.at(key);
+      return Eigen::Vector3d(entries.at(0), entries.at(1), entries.at(2));
+    };
+    const auto axis = vector("axis");
+    const Eigen::Vector3d offset = vector("offset") * .001;
+    if (!axis.allFinite() || !offset.allFinite() || axis.norm() < 1e-9)
+      throw std::runtime_error("Invalid BOP continuous symmetry axis or offset");
+    symmetries.continuous.push_back({axis.normalized(), offset});
+  }
+  return symmetries;
+}
+
+Pose RotateAround(const ContinuousSymmetry& spin, double radians)
+{
+  Pose continuous = Pose::Identity();
+  continuous.linear() = Eigen::AngleAxisd(radians, spin.axis).toRotationMatrix();
+  continuous.translation() = spin.offset - continuous.linear() * spin.offset;
+  return continuous;
+}
+
+Pose ClosestSymmetry(const Json& info, const Pose& error)
+{
+  const auto symmetries = ReadBopSymmetries(info);
   Pose best = error;
   auto angle = [](const Pose& pose) { return Eigen::AngleAxisd(pose.linear()).angle(); };
-  for (const auto& symmetry : discrete) {
+  for (const auto& symmetry : symmetries.discrete) {
     Pose candidate = symmetry.inverse() * error;
     if (angle(candidate) < angle(best)) best = candidate;
-    for (const auto& spin : info.value("symmetries_continuous", Json::array())) {
-      const auto vector = [&](const char* key) {
-        const auto& entries = spin.at(key);
-        return Eigen::Vector3d(entries.at(0), entries.at(1), entries.at(2));
-      };
-      const auto axis = vector("axis").normalized();
-      const Eigen::Vector3d offset = vector("offset") * .001;
+    for (const auto& spin : symmetries.continuous) {
+      const auto& axis = spin.axis;
       const Eigen::Matrix3d rotation = (error * symmetry.inverse()).linear();
       Eigen::Matrix3d cross;
       cross << 0, -axis.z(), axis.y(), axis.z(), 0, -axis.x(), -axis.y(), axis.x(), 0;
       const auto radians = std::atan2(-(cross * rotation).trace(),
                                       rotation.trace() - axis.dot(rotation * axis));
-      Pose continuous = Pose::Identity();
-      continuous.linear() = Eigen::AngleAxisd(radians, axis).toRotationMatrix();
-      continuous.translation() = offset - continuous.linear() * offset;
-      candidate = (continuous * symmetry).inverse() * error;
+      candidate = (RotateAround(spin, radians) * symmetry).inverse() * error;
       if (angle(candidate) < angle(best)) best = candidate;
     }
   }
   return best;
 }
 
+}
+
+TcpSymmetryRange BopTcpSymmetryRange(const Json& info, const Pose& object_tcp)
+{
+  const auto symmetries = ReadBopSymmetries(info);
+  const Eigen::Vector3d original = object_tcp.translation();
+  TcpSymmetryRange result{0., 0., object_tcp};
+  const auto check = [&](const Pose& alternative) {
+    const double distance = (alternative.translation() - original).norm();
+    const double angle = PoseRotationDifferenceDegrees(object_tcp, alternative);
+    if (distance > result.max_translation_m ||
+        (distance == result.max_translation_m && angle > PoseRotationDifferenceDegrees(object_tcp, result.alternate))) {
+      result.alternate = alternative;
+      result.max_translation_m = distance;
+    }
+    result.max_rotation_deg = std::max(result.max_rotation_deg, angle);
+  };
+  for (const auto& discrete : symmetries.discrete) {
+    const Pose tcp = discrete * object_tcp;
+    check(tcp);
+    for (const auto& spin : symmetries.continuous) {
+      // The furthest point on the rotation circle faces away from the projected nominal TCP.
+      const Eigen::Vector3d from_axis = tcp.translation() - spin.offset;
+      const Eigen::Vector3d radius = from_axis - spin.axis * spin.axis.dot(from_axis);
+      const Eigen::Vector3d nominal = original - spin.offset;
+      const Eigen::Vector3d away = -(nominal - spin.axis * spin.axis.dot(nominal));
+      const double angle = radius.norm() * away.norm() > 1e-18 ?
+        std::atan2(spin.axis.dot(radius.cross(away)), radius.dot(away)) : std::acos(-1.);
+      check(RotateAround(spin, angle) * tcp);
+    }
+  }
+  if (!symmetries.continuous.empty()) result.max_rotation_deg = 180.;
+  return result;
 }
 
 Dataset OpenBop(const std::filesystem::path& root)
@@ -247,6 +309,15 @@ Json DatasetInfo(const Dataset& dataset, std::size_t index, int image, int model
           {"image", image}, {"object_id", model}, {"mask_source", source}};
 }
 
+void RecordCadSymmetry(Json& report, const Json& model_info)
+{
+  auto discrete = model_info.value("symmetries_discrete", Json::array());
+  auto continuous = model_info.value("symmetries_continuous", Json::array());
+  if (!discrete.empty() || !continuous.empty()) {
+    report["cad_symmetry"] = {{"symmetries_discrete", std::move(discrete)}, {"symmetries_continuous", std::move(continuous)}};
+  }
+}
+
 void AddReference(ObjectFit& fit, const Json& truth, const Json& model_info)
 {
   auto& report = fit.result.report;
@@ -258,6 +329,7 @@ void AddReference(ObjectFit& fit, const Json& truth, const Json& model_info)
                          {"rotation_error_deg", Eigen::AngleAxisd(error.linear()).angle() * kDegrees},
                          {"object_has_symmetry", symmetric}};
   if (symmetric) {
+    RecordCadSymmetry(report, model_info);
     const auto residual = ClosestSymmetry(model_info, error);
     report["reference"]["symmetry_translation_error_m"] = residual.translation().norm();
     report["reference"]["symmetry_rotation_error_deg"] = Eigen::AngleAxisd(residual.linear()).angle() * kDegrees;
@@ -390,6 +462,7 @@ Result ComparePoseInput(const Dataset& dataset, std::size_t index, int image, in
   });
   AddDatasetInfo(learned, DatasetInfo(dataset, index, image, model, annotated ? "BOP visible annotation" :
                                                                                "automatic candidate"));
+  if (truth.is_null()) RecordCadSymmetry(learned.report, model_info);
   learned.report["pose_comparison"] = {{"pcl", std::move(baseline.report)}};
   const auto& pcl_object = learned.report.at("pose_comparison").at("pcl").at("object");
   const auto& learned_object = learned.report.at("object");
@@ -424,6 +497,30 @@ Result CompareFoundationPose(const Dataset& dataset, std::size_t index, int imag
                                  ReadImage(mask_file, cv::IMREAD_GRAYSCALE), truth);
   result.report["dataset"]["instance"] = instance;
   return result;
+}
+
+Json XyzBopCapture(const Dataset& dataset, std::size_t index, int image, int instance)
+{
+  auto report = CompareFoundationPose(dataset, index, image, instance).report;
+  if (!report.contains("inference")) {
+    throw std::runtime_error(report.at("object").value("error", "FoundationPose fit unavailable"));
+  }
+  const auto& view = dataset.views.at(index);
+  const auto path = Metadata(view, "scene_camera");
+  const auto camera = ReadJson(path).at(std::to_string(image));
+  const auto& rotation = camera.at(camera.contains("cam_R_w2c") ? "cam_R_w2c" : "R_w2c");
+  const auto& position = camera.at(camera.contains("cam_t_w2c") ? "cam_t_w2c" : "t_w2c");
+  const Pose world_camera = BopPose(rotation, position).inverse();
+  const auto camera_object = ReadPose(report.at("object").at("T_camera_object"), "T_camera_object");
+  report["object"]["accepted"] = report.at("inference").at("depth_inlier_score").get<double>() > 0.;
+  report["object"]["pose_method"] = "foundationpose";
+  report["T_base_camera_at_capture"] = WritePose(world_camera);
+  report["T_base_object"] = WritePose(world_camera * camera_object);
+  report["calibration"] = {{"source", path.u8string()}, {"method", "provided_bop_world_pose"}, {"accepted", true}};
+  report["recording"] = {{"name", view.sensor.substr(1) + " · capture " + std::to_string(image)},
+    {"robot_base", dataset.root.u8string() + "/" + view.scene.filename().u8string() + "/bop_world"},
+    {"object_instance", std::to_string(instance)}};
+  return report;
 }
 
 Result CompareFoundationPoseCandidate(const Dataset& dataset, std::size_t index, int image, int model,
@@ -464,12 +561,13 @@ Result FitBopCandidate(const Dataset& dataset, std::size_t index, int image, int
                        const SegmentedFrame& frame, std::size_t candidate)
 {
   auto config = FrameConfig(dataset.views.at(index), image);
-  ModelConfig(dataset, model, config);
+  const auto model_info = ModelConfig(dataset, model, config);
   const auto& mask = frame.candidates.at(candidate);
   auto fit = FitDepthObject(config, dataset.root, frame.depth, ExpandMask(mask, frame.depth.metres.size()));
   auto source = DatasetInfo(dataset, index, image, model, "automatic candidate");
   source["candidate"] = candidate;
   AddDatasetInfo(fit.result, std::move(source));
+  RecordCadSymmetry(fit.result.report, model_info);
   fit.result.report["segmentation"] = DescribeMasks(frame);
   return std::move(fit.result);
 }

@@ -1,6 +1,7 @@
 """Read the approved candidates and synchronized sensors in a Studio scene export."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 
@@ -25,6 +26,7 @@ class ReviewedSceneDataset:
             raise ValueError("Scene frame count differs from the export manifest")
         if len({row["frame"] for row in self.frames}) != len(self.frames):
             raise ValueError("Repeated LiDAR frame in the bundle")
+        self.road_report = self._read_road_report() if "road_labels" in self.info else None
 
     def _file(self, name):
         relative = Path(name)
@@ -38,6 +40,52 @@ class ReviewedSceneDataset:
 
     def __len__(self):
         return len(self.frames)
+
+    def _read_road_report(self):
+        attachment = self.info["road_labels"]
+        source = self._file(attachment["report"]).read_bytes()
+        if attachment["coverage"] != "map_projection" or sha256(source).hexdigest() != attachment["sha256"]:
+            raise ValueError("Road label report differs from its export receipt")
+        report = json.loads(source)
+        if ((report.get("type"), report.get("schema_version")) != ("NuScenesRoadLabels", 1)
+                or report["prepared_sha256"] != sha256(self._file("frames.jsonl").read_bytes()).hexdigest()
+                or set(report["frames"]) != {frame["frame"] for frame in self.frames}):
+            raise ValueError("Road label report does not match the exported recording")
+        self.road_root = Path(attachment["report"]).parent
+        return report
+
+    def _road_targets(self, frame, cameras):
+        import cv2
+
+        report = self.road_report
+        row = report["frames"][frame["frame"]]
+        if (row["scene"] != frame["scene"] or row["timestamp_ns"] != frame["timestamp_ns"]
+                or set(row["cameras"]) != set(cameras)
+                or any(view["image_size"] != cameras[name]["image_size"] for name, view in row["cameras"].items())):
+            raise ValueError(f"Road labels and sensor captures disagree for {frame['frame']}")
+        name = Path(row["bev_drivable"])
+        if name != Path("bev") / f"{frame['frame']}.png":
+            raise ValueError("Unexpected mask path in the road labels")
+        path = self._file(self.road_root / name)
+        if path.stat().st_size > 1024**2:
+            raise ValueError("The BEV drivable mask is too large")
+        payload = path.read_bytes()
+        if sha256(payload).hexdigest() != row["bev_sha256"]:
+            raise ValueError(f"BEV mask differs from its export receipt for {frame['frame']}")
+        grid = 320
+        dimensions = grid.to_bytes(4, "big") * 2
+        if not payload.startswith(b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR" + dimensions + b"\x08\0"):
+            raise ValueError(f"Invalid BEV PNG header for {frame['frame']}")
+        mask = cv2.imdecode(np.frombuffer(payload, dtype=np.uint8), cv2.IMREAD_UNCHANGED)
+        if (mask is None or mask.shape != (grid, grid) or mask.dtype != np.uint8
+                or np.any((mask != 0) & (mask != 255)) or np.count_nonzero(mask) != row["drivable_cells"]):
+            raise ValueError(f"Invalid BEV drivable mask for {frame['frame']}")
+        return {"coverage": "map_projection", "map": report["map"], "bev": report["bev"],
+                "visibility": report["visibility"], "bev_drivable": mask == 255,
+                "world_xy_from_bev": np.asarray(row["world_xy_from_bev"], dtype=np.float64),
+                "bev_vectors_xy_m": {layer: np.asarray(vectors, dtype=np.float32).reshape(-1, 4)
+                                     for layer, vectors in row["bev_vectors_xy_m"].items()},
+                "cameras": row["cameras"]}
 
     def __getitem__(self, index):
         frame = self.frames[index]
@@ -91,10 +139,12 @@ class ReviewedSceneDataset:
                                             "boxes_2d": projection["boxes"]}
         track_boxes = saved.get("track_boxes", {})
         track_targets = {box["id"]: track_boxes[box["id"]] for box in boxes} if track_boxes else {}
-        return {"frame": frame, "lidar_xyzi": np.ascontiguousarray(points[:, :4]), "boxes_3d": boxes,
-                "cameras": cameras, "coverage": review["coverage"], "camera_label_type": review["camera_label_type"],
-                "track_targets": track_targets,
-                "split_group": (frame["dataset"], frame["scene"])}
+        sample = {"frame": frame, "lidar_xyzi": np.ascontiguousarray(points[:, :4]), "boxes_3d": boxes,
+                  "cameras": cameras, "coverage": review["coverage"], "camera_label_type": review["camera_label_type"],
+                  "track_targets": track_targets, "split_group": (frame["dataset"], frame["scene"])}
+        if self.road_report is not None:
+            sample["road_labels"] = self._road_targets(frame, cameras)
+        return sample
 
 
 def main():
@@ -108,6 +158,9 @@ def main():
         counts["boxes"] += len(sample["boxes_3d"])
         counts["cameras"] += len(sample["cameras"])
         counts["projected_boxes"] += sum(len(camera["boxes_2d"]) for camera in sample["cameras"].values())
+        if road := sample.get("road_labels"):
+            counts["road_label_frames"] = counts.get("road_label_frames", 0) + 1
+            counts["road_cameras"] = counts.get("road_cameras", 0) + len(road["cameras"])
     if (counts["boxes"], counts["cameras"]) != (data.info["approved_boxes"], data.info["camera_images"]):
         parser.error("Bundle totals differ from its contents")
     print(json.dumps(counts))

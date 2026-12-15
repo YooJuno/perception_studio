@@ -17,13 +17,31 @@ public:
                        const std::filesystem::path& current_report = {});
   void StartEvaluation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                        const std::filesystem::path& current_report, const std::filesystem::path& evaluation_directory);
+  void StartRoadLabels(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                       const std::filesystem::path& cache, const std::string& scene);
+  void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                            const std::filesystem::path& predictions, const std::filesystem::path& reference,
+                            const std::string& model);
+  void StartAlpamayoReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                           const std::filesystem::path& associations, int trajectory_set, int sample);
+  void StartOccupancyForecast(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                               const std::filesystem::path& labels, const std::string& scene,
+                               const std::vector<std::filesystem::path>& tracks);
+  void StartOccupancyStress(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                             const std::filesystem::path& labels, const std::string& scene);
+  void StartLoWorld(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                    const std::filesystem::path& labels, const std::string& scene);
+  void StartDriveMa(const std::filesystem::path& cache, const std::filesystem::path& predictions, int repeat);
+  void RunDriveMa(const std::filesystem::path& cache, const std::filesystem::path& images,
+                  const std::filesystem::path& checkpoint, int captures);
+  void StartGraspReview(const std::filesystem::path& cache, const std::filesystem::path& dataset);
   bool Active() const;
   std::optional<std::filesystem::path> Poll();
   void Cancel();
 
 private:
   void StartReport(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
-                   const std::vector<std::string>& options);
+                   const std::vector<std::string>& options, const char* script_name = "fusion_comparison.py");
   lidar_viewer::TrainingJob worker_;
   std::filesystem::path output_;
 };

@@ -1,10 +1,12 @@
 #pragma once
 
-#include <filesystem>
+#include "perception/session.hpp"
+
+#include <memory>
 
 namespace perception {
 void OpenNavsimReview(const std::filesystem::path& directory);
 void DrawNavsimReviewMenu(bool busy);
-void DrawNavsimReview();
+void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, const std::filesystem::path& reports_root);
 void ReleaseNavsimReviewImages();
 }

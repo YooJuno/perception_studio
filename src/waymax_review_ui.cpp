@@ -1,0 +1,707 @@
+#include "waymax_review_ui.hpp"
+
+#include <imgui.h>
+#include <lidar_viewer/file_dialog.hpp>
+#include <lidar_viewer/training_job.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <array>
+#include <cmath>
+#include <cstdlib>
+#include <fstream>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+#include <vector>
+
+namespace perception {
+namespace {
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+constexpr auto kTitle = "Closed-loop driving";
+constexpr std::array<const char*, 2> kTraffic{"recorded_traffic", "reactive_traffic"};
+constexpr std::array<const char*, 3> kPolicies{"expert", "first", "final"};
+
+struct Box {
+  std::array<float, 5> pose;
+  int id{}, type{};
+};
+
+struct Snapshot {
+  Box ego;
+  std::vector<Box> traffic;
+  std::optional<double> overlap, offroad, divergence;
+};
+
+struct Frame {
+  std::array<Snapshot, 2> traffic;
+  double response_m{};
+  std::optional<int> reactive_vehicle;
+};
+
+struct Scenario {
+  std::string id;
+  std::vector<std::array<float, 2>> road;
+  std::vector<Frame> frames;
+  double peak{};
+};
+
+struct Review {
+  std::vector<Scenario> scenarios;
+  std::string device;
+  double step_s{}, brake_m_s2{};
+  int brake_start{}, brake_steps{};
+  bool official_example{};
+};
+
+struct PolicyMetrics {
+  int steps{};
+  bool completed{}, overlap{}, offroad{}, red_light{};
+  std::optional<double> progress, score;
+};
+
+struct PolicyScenario {
+  std::string id;
+  std::array<PolicyMetrics, kPolicies.size()> metrics;
+  std::vector<std::array<float, 2>> road;
+  std::array<std::vector<Snapshot>, kPolicies.size()> trajectories;
+};
+
+struct PolicyReview {
+  std::vector<PolicyScenario> scenarios;
+  std::string file, device;
+  int training_scenes{}, first_steps{}, steps{}, updates{};
+};
+
+enum class Pick { Report, Recording };
+enum class Job { WaymaxSetup, Traffic, VmaxSetup, Pilot };
+struct Runtime { fs::path python, upstream; };
+
+lidar_viewer::FileDialog picker;
+lidar_viewer::TrainingJob worker;
+Review review;
+PolicyReview policy_review;
+std::string error;
+std::string progress;
+fs::path recording, pending_result, startup_cache;
+std::optional<Runtime> runtime, vmax_runtime;
+Pick picking = Pick::Report;
+Job active_job = Job::WaymaxSetup;
+int scenario_index{}, frame_index{};
+int policy_index{}, policy_frame{}, traffic_policy = 2, training_scenes = 4, heldout_scenes = 2, transitions = 128;
+int first_record{}, case_count = 3, simulated_steps = 42;
+bool showing{}, playing{}, cancelled{};
+std::optional<bool> select_policy_tab;
+double next_frame{}, next_log{};
+
+void DrawTrafficReview();
+
+std::optional<Runtime> ReadRuntime(const fs::path& cache, bool vmax = false)
+{
+  std::ifstream file(cache / (vmax ? "vmax-runtime.json" : "runtime.json"));
+  if (!file) return std::nullopt;
+  const auto manifest = Json::parse(file);
+  if (manifest.at("type") != (vmax ? "VMaxRuntime" : "WaymaxRuntime") || manifest.at("schema_version") != 1)
+    throw std::runtime_error("Invalid research runtime record");
+  const auto inside = [&](const char* field) {
+    const auto relative = fs::u8path(manifest.at(field).get<std::string>());
+    if (relative.empty() || relative.is_absolute()) throw std::runtime_error("Invalid Waymax runtime path");
+    for (const auto& part : relative) if (part == "..") throw std::runtime_error("Invalid Waymax runtime path");
+    return cache / relative;
+  };
+  Runtime result{inside("python"), inside("upstream")};
+  if (!fs::is_regular_file(result.python) || !fs::is_directory(result.upstream)) return std::nullopt;
+  return result;
+}
+
+fs::path NewRun(const fs::path& runs)
+{
+  fs::create_directories(runs);
+  std::size_t index = 1;
+  auto run = runs / "run-1";
+  while (!fs::create_directory(run)) run = runs / ("run-" + std::to_string(++index));
+  return run;
+}
+
+void Start(const fs::path& cache, Job job)
+{
+  if (cache.empty()) throw std::runtime_error("The app data directory is unavailable");
+  fs::create_directories(cache);
+  const auto tools = fs::u8path(PERCEPTION_TOOLS);
+  if (job != Job::WaymaxSetup && !runtime) throw std::runtime_error("Prepare Waymax first");
+  if (job == Job::WaymaxSetup) {
+#ifdef _WIN32
+    const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
+#else
+    const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
+#endif
+    const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
+    worker.StartCommand({python.u8string(), "-u", (tools / "waymax_runtime.py").u8string(),
+                         "--cache", cache.u8string()}, cache / "waymax-setup.log");
+  } else if (job == Job::Traffic) {
+    const auto run = NewRun(cache / "runs");
+    pending_result = run / "closed-loop.json";
+    std::vector<std::string> command{runtime->python.u8string(), "-u", (tools / "waymax_review.py").u8string(),
+      "--upstream", runtime->upstream.u8string(), "--first", std::to_string(first_record), "--scenes",
+      std::to_string(case_count), "--steps", std::to_string(simulated_steps), "--output", pending_result.u8string()};
+    if (!recording.empty()) command.insert(command.end(), {"--records", recording.u8string()});
+    worker.StartCommand(command, run / "run.log");
+  } else if (job == Job::VmaxSetup) {
+    worker.StartCommand({runtime->python.u8string(), "-u", (tools / "vmax_pilot.py").u8string(),
+                         "--prepare", cache.u8string(), "--waymax", runtime->upstream.u8string()},
+                        cache / "vmax-setup.log");
+  } else {
+    if (!vmax_runtime) throw std::runtime_error("Prepare V-Max first");
+    const auto run = NewRun(cache / "ppo-runs");
+    pending_result = run / "results/vmax-pilot.json";
+    std::vector<std::string> command{vmax_runtime->python.u8string(), "-u", (tools / "vmax_pilot.py").u8string(),
+      "--run", pending_result.parent_path().u8string(), "--waymax", runtime->upstream.u8string(),
+      "--upstream", vmax_runtime->upstream.u8string(), "--first", std::to_string(first_record),
+      "--training-scenes", std::to_string(training_scenes), "--heldout-scenes", std::to_string(heldout_scenes),
+      "--transitions", std::to_string(transitions)};
+    if (!recording.empty()) command.insert(command.end(), {"--records", recording.u8string()});
+    worker.StartCommand(command, run / "pilot.log");
+  }
+  active_job = job;
+  error.clear();
+  progress.clear();
+  next_log = 0.;
+  cancelled = false;
+}
+
+void PollJob(const fs::path& cache)
+{
+  if (!worker.Running()) return;
+  worker.Poll();
+  if (worker.Running()) {
+    if (ImGui::GetTime() >= next_log) {
+      const auto log = worker.LogTail(1500);
+      const auto end = log.find_last_not_of("\r\n");
+      if (end != std::string::npos) {
+        const auto previous = log.rfind('\n', end);
+        const auto start = previous == std::string::npos ? 0 : previous + 1;
+        progress = log.substr(start, end - start + 1);
+      }
+      next_log = ImGui::GetTime() + .6;
+    }
+    return;
+  }
+  if (cancelled) return;
+  if (worker.ExitCode().value_or(1) != 0) {
+    const auto log = worker.LogTail(1800);
+    throw std::runtime_error(log.empty() ? "The research job closed before saving a result" : log);
+  }
+  if (active_job == Job::WaymaxSetup) runtime = ReadRuntime(cache);
+  else if (active_job == Job::VmaxSetup) vmax_runtime = ReadRuntime(cache, true);
+  else OpenWaymaxReview(pending_result);
+}
+
+float Coordinate(const Json& value)
+{
+  const auto coordinate = value.get<float>();
+  if (!std::isfinite(coordinate) || std::abs(coordinate) > 10000.f)
+    throw std::runtime_error("Invalid coordinate in the closed-loop report");
+  return coordinate;
+}
+
+Box ReadBox(const Json& row, bool ego)
+{
+  if (!row.is_array() || row.size() != (ego ? 5u : 7u)) throw std::runtime_error("Invalid simulated box");
+  Box box;
+  const std::size_t offset = ego ? 0 : 2;
+  for (std::size_t i = 0; i < box.pose.size(); ++i) box.pose[i] = Coordinate(row.at(offset + i));
+  if (!(box.pose[3] > 0.f && box.pose[4] > 0.f)) throw std::runtime_error("Simulated box has an invalid size");
+  if (!ego) {
+    box.id = row[0].get<int>();
+    box.type = row[1].get<int>();
+  }
+  return box;
+}
+
+std::optional<double> Metric(const Json& metrics, const char* name)
+{
+  const auto& entry = metrics.at(name);
+  if (entry.is_null()) return std::nullopt;
+  const auto value = entry.get<double>();
+  if (!std::isfinite(value) || value < 0.) throw std::runtime_error("Invalid Waymax metric value");
+  return value;
+}
+
+Snapshot ReadSnapshot(const Json& item)
+{
+  Snapshot snap;
+  snap.ego = ReadBox(item.at("ego"), true);
+  if (!item.at("traffic").is_array() || item.at("traffic").size() > 128)
+    throw std::runtime_error("Invalid simulated traffic");
+  for (const auto& box : item.at("traffic")) snap.traffic.push_back(ReadBox(box, false));
+  const auto& metrics = item.at("metrics");
+  snap.overlap = Metric(metrics, "overlap");
+  snap.offroad = Metric(metrics, "offroad");
+  if (metrics.contains("log_divergence")) snap.divergence = Metric(metrics, "log_divergence");
+  return snap;
+}
+
+Review ReadReview(const Json& report)
+{
+  Review result;
+  const auto& protocol = report.at("protocol");
+  result.step_s = protocol.at("step_s").get<double>();
+  result.brake_m_s2 = protocol.at("brake_m_s2").get<double>();
+  result.brake_start = protocol.at("brake_start").get<int>();
+  result.brake_steps = protocol.at("brake_steps").get<int>();
+  result.device = report.at("simulator").at("backend").get<std::string>();
+  result.official_example = report.at("records").at("example_shard").get<bool>();
+  if (!(result.step_s >= .01 && result.step_s <= 1. && result.brake_start >= 0 && result.brake_steps > 0 &&
+        result.brake_steps <= 200 && result.brake_start <= 200) || !std::isfinite(result.brake_m_s2))
+    throw std::runtime_error("Invalid closed-loop timing");
+  const auto& cases = report.at("cases");
+  if (!cases.is_array() || cases.empty() || cases.size() > 12) throw std::runtime_error("Invalid number of simulation cases");
+  for (const auto& entry : cases) {
+    Scenario scene;
+    scene.id = entry.at("id").get<std::string>();
+    scene.peak = entry.at("peak_reactive_response_m").get<double>();
+    const auto& road = entry.at("roadgraph");
+    if (!road.is_array() || road.size() > 30000) throw std::runtime_error("Invalid simulator road geometry");
+    for (const auto& point : road) scene.road.push_back({Coordinate(point.at(0)), Coordinate(point.at(1))});
+    const auto& frames = entry.at("frames");
+    if (!frames.is_array() || frames.empty() || frames.size() > 81) throw std::runtime_error("Invalid simulator frame count");
+    for (const auto& row : frames) {
+      Frame frame;
+      if (row.at("step") != scene.frames.size()) throw std::runtime_error("Simulation steps are out of order");
+      const auto& reaction = row.at("idm_response");
+      frame.response_m = reaction.at("m").get<double>();
+      if (!reaction.at("vehicle").is_null()) frame.reactive_vehicle = reaction.at("vehicle").get<int>();
+      if (!std::isfinite(frame.response_m) || frame.response_m < 0.)
+        throw std::runtime_error("Invalid traffic response distance");
+      for (std::size_t i = 0; i < kTraffic.size(); ++i) frame.traffic[i] = ReadSnapshot(row.at(kTraffic[i]));
+      scene.frames.push_back(std::move(frame));
+    }
+    result.scenarios.push_back(std::move(scene));
+  }
+  return result;
+}
+
+PolicyReview ReadPolicyReview(const Json& report)
+{
+  PolicyReview result;
+  const auto& scenes = report.at("scenes");
+  const auto train = scenes.at("train").get<std::vector<std::string>>();
+  const auto test = scenes.at("heldout").get<std::vector<std::string>>();
+  if (train.size() < 4 || train.size() > 128 || test.empty() || test.size() > 32)
+    throw std::runtime_error("Invalid PPO scene counts");
+  result.training_scenes = static_cast<int>(train.size());
+  result.device = report.at("device").get<std::string>();
+  result.file = report.at("input").at("file").get<std::string>();
+  const auto& training = report.at("training");
+  result.steps = training.at("transitions").get<int>();
+  result.first_steps = training.at("first_transitions").get<int>();
+  result.updates = training.at("gradient_updates").get<int>();
+  if (result.first_steps <= 0 || result.steps <= result.first_steps || result.updates <= 0)
+    throw std::runtime_error("Invalid PPO training counts");
+  for (const auto& id : test) {
+    if (id.empty() || std::find(train.begin(), train.end(), id) != train.end() ||
+        std::any_of(result.scenarios.begin(), result.scenarios.end(), [&](const auto& row) { return row.id == id; }))
+      throw std::runtime_error("PPO scene IDs overlap or are duplicated");
+    PolicyScenario scenario;
+    scenario.id = id;
+    const auto replay = report.contains("replay") ? &report.at("replay").at(id) : nullptr;
+    if (replay) {
+      const auto& road = replay->at("road");
+      if (!road.is_array() || road.size() > 30000) throw std::runtime_error("Invalid PPO road geometry");
+      for (const auto& point : road) scenario.road.push_back({Coordinate(point.at(0)), Coordinate(point.at(1))});
+    }
+    for (std::size_t i = 0; i < kPolicies.size(); ++i) {
+      const auto& item = report.at("metrics").at(kPolicies[i]).at(id);
+      auto& row = scenario.metrics[i];
+      row.steps = item.at("episode_length").get<int>();
+      if (row.steps < 0 || row.steps > 80) throw std::runtime_error("Invalid PPO episode length");
+      row.completed = Metric(item, "accuracy").value_or(0.) > .5;
+      row.overlap = Metric(item, "overlap").value_or(0.) > .5;
+      row.offroad = Metric(item, "offroad").value_or(0.) > .5;
+      row.red_light = Metric(item, "run_red_light").value_or(0.) > .5;
+      row.progress = Metric(item, "progress_ratio");
+      row.score = Metric(item, "vmax_aggregate_score");
+      if (replay) {
+        const auto& trajectory = replay->at("policies").at(kPolicies[i]);
+        if (!trajectory.is_array() || trajectory.size() != static_cast<std::size_t>(row.steps + 1))
+          throw std::runtime_error("Invalid PPO replay length");
+        for (const auto& frame : trajectory) scenario.trajectories[i].push_back(ReadSnapshot(frame));
+      }
+    }
+    result.scenarios.push_back(std::move(scenario));
+  }
+  return result;
+}
+
+template <typename Projection>
+void DrawBox(ImDrawList* draw, const Box& box, ImU32 color, float thickness, const Projection& project)
+{
+  const float x = box.pose[0], y = box.pose[1], yaw = box.pose[2], length = box.pose[3], width = box.pose[4];
+  const auto c = std::cos(yaw), s = std::sin(yaw);
+  const auto corner = [&](float front, float left) { return project(x + c * front - s * left, y + s * front + c * left); };
+  const ImVec2 corners[]{corner(length * .5f, width * .5f), corner(length * .5f, -width * .5f),
+                         corner(-length * .5f, -width * .5f), corner(-length * .5f, width * .5f)};
+  draw->AddPolyline(corners, 4, color, ImDrawFlags_Closed, thickness);
+  if (thickness > 1.f) draw->AddLine(project(x, y), corner(length * .5f, 0.f), color, thickness);
+}
+
+constexpr std::array<const char*, 3> kPolicyLabels{"Expert", "Early PPO", "Final PPO"};
+constexpr std::array<ImU32, 3> kPolicyColors{IM_COL32(86, 211, 229, 255), IM_COL32(221, 181, 113, 255),
+                                           IM_COL32(246, 115, 141, 255)};
+
+void DrawPolicyMap(const PolicyScenario& scene)
+{
+  if (scene.trajectories[0].empty()) return;
+  int last = 0;
+  for (const auto& path : scene.trajectories) last = std::max(last, static_cast<int>(path.size()) - 1);
+  ImGui::SetNextItemWidth(245.f);
+  ImGui::SliderInt("Simulation step", &policy_frame, 0, last);
+  ImGui::SameLine();
+  ImGui::TextDisabled("%.1f s", policy_frame * .1);
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Final PPO stop")) policy_frame = scene.metrics.back().steps;
+  ImGui::SetNextItemWidth(172.f);
+  ImGui::Combo("Traffic shown", &traffic_policy, kPolicyLabels.data(), static_cast<int>(kPolicyLabels.size()));
+  const auto& path = scene.trajectories[traffic_policy];
+  const auto shown_step = std::min(policy_frame, static_cast<int>(path.size()) - 1);
+  const auto& traffic = path[shown_step];
+  if (shown_step != policy_frame) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("Last scene at %.1f s", shown_step * .1);
+  }
+  const float height = std::clamp(ImGui::GetContentRegionAvail().y - 24.f, 155.f, 335.f);
+  ImGui::InvisibleButton("##PPO scene", {std::max(1.f, ImGui::GetContentRegionAvail().x), height});
+  const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+  const auto& center = traffic.ego.pose;
+  const float scale = std::min(max.x - min.x, max.y - min.y) / 54.f;
+  const auto project = [&](float x, float y) {
+    return ImVec2{(min.x + max.x) * .5f + (x - center[0]) * scale,
+                  (min.y + max.y) * .5f - (y - center[1]) * scale};
+  };
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(min, max, IM_COL32(13, 19, 25, 255), 6.f);
+  draw->PushClipRect(min, max, true);
+  for (const auto& point : scene.road) {
+    const auto pixel = project(point[0], point[1]);
+    if (pixel.x >= min.x && pixel.x <= max.x && pixel.y >= min.y && pixel.y <= max.y)
+      draw->AddCircleFilled(pixel, .75f, IM_COL32(128, 153, 171, 104), 5);
+  }
+  for (const auto& box : traffic.traffic) DrawBox(draw, box, IM_COL32(189, 209, 224, 155), 1.f, project);
+  for (std::size_t side = 0; side < kPolicies.size(); ++side) {
+    const auto& trajectory = scene.trajectories[side];
+    const auto step = std::min(policy_frame, static_cast<int>(trajectory.size()) - 1);
+    for (int i = 1; i <= step; ++i) {
+      const auto& a = trajectory[i - 1].ego.pose;
+      const auto& b = trajectory[i].ego.pose;
+      draw->AddLine(project(a[0], a[1]), project(b[0], b[1]), kPolicyColors[side], 2.f);
+    }
+    DrawBox(draw, trajectory[step].ego, kPolicyColors[side], 2.f, project);
+  }
+  draw->PopClipRect();
+}
+
+void DrawPolicyReview()
+{
+  if (policy_review.scenarios.empty()) return;
+  ImGui::TextWrapped("%s  ·  %s", policy_review.file.c_str(), policy_review.device.c_str());
+  ImGui::TextDisabled("%d training scenes  ·  %zu held out  ·  %d transitions  ·  %d gradient updates",
+                      policy_review.training_scenes, policy_review.scenarios.size(), policy_review.steps, policy_review.updates);
+  ImGui::SetNextItemWidth(245.f);
+  if (ImGui::BeginCombo("Held-out scene", policy_review.scenarios[policy_index].id.c_str())) {
+    for (std::size_t i = 0; i < policy_review.scenarios.size(); ++i) {
+      if (ImGui::Selectable(policy_review.scenarios[i].id.c_str(), i == static_cast<std::size_t>(policy_index))) {
+        policy_index = static_cast<int>(i);
+        policy_frame = policy_review.scenarios[i].metrics.back().steps;
+      }
+    }
+    ImGui::EndCombo();
+  }
+  constexpr auto flags = ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp;
+  if (!ImGui::BeginTable("PPO policy metrics", 5, flags)) return;
+  for (auto label : {"Policy", "Simulated", "Episode outcome", "Progress", "V-Max score"}) ImGui::TableSetupColumn(label);
+  ImGui::TableHeadersRow();
+  const auto& current = policy_review.scenarios[policy_index];
+  for (std::size_t step = 0; step < kPolicies.size(); ++step) {
+    const auto& item = current.metrics[step];
+    ImGui::TableNextColumn();
+    const auto color = ImGui::ColorConvertU32ToFloat4(kPolicyColors[step]);
+    if (step == 0) ImGui::TextColored(color, "%s", kPolicyLabels[step]);
+    else ImGui::TextColored(color, "%s · %d steps", kPolicyLabels[step], step == 1 ? policy_review.first_steps : policy_review.steps);
+    ImGui::TableNextColumn();
+    ImGui::Text("%.1f s", item.steps * .1);
+    ImGui::TableNextColumn();
+    if (item.completed) ImGui::TextUnformatted("Completed");
+    else {
+      if (item.overlap) ImGui::TextUnformatted("Box overlap");
+      if (item.offroad) ImGui::TextUnformatted("Off road");
+      if (item.red_light) ImGui::TextUnformatted("Red light");
+      if (!item.overlap && !item.offroad && !item.red_light) ImGui::TextUnformatted("Ended early");
+    }
+    ImGui::TableNextColumn();
+    if (item.progress) ImGui::Text("%.1f%%", *item.progress * 100.);
+    else ImGui::TextDisabled("–");
+    ImGui::TableNextColumn();
+    if (item.score) ImGui::Text("%.3f", *item.score);
+    else ImGui::TextDisabled("–");
+  }
+  ImGui::EndTable();
+  DrawPolicyMap(current);
+}
+
+void DrawScene(const Scenario& scene, const Frame& frame, std::size_t side, float height)
+{
+  const char* name = side == 0 ? "Recorded traffic" : "Reactive traffic · IDM";
+  ImGui::TextUnformatted(name);
+  ImGui::InvisibleButton("##Waymax scene", {std::max(1.f, ImGui::GetContentRegionAvail().x), height});
+  const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+  const auto& view_center = frame.traffic[0].ego.pose;
+  const float scale = std::min(max.x - min.x, max.y - min.y) / 85.f;
+  const auto project = [&](float x, float y) {
+    return ImVec2{(min.x + max.x) * .5f + (x - view_center[0]) * scale,
+                  (min.y + max.y) * .5f - (y - view_center[1]) * scale};
+  };
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(min, max, IM_COL32(13, 19, 25, 255), 6.f);
+  draw->PushClipRect(min, max, true);
+  for (const auto& point : scene.road) {
+    const auto pixel = project(point[0], point[1]);
+    if (pixel.x >= min.x && pixel.x <= max.x && pixel.y >= min.y && pixel.y <= max.y)
+      draw->AddCircleFilled(pixel, .8f, IM_COL32(128, 153, 171, 104), 5);
+  }
+  const auto& state = frame.traffic[side];
+  for (const auto& box : state.traffic) {
+    const bool focus = frame.response_m > .05 && frame.reactive_vehicle == box.id;
+    DrawBox(draw, box, focus ? IM_COL32(255, 180, 89, 255) : IM_COL32(189, 209, 224, 190), focus ? 2.f : 1.f, project);
+  }
+  DrawBox(draw, state.ego, IM_COL32(82, 215, 246, 255), 2.f, project);
+  draw->PopClipRect();
+  const auto event = [](const std::optional<double>& score) { return !score ? "–" : *score > .5 ? "Yes" : "No"; };
+  ImGui::Text("Overlap %s   ·   Off-road %s", event(state.overlap), event(state.offroad));
+  if (state.divergence) ImGui::TextDisabled("%.2f m from logged ego position", *state.divergence);
+}
+}
+
+void OpenWaymaxReview(const fs::path& report)
+{
+  if (fs::file_size(report) > 90 * 1024 * 1024) throw std::runtime_error("Choose a smaller closed-loop report");
+  std::ifstream file(report);
+  const auto data = Json::parse(file);
+  const auto type = data.at("type").get<std::string>();
+  if (data.at("schema_version") != 1 || (type != "WaymaxClosedLoopReview" && type != "VMaxPpoPilot"))
+    throw std::runtime_error("Choose a Waymax or V-Max report");
+  if (type == "VMaxPpoPilot") {
+    policy_review = ReadPolicyReview(data);
+    policy_index = 0;
+    policy_frame = policy_review.scenarios.front().metrics.back().steps;
+    select_policy_tab = true;
+  } else {
+    review = ReadReview(data);
+    scenario_index = 0;
+    const auto& frames = review.scenarios.front().frames;
+    const auto peak = std::max_element(frames.begin(), frames.end(),
+      [](const auto& a, const auto& b) { return a.response_m < b.response_m; });
+    frame_index = static_cast<int>(std::distance(frames.begin(), peak));
+    select_policy_tab = false;
+  }
+  showing = true;
+  playing = false;
+  error.clear();
+}
+
+void OpenWaymaxExample(const fs::path& cache, bool ppo)
+{
+  startup_cache = cache;
+  try {
+    runtime = ReadRuntime(cache);
+    if (ppo) vmax_runtime = ReadRuntime(cache, true);
+    Start(cache, ppo ? Job::Pilot : Job::Traffic);
+  } catch (const std::exception& issue) {
+    error = issue.what();
+  }
+  select_policy_tab = ppo;
+  showing = true;
+}
+
+void DrawWaymaxReviewMenu(bool busy)
+{
+  if (ImGui::MenuItem("Closed-loop driving…", nullptr, false, !busy && !picker.Active())) showing = true;
+}
+
+void DrawWaymaxReview(const fs::path& default_cache)
+{
+  const auto& cache = startup_cache.empty() ? default_cache : startup_cache;
+  try {
+    PollJob(cache);
+    if (auto choice = picker.Poll()) {
+      if (!choice->error.empty()) throw std::runtime_error(choice->error);
+      if (!choice->path.empty()) {
+        if (picking == Pick::Report) OpenWaymaxReview(choice->path);
+        else recording = std::move(choice->path);
+      }
+    }
+  } catch (const std::exception& issue) {
+    error = issue.what();
+    showing = true;
+  }
+  if (std::exchange(showing, false)) {
+    ImGui::OpenPopup(kTitle);
+    if (!worker.Running() && !cache.empty()) {
+      try {
+        runtime = ReadRuntime(cache);
+        vmax_runtime = ReadRuntime(cache, true);
+      }
+      catch (const std::exception& issue) { error = issue.what(); }
+    }
+  }
+  if (!ImGui::IsPopupOpen(kTitle)) return;
+  const auto view = ImGui::GetMainViewport()->WorkSize;
+  ImGui::SetNextWindowSize({std::min(1060.f, view.x - 24.f), std::min(750.f, view.y - 24.f)}, ImGuiCond_Appearing);
+  if (!ImGui::BeginPopupModal(kTitle)) return;
+  ImGui::BeginDisabled(worker.Running() || picker.Active());
+  if (ImGui::Button("Close")) {
+    playing = false;
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::SameLine();
+  const auto choose = [&](Pick kind, const fs::path& start) {
+    try {
+      picking = kind;
+      picker.OpenFile(fs::is_directory(start) ? start : fs::current_path());
+    } catch (const std::exception& issue) { error = issue.what(); }
+  };
+  if (ImGui::Button("Open report…")) choose(Pick::Report, cache);
+  const auto launch = [&](const char* label, Job job) {
+    ImGui::BeginDisabled(cache.empty() || worker.Running() || picker.Active());
+    if (ImGui::Button(label)) {
+      try { Start(cache, job); }
+      catch (const std::exception& issue) { error = issue.what(); }
+    }
+    ImGui::EndDisabled();
+  };
+  if (!runtime) {
+    ImGui::SameLine();
+    launch("Prepare Waymax", Job::WaymaxSetup);
+  }
+  if (runtime && ImGui::TreeNode("Recording")) {
+    if (ImGui::Button("Choose TFRecord…")) choose(Pick::Recording, recording.parent_path());
+    if (!recording.empty()) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Official example")) recording.clear();
+    }
+    ImGui::TextDisabled("%s", recording.empty() ? "Official Waymax example" : recording.filename().u8string().c_str());
+    ImGui::SetNextItemWidth(110.f);
+    if (ImGui::InputInt("First record", &first_record)) first_record = std::max(0, first_record);
+    ImGui::TreePop();
+  }
+  ImGui::EndDisabled();
+  if (worker.Running()) {
+    ImGui::TextWrapped("%s", cancelled ? "Stopping…" : progress.empty() ?
+        (active_job == Job::Traffic ? "Running the simulation…" : "Starting the research job…") : progress.c_str());
+    ImGui::BeginDisabled(cancelled);
+    if (ImGui::SmallButton("Cancel")) { cancelled = true; worker.Cancel(); }
+    ImGui::EndDisabled();
+  }
+  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+  if (!ImGui::BeginTabBar("Closed-loop methods")) {
+    ImGui::EndPopup();
+    return;
+  }
+  const auto select = [&](bool policy) {
+    return select_policy_tab == policy ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None;
+  };
+  if (ImGui::BeginTabItem("Traffic response", nullptr, select(false))) {
+    if (select_policy_tab == false) select_policy_tab.reset();
+    if (runtime) {
+      launch(recording.empty() ? "Run official example" : "Run recording", Job::Traffic);
+      ImGui::BeginDisabled(worker.Running());
+      if (ImGui::TreeNode("Simulation settings")) {
+        ImGui::SetNextItemWidth(110.f);
+        ImGui::SliderInt("Scenes", &case_count, 1, 12, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetNextItemWidth(110.f);
+        ImGui::SliderInt("Steps", &simulated_steps, 20, 80, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::TreePop();
+      }
+      ImGui::EndDisabled();
+    }
+    DrawTrafficReview();
+    ImGui::EndTabItem();
+  }
+  if (ImGui::BeginTabItem("PPO policy", nullptr, select(true))) {
+    if (select_policy_tab == true) select_policy_tab.reset();
+    if (runtime && !vmax_runtime) launch("Prepare V-Max", Job::VmaxSetup);
+    if (runtime && vmax_runtime) {
+      launch("Train and evaluate PPO", Job::Pilot);
+      ImGui::BeginDisabled(worker.Running());
+      if (ImGui::TreeNode("PPO settings")) {
+        ImGui::SetNextItemWidth(110.f);
+        ImGui::SliderInt("Training scenes", &training_scenes, 4, 128, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetNextItemWidth(110.f);
+        ImGui::SliderInt("Held-out scenes", &heldout_scenes, 1, 32, "%d", ImGuiSliderFlags_AlwaysClamp);
+        ImGui::SetNextItemWidth(110.f);
+        if (ImGui::InputInt("Target transitions", &transitions, 64)) transitions = std::clamp(transitions, 64, 65536);
+        ImGui::TreePop();
+      }
+      ImGui::EndDisabled();
+    }
+    DrawPolicyReview();
+    ImGui::EndTabItem();
+  }
+  ImGui::EndTabBar();
+  ImGui::EndPopup();
+}
+
+namespace {
+void DrawTrafficReview()
+{
+    if (review.scenarios.empty()) return;
+    ImGui::TextDisabled("Waymax · %s · %.0f Hz%s", review.device.c_str(), 1. / review.step_s,
+                        review.official_example ? " · Official example" : "");
+    ImGui::SetNextItemWidth(265.f);
+    if (ImGui::BeginCombo("Scenario", review.scenarios[scenario_index].id.c_str())) {
+      for (std::size_t i = 0; i < review.scenarios.size(); ++i) {
+        const auto& item = review.scenarios[i];
+        ImGui::PushID(static_cast<int>(i));
+        if (ImGui::Selectable(item.id.c_str(), scenario_index == static_cast<int>(i))) {
+          scenario_index = static_cast<int>(i);
+          frame_index = 0;
+          playing = false;
+        }
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+    const auto& scene = review.scenarios[scenario_index];
+    const int last = static_cast<int>(scene.frames.size()) - 1;
+    if (ImGui::Button(playing ? "Pause" : "Play")) {
+      playing = !playing;
+      if (playing && frame_index == last) frame_index = 0;
+      next_frame = ImGui::GetTime() + review.step_s;
+    }
+    if (playing && ImGui::GetTime() >= next_frame) {
+      frame_index = std::min(frame_index + 1, last);
+      playing = frame_index < last;
+      next_frame += review.step_s;
+    }
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x * .55f, 110.f, 450.f));
+    if (ImGui::SliderInt("Step", &frame_index, 0, last)) playing = false;
+    const auto& frame = scene.frames[frame_index];
+    ImGui::TextWrapped("%.1f s   ·   Reactive traffic moved %.2f m vs. the run without braking   ·   Peak %.2f m",
+                frame_index * review.step_s, frame.response_m, scene.peak);
+    ImGui::TextDisabled("Ego braking probe %.1f–%.1f s · up to %.1f m/s²",
+        review.brake_start * review.step_s, (review.brake_start + review.brake_steps) * review.step_s, review.brake_m_s2);
+    constexpr ImGuiTableFlags flags = ImGuiTableFlags_SizingStretchSame;
+    const float height = std::clamp(ImGui::GetContentRegionAvail().y - 70.f, 150.f, 450.f);
+    if (ImGui::BeginTable("Traffic modes", 2, flags)) {
+      for (std::size_t side = 0; side < kTraffic.size(); ++side) {
+        ImGui::TableNextColumn();
+        ImGui::PushID(static_cast<int>(side));
+        DrawScene(scene, frame, side, height);
+        ImGui::PopID();
+      }
+      ImGui::EndTable();
+    }
+}
+}
+}

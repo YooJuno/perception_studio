@@ -1,8 +1,6 @@
-"""Persist and resume per-scene input checks, original inference and camera labels."""
+"""Resume per-scene inference, camera and road labels, and approved training exports."""
 
 import argparse
-from datetime import datetime, timezone
-import hashlib
 from importlib.metadata import version as package_version
 import json
 import os
@@ -12,188 +10,135 @@ import signal
 import subprocess
 import sys
 from tempfile import TemporaryDirectory
-import time
-import uuid
 
 if __package__:
-    from .nuscenes_download import install_lock
-    from .session_runs import inventory, stable_hash, STAGES as SESSION_STAGES
+    from .processing_queue import digest, outputs, process_step, queue_run, read_json, run_process, stable_hash, write_json
+    from .session_runs import inventory, STAGES as SESSION_STAGES
 else:
-    from nuscenes_download import install_lock
-    from session_runs import inventory, stable_hash, STAGES as SESSION_STAGES
+    from processing_queue import digest, outputs, process_step, queue_run, read_json, run_process, stable_hash, write_json
+    from session_runs import inventory, STAGES as SESSION_STAGES
 
 TOOLS = Path(__file__).resolve().parent
 STAGES = ("inputs", "detector", "camera_labels")
-NAMES = {"inputs": "Check inputs", "detector": "LiDAR detection", "camera_labels": "Camera labels and review"}
+ROAD_STAGE = "road_labels"
+EXPORT_STAGE = "training_export"
+NAMES = {"inputs": "Check inputs", "detector": "LiDAR detection", "camera_labels": "Camera labels and review",
+         ROAD_STAGE: "Road labels", EXPORT_STAGE: "Export approved labels"}
+PARENTS = {"camera_labels": "detector", EXPORT_STAGE: "camera_labels"}
 DEPENDENCIES = {
     "inputs": {"lidar", "timestamps", "ego_pose", "camera_images", "camera_calibration", "detector_alignment"},
     "detector": {"native_inputs", "detector_runtime"},
     "camera_labels": SESSION_STAGES["camera_labels"] | {"annotation_inputs"},
+    ROAD_STAGE: {"lidar", "road_recording", "road_map"},
+    EXPORT_STAGE: {"lidar", "timestamps", "ego_pose", "camera_images", "camera_calibration", "detector_alignment"},
 }
 
 
-def now():
-    return datetime.now(timezone.utc).isoformat()
-
-
-def read_json(path):
-    return json.loads(path.read_text(encoding="utf-8"))
-
-
-def write_json(path, value):
-    path.parent.mkdir(parents=True, exist_ok=True)
-    pending = path.with_name("." + path.name + "." + uuid.uuid4().hex)
-    try:
-        with pending.open("x", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, allow_nan=False, indent=2)
-            stream.write("\n")
-            stream.flush()
-            os.fsync(stream.fileno())
-        pending.replace(path)
-    finally:
-        pending.unlink(missing_ok=True)
-
-
-def digest(path):
-    h = hashlib.sha256()
-    with path.open("rb") as stream:
-        for block in iter(lambda: stream.read(1024 * 1024), b""):
-            h.update(block)
-    return h.hexdigest()
-
-
-def outputs(folder):
-    # User review revisions are editable; original predictions and labels are verified.
-    return {p.relative_to(folder).as_posix(): digest(p) for p in sorted(folder.rglob("*"))
-            if p.is_file() and "reviews" not in p.relative_to(folder).parts
-            and p.name != "receipt.json" and p.suffix != ".log"}
-
-
-def cached(root, key):
-    try:
-        index = read_json(root / "cache" / (key + ".json"))
-        folder = (root / index["artifact"]).resolve(strict=True)
-        folder.relative_to((root / "artifacts" / key).resolve(strict=True))
-        receipt = read_json(folder / "receipt.json")
-        if (receipt.get("type") != "SceneProcessingArtifact" or receipt.get("key") != key
-                or not receipt.get("files") or outputs(folder) != receipt["files"]):
-            return None
-        return folder, receipt
-    except (OSError, KeyError, ValueError, TypeError):
+def latest_review(directory, filename):
+    if not directory.is_dir():
         return None
+    versions = {}
+    for candidate in directory.iterdir():
+        name = candidate.name
+        if not re.fullmatch(r"v[0-9]{1,20}", name):
+            continue
+        number = int(name[1:])
+        file = candidate / filename
+        if not 0 < number < 2**64 or not file.is_file():
+            continue
+        if number in versions:
+            raise ValueError(f"Ambiguous saved review version {number} in {directory}")
+        versions[number] = file
+    return versions[max(versions)] if versions else None
 
 
-def selected_inputs(snapshot, stage):
+def approved_reviews(run):
+    frames = [file for directory in sorted((run / "labels").glob("*/*/reviews"))
+              if (file := latest_review(directory, "review.json")) is not None]
+    tracks = latest_review(run / "track-review" / "reviews", "tracks.json")
+    return frames, tracks
+
+
+def selected_inputs(snapshot, stage, parent=None, roads=None):
     result = {key: snapshot["fingerprints"][key] for key in sorted(DEPENDENCIES[stage])}
     implementation = snapshot["implementation"]
     result["implementation"] = implementation[stage] if isinstance(implementation, dict) else implementation
+    if stage == EXPORT_STAGE:
+        directory, receipt = parent
+        if outputs(directory) != receipt["files"]:
+            raise ValueError("Saved camera labels changed during approved export; update results again")
+        run = directory / "result"
+        frames, tracks = approved_reviews(run)
+        reviews = frames + ([tracks] if tracks else [])
+        result["approved_reviews"] = {file.relative_to(run).as_posix(): digest(file) for file in reviews}
+        if roads:
+            road_folder, road_receipt = roads
+            if outputs(road_folder) != road_receipt["files"]:
+                raise ValueError("Saved road labels changed during approved export; update results again")
+            result["road_labels"] = stable_hash(road_receipt["files"])
     return result
 
 
-def run_queue(root, request, snapshot, execute):
-    """Run fixed stage adapters; callbacks also allow filesystem-level regression tests."""
+def run_queue(root, request, snapshot, execute, *, maps=None):
+    """Run per-scene adapters and, if selected, graphs that may span several recordings."""
     root = root.resolve()
-    root.mkdir(parents=True, exist_ok=True)
-    with install_lock(root / ".worker.lock"):
-        path = root / "queue.json"
-        if path.exists():
-            previous = read_json(path)
-            if previous.get("type") != "SceneProcessingQueue" or previous.get("schema_version") != 1:
-                raise ValueError("The selected queue uses an unsupported format")
-            if previous.get("status") in ("checking", "running"):
-                previous.update(status="interrupted", finished_at=now())
-                for job in previous["jobs"]:
-                    if job["status"] == "running":
-                        job["status"] = "interrupted"
-                write_json(root / "history" / (previous["id"] + "-interrupted.json"), previous)
-        state = {"type": "SceneProcessingQueue", "schema_version": 1, "id": uuid.uuid4().hex,
-                 "request": request, "status": "checking", "jobs": [], "started_at": now()}
-
-        def save():
-            state["updated_at"] = now()
-            write_json(path, state)
-
+    with queue_run(root, request, "SceneProcessingQueue") as (state, save):
+        stages = (*STAGES, ROAD_STAGE) if request.get("road_labels") else STAGES
+        if request.get("export_approved"):
+            stages = (*stages, EXPORT_STAGE)
+        jobs = {scene: [{"scene": scene, "stage": stage, "name": NAMES[stage], "status": "pending"} for stage in stages]
+                for scene in request["scenes"]}
+        state["jobs"] = [job for scene_jobs in jobs.values() for job in scene_jobs]
+        if maps:
+            state["jobs"].extend(maps.jobs())
         save()
-        try:
-            for scene in request["scenes"]:
-                for stage in STAGES:
-                    state["jobs"].append({"scene": scene, "stage": stage, "name": NAMES[stage], "status": "pending"})
-            save()
-            for scene in request["scenes"]:
-                parents = {}
-                for job in (j for j in state["jobs"] if j["scene"] == scene):
-                    stage = job["stage"]
-                    state["status"] = "checking"
-                    save()
-                    print(f"{scene} · Verifying {NAMES[stage].lower()}", flush=True)
-                    current = snapshot(scene)
-                    inputs = selected_inputs(current, stage)
-                    parent = parents.get("detector") if stage == "camera_labels" else None
-                    definition = {"recording": request["recording"], "scene": scene, "stage": stage, "inputs": inputs,
-                                  "settings": request["settings"],
-                                  "parent": stable_hash(parent[1]["files"]) if parent else None}
-                    # Score/sweep/model settings do not affect sensor input QA.
+        completed = {}
+        for scene, scene_jobs in jobs.items():
+            parents = {}
+            completed[scene] = parents
+            for job in scene_jobs:
+                stage = job["stage"]
+                state["status"] = "checking"
+                save()
+                print(f"{scene} · Verifying {NAMES[stage].lower()}", flush=True)
+                current = snapshot(scene)
+                parent = parents.get(PARENTS.get(stage))
+                roads = parents.get(ROAD_STAGE) if stage == EXPORT_STAGE else None
+                parent_path = parent[0] if parent else None
+                inputs = selected_inputs(current, stage, parent, roads)
+                definition = {"recording": request["recording"], "scene": scene, "stage": stage, "inputs": inputs,
+                              "settings": request["settings"],
+                              "parent": stable_hash(parent[1]["files"]) if parent else None}
+                if stage in ("inputs", ROAD_STAGE, EXPORT_STAGE):
+                    definition["settings"] = {}
+
+                def verify(message):
+                    if selected_inputs(snapshot(scene), stage, parent, roads) != inputs:
+                        raise ValueError(message)
+
+                def build(work):
                     if stage == "inputs":
-                        definition["settings"] = {}
-                    key = stable_hash(definition)
-                    job.update(key=key, inputs=inputs)
-                    hit = cached(root, key)
-                    if hit:
-                        if selected_inputs(snapshot(scene), stage) != inputs:
-                            raise ValueError(f"{scene}: inputs changed while checking saved results")
-                        folder, receipt = hit
-                        job.update(status="cached", output=str(folder), finished_at=now())
-                        parents[stage] = folder, receipt
-                        save()
-                        print(f"{scene} · Reused {NAMES[stage].lower()}", flush=True)
-                        continue
-                    job.update(status="running", started_at=now())
-                    state["status"] = "running"
-                    save()
-                    destination = root / "artifacts" / key / uuid.uuid4().hex
-                    destination.parent.mkdir(parents=True, exist_ok=True)
-                    with TemporaryDirectory(prefix=".pending-", dir=destination.parent) as temporary:
-                        work = Path(temporary) / "data"
-                        work.mkdir()
-                        if stage == "inputs":
-                            write_json(work / "inputs.json", {"scene": scene, **current})
-                        else:
-                            execute(scene, stage, work, parent[0] if parent else None)
-                        if selected_inputs(snapshot(scene), stage) != inputs:
-                            raise ValueError(f"{scene}: inputs changed during {NAMES[stage].lower()}; refresh the queue")
-                        files = outputs(work)
-                        if not files:
-                            raise ValueError("The scene processor returned no result files")
-                        receipt = {"type": "SceneProcessingArtifact", "schema_version": 1,
-                                   "key": key, "definition": definition, "files": files, "finished_at": now(),
-                                   "controller_sha256": request.get("controller_sha256")}
-                        write_json(work / "receipt.json", receipt)
-                        work.rename(destination)
-                    write_json(root / "cache" / (key + ".json"), {"artifact": destination.relative_to(root).as_posix()})
-                    job.update(status="complete", output=str(destination), finished_at=now())
-                    parents[stage] = destination, receipt
-                    save()
-                    print(f"{scene} · Finished {NAMES[stage].lower()}", flush=True)
-            for scene in request["scenes"]:
-                final = snapshot(scene)
-                for job in (j for j in state["jobs"] if j["scene"] == scene):
-                    if selected_inputs(final, job["stage"]) != job["inputs"]:
-                        job["status"] = "outdated"
-                        raise ValueError(f"{scene}: inputs changed after {job['name'].lower()}; update results again")
-            state["status"] = "complete"
-        except BaseException as error:
-            cancelled = isinstance(error, (KeyboardInterrupt, SystemExit))
-            state["status"] = "cancelled" if cancelled else "failed"
-            state["error"] = "Processing stopped; completed stages are saved." if cancelled else str(error)
-            for job in state["jobs"]:
-                if job["status"] == "running":
-                    job.update(status=state["status"], error=state["error"])
-            raise
-        finally:
-            state["finished_at"] = now()
-            save()
-            write_json(root / "history" / (state["started_at"].replace(":", "-") + "-" + state["id"] + ".json"), state)
-        return state
+                        write_json(work / "inputs.json", {"scene": scene, **current})
+                    elif roads:
+                        execute(scene, stage, work, parent_path, roads[0] / "result/report.json")
+                    else:
+                        execute(scene, stage, work, parent_path)
+
+                parents[stage] = process_step(root, state, save, job, definition, verify, build)
+        if maps:
+            maps.process(root, state, save)
+        for scene, scene_jobs in jobs.items():
+            final = snapshot(scene)
+            for job in scene_jobs:
+                stage = job["stage"]
+                parent = completed[scene].get(PARENTS.get(stage))
+                roads = completed[scene].get(ROAD_STAGE) if stage == EXPORT_STAGE else None
+                if selected_inputs(final, stage, parent, roads) != job["inputs"]:
+                    job["status"] = "outdated"
+                    raise ValueError(f"{scene}: inputs changed after {job['name'].lower()}; update results again")
+        if maps:
+            maps.verify(state)
+    return state
 
 
 def tree_hash(root, *, python_only=False):
@@ -257,7 +202,8 @@ class NuScenesProcessor:
                 rows = list(csv.DictReader(stream, delimiter="\t"))
             values["fingerprints"]["native_inputs"] = stable_hash({"manifest": digest(manifest),
                 "clouds": [(row["frame"], digest(Path(row["cloud"]))) for row in rows]})
-        values["fingerprints"]["detector_runtime"] = stable_hash({"runner": digest(args.runner),
+        runner_hash = digest(args.runner)
+        values["fingerprints"]["detector_runtime"] = stable_hash({"runner": runner_hash,
             "native_libraries": {p.name: digest(p) for p in args.runner.parent.glob("*lidar_viewer_native*") if p.is_file()},
             "runtime": detector_runtime(args.detector_config, args.python_root)})
         # Ground-truth and source metadata affect scoring even with identical detections.
@@ -270,17 +216,36 @@ class NuScenesProcessor:
             "camera_labels": [TOOLS / name for name in ("nuscenes_detection.py", "perception_data.py", "nuscenes_track_review.py", "tracking_review_data.py")]
                 + [original / "nuscenes_benchmark_data.py", original / "nuscenes_benchmark_metrics.py"],
         }
+        if args.road_map_cache is not None:
+            if __package__:
+                from .nuscenes_road_labels import MAP_SHA256, map_locations, scene_manifest_sha256
+            else:
+                from nuscenes_road_labels import MAP_SHA256, map_locations, scene_manifest_sha256
+            values["fingerprints"]["road_recording"] = scene_manifest_sha256(args.recording / "frames.jsonl", scene)
+            values["fingerprints"]["road_map"] = stable_hash({"archive": MAP_SHA256, "release": release,
+                "location": map_locations(root, release, {scene})[scene], "source": str(root)})
+            source_sets[ROAD_STAGE] = [TOOLS / name for name in ("nuscenes_road_labels.py", "nuscenes_download.py",
+                "fusion_comparison.py", "perception_data.py", "research_results.py")] + [original / "nuscenes_benchmark_data.py"]
         runtime = {name: package_version(name) for name in ("numpy", "scipy")}
         import cv2
         runtime["opencv"] = cv2.__version__
         values["implementation"] = {stage: stable_hash({"adapter": 1, "python": sys.version, "runtime": runtime,
             "sources": {str(p.relative_to(TOOLS.parent)): digest(p) for p in files}})
             for stage, files in source_sets.items()}
+        values["implementation"][EXPORT_STAGE] = stable_hash({"adapter": 1, "runner": runner_hash})
         values["scan_count"] = count
         return values
 
-    def execute(self, scene, stage, work, parent):
+    def execute(self, scene, stage, work, parent, roads=None):
         args = self.args
+        if stage == EXPORT_STAGE:
+            self.export_approved(scene, work, parent / "result", roads)
+            return
+        if stage == ROAD_STAGE:
+            run_process([sys.executable, "-u", str(TOOLS / "nuscenes_road_labels.py"), str(args.recording),
+                         "--scene", scene, "--cache", str(args.road_map_cache), "--output", str(work / "result")],
+                        work / "run.log")
+            return
         command = [sys.executable, "-u", str(TOOLS / "nuscenes_detection.py"), str(args.recording),
                    "--scene", scene, "--model", args.model, "--score", str(args.score),
                    "--output", str(work), "--runner", str(args.runner), "--python-root", str(args.python_root)]
@@ -295,32 +260,28 @@ class NuScenesProcessor:
             run_process([sys.executable, "-u", str(TOOLS / "nuscenes_track_review.py"), str(args.recording),
                          "--run", str(work / "result")], work / "review.log")
 
-
-def run_process(command, log):
-    print("Running scene processor", flush=True)
-    with log.open("w", encoding="utf-8") as stream:
-        process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
-        try:
-            previous = ""
-            while process.poll() is None:
-                with log.open("rb") as tail:
-                    tail.seek(max(0, log.stat().st_size - 2000))
-                    lines = tail.read().decode("utf-8", errors="replace").strip().splitlines()
-                if lines and lines[-1] != previous:
-                    previous = lines[-1]
-                    print(previous, flush=True)
-                time.sleep(.2)
-            if process.returncode:
-                text = log.read_text(encoding="utf-8", errors="replace")[-2500:]
-                raise RuntimeError(text or "Scene processing exited without a result")
-        finally:
-            if process.poll() is None:
-                process.terminate()
-                try:
-                    process.wait(timeout=1)
-                except subprocess.TimeoutExpired:
-                    process.kill()
-                    process.wait()
+    def export_approved(self, scene, work, run, roads=None):
+        args = self.args
+        frames, tracks = approved_reviews(run)
+        command = [str(args.runner), "--export-reviewed-scene", str(args.recording),
+                   "--scene", scene, "--labels", str(run / "labels"), "--allow-empty"]
+        if roads:
+            command.extend(["--road-labels", str(roads)])
+        targets = {}
+        if frames:
+            targets["reviewed-frames"] = []
+        if tracks:
+            targets["reviewed-tracks"] = ["--track-revision", str(tracks)]
+        bundles = []
+        for kind, extra in targets.items():
+            folder = work / kind
+            run_process([*command, "--output", str(folder), *extra], work / f"{kind}.log")
+            if folder.is_dir():
+                bundle = read_json(folder / "bundle.json")
+                bundles.append({"folder": kind, "frames": bundle["frames"], "approved_boxes": bundle["approved_boxes"],
+                                "road_labels": "road_labels" in bundle})
+        write_json(work / "exports.json", {"type": "ApprovedSceneExports", "schema_version": 1,
+                  "scene": scene, "bundles": bundles, "source_run": str(run)})
 
 
 def main():
@@ -331,6 +292,10 @@ def main():
     parser.add_argument("--model", choices=("tiny", "short_range", "base", "transfusion", "sigma", "short_range_v4"), default="tiny")
     parser.add_argument("--score", type=float, default=.35)
     parser.add_argument("--sweeps", action="store_true")
+    parser.add_argument("--export-approved", action="store_true", help="Refresh training bundles from saved approvals")
+    parser.add_argument("--road-map-cache", type=Path, help="Build road labels using the cached official nuScenes map")
+    parser.add_argument("--map-graph", type=Path, action="append", help="Also refresh a saved 3D pose graph")
+    parser.add_argument("--map-voxel", type=float, default=.4, help="Voxel size in metres for reconstructed maps")
     parser.add_argument("--runner", type=Path, required=True)
     parser.add_argument("--python-root", type=Path, required=True)
     parser.add_argument("--detector-config", type=Path, required=True)
@@ -345,6 +310,8 @@ def main():
             raise ValueError("Choose a score in 0.1–1.0")
         for key in ("recording", "runner", "python_root", "detector_config", "queue"):
             setattr(args, key, getattr(args, key).resolve())
+        if args.road_map_cache is not None:
+            args.road_map_cache = args.road_map_cache.resolve()
         if args.queue == args.recording or args.recording in args.queue.parents:
             raise ValueError("Keep the processing queue outside the source recording")
         args.queue.mkdir(parents=True, exist_ok=True)
@@ -353,9 +320,19 @@ def main():
             raise ValueError("Choose unique imported nuScenes scenes")
         request = {"recording": str(args.recording), "scenes": scenes,
                    "settings": {"model": args.model, "score": args.score, "sweeps": args.sweeps},
+                   "export_approved": args.export_approved,
+                   "road_labels": args.road_map_cache is not None,
                    "controller_sha256": digest(Path(__file__))}
         processor = NuScenesProcessor(args)
-        run_queue(args.queue, request, processor.snapshot, processor.execute)
+        maps = None
+        if args.map_graph:
+            if __package__:
+                from .loop_map_queue import LoopMapProcessor
+            else:
+                from loop_map_queue import LoopMapProcessor
+            maps = LoopMapProcessor(args.map_graph, args.map_voxel, args.runner)
+            request["map_queue"] = maps.request()
+        run_queue(args.queue, request, processor.snapshot, processor.execute, maps=maps)
     except KeyboardInterrupt:
         parser.exit(130, "Processing stopped. Run again to resume completed stages.\n")
     except (OSError, ValueError, RuntimeError, KeyError, TypeError, subprocess.SubprocessError) as error:

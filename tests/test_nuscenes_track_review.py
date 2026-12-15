@@ -1,4 +1,5 @@
 import csv
+from collections import defaultdict
 import math
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,10 +8,29 @@ import unittest
 
 import numpy as np
 
-from tools.nuscenes_track_review import TRACK_COLUMNS, edited_frames, metrics, nusc, revised_candidates, tracks_for_review
+from tools.nuscenes_track_review import TRACK_COLUMNS, coverage, edited_frames, metrics, nusc, revised_candidates, tracks_for_review
 
 
 class NuScenesTrackReviewTests(unittest.TestCase):
+    def test_coverage_separates_measured_predictions_gaps_and_zero_returns(self):
+        annotations = tuple(nusc.Annotation((x, 0., 0.), (2., 4., 1.), (1., 0., 0., 0.), "vehicle.car",
+                                            str(x), points, 0, "1", "v0-40")
+                            for x, points in ((5, 3), (10, 7), (15, 32), (20, 0)))
+        frame = nusc.Frame("scene-0001", "scan", "sample", 100, True, Path("scan.bin"), None, 200,
+                           (1., 0., 0., 0.), (0., 0., 0.), (1., 0., 0., 0.), (0., 0., 0.), annotations)
+        dataset = SimpleNamespace(keyframes=[frame])
+        raw = defaultdict(list, {(frame.frame, "studio", "car"): [
+            metrics.Candidate((5., 0.), .9, "5"),
+            metrics.Candidate((10., 0.), .8, "10", True),
+            metrics.Candidate((20., 0.), .85, "20"),
+        ]})
+        result = coverage(dataset, raw, metrics._ground_truth(dataset), .35, {"tp": 2, "fn": 1})
+        self.assertEqual(result["totals"], {"observed": 1, "predicted_only": 1, "missed": 1})
+        self.assertEqual(result["zero_return_unscored"], 1)
+        self.assertEqual(result["lidar"][2]["missed"], 1)
+        self.assertEqual(result["images"][0]["predicted_only"], 1)
+        self.assertEqual([row["lidar_points"] for row in result["cases"]], [32, 7])
+
     def test_native_alignment_and_revision_metrics_use_the_same_position(self):
         with TemporaryDirectory() as temporary:
             run = Path(temporary)

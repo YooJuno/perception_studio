@@ -1,4 +1,5 @@
 #include "nuscenes_track_review_ui.hpp"
+#include "session_labels.hpp"
 #include "session_review_bundle_ui.hpp"
 #include "static_map_ui.hpp"
 #include "track_review.hpp"
@@ -19,12 +20,28 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr const char* Title = "nuScenes tracking review";
-enum class Job { None, Prepare, Compare };
+enum class Job { None, Prepare, Compare, Coverage };
 
 struct TrackCase {
   TrackSwitchFocus focus;
   std::string label;
   bool id_changed{}, reacquired{};
+};
+
+struct CoverageCounts {
+  std::string label;
+  std::size_t observed, predicted, missed;
+};
+
+struct CoverageCase {
+  std::size_t frame, points;
+  std::string category, image_visibility, tracker_id;
+};
+
+struct TrackCoverage {
+  std::vector<CoverageCounts> lidar, images;
+  std::vector<CoverageCase> misses, predictions;
+  std::size_t zero_returns{};
 };
 
 struct Dialog {
@@ -33,10 +50,11 @@ struct Dialog {
   fs::path run, revision;
   std::vector<TrackCase> cases;
   Json baseline, comparison;
+  std::optional<TrackCoverage> coverage;
   Job task = Job::None;
   std::string error;
   ImVec2 viewport_size{};
-  bool show{}, ready{}, center_after_layout{};
+  bool show{}, ready{}, center_after_layout{}, open_coverage{}, coverage_view{}, images{}, predicted{};
 };
 
 Dialog dialog;
@@ -45,6 +63,7 @@ lidar_viewer::TrainingJob worker;
 fs::path Directory() { return dialog.run / "track-review"; }
 fs::path Tracklets() { return Directory() / "tracklets.jsonl"; }
 fs::path Revisions() { return Directory() / "reviews"; }
+fs::path CoveragePath() { return Revisions() / "coverage.json"; }
 const std::string& Scene() { return dialog.session->frames.at(dialog.frame).scene; }
 
 Json ReadJson(const fs::path& path)
@@ -100,6 +119,50 @@ void LoadReview()
   LoadComparison();
 }
 
+std::string VisibilityLabel(const std::string& evidence)
+{
+  if (evidence == "v0-40") return "0–40%";
+  if (evidence == "v40-60") return "40–60%";
+  if (evidence == "v60-80") return "60–80%";
+  if (evidence == "v80-100") return "80–100%";
+  return evidence;
+}
+
+void LoadCoverage()
+{
+  const auto report = ReadJson(CoveragePath());
+  if (report.at("type") != "NuScenesTrackCoverage" || report.at("schema_version") != 1 ||
+      report.at("scene") != Scene() ||
+      !fs::equivalent(dialog.session->manifest, fs::u8path(report.at("manifest").get<std::string>()))) {
+    throw std::runtime_error("The tracking coverage report belongs to another recording.");
+  }
+  TrackCoverage result;
+  result.zero_returns = report.at("zero_return_unscored").get<std::size_t>();
+  const auto read_counts = [&](const char* field, std::vector<CoverageCounts>& rows) {
+    for (const auto& row : report.at(field))
+      rows.push_back({VisibilityLabel(row.at("label").get<std::string>()), row.at("observed").get<std::size_t>(),
+                      row.at("predicted_only").get<std::size_t>(), row.at("missed").get<std::size_t>()});
+  };
+  read_counts("lidar", result.lidar);
+  read_counts("images", result.images);
+  std::unordered_map<std::string, std::size_t> frames;
+  for (std::size_t index = 0; index < dialog.session->frames.size(); ++index) {
+    const auto& frame = dialog.session->frames[index];
+    if (frame.scene == Scene()) frames.emplace(frame.token, index);
+  }
+  for (const auto& row : report.at("cases")) {
+    const bool predicted = row.at("result") == "predicted_only";
+    if (!predicted && row.at("result") != "missed") throw std::runtime_error("Unknown track coverage result.");
+    auto& cases = predicted ? result.predictions : result.misses;
+    cases.push_back({frames.at(row.at("frame").get<std::string>()), row.at("lidar_points").get<std::size_t>(),
+                     row.at("class").get<std::string>(), VisibilityLabel(row.at("image_visibility").get<std::string>()),
+                     predicted ? row.at("tracker_id").get<std::string>() : std::string{}});
+  }
+  dialog.coverage = std::move(result);
+  dialog.coverage_view = true;
+  dialog.center_after_layout = true;
+}
+
 void Start(Job task)
 {
 #ifdef _WIN32
@@ -112,7 +175,9 @@ void Start(Job task)
   std::vector<std::string> command{python.u8string(), "-u", script.u8string(),
       dialog.session->manifest.parent_path().u8string(), "--run", dialog.run.u8string()};
   if (task == Job::Compare) command.insert(command.end(), {"--revision", dialog.revision.u8string()});
-  worker.StartCommand(command, dialog.run / (task == Job::Prepare ? "track-review.log" : "track-comparison.log"));
+  if (task == Job::Coverage) command.insert(command.end(), {"--coverage", CoveragePath().u8string()});
+  const auto* log = task == Job::Prepare ? "track-review.log" : task == Job::Compare ? "track-comparison.log" : "track-coverage.log";
+  worker.StartCommand(command, dialog.run / log);
   dialog.error.clear();
   dialog.task = task;
 }
@@ -128,7 +193,10 @@ void Poll()
     if (dialog.error.empty()) dialog.error = "The track review helper exited before publishing results.";
     return;
   }
-  if (completed == Job::Prepare) LoadReview();
+  if (completed == Job::Prepare) {
+    LoadReview();
+    if (std::exchange(dialog.open_coverage, false) && !dialog.baseline.is_null()) Start(Job::Coverage);
+  } else if (completed == Job::Coverage) LoadCoverage();
   else LoadComparison();
 }
 
@@ -192,9 +260,73 @@ std::optional<TrackSwitchFocus> DrawCases()
   ImGui::EndTable();
   return selected;
 }
+
+std::optional<std::size_t> DrawCoverage()
+{
+  if (!dialog.coverage) return std::nullopt;
+  auto& coverage = *dialog.coverage;
+  if (ImGui::RadioButton("LiDAR returns", !dialog.images)) dialog.images = false;
+  SameLineIfFits("Six-camera visibility");
+  if (ImGui::RadioButton("Six-camera visibility", dialog.images)) dialog.images = true;
+  if (ImGui::BeginTable("Coverage counts", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    for (const auto* title : {dialog.images ? "Visible" : "Returns", "Observed", "Predicted only", "Missed"})
+      ImGui::TableSetupColumn(title);
+    ImGui::TableHeadersRow();
+    for (const auto& row : dialog.images ? coverage.images : coverage.lidar) {
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(row.label.c_str());
+      for (const auto count : {row.observed, row.predicted, row.missed}) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu", count);
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::TextDisabled("%zu annotated boxes with zero LiDAR returns excluded from scoring", coverage.zero_returns);
+  const auto misses = "Missed (" + std::to_string(coverage.misses.size()) + ")";
+  const auto predictions = "Predicted only (" + std::to_string(coverage.predictions.size()) + ")";
+  if (ImGui::RadioButton(misses.c_str(), !dialog.predicted)) dialog.predicted = false;
+  SameLineIfFits(predictions.c_str());
+  if (ImGui::RadioButton(predictions.c_str(), dialog.predicted)) dialog.predicted = true;
+  const auto& cases = dialog.predicted ? coverage.predictions : coverage.misses;
+  if (cases.empty()) return std::nullopt;
+  std::optional<std::size_t> selected;
+  if (ImGui::BeginTable("Coverage cases", dialog.predicted ? 5 : 4,
+      ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_SizingStretchProp, {0.f, 160.f})) {
+    for (const auto* title : {"Frame", "Class", "Returns", "Visible"}) ImGui::TableSetupColumn(title);
+    if (dialog.predicted) ImGui::TableSetupColumn("Track");
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableHeadersRow();
+    ImGuiListClipper clipper;
+    clipper.Begin(static_cast<int>(cases.size()));
+    while (clipper.Step()) {
+      for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
+        const auto& item = cases[static_cast<std::size_t>(index)];
+        ImGui::PushID(index);
+        ImGui::TableNextColumn();
+        if (ImGui::Selectable(std::to_string(item.frame + 1).c_str(), false, ImGuiSelectableFlags_SpanAllColumns))
+          selected = item.frame;
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(item.category.c_str());
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu", item.points);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(item.image_visibility.c_str());
+        if (dialog.predicted) {
+          ImGui::TableNextColumn();
+          ImGui::TextUnformatted(item.tracker_id.c_str());
+        }
+        ImGui::PopID();
+      }
+    }
+    ImGui::EndTable();
+  }
+  return selected;
+}
 }
 
-void OpenNuScenesTrackReview(std::shared_ptr<const PreparedSession> session, std::size_t frame, const fs::path& run)
+void OpenNuScenesTrackReview(std::shared_ptr<const PreparedSession> session, std::size_t frame, const fs::path& run,
+                             bool coverage)
 {
   if (dialog.task != Job::None) return;
   dialog = {};
@@ -202,6 +334,7 @@ void OpenNuScenesTrackReview(std::shared_ptr<const PreparedSession> session, std
   dialog.frame = frame;
   dialog.run = run;
   dialog.show = true;
+  dialog.open_coverage = coverage;
 }
 
 void DrawNuScenesTrackReview(const fs::path& static_runs)
@@ -237,10 +370,30 @@ void DrawNuScenesTrackReview(const fs::path& static_runs)
   const bool busy = dialog.task != Job::None || TrackReviewBusy();
   try {
     if (dialog.task != Job::None) ImGui::TextDisabled("%s", dialog.task == Job::Prepare ?
-        "Opening full-rate tracking results..." : "Scoring the saved track revision...");
+        "Opening full-rate tracking results..." : dialog.task == Job::Coverage ?
+        "Checking coverage against nuScenes annotations…" : "Scoring the saved track revision...");
     if (dialog.ready) {
       ImGui::TextDisabled("%zu tracks on camera keyframes", dialog.tracks);
-      ImGui::Spacing();
+      if (!dialog.baseline.is_null()) {
+        const bool old_view = dialog.coverage_view;
+        if (ImGui::RadioButton("Tracking", !dialog.coverage_view)) dialog.coverage_view = false;
+        ImGui::SameLine();
+        if (ImGui::RadioButton("Coverage", dialog.coverage_view)) dialog.coverage_view = true;
+        if (old_view != dialog.coverage_view) dialog.center_after_layout = true;
+        ImGui::Spacing();
+      }
+    }
+    if (dialog.ready && dialog.coverage_view) {
+      ImGui::BeginDisabled(busy);
+      const bool audit = !dialog.coverage && PrimaryAction("Evaluate tracking coverage");
+      const auto frame = DrawCoverage();
+      ImGui::EndDisabled();
+      if (audit) Start(Job::Coverage);
+      if (frame) {
+        OpenLabelReview(dialog.session, *frame, dialog.run / "labels", LocalSessionLabels(*dialog.session));
+        ImGui::CloseCurrentPopup();
+      }
+    } else if (dialog.ready) {
       ImGui::BeginDisabled(busy);
       const bool open = PrimaryAction("Open tracks");
       SameLineIfFits("Static background...");

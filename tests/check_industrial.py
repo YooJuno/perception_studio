@@ -228,6 +228,25 @@ def check_foundationpose_guidance(executable, root, camera, object_pose, capture
     np.testing.assert_allclose([check["position_error_m"], check["rotation_error_deg"]], [.02, 90.], atol=1e-12)
     np.testing.assert_allclose(report["T_base_tcp_candidate"], expected_tcp, atol=1e-12)
 
+    source = json.loads(cached.read_text())
+    tcp = np.eye(4)
+    tcp[:3, 3] = [.03, .04, .005]
+    discrete = np.diag([-1., -1., 1., 1.])
+    discrete[0, 3] = 20.  # BOP uses millimeters for symmetry translations.
+    expected_shift = 2 * np.hypot(.03 - .01, .04)
+    for model_info in ({"symmetries_discrete": [discrete.ravel().tolist()]},
+                       {"symmetries_continuous": [{"axis": [0, 0, 1], "offset": [10, 0, 0]}]}):
+        cached.write_text(json.dumps({**source, "cad_symmetry": model_info}), encoding="utf-8")
+        result = json.loads(run(fixed, {"T_object_tcp": tcp.tolist()}).stdout)
+        symmetry = result["guidance"]["cad_symmetry"]
+        assert result["guidance"]["status"] == "tcp_goal_ready"
+        np.testing.assert_allclose([symmetry["max_tcp_displacement_m"], symmetry["max_tcp_rotation_deg"]],
+                                   [expected_shift, 180.], atol=1e-12)
+        alternate = np.asarray(symmetry["T_object_tcp_alternative"])
+        np.testing.assert_allclose(alternate[:3, 3], [-.01, -.04, .005], atol=1e-12)
+        np.testing.assert_allclose(result["T_base_tcp_goal"], camera @ object_pose @ tcp, atol=1e-12)
+    cached.write_text(json.dumps(source), encoding="utf-8")
+
     incomplete = dict(instance)
     del incomplete["robot_timestamp_ns"]
     invalid = run(wrist, incomplete, check=False)
@@ -333,6 +352,55 @@ def check_pose_consistency(executable, root):
     compare(first, second)
     limited = json.loads(subprocess.check_output([executable, "--industrial-job", job], text=True))
     assert limited["fusion"]["status"] == "insufficient_observations", limited
+
+    # Withhold both the depth and pose of each validation view. A changed validation
+    # capture may affect its measured error but must leave the fitted transform identical.
+    cad = np.stack(np.meshgrid([-.04, -.01, .025, .07], [-.06, -.015, .02], [-.025, .02, .08]), -1).reshape(-1, 3)
+    reference = pose((0, 0, 0), (.45, .1, .74))
+    names = [make_report(f"refinement-{i}", offset) for i, offset in enumerate((.002, -.003, .004))]
+    for i, name in enumerate(names):
+        file = root / name
+        report = json.loads(file.read_text())
+        base_camera = np.asarray(report["T_base_camera_at_capture"])
+        camera_object = np.linalg.inv(base_camera) @ reference
+        points = cad @ camera_object[:3, :3].T + camera_object[:3, 3]
+        report["observation"] = {"frame": "camera", "model": "/fixed/part.ply", "model_scale_m": 1.,
+                                 "points_m": points.tolist(), "cad_points_m": cad.tolist()}
+        report["inference"]["inputs"] = {"files": {"depth": {"sha256": f"depth-{i}"}}}
+        file.write_text(json.dumps(report))
+
+    def validate(files):
+        job.write_text(json.dumps({"schema_version": 1, "units": "meters", "pose_consistency": {
+            "reports": files, "fusion": {"check_held_out": True}
+        }}))
+        return json.loads(subprocess.check_output([executable, "--industrial-job", job], text=True))
+
+    study = validate(names)
+    validation = study["held_out_pose_validation"]
+    assert validation["measured_folds"] == 3 and "T_base_tcp_goal" not in study
+    for fold in validation["folds"]:
+        assert len(fold["fit_views"]) == 2 and fold["held_out_view"] not in fold["fit_views"]
+        np.testing.assert_allclose(fold["refined"]["T_base_object"], reference, atol=1e-5)
+        assert fold["refined"]["held_out"]["cad_sample_rmse_m"] < 1e-6
+
+    changed = root / names[0]
+    replacement = json.loads(changed.read_text())
+    base_camera = np.asarray(replacement["T_base_camera_at_capture"])
+    other_pose = pose((0, 0, .5), (.52, .1, .74))
+    replacement["T_base_object"] = other_pose.tolist()
+    replacement["object"]["T_camera_object"] = (np.linalg.inv(base_camera) @ other_pose).tolist()
+    replacement["observation"]["points_m"] = (np.array(replacement["observation"]["points_m"]) + .015).tolist()
+    changed.write_text(json.dumps(replacement))
+    new_folds = validate(names)["held_out_pose_validation"]["folds"]
+    assert [fold["status"] for fold in new_folds] == ["measured", "fit_views_disagree", "fit_views_disagree"]
+    old_fit = validation["folds"][0]["refined"]
+    new_fit = new_folds[0]["refined"]
+    assert old_fit["T_base_object"] == new_fit["T_base_object"] and old_fit["fitting"] == new_fit["fitting"]
+    assert new_fit["held_out"]["cad_sample_rmse_m"] > .01
+    replacement["inference"]["inputs"]["files"]["depth"]["sha256"] = "depth-1"
+    changed.write_text(json.dumps(replacement))
+    duplicate = validate(names)["held_out_pose_validation"]
+    assert duplicate["status"] == "insufficient_observations" and duplicate["excluded"][0]["reason"] == "Duplicate depth image"
     assert limited["fusion"]["used_views"] == 1 and "points_m" not in limited["fusion"], limited
 
 

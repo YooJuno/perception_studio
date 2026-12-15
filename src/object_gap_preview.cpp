@@ -1,0 +1,108 @@
+#include "object_gap_preview.hpp"
+
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cmath>
+#include <stdexcept>
+
+namespace perception {
+namespace {
+namespace canvas = lidar_viewer::mapping_ui;
+namespace mapping = lidar_viewer::mapping;
+constexpr std::array<const char*, 3> kKinds{"foreground", "inside", "through"};
+constexpr std::array<const char*, 3> kLabels{"Foreground", "In box", "Through box"};
+const std::array<ImVec4, 3> kColors{ImVec4{1.f, .65f, .30f, 1.f}, ImVec4{.37f, .93f, .67f, 1.f},
+                                  ImVec4{.36f, .75f, 1.f, 1.f}};
+
+const char* VisibilityLabel(std::string_view state)
+{
+  if (state == "foreground") return "Foreground returns block most sampled rays";
+  if (state == "inside") return "Returns reach the candidate box";
+  if (state == "through") return "Most sampled rays reach surfaces beyond the box";
+  if (state == "mixed") return "Mixed ray evidence";
+  if (state == "limited") return "Too few returns to assess visibility";
+  if (state == "sensor_near_box") return "Box too close to the LiDAR origin";
+  return "No resolved return rays cross the candidate box";
+}
+}
+
+ObjectGapPreview ReadObjectGapPreview(const nlohmann::json& observation)
+{
+  ObjectGapPreview result;
+  const auto& evidence = observation.at("visibility");
+  result.status = evidence.at("status").get<std::string>();
+  result.boundary = evidence.at("boundary").get<std::size_t>();
+  const auto size = observation.at("box_lidar").at("size_m").get<std::array<float, 3>>();
+  if (std::any_of(size.begin(), size.end(), [](float length) { return !std::isfinite(length) || length <= 0.f; }))
+    throw std::runtime_error("Invalid box in saved visibility evidence");
+  for (unsigned corner = 0; corner < 8; ++corner)
+    result.box.push_back({size[0] * (corner & 1 ? .5f : -.5f), size[1] * (corner & 2 ? .5f : -.5f),
+                          size[2] * (corner & 4 ? .5f : -.5f)});
+  const auto& examples = evidence.at("examples");
+  for (std::size_t i = 0; i < kKinds.size(); ++i) {
+    result.counts[i] = evidence.at(kKinds[i]).get<std::size_t>();
+    const auto rows = examples.find(kKinds[i]);
+    if (rows == examples.end()) continue;
+    if (!rows->is_array() || rows->size() > 512 || rows->size() > result.counts[i])
+      throw std::runtime_error("Invalid return samples in saved visibility evidence");
+    for (const auto& row : *rows) {
+      if (!row.is_array() || row.size() != 4) throw std::runtime_error("Invalid point in saved visibility evidence");
+      const auto x = row[0].get<float>(), y = row[1].get<float>(), z = row[2].get<float>();
+      if (!std::isfinite(x) || !std::isfinite(y) || !std::isfinite(z))
+        throw std::runtime_error("Nonfinite point in saved visibility evidence");
+      result.returns[i].push_back({x, y, z});
+    }
+  }
+  return result;
+}
+
+void DrawObjectGapPreview(const ObjectGapPreview& preview, const std::vector<Vec3>& shape,
+                          canvas::MapView& view, int& inspected)
+{
+  ImGui::TextWrapped("%s", VisibilityLabel(preview.status));
+  for (std::size_t i = 0; i < kKinds.size(); ++i) {
+    if (i) ImGui::SameLine();
+    ImGui::TextColored(kColors[i], "%s %zu", kLabels[i], preview.counts[i]);
+  }
+  if (preview.boundary) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("Boundary %zu", preview.boundary);
+  }
+  ImGui::TextDisabled("%zu voxels from other measured scans", shape.size());
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Fit evidence")) {
+    auto bounds = preview.box;
+    for (const auto& group : preview.returns) bounds.insert(bounds.end(), group.begin(), group.end());
+    view.Fit(bounds);
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Fit object")) view.Fit(preview.box);
+  const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
+  canvas::DrawMap(view, geometry, geometry, {}, shape, false, 0, 0, inspected, 1.f);
+
+  // Use the shared object view's camera and canvas for the evidence overlay.
+  auto* draw = ImGui::GetWindowDrawList();
+  const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
+  const auto [right, up] = view.Axes();
+  const float scale = .86f * view.zoom *
+      std::min((max.x - min.x) / view.fitted_width, (max.y - min.y) / view.fitted_height);
+  const auto project = [&](const Vec3& point) {
+    const auto relative = point - view.center;
+    return ImVec2{(min.x + max.x) * .5f + canvas::Dot(relative, right) * scale,
+                  (min.y + max.y) * .5f - canvas::Dot(relative, up) * scale};
+  };
+  draw->PushClipRect(min, max, true);
+  const auto box_color = ImGui::GetColorU32(ImGuiCol_TextDisabled);
+  for (unsigned corner = 0; corner < 8; ++corner) {
+    for (unsigned edge : {1u, 2u, 4u}) {
+      if ((corner & edge) == 0) draw->AddLine(project(preview.box[corner]), project(preview.box[corner | edge]), box_color, 1.4f);
+    }
+  }
+  for (std::size_t i = 0; i < kKinds.size(); ++i) {
+    const auto color = ImGui::GetColorU32(kColors[i]);
+    for (const auto& sample : preview.returns[i]) draw->AddCircleFilled(project(sample), 2.f, color, 8);
+  }
+  draw->PopClipRect();
+}
+}

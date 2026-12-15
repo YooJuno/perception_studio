@@ -14,11 +14,11 @@ namespace fs = std::filesystem;
 
 struct ExportDialog {
   std::shared_ptr<const PreparedSession> session;
-  fs::path labels, destination, track_revision;
+  fs::path labels, destination, track_revision, road_labels;
   std::string scene, error;
   std::vector<ReviewedFrameSelection> frames;
   std::vector<bool> selected;
-  bool open{}, finished{};
+  bool open{}, finished{}, picking_road_labels{};
 };
 
 ExportDialog dialog;
@@ -52,8 +52,9 @@ void StartExport(const fs::path& parent)
   dialog.error.clear();
   dialog.finished = false;
   writing = std::async(std::launch::async, [session = dialog.session, labels = dialog.labels, scene = dialog.scene,
-                       selection = std::move(selection), output = dialog.destination, revision = dialog.track_revision] {
-    ExportReviewedScene(*session, labels, scene, selection, output, revision);
+                       selection = std::move(selection), output = dialog.destination, revision = dialog.track_revision,
+                       roads = dialog.road_labels] {
+    ExportReviewedScene(*session, labels, scene, selection, output, revision, roads);
   });
 }
 
@@ -65,8 +66,14 @@ void PollExport()
     dialog.selected.assign(dialog.frames.size(), true);
   }
   if (const auto path = picker.Poll()) {
+    const bool roads = std::exchange(dialog.picking_road_labels, false);
     if (!path->error.empty()) dialog.error = path->error;
-    else if (!path->path.empty()) StartExport(path->path);
+    else if (!path->path.empty()) {
+      if (roads) {
+        dialog.road_labels = path->path;
+        dialog.error.clear();
+      } else StartExport(path->path);
+    }
   }
   if (writing.valid() && writing.wait_for(0ms) == std::future_status::ready) {
     writing.get();
@@ -120,7 +127,7 @@ void OpenReviewedSceneExport(std::shared_ptr<const PreparedSession> session, con
   dialog.open = true;
 }
 
-void DrawReviewedSceneExport()
+void DrawReviewedSceneExport(const fs::path& road_reports_root)
 {
   if (!dialog.session) return;
   try {
@@ -145,6 +152,24 @@ void DrawReviewedSceneExport()
   DrawFrames();
   const auto count = std::count(dialog.selected.begin(), dialog.selected.end(), true);
   ImGui::BeginDisabled(count == 0);
+  if (ImGui::Button(dialog.road_labels.empty() ? "Attach road labels…" : "Change road labels…")) {
+    try {
+      auto folder = dialog.session->manifest.parent_path();
+      if (!dialog.road_labels.empty()) folder = dialog.road_labels.parent_path();
+      else if (!road_reports_root.empty() && fs::is_directory(road_reports_root)) folder = road_reports_root;
+      picker.OpenFile(folder);
+      dialog.picking_road_labels = true;
+    } catch (const std::exception& error) { dialog.error = error.what(); }
+  }
+  ImGui::SetItemTooltip("Select the report.json from Camera + LiDAR → Build road labels.");
+  if (!dialog.road_labels.empty()) {
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Remove")) {
+      dialog.road_labels.clear();
+      dialog.error.clear();
+    }
+    ImGui::SetItemTooltip("%s", dialog.road_labels.u8string().c_str());
+  }
   const auto button = "Export " + std::to_string(count) + (count == 1 ? " frame…" : " frames…");
   if (ImGui::Button(button.c_str())) {
     try { picker.OpenDirectory(dialog.finished ? dialog.destination.parent_path() : fs::current_path()); }

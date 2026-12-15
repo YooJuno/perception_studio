@@ -35,9 +35,14 @@ def install_lock(path):
         yield
 
 
-def download(path, url):
+def download(path, url, *, label="nuScenes Mini", max_bytes=MAX_ARCHIVE):
     state_path = path.with_suffix(path.suffix + ".json")
-    state = json.loads(state_path.read_text()) if state_path.exists() else {}
+    try:
+        state = json.loads(state_path.read_text())
+    except (FileNotFoundError, json.JSONDecodeError):
+        state = {}
+    if not isinstance(state, dict):
+        state = {}
     offset = path.stat().st_size if path.exists() and state.get("url") == url and state.get("validator") else 0
     headers = {"Range": f"bytes={offset}-", "Accept-Encoding": "identity"}
     if offset:
@@ -64,10 +69,12 @@ def download(path, url):
             total = int(response.headers.get("Content-Length", 0))
         else:
             raise ValueError("The official server did not return the dataset")
-        if not 0 < total <= MAX_ARCHIVE:
+        if not 0 < total <= max_bytes:
             raise ValueError("The archive size is missing or exceeds the download limit")
         validator = response.headers.get("ETag") or response.headers.get("Last-Modified")
-        state_path.write_text(json.dumps({"url": url, "validator": validator, "bytes": total}))
+        pending = state_path.with_suffix(state_path.suffix + ".pending")
+        pending.write_text(json.dumps({"url": url, "validator": validator, "bytes": total}))
+        pending.replace(state_path)
         done, announced = offset, 0.
         with path.open("ab" if offset else "wb") as output:
             while block := response.read(1024 * 1024):
@@ -76,7 +83,7 @@ def download(path, url):
                     raise ValueError("The download exceeds the announced size")
                 output.write(block)
                 if time.monotonic() - announced > 1:
-                    print(f"Downloading nuScenes Mini · {done / 1024**2:.0f} / {total / 1024**2:.0f} MB", flush=True)
+                    print(f"Downloading {label} · {done / 1024**2:.0f} / {total / 1024**2:.0f} MB", flush=True)
                     announced = time.monotonic()
         if done != total:
             raise ValueError("Download interrupted. Retry to resume the archive")

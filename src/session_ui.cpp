@@ -3,6 +3,7 @@
 #include "perception/session_quality.hpp"
 #include "boreas_examples_ui.hpp"
 #include "lidar_research_ui.hpp"
+#include "loop_maps_ui.hpp"
 #include "mapping_review_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "nuscenes_track_review_ui.hpp"
@@ -10,10 +11,18 @@
 #include "session_review_bundle_ui.hpp"
 #include "session_labels.hpp"
 #include "camera_lidar_preview.hpp"
+#include "vector_map_review_ui.hpp"
+#include "navsim_review_ui.hpp"
+#include "waymax_review_ui.hpp"
+#include "stride_review_ui.hpp"
+#include "drivema_review_ui.hpp"
+#include "grasp_review_ui.hpp"
+#include "occupancy_forecast_ui.hpp"
 #include "track_review.hpp"
 #include "tracking_evaluation.hpp"
 #include "static_map.hpp"
 #include "static_map_ui.hpp"
+#include "dynamic_map_review_ui.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
@@ -454,6 +463,10 @@ void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace wo
 void OpenPreparedSessionReview(SessionReview view)
 {
   if (!active_session) throw std::runtime_error("Open a prepared session first");
+  if (view == SessionReview::CameraLidar) {
+    OpenCameraLidarPreview(active_session, active_frame);
+    return;
+  }
   if (view == SessionReview::SceneDetection) {
     OpenSceneDetection(active_session, active_frame);
     return;
@@ -470,6 +483,17 @@ void OpenPreparedSessionReview(SessionReview view)
   if (tracks.empty()) throw std::runtime_error("The scene has no dataset tracks");
   const auto revision = LatestTrackReviewFile(tracks.parent_path() / "track-reviews");
   OpenTrackReview(active_session, revision.empty() ? tracks : revision, active_frame);
+}
+
+void OpenPreparedRoadLabels(const std::filesystem::path& report)
+{
+  OpenCameraLidarPreview(active_session, active_frame, {}, {}, report);
+}
+
+void OpenPreparedTrackCoverage(const std::filesystem::path& run)
+{
+  if (!active_session) throw std::runtime_error("Open the recorded nuScenes session first.");
+  OpenNuScenesTrackReview(active_session, active_frame, run, true);
 }
 
 std::optional<LidarSessionSource> PreparedLidarScene()
@@ -663,6 +687,7 @@ void DrawSessionMenu(bool busy)
 {
   const bool available = !busy && !picker.Active() && !loading.valid();
   DrawDrivingExamples(available);
+  DrawDynamicMapReviewMenu(available);
   if (ImGui::MenuItem("Open loop review...", nullptr, false, available)) {
     pick_input = PickInput::LoopReport;
     try {
@@ -670,6 +695,9 @@ void DrawSessionMenu(bool busy)
     } catch (const std::exception& problem) {
       ShowLoopReviewError(problem.what());
     }
+  }
+  if (ImGui::MenuItem("Open saved loop maps…", nullptr, false, available && !LoopMapsBusy())) {
+    PickSavedLoopMaps(active_session ? active_session->manifest.parent_path() : std::filesystem::current_path());
   }
   if (ImGui::MenuItem("Inspect session quality...", nullptr, false, available && !SessionQualityBusy())) {
     try {
@@ -776,6 +804,15 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 {
   PollFilePicker();
   const auto datasets = DrivingDatasets();
+  if (current == Workspace::Vision) {
+    DrawVectorMapReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "vector-map-reviews");
+    DrawNavsimReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "trajectory-reviews");
+    DrawWaymaxReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "waymax");
+    DrawStrideReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "stride-qa");
+    DrawDriveMaReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "drivema");
+    DrawOccupancyForecast(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "occupancy-forecasts");
+  }
+  DrawGraspReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "grasp-review");
   if (!datasets.empty()) {
     if (const auto imported = DrawNuScenesImport(datasets / "nuscenes-imports", busy || loading.valid())) {
       pick_input = PickInput::Session;
@@ -786,13 +823,15 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   DrawCameraLidarPreview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "fusion-reports");
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
   DrawNuScenesTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "static-scenes");
-  DrawReviewedSceneExport();
+  DrawReviewedSceneExport(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "road-labels");
   DrawTrackReview();
   DrawLidarResearch(busy || loading.valid());
   DrawLoopReview();
+  DrawLoopMapDialog(true);
   if (const auto target = DrawMappingReview(active_session, busy, OpenSessionReviewFrame)) return target;
   if (const auto target = DrawTrackingEvaluation(active_session, busy, OpenSessionReviewFrame)) return target;
   DrawStaticMap(active_session, busy || loading.valid(), LoadSessionForDialog);
+  DrawDynamicMapReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "dynamic-map-benchmark");
   if (const auto target = DrawSessionQuality(busy, OpenQualityFrame)) return target;
   if (std::exchange(show_dialog, false)) ImGui::OpenPopup("Prepared session");
   if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;

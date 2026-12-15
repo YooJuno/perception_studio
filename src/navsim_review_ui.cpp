@@ -1,4 +1,5 @@
 #include "navsim_review_ui.hpp"
+#include "fusion_report_job.hpp"
 #include "scene.hpp"
 
 #include <imgui.h>
@@ -54,6 +55,12 @@ struct BranchDetails {
   std::array<BranchModel, 2> models;
 };
 
+struct VlaDetails {
+  std::string navigation, explanation;
+  std::size_t set{}, sample{};
+  double fde_m{};
+};
+
 struct ReviewScene {
   fs::path directory;
   std::string token, label;
@@ -61,6 +68,7 @@ struct ReviewScene {
   std::optional<BranchDetails> branch;
   bool recorded{};
   bool has_camera = true;
+  std::optional<VlaDetails> vla;
 };
 
 struct PlanningRow {
@@ -83,6 +91,10 @@ struct PlanningTable {
 };
 
 lidar_viewer::FileDialog picker;
+FusionReportJob vla_worker;
+fs::path vla_manifest;
+bool picking_vla{};
+int vla_set{}, vla_sample{};
 fs::path root;
 std::vector<ReviewScene> scenes;
 PlanningTable planning;
@@ -220,7 +232,16 @@ ReviewScene ReadScene(const fs::path& directory)
     const auto drive = report.at("scene").get<std::string>();
     const auto event = report.at("event").get<std::string>();
     if (drive.empty() || event.empty()) throw std::runtime_error("Invalid recorded trajectory case");
-    return {directory, token, event + " · " + drive + " · " + token, -delta, std::nullopt, true, has_camera};
+    ReviewScene result{directory, token, event + " · " + drive + " · " + token, -delta, std::nullopt, true, has_camera};
+    if (const auto source = report.find("vla"); source != report.end()) {
+      result.vla = VlaDetails{source->value("navigation_instruction", ""),
+        source->value("causal_explanation", source->value("answer", "")),
+        source->at("trajectory_set").get<std::size_t>(), source->at("sample").get<std::size_t>(),
+        report.at("vla_fde_m").get<double>()};
+      if (!std::isfinite(result.vla->fde_m) || result.vla->fde_m < 0.)
+        throw std::runtime_error("Invalid Alpamayo endpoint error.");
+    }
+    return result;
   }
   const auto stage = report.at("stage").get<std::string>();
   const auto map = report.at("map").get<std::string>();
@@ -366,12 +387,19 @@ void DrawNavsimReviewMenu(bool busy)
   if (ImGui::MenuItem("Trajectory review…", nullptr, false, !busy)) show = true;
 }
 
-void DrawNavsimReview()
+void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, const fs::path& reports_root)
 {
+  try {
+    if (const auto report = vla_worker.Poll()) OpenNavsimReview(report->parent_path());
+  } catch (const std::exception& problem) { error = problem.what(); }
   if (const auto result = picker.Poll()) {
+    const bool import_vla = std::exchange(picking_vla, false);
     try {
       if (!result->error.empty()) throw std::runtime_error(result->error);
-      if (!result->path.empty()) OpenNavsimReview(result->path);
+      if (!result->path.empty()) {
+        if (import_vla) vla_manifest = result->path;
+        else OpenNavsimReview(result->path);
+      }
     } catch (const std::exception& problem) {
       error = problem.what();
     }
@@ -394,6 +422,36 @@ void DrawNavsimReview()
     if (ImGui::Button("Open review folder") && !picker.Active()) {
       try { picker.OpenDirectory(root.empty() ? fs::current_path() : root); }
       catch (const std::exception& problem) { error = problem.what(); }
+    }
+    if (session && ImGui::CollapsingHeader("Import Alpamayo output")) {
+      ImGui::BeginDisabled(picker.Active() || vla_worker.Active());
+      if (ImGui::Button(vla_manifest.empty() ? "Output manifest…" : "Change output manifest…")) {
+        try {
+          picker.OpenFile(vla_manifest.empty() ? session->manifest.parent_path() : vla_manifest.parent_path());
+          picking_vla = true;
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      if (!vla_manifest.empty()) ImGui::SetItemTooltip("%s", vla_manifest.u8string().c_str());
+      ImGui::SetNextItemWidth(105.f);
+      ImGui::InputInt("Trajectory set", &vla_set);
+      ImGui::SetNextItemWidth(105.f);
+      ImGui::InputInt("Sample", &vla_sample);
+      vla_set = std::max(0, vla_set);
+      vla_sample = std::max(0, vla_sample);
+      ImGui::BeginDisabled(vla_manifest.empty() || reports_root.empty());
+      if (ImGui::Button("Compare trajectories")) {
+        try {
+          vla_worker.StartAlpamayoReview(session->manifest, reports_root, vla_manifest, vla_set, vla_sample);
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      ImGui::EndDisabled();
+      ImGui::EndDisabled();
+    }
+    if (vla_worker.Active()) {
+      ImGui::TextDisabled("Preparing Alpamayo review…");
+      ImGui::SameLine();
+      if (ImGui::Button("Stop")) vla_worker.Cancel();
     }
     if (!compact_scores && !planning.rows.empty() && !scenes.empty()) {
       ImGui::SameLine();
@@ -438,6 +496,15 @@ void DrawNavsimReview()
         ImGui::SetItemTooltip("%s", scenes[selected].label.c_str());
       }
       if (scenes[selected].branch) DrawBranch(*scenes[selected].branch);
+      if (scenes[selected].vla) {
+        const auto& text = *scenes[selected].vla;
+        ImGui::Text("Alpamayo set %zu · sample %zu · FDE %.2f m", text.set, text.sample, text.fde_m);
+        if (ImGui::CollapsingHeader("Model explanation", ImGuiTreeNodeFlags_DefaultOpen)) {
+          if (!text.navigation.empty()) ImGui::TextWrapped("Navigation input — %s", text.navigation.c_str());
+          if (!text.explanation.empty()) ImGui::TextWrapped("%s", text.explanation.c_str());
+          else ImGui::TextDisabled("No explanation in this result.");
+        }
+      }
       if (std::exchange(preview_dirty, false)) {
         preview = {};
         error.clear();
@@ -456,11 +523,13 @@ void DrawNavsimReview()
     } else if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   }
   ImGui::End();
+  if (!show && vla_worker.Active()) vla_worker.Cancel();
 }
 
 void ReleaseNavsimReviewImages()
 {
   picker.Cancel();
+  vla_worker.Cancel();
   renderer.reset();
   preview = {};
   preview_dirty = !scenes.empty();

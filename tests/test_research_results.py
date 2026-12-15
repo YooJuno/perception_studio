@@ -1,5 +1,7 @@
 import unittest
 import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
 
 import numpy as np
 
@@ -8,7 +10,7 @@ from tools.imitate import train_joint
 from tools.planner_diagnostics import compare
 from tools.research_results import (
     OCC_SHAPE, detection_scene, future_trajectory_targets, map_scene, motion_labels, occupancy_metrics,
-    occupancy_scene, trajectory_metrics, vla_trajectory,
+    import_alpamayo, occupancy_scene, trajectory_metrics, vla_trajectory,
 )
 
 
@@ -119,6 +121,32 @@ class ResearchResultsTests(unittest.TestCase):
         self.assertEqual(result["predicted_xy"], [[.5, 1], [1.5, 3]])
         with self.assertRaisesRegex(ValueError, "cover"):
             vla_trajectory(frame, value, 20_000_000, 1, 0)
+
+    def test_alpamayo_explanation_uses_the_same_hypothesis_as_the_trajectory(self):
+        try:
+            from safetensors.numpy import save_file
+        except ImportError:
+            self.skipTest("Alpamayo import needs safetensors")
+        target = dict(self.frame, frame_id="ego_flu", units="meters", future_offset_ns=[100_000_000, 200_000_000])
+        trajectory = np.zeros((1, 2, 2, 2, 3), dtype=np.float32)
+        trajectory[0, 1, 1, :, 0] = [1, 2]
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "manifest.jsonl"
+            manifest.write_text(json.dumps(dict(target, output="output.safetensors", sample_id="sample")) + "\n")
+            save_file({"pred_xyz": trajectory}, root / "output.safetensors")
+            text = {"cot": [[["set 0, sample 0", "set 0, sample 1"], ["set 1, sample 0", "selected"]]]}
+            report = {"sample_id": "sample", "finite": True, "pred_xyz_shape": list(trajectory.shape), "text": text,
+                      "input_source": {"nav_text": "Continue straight"}}
+            (root / "output.json").write_text(json.dumps(report))
+            row = next(import_alpamayo([target], manifest, 100_000_000, 1, 1))
+            self.assertEqual(row["predicted_xy"], [[1, 0], [2, 0]])
+            self.assertEqual(row["vla"]["causal_explanation"], "selected")
+            self.assertEqual(row["vla"]["navigation_instruction"], "Continue straight")
+            text["cot"][0].pop()
+            (root / "output.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "does not align"):
+                next(import_alpamayo([target], manifest, 100_000_000, 1, 1))
 
     def test_planner_diagnostics_use_the_same_frames_and_horizon(self):
         times = [500_000_000, 1_000_000_000]

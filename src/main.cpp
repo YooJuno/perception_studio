@@ -4,11 +4,19 @@
 #include "perception/mapping_review.hpp"
 #include "static_map.hpp"
 #include "static_map_ui.hpp"
+#include "dynamic_map_review_ui.hpp"
 #include "perception/session.hpp"
 #include "perception/session_quality.hpp"
 #include "loop_maps.hpp"
+#include "loop_maps_ui.hpp"
 #include "navsim_review_ui.hpp"
+#include "waymax_review_ui.hpp"
+#include "stride_review_ui.hpp"
+#include "drivema_review_ui.hpp"
+#include "grasp_review_ui.hpp"
 #include "occupancy_review_ui.hpp"
+#include "occupancy_forecast_ui.hpp"
+#include "vector_map_review_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "session_review_bundle.hpp"
 
@@ -50,6 +58,8 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
   bool open_scene = false;
   std::filesystem::path review_root;
   std::filesystem::path mapping_report;
+  std::filesystem::path road_labels;
+  std::filesystem::path track_coverage;
   std::size_t consumed = 3;
   while (consumed < args.size()) {
     const auto& option = args[consumed];
@@ -60,7 +70,7 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
       continue;
     }
     if (option != "--session-frame" && option != "--session-labels" && option != "--session-report" &&
-        option != "--session-review") break;
+        option != "--session-review" && option != "--session-road-labels" && option != "--session-track-coverage") break;
     if (consumed + 1 >= args.size()) throw std::runtime_error("Missing value for " + option);
     const auto& value = args[consumed + 1];
     if (option == "--session-frame") {
@@ -74,11 +84,20 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
     } else if (option == "--session-report") {
       if (value.empty()) throw std::runtime_error("--session-report needs a mapping summary JSON");
       mapping_report = std::filesystem::u8path(value);
+    } else if (option == "--session-road-labels") {
+      if (workspace != Workspace::Vision || value.empty())
+        throw std::runtime_error("--session-road-labels needs the Vision workspace and a road-label report JSON");
+      road_labels = std::filesystem::u8path(value);
+    } else if (option == "--session-track-coverage") {
+      if (value.empty()) throw std::runtime_error("--session-track-coverage needs a saved detector run");
+      track_coverage = std::filesystem::u8path(value);
     } else if (option == "--session-review") {
       if (value == "labels") session_review = perception::SessionReview::Labels;
       else if (value == "dataset-tracks") session_review = perception::SessionReview::DatasetTracks;
       else if (value == "detection") session_review = perception::SessionReview::SceneDetection;
-      else throw std::runtime_error("--session-review needs labels, dataset-tracks or detection");
+      else if (value == "camera-lidar" && workspace == Workspace::Vision)
+        session_review = perception::SessionReview::CameraLidar;
+      else throw std::runtime_error("--session-review needs labels, dataset-tracks, detection or camera-lidar (Vision)");
     } else {
       review_root = std::filesystem::absolute(std::filesystem::u8path(value));
     }
@@ -99,8 +118,12 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
       }
     }
   }
+  const int reviews = session_review.has_value() + !road_labels.empty() + !track_coverage.empty();
+  if (reviews > 1) throw std::runtime_error("Choose a single startup review");
   perception::SetPreparedSession(std::move(session), frame.value_or(1) - 1, workspace, std::move(review_root), open_scene);
   if (session_review) perception::OpenPreparedSessionReview(*session_review);
+  if (!road_labels.empty()) perception::OpenPreparedRoadLabels(road_labels);
+  if (!track_coverage.empty()) perception::OpenPreparedTrackCoverage(track_coverage);
   args.erase(args.begin() + 1, args.begin() + consumed);
   InsertSessionInput(args, workspace);
 }
@@ -144,16 +167,27 @@ int Run(std::vector<std::string> args)
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
                 << "       perception_studio [vision|lidar] --session PATH [--session-frame N | --session-report FILE] [--session-labels DIR]\n"
-                << "       perception_studio vision --session PATH --session-review labels|dataset-tracks|detection [--session-frame N]\n"
+                << "       perception_studio vision --session PATH --session-review labels|dataset-tracks|detection|camera-lidar [--session-frame N]\n"
+                << "       perception_studio vision --session PATH --session-road-labels REPORT [--session-frame N]\n"
+                << "       perception_studio vision --session PATH --session-track-coverage RUN [--session-frame N]\n"
                 << "       perception_studio vision --import-nuscenes DIRECTORY [--release VERSION] [--scene NAME ...]\n"
                 << "       perception_studio lidar --session PATH --session-scene [--session-frame N]\n"
                 << "       perception_studio lidar --map-session PATH --output DIR [--scene NAME] [--first N] [--last N] [--method ICP|GICP|NDT|RKO-LIO]\n"
                 << "       perception_studio lidar --inspect-loop FILE\n"
-                << "       perception_studio lidar --rebuild-loop-maps GRAPH [--voxel M]\n"
+                << "       perception_studio lidar --rebuild-loop-maps GRAPH [--voxel M] [--output DIRECTORY]\n"
                 << "       perception_studio lidar --compare-static-maps FILTERED [--voxel M]\n"
+                << "       perception_studio lidar --dynamic-map-review REPORT.json\n"
                 << "       perception_studio --session-quality PATH [--max-skew-ms MS]\n"
-                << "       perception_studio --export-reviewed-scene PATH --labels DIR --scene NAME --output DIR [--frame TOKEN ...] [--track-revision FILE]\n"
+                << "       perception_studio --export-reviewed-scene PATH --labels DIR --scene NAME --output DIR [--frame TOKEN ...] [--track-revision FILE] [--road-labels REPORT] [--allow-empty]\n"
                 << "       perception_studio vision --navsim-review DIRECTORY\n"
+                << "       perception_studio vision --waymax-review REPORT.json\n"
+                << "       perception_studio vision --vmax-example RUNTIME_DIRECTORY\n"
+                << "       perception_studio vision --stride-review REPORT.json\n"
+                << "       perception_studio vision --stride-example RUNTIME_DIRECTORY\n"
+                << "       perception_studio vision --drivema-review REPORT.json\n"
+                << "       perception_studio vision --grasp-review REPORT.json\n"
+                << "       perception_studio vision --occupancy-forecast REPORT.json\n"
+                << "       perception_studio vision --vector-map-review DIRECTORY|REPORT.json [--session PATH]\n"
                 << "       perception_studio vision --trajectory-review DIRECTORY|REPORT.json\n"
                 << "       perception_studio --industrial-job FILE [--output REPORT]\n"
                 << "       perception_studio --industrial-export REPORT --output DIRECTORY\n"
@@ -163,7 +197,7 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio --bop FOLDER --image ID --foundationpose [--view N --instance N] [--foundationpose-backend onnx-cpu|nvidia-cuda]\n"
                 << "       perception_studio --bop FOLDER --image ID --foundationpose --segmentation METHOD --model N (--candidate N | --target-pixel X,Y) [--view N --instance N]\n"
                 << "       perception_studio --bop FOLDER --image ID --segmentation sam2.1-tiny|sam2.1-meta-tiny --prompt-pixel X,Y [--model N] [--foundationpose --instance N]\n"
-                << "       perception_studio vision --object-clouds RESULT\n"
+                << "       perception_studio vision --object-clouds RESULT [--gap TRACK FRAME]\n"
                 << "       perception_studio vision --mini-download\n"
                 << "Run either workspace with --help to list its options.\n";
       return 0;
@@ -196,12 +230,28 @@ int Run(std::vector<std::string> args)
   }
   if (args.size() > 1 && args[1] == "--object-clouds") {
     if (args.size() < 3) throw std::runtime_error("--object-clouds needs a static background result folder");
-    perception::OpenStaticResult(std::filesystem::u8path(args[2]));
-    args.erase(args.begin() + 1, args.begin() + 3);
+    if (args.size() > 3 && args[3] == "--gap") {
+      if (args.size() < 6) throw std::runtime_error("--gap needs a track ID and frame token");
+      perception::OpenStaticResult(std::filesystem::u8path(args[2]), args[4], args[5]);
+      args.erase(args.begin() + 1, args.begin() + 6);
+    } else {
+      perception::OpenStaticResult(std::filesystem::u8path(args[2]));
+      args.erase(args.begin() + 1, args.begin() + 3);
+    }
   }
   if (args.size() > 1 && args[1] == "--loop-review") {
     if (args.size() < 3) throw std::runtime_error("--loop-review needs a saved loop or scan alignment report");
     perception::OpenLoopReview(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (args.size() > 1 && args[1] == "--open-loop-maps") {
+    if (args.size() < 3) throw std::runtime_error("--open-loop-maps needs a saved comparison.json");
+    perception::OpenSavedLoopMaps(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (args.size() > 1 && args[1] == "--update-loop-maps") {
+    if (args.size() < 3) throw std::runtime_error("--update-loop-maps needs a pose graph summary.json");
+    perception::OpenLoopMapUpdate(std::filesystem::u8path(args[2]));
     args.erase(args.begin() + 1, args.begin() + 3);
   }
   if (args.size() > 1 && args[1] == "--mini-download") {
@@ -233,11 +283,76 @@ int Run(std::vector<std::string> args)
     perception::OpenOccupancyReview(std::filesystem::u8path(args[2]));
     args.erase(args.begin() + 1, args.begin() + 3);
   }
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--occupancy-forecast") {
+    if (args.size() < 3) throw std::runtime_error("--occupancy-forecast needs an exported forecast report");
+    perception::OpenOccupancyForecast(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--grasp-review") {
+    if (args.size() < 3) throw std::runtime_error("Grasp review needs a saved report");
+    perception::OpenGraspReport(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--waymax-review") {
+    if (args.size() < 3) throw std::runtime_error("--waymax-review needs a closed-loop report");
+    perception::OpenWaymaxReview(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 &&
+      (args[1] == "--waymax-example" || args[1] == "--vmax-example")) {
+    if (args.size() < 3) throw std::runtime_error("Closed-loop examples need a prepared runtime directory");
+    perception::OpenWaymaxExample(std::filesystem::u8path(args[2]), args[1] == "--vmax-example");
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--vector-map-review") {
+    if (args.size() < 3) throw std::runtime_error("--vector-map-review needs an exported review report");
+    perception::OpenVectorMapReview(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--stride-review") {
+    if (args.size() < 3) throw std::runtime_error("--stride-review needs a STRIDE-QA report");
+    perception::OpenStrideReview(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 &&
+      (args[1] == "--drivema-review" || args[1] == "--drivema-example")) {
+    if (args.size() < 3) throw std::runtime_error("DriveMA needs a saved report or example directory");
+    const auto target = std::filesystem::u8path(args[2]);
+    if (args[1] == "--drivema-example") perception::OpenDriveMaExample(target);
+    else perception::OpenDriveMaReview(target);
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--stride-example") {
+    if (args.size() < 3) throw std::runtime_error("--stride-example needs a prepared runtime directory");
+    perception::OpenStrideExample(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
+  if (args.size() > 1 && args[1] == "--dynamic-map-review") {
+    if (args.size() < 3) throw std::runtime_error("--dynamic-map-review needs a KTH benchmark report");
+    perception::OpenDynamicMapReview(std::filesystem::u8path(args[2]));
+    args.erase(args.begin() + 1, args.begin() + 3);
+  }
   if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--map-session") {
     return perception::MapPreparedSession(args);
   }
   if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--rebuild-loop-maps") {
     return perception::RebuildLoopMapsCommand(args);
+  }
+  if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--loop-map-inputs") {
+    return perception::ListLoopMapInputsCommand(args);
+  }
+  if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--inspect-loop-maps") {
+    if (args.size() != 3) throw std::runtime_error("--inspect-loop-maps needs a saved comparison.json");
+    const auto result = perception::ReadLoopMaps(std::filesystem::u8path(args[2]));
+    std::cout << "Saved maps: " << result.maps[0].map.size() << " initial / "
+              << result.maps[1].map.size() << " optimized points | " << result.voxel_m << " m voxels";
+    if (!result.maps[0].scans.empty()) {
+      const auto& scans = result.maps[0].scans;
+      std::cout << " | " << std::count_if(scans.begin(), scans.end(), [](const auto& scan) { return scan.pose.has_value(); })
+                << " saved poses";
+    }
+    std::cout << '\n';
+    return 0;
   }
   if (workspace == Workspace::Lidar && args.size() > 1 && args[1] == "--compare-static-maps") {
     return perception::CompareStaticMapsCommand(args);

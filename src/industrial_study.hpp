@@ -21,6 +21,7 @@ Result ReadStudyBenchmarkCase(const Json& row);
 void OpenStudyBenchmarkCase(const Json& row);
 Result EvaluateStudyGuidance(const std::vector<std::filesystem::path>& reports, const std::filesystem::path& root,
                             double position_limit_m, double rotation_limit_deg);
+Result RunXyzPoseValidation(int capture, double voxel_m, double correspondence_m);
 Result RenderStudyBaseline(const Json& report, bool centered_colmap = false);
 Result EvaluateStudyTsdf(const Json& report, double voxel_m);
 void DrawDatasetStudyReport(const Json& report);

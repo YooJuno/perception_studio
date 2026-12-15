@@ -23,10 +23,12 @@ std::filesystem::path SaveMapPair(const std::filesystem::path& parent, const Map
       metadata["maps"].push_back({{"file", names[i]}, {"points", map.map.size()},
                                   {"voxel_limit_reached", map.map_limit_reached}});
     }
-    std::ofstream report(output / "comparison.json");
+    const auto manifest = output / ".comparison.json";
+    std::ofstream report(manifest);
     report.exceptions(std::ios::failbit | std::ios::badbit);
     report << metadata.dump(2) << '\n';
     report.close();
+    fs::rename(manifest, output / "comparison.json");
   } catch (...) {
     std::error_code ignored;
     fs::remove_all(output, ignored);

@@ -1,9 +1,11 @@
 #include "session_review_bundle.hpp"
+#include "road_label_results.hpp"
 #include "session_labels.hpp"
 #include "track_review.hpp"
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
 #include <fstream>
 #include <iostream>
 #include <map>
@@ -166,7 +168,8 @@ void CopySensorFile(const fs::path& source, const fs::path& output)
   fs::copy_file(source, output);
 }
 
-Json ExportFrame(const PreparedSession& session, const fs::path& root, Json record, const LabelReview& review)
+Json ExportFrame(const PreparedSession& session, const fs::path& root, Json record, const LabelReview& review,
+                 bool with_road_labels)
 {
   const auto& frame = review.frame;
   RequireSameLabelFrame({{"scene_id", record.at("frame")}, {"timestamp_ns", record.at("timestamp_ns")},
@@ -206,6 +209,14 @@ Json ExportFrame(const PreparedSession& session, const fs::path& root, Json reco
   for (std::size_t index = 0; index < review.cameras.size(); ++index) {
     const auto& camera = review.cameras[index];
     const auto& stream = camera.stream;
+    const auto same = [](double left, double right) { return std::abs(left - right) <= 1e-6; };
+    if (with_road_labels && (!stream.geometry || camera.geometry.image_size != stream.geometry->image_size ||
+        !std::equal(camera.geometry.intrinsics.begin(), camera.geometry.intrinsics.end(),
+                    stream.geometry->intrinsics.begin(), same) ||
+        !std::equal(camera.geometry.camera_from_lidar.begin(), camera.geometry.camera_from_lidar.end(),
+                    stream.geometry->camera_from_lidar.begin(), same))) {
+      throw std::runtime_error("The saved review uses different camera calibration from the road labels: " + stream.channel);
+    }
     const auto image = sensor_folder / fs::u8path(stream.channel + stream.image.extension().u8string());
     CopySensorFile(stream.image, root / image);
     record["cameras"].push_back({{"camera_id", stream.channel}, {"image", Relative(image)},
@@ -273,12 +284,13 @@ std::vector<ReviewedFrameSelection> FindReviewedFrames(const PreparedSession& se
 
 void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
     std::string_view scene, const std::vector<ReviewedFrameSelection>& selection, const fs::path& output,
-    const fs::path& track_revision)
+    const fs::path& track_revision, const fs::path& road_labels)
 {
   if (selection.empty()) throw std::runtime_error("Save and select at least one frame with approved boxes.");
   const auto run = ReadDetectorRun(session, labels, scene);
   const auto tracks = track_revision.empty() ? std::optional<TrackBundleSource>{} :
       std::optional<TrackBundleSource>{ReadTrackBundle(session, labels, scene, track_revision, run)};
+  const auto roads = road_labels.empty() ? nullptr : ReadRoadLabelReport(road_labels, session);
   std::map<std::size_t, ReviewedFrameSelection> selected;
   for (const auto& item : selection) {
     const auto& frame = session.frames.at(item.index);
@@ -304,7 +316,7 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
       throw std::runtime_error("A selected review changed. Reopen the frame selection and export again.");
     }
     CheckModel(review, run);
-    manifest << ExportFrame(session, bundle.Path(), Json::parse(line), review).dump() << '\n';
+    manifest << ExportFrame(session, bundle.Path(), Json::parse(line), review, roads != nullptr).dump() << '\n';
     boxes += found->second.accepted;
     cameras += review.cameras.size();
     ++written;
@@ -319,6 +331,11 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
     info["track_revision"] = "track-revision.json";
     WriteJson(bundle.Path() / "track-revision.json", tracks->document);
   }
+  if (roads) {
+    const auto exported = ReadPreparedSession(bundle.Path());
+    const auto fingerprint = ExportRoadLabelSubset(*roads, exported, bundle.Path() / BundledRoadReport, session.manifest);
+    info["road_labels"] = {{"report", BundledRoadReport}, {"sha256", fingerprint}, {"coverage", "map_projection"}};
+  }
   WriteJson(bundle.Path() / "bundle.json", info);
   WriteJson(bundle.Path() / "detector-run.json", run);
   bundle.Finish();
@@ -327,18 +344,27 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
 int ExportReviewedSceneCommand(const std::vector<std::string>& args)
 {
   if (args.size() < 3) throw std::runtime_error("--export-reviewed-scene needs a prepared recording path.");
-  fs::path labels, output, track_revision;
+  fs::path labels, output, track_revision, road_labels;
   std::string scene;
   std::set<std::string> tokens;
-  for (std::size_t i = 3; i < args.size(); i += 2) {
+  bool allow_empty = false;
+  for (std::size_t i = 3; i < args.size();) {
     const auto& option = args[i];
+    if (option == "--allow-empty") {
+      if (allow_empty) throw std::runtime_error("Repeated option: " + option);
+      allow_empty = true;
+      ++i;
+      continue;
+    }
     if (i + 1 == args.size()) throw std::runtime_error("Missing value for " + option);
     const auto& value = args[i + 1];
     if (option == "--labels") labels = fs::u8path(value);
     else if (option == "--output") output = fs::u8path(value);
     else if (option == "--scene") scene = value;
     else if (option == "--track-revision") track_revision = fs::u8path(value);
+    else if (option == "--road-labels" && road_labels.empty() && !value.empty()) road_labels = fs::u8path(value);
     else if (option != "--frame" || !tokens.insert(value).second) throw std::runtime_error("Invalid or repeated option: " + option);
+    i += 2;
   }
   if (scene.empty() || labels.empty() || output.empty()) throw std::runtime_error("Provide --scene, --labels and --output.");
   const auto session = ReadPreparedSession(fs::u8path(args[2]));
@@ -351,7 +377,11 @@ int ExportReviewedSceneCommand(const std::vector<std::string>& args)
     }), selected.end());
     if (selected.size() != count) throw std::runtime_error("Some selected frames have no saved approvals in this run.");
   }
-  ExportReviewedScene(session, labels, scene, selected, output, track_revision);
+  if (allow_empty && selected.empty()) {
+    std::cout << "No approved boxes in " << scene << '\n';
+    return 0;
+  }
+  ExportReviewedScene(session, labels, scene, selected, output, track_revision, road_labels);
   std::cout << "Exported " << selected.size() << " reviewed frames to " << output.u8string() << '\n';
   return 0;
 }

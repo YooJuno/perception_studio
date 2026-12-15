@@ -3,16 +3,22 @@
 import argparse
 import json
 from pathlib import Path
+import signal
+from tempfile import TemporaryDirectory
 
 import cv2
 import numpy as np
 
 if __package__:
     from .planner_benchmark import MODELS, MOTION_MODELS
-    from .research_results import aligned_trajectories, records, save_scene, scene_payload
+    from .nuscenes_download import cancel
+    from .research_results import (aligned_trajectories, future_trajectory_targets, import_alpamayo,
+                                   records, save_scene, scene_payload)
 else:
     from planner_benchmark import MODELS, MOTION_MODELS
-    from research_results import aligned_trajectories, records, save_scene, scene_payload
+    from nuscenes_download import cancel
+    from research_results import (aligned_trajectories, future_trajectory_targets, import_alpamayo,
+                                  records, save_scene, scene_payload)
 
 
 LABELS = {"stop": "Stopping", "restart": "Restarting", "left_turn": "Left turn", "right_turn": "Right turn",
@@ -22,7 +28,7 @@ MOTION_NAMES = ("Recorded", "Constant velocity", "Past motion", "Past motion + c
 COLORS = ("#293849", "#a45e24", "#7161a3", "#126e8e")
 
 
-def export_case(frame, target, paths, errors, event, destination, names=NAMES):
+def export_case(frame, target, paths, errors, event, destination, names=NAMES, vla=None):
     import matplotlib
     matplotlib.use("Agg")
     import matplotlib.pyplot as plt
@@ -70,6 +76,9 @@ def export_case(frame, target, paths, errors, event, destination, names=NAMES):
     metadata = {"protocol": "recorded_pose_open_loop", "token": frame["frame"], "scene": frame["scene"],
                 "event": name, "motion_labels": target["motion_labels"], "timestamp_ns": target["timestamp_ns"],
                 "model_ade_m": dict(zip(names[1:], errors)), "delta": errors[-1] - errors[comparison_index]}
+    if vla is not None:
+        metadata["vla"] = vla
+        metadata["vla_fde_m"] = float(np.linalg.norm(paths[-1][-1] - paths[0][-1]))
     (destination / "metrics.json").write_text(json.dumps(metadata, indent=2, allow_nan=False) + "\n", encoding="utf-8")
 
 
@@ -105,13 +114,69 @@ def review(recordings, benchmark, output):
     return {"scenes": list(chosen), "output": str(output)}
 
 
+def review_alpamayo(recording, associations, output, step_ms=100, trajectory_set=0, sample=0):
+    manifest = recording / "frames.jsonl" if recording.is_dir() else recording
+    frames = list(records(manifest))
+    captured = {(row["scene"], row["frame"]): row for row in frames}
+    requested = {(row["scene"], row["frame"]) for row in records(associations)}
+    targets = [target for target in future_trajectory_targets(frames, 6, 500_000_000)
+               if (target["scene"], target["frame"]) in requested]
+    if not requested or len(targets) != len(requested):
+        raise ValueError("Every Alpamayo capture needs a full 3 s future in the prepared recording")
+    if step_ms <= 0 or trajectory_set < 0 or sample < 0:
+        raise ValueError("Use a positive waypoint interval and nonnegative candidate indices")
+    if output.exists():
+        raise FileExistsError(f"Choose a new trajectory review directory: {output}")
+    predictions = list(import_alpamayo(targets, associations, step_ms * 10**6, trajectory_set, sample))
+    cases = []
+    for (target, measured, plan), result in zip(aligned_trajectories(targets, predictions), predictions, strict=True):
+        paths = [measured, np.asarray(target["constant_velocity_xy"]), plan]
+        error = np.linalg.norm(np.asarray(paths[1:]) - measured, axis=2)
+        cases.append((target, paths, error, result.get("vla", {"trajectory_set": trajectory_set, "sample": sample})))
+    cases.sort(key=lambda case: (-case[2][1].mean(), case[0]["scene"], case[0]["frame"]))
+    stacked = np.stack([case[2] for case in cases])
+    names = ("Recorded", "Constant velocity", "Alpamayo 2 Edge")
+    scores = {"protocol": "recorded_pose_open_loop", "model_order": ["constant_velocity", "alpamayo2_edge"],
+              "models": {key: {"display_name": names[index + 1], "frames": len(cases),
+                               "ade_m": float(stacked[:, index].mean()), "fde_m": float(stacked[:, index, -1].mean())}
+                         for index, key in enumerate(("constant_velocity", "alpamayo2_edge"))}}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(prefix=".vla-review-", dir=output.parent) as temp:
+        stage = Path(temp) / "result"
+        stage.mkdir()
+        for target, paths, errors, text in cases[:12]:
+            capture = captured[target["scene"], target["frame"]]
+            frame = {**capture, "cameras": [{**camera, "image": str(manifest.parent / camera["image"])}
+                                            for camera in capture["cameras"]]}
+            event = next((key for key in LABELS if key in target["motion_labels"]), "worst")
+            export_case(frame, target, paths, errors.mean(axis=1), event, stage / "review" / target["frame"], names, text)
+        for name, data in (("comparison.json", scores), ("report.json", {"type": "AlpamayoTrajectoryReview",
+                           "schema_version": 1, "frames": len(cases), "reviewed_frames": min(12, len(cases)),
+                           "trajectory_set": trajectory_set, "sample": sample, "step_ms": step_ms})):
+            (stage / name).write_text(json.dumps(data, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        stage.rename(output)
+    return output / "report.json"
+
+
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recordings", type=Path, nargs="+")
-    parser.add_argument("--benchmark", type=Path, required=True)
+    mode = parser.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--benchmark", type=Path)
+    mode.add_argument("--vla-manifest", type=Path)
+    parser.add_argument("--step-ms", type=int, default=100)
+    parser.add_argument("--trajectory-set", type=int, default=0)
+    parser.add_argument("--sample", type=int, default=0)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    signal.signal(signal.SIGTERM, cancel)
     try:
-        print(json.dumps(review(args.recordings, args.benchmark, args.output)))
-    except (OSError, KeyError, TypeError, ValueError) as error:
+        if args.vla_manifest:
+            if len(args.recordings) != 1:
+                raise ValueError("Choose one prepared recording for Alpamayo review")
+            print(review_alpamayo(args.recordings[0], args.vla_manifest, args.output,
+                                  args.step_ms, args.trajectory_set, args.sample))
+        else:
+            print(json.dumps(review(args.recordings, args.benchmark, args.output)))
+    except (OSError, KeyError, TypeError, ValueError, RuntimeError) as error:
         parser.exit(1, f"Planning review: {error}\n")

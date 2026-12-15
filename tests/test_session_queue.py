@@ -22,7 +22,7 @@ class Processor:
     def snapshot(self, scene):
         return copy.deepcopy(self.data[scene])
 
-    def execute(self, scene, stage, folder, parent):
+    def execute(self, scene, stage, folder, parent, roads=None):
         self.calls.append((scene, stage))
         if self.failure == (scene, stage):
             if self.interrupt:
@@ -33,6 +33,10 @@ class Processor:
         content = {k: self.data[scene]["fingerprints"][k] for k in DEPENDENCIES[stage]}
         if parent:
             content["parent"] = (parent / "result.json").read_text()
+        if roads:
+            content["roads"] = read_json(roads)
+        if stage == "road_labels":
+            write_json(folder / "result/report.json", content)
         write_json(folder / "result.json", content)
 
 
@@ -92,6 +96,120 @@ class SessionQueueTests(unittest.TestCase):
             self.assertTrue(all(j["status"] == "cached" for j in self.run_work(root, p)["jobs"]))
             self.assertFalse(p.calls)
             self.assertEqual(read_json(revision), {"reviewed": True})
+
+    def test_optional_exports_only_refresh_the_scene_with_new_approvals(self):
+        with TemporaryDirectory() as temporary:
+            root, p = Path(temporary), Processor()
+            original = self.run_work(root, p)
+            request = {**self.request(), "export_approved": True}
+            labels = Path(original["jobs"][2]["output"]) / "result/labels/scene-0001/frame/reviews"
+            old_review = labels / "v2/review.json"
+            newest = labels / "v10/review.json"
+            write_json(old_review, {"revision": 2})
+            write_json(newest, {"revision": 10})
+
+            def update():
+                p.calls.clear()
+                return run_queue(root, request, p.snapshot, p.execute)
+
+            first = update()
+            self.assertEqual(p.calls, [("scene-0001", "training_export"), ("scene-0002", "training_export")])
+            self.assertEqual(list(first["jobs"][3]["inputs"]["approved_reviews"]),
+                             ["labels/scene-0001/frame/reviews/v10/review.json"])
+            write_json(old_review, {"revision": 2, "archived_edit": True})
+            update()
+            self.assertFalse(p.calls)
+            tracks = labels.parents[3] / "track-review/reviews/v1/tracks.json"
+            write_json(tracks, {"revision": 1})
+            changed = update()
+            self.assertEqual(p.calls, [("scene-0001", "training_export")])
+            self.assertEqual(changed["jobs"][2]["output"], first["jobs"][2]["output"])
+            self.assertNotEqual(changed["jobs"][3]["output"], first["jobs"][3]["output"])
+            self.assertEqual(changed["jobs"][7]["output"], first["jobs"][7]["output"])
+            self.assertTrue(Path(first["jobs"][3]["output"]).is_dir())
+            self.assertTrue(all(j["status"] == "cached" for j in update()["jobs"]))
+            (Path(changed["jobs"][7]["output"]) / "result.json").unlink()
+            update()
+            self.assertEqual(p.calls, [("scene-0002", "training_export")])
+
+    def test_approval_edit_during_export_prevents_publication(self):
+        with TemporaryDirectory() as temporary:
+            root, p = Path(temporary), Processor()
+            request = {**self.request(), "export_approved": True}
+
+            def edit_while_exporting(scene, stage, folder, parent):
+                p.execute(scene, stage, folder, parent)
+                if stage == "training_export":
+                    write_json(parent / "result/labels" / scene / "frame/reviews/v1/review.json", {"revision": 1})
+
+            with self.assertRaisesRegex(ValueError, "inputs changed during export approved labels"):
+                run_queue(root, request, p.snapshot, edit_while_exporting)
+            job = read_json(root / "queue.json")["jobs"][3]
+            self.assertEqual(job["status"], "failed")
+            self.assertNotIn("output", job)
+            p.calls.clear()
+            run_queue(root, request, p.snapshot, p.execute)
+            self.assertNotIn(("scene-0001", "detector"), p.calls)
+
+    def test_road_labels_reuse_decoupled_from_detection_and_feed_approved_export(self):
+        with TemporaryDirectory() as temporary:
+            root, p = Path(temporary), Processor()
+            req = {**self.request(), "road_labels": True, "export_approved": True}
+
+            def update(request=req):
+                p.calls.clear()
+                return run_queue(root, request, p.snapshot, p.execute)
+
+            first = update()
+            self.assertEqual(len(first["jobs"]), 10)
+            self.assertTrue(all(job["status"] == "cached" for job in update()["jobs"]))
+            p.data["scene-0001"]["fingerprints"]["road_map"] = "map-update"
+            changed = update()
+            self.assertEqual(p.calls, [("scene-0001", "road_labels"), ("scene-0001", "training_export")])
+            self.assertEqual(changed["jobs"][2]["output"], first["jobs"][2]["output"])
+            self.assertEqual(changed["jobs"][8]["output"], first["jobs"][8]["output"])
+            self.assertNotEqual(changed["jobs"][4]["output"], first["jobs"][4]["output"])
+            bundle = read_json(Path(changed["jobs"][4]["output"]) / "result.json")
+            self.assertEqual(bundle["roads"]["road_map"], "map-update")
+            p.data["scene-0001"]["fingerprints"]["camera_calibration"] = "adjusted"
+            p.data["scene-0001"]["fingerprints"]["road_recording"] = "scene-records-update"
+            update()
+            self.assertEqual(p.calls, [("scene-0001", "camera_labels"), ("scene-0001", "road_labels"),
+                                       ("scene-0001", "training_export")])
+            model = update({**req, "settings": {**req["settings"], "score": .6}})
+            self.assertEqual([job["status"] for job in model["jobs"] if job["stage"] == "road_labels"], ["cached", "cached"])
+
+    def test_road_report_edit_during_export_prevents_publication(self):
+        with TemporaryDirectory() as temporary:
+            root, p = Path(temporary), Processor()
+            request = {**self.request(), "road_labels": True, "export_approved": True}
+
+            def change_roads(scene, stage, folder, parent, roads=None):
+                p.execute(scene, stage, folder, parent, roads)
+                if roads:
+                    write_json(roads, {"modified": True})
+
+            with self.assertRaisesRegex(ValueError, "Saved road labels changed"):
+                run_queue(root, request, p.snapshot, change_roads)
+            job = read_json(root / "queue.json")["jobs"][4]
+            self.assertEqual(job["status"], "failed")
+            self.assertNotIn("output", job)
+
+    def test_changed_camera_labels_prevent_stale_approved_export(self):
+        with TemporaryDirectory() as temporary:
+            root, p = Path(temporary), Processor()
+            request = {**self.request(), "export_approved": True}
+
+            def change_labels(scene, stage, folder, parent):
+                p.execute(scene, stage, folder, parent)
+                if stage == "training_export":
+                    (parent / "result.json").write_text("altered camera label output")
+
+            with self.assertRaisesRegex(ValueError, "Saved camera labels changed"):
+                run_queue(root, request, p.snapshot, change_labels)
+            job = read_json(root / "queue.json")["jobs"][3]
+            self.assertEqual(job["status"], "failed")
+            self.assertNotIn("output", job)
 
     def test_failed_run_resumes_completed_steps_and_only_retries_failed_work(self):
         with TemporaryDirectory() as temporary:

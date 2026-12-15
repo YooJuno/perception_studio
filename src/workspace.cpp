@@ -3,7 +3,13 @@
 #include "perception/session.hpp"
 #include "camera_lidar_preview.hpp"
 #include "navsim_review_ui.hpp"
+#include "waymax_review_ui.hpp"
+#include "stride_review_ui.hpp"
+#include "drivema_review_ui.hpp"
+#include "grasp_review_ui.hpp"
 #include "occupancy_review_ui.hpp"
+#include "occupancy_forecast_ui.hpp"
+#include "vector_map_review_ui.hpp"
 #include "session_labels.hpp"
 
 #include <GLFW/glfw3.h>
@@ -117,7 +123,11 @@ void ReleaseWorkspaceImages()
   ReleaseCameraLidarPreviewImages();
   CancelPreparedVisionFrameRequest();
   ReleaseNavsimReviewImages();
+  ReleaseStrideReviewImages();
   ReleaseOccupancyReviewImages();
+  ReleaseOccupancyForecastImages();
+  ReleaseGraspReview();
+  ReleaseVectorMapReview();
 }
 
 void ReleaseGraphics()
@@ -139,7 +149,12 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
     ImGui::Separator();
     DrawSessionMenu(busy);
     if (vision) DrawNavsimReviewMenu(busy);
+    if (vision) DrawWaymaxReviewMenu(busy);
+    if (vision) DrawStrideReviewMenu(!busy);
+    if (vision) DrawDriveMaReviewMenu(!busy);
     if (vision) DrawOccupancyReviewMenu(busy);
+    if (vision) DrawOccupancyForecastMenu(!busy);
+    if (vision) DrawVectorMapReviewMenu(busy);
   };
 
   ImGui::BeginDisabled(busy);
@@ -164,7 +179,6 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
   }
   if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);
   industrial::DrawWindow();
-  if (vision) DrawNavsimReview();
   if (vision) DrawOccupancyReview();
   if (confirm) {
     switch_error.clear();

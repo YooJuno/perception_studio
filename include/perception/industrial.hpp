@@ -34,11 +34,18 @@ struct ObjectFit {
   Result result;
 };
 
+struct TcpSymmetryRange {
+  double max_translation_m{};
+  double max_rotation_deg{};
+  Pose alternate = Pose::Identity();
+};
+
 Json ReadJson(const std::filesystem::path& file);
 void SaveReport(const std::filesystem::path& file, const Json& report);
 Pose ReadPose(const Json& data, const std::string& name);
 Json WritePose(const Pose& pose);
 double PoseRotationDifferenceDegrees(const Pose& first, const Pose& second);
+TcpSymmetryRange BopTcpSymmetryRange(const Json& model_info, const Pose& object_tcp);
 bool IsFoundationPoseInference(const Json& inference);
 std::filesystem::path Asset(const std::filesystem::path& root, const Json& value);
 std::filesystem::path ModelRuntimePython(const std::filesystem::path& directory);

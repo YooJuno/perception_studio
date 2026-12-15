@@ -1,7 +1,7 @@
 """Review full-rate nuScenes tracks on camera keyframes and score saved revisions."""
 
 import argparse
-from collections import defaultdict
+from collections import Counter, defaultdict
 import json
 import math
 from pathlib import Path
@@ -13,10 +13,12 @@ import numpy as np
 if __package__:
     from .nuscenes_detection import prepare_scans, read_scene
     from .perception_data import _rotation_quaternion, nusc
+    from .processing_queue import digest, write_json as publish_json
     from .tracking_review_data import geometry, reviewed_tracks, write_tracklets
 else:
     from nuscenes_detection import prepare_scans, read_scene
     from perception_data import _rotation_quaternion, nusc
+    from processing_queue import digest, write_json as publish_json
     from tracking_review_data import geometry, reviewed_tracks, write_tracklets
 
 import nuscenes_benchmark_metrics as metrics
@@ -89,32 +91,95 @@ def tracks_for_review(run, frames, report, *, strict=False):
             for identity, observations in tracks.items()]
 
 
-def switch_cases(dataset, raw, truth, threshold):
+def track_associations(dataset, raw, truth, threshold):
     previous = defaultdict(dict)
-    last = {}
-    missed = set()
-    cases = []
     for frame in dataset.keyframes:
         for category in metrics.CLASS_RANGES:
             candidates = [box for box in raw[frame.frame, PROFILE, category] if box.score >= threshold]
             targets = truth[frame.frame, category]
-            matches = metrics._track_matches(candidates, targets, previous[category], metrics._track_distances(candidates, targets))
-            previous[category] = {targets[j].identity: candidates[i].identity for i, j, _ in matches}
-            for target in targets:
-                instance = target.identity
-                current_id = previous[category].get(instance)
-                old = last.get(instance)
-                if current_id is None:
-                    if old:
-                        missed.add(instance)
-                    continue
-                if old and (old[1] != current_id or instance in missed):
-                    cases.append({"frame": frame.frame, "previous_frame": old[0], "class": category,
-                                  "previous_id": old[1], "id": current_id, "switch": old[1] != current_id,
-                                  "reacquired": instance in missed})
-                missed.discard(instance)
-                last[instance] = frame.frame, current_id
+            context = frame.scene, category
+            matches = metrics._track_matches(candidates, targets, previous[context], metrics._track_distances(candidates, targets))
+            found = {targets[j].identity: candidates[i] for i, j, _ in matches}
+            previous[context] = {identity: candidate.identity for identity, candidate in found.items()}
+            yield frame, category, targets, found
+
+
+def switch_cases(dataset, raw, truth, threshold):
+    last = {}
+    missed = set()
+    cases = []
+    for frame, category, targets, found in track_associations(dataset, raw, truth, threshold):
+        for target in targets:
+            instance = frame.scene, target.identity
+            candidate = found.get(target.identity)
+            old = last.get(instance)
+            if candidate is None:
+                if old:
+                    missed.add(instance)
+                continue
+            current_id = candidate.identity
+            if old and (old[1] != current_id or instance in missed):
+                cases.append({"frame": frame.frame, "previous_frame": old[0], "class": category,
+                              "previous_id": old[1], "id": current_id, "switch": old[1] != current_id,
+                              "reacquired": instance in missed})
+            missed.discard(instance)
+            last[instance] = frame.frame, current_id
     return cases
+
+
+def coverage(dataset, raw, truth, threshold, baseline):
+    point_bins = ("1–5", "6–20", "21+")
+    image_bins = ("v0-40", "v40-60", "v60-80", "v80-100", "Unspecified")
+    results = ("observed", "predicted_only", "missed")
+    totals = Counter()
+    lidar = defaultdict(Counter)
+    images = defaultdict(Counter)
+    cases = []
+    annotations = {frame.frame: {row.instance_token: row for row in frame.annotations} for frame in dataset.keyframes}
+    without_returns = sum(row.num_lidar_pts == 0 and metrics._within_range(frame, row.translation[:2], category)
+                          for frame in dataset.keyframes for row in frame.annotations
+                          if (category := metrics.ANNOTATION_CLASSES.get(row.category_name)))
+    for frame, category, targets, found in track_associations(dataset, raw, truth, threshold):
+        for target in targets:
+            annotation = annotations[frame.frame][target.identity]
+            prediction = found.get(target.identity)
+            state = "missed" if prediction is None else "predicted_only" if prediction.coasting else "observed"
+            image = annotation.visibility or "Unspecified"
+            count = annotation.num_lidar_pts
+            bucket = point_bins[0] if count <= 5 else point_bins[1] if count <= 20 else point_bins[2]
+            totals[state] += 1
+            lidar[bucket][state] += 1
+            images[image][state] += 1
+            if state != "observed":
+                cases.append({"frame": frame.frame, "class": category, "instance": target.identity,
+                              "lidar_points": count, "image_visibility": image, "result": state,
+                              "tracker_id": prediction.identity if prediction else None})
+    if totals["missed"] != baseline["fn"] or totals["observed"] + totals["predicted_only"] != baseline["tp"]:
+        raise ValueError("Coverage counts differ from the saved tracking evaluation")
+
+    def counts(counter):
+        return {state: counter[state] for state in results}
+
+    return {"totals": counts(totals), "zero_return_unscored": int(without_returns),
+            "lidar": [{"label": key, **counts(lidar[key])} for key in point_bins],
+            "images": [{"label": key, **counts(images[key])} for key in image_bins],
+            "cases": sorted(cases, key=lambda row: -row["lidar_points"])}
+
+
+def audit_coverage(recording, run, output):
+    with TemporaryDirectory(prefix=".track-coverage-") as scratch:
+        report, _, dataset = validate_run(recording, run, Path(scratch))
+        if dataset is None:
+            raise ValueError("Choose a release with official nuScenes tracking annotations")
+        native = run / "native/tracks.tsv"
+        sha = digest(native)
+        _, raw = metrics._read_candidates(dataset, run / "native")
+        result = coverage(dataset, raw, metrics._ground_truth(dataset), report["score"],
+                          report["metrics"]["tracking"][PROFILE])
+        if digest(native) != sha:
+            raise ValueError("The saved tracks changed during coverage evaluation")
+        publish_json(output, {"type": "NuScenesTrackCoverage", "schema_version": 1, "scene": report["scene"],
+                              "manifest": report["manifest"], "track_sha256": sha, **result})
 
 
 def prepare(recording, run):
@@ -233,12 +298,16 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording", type=Path)
     parser.add_argument("--run", type=Path, required=True)
-    parser.add_argument("--revision", type=Path)
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument("--revision", type=Path)
+    operation.add_argument("--coverage", type=Path, help="Save tracking coverage by official sensor evidence")
     args = parser.parse_args()
     try:
         recording = args.recording.resolve(strict=True)
         run = args.run.resolve(strict=True)
-        if args.revision:
+        if args.coverage:
+            audit_coverage(recording, run, args.coverage.resolve())
+        elif args.revision:
             print(json.dumps(compare(recording, run, args.revision)))
         else:
             print(prepare(recording, run))

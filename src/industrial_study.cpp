@@ -462,6 +462,52 @@ Result TrainStudyGaussianCpu(const Json& report, int steps)
   return RunStudyAt(job, job.parent_path());
 }
 
+Result RunXyzPoseValidation(int capture, double voxel_m, double correspondence_m)
+{
+  const auto root = IndustrialCache() / "xyzibd-multiview/xyzibd";
+  const auto dataset = OpenBop(root);
+  const auto run = StudyDirectory();
+  std::vector<std::filesystem::path> reports;
+  std::vector<Pose> references;
+  for (const std::string sensor : {"_photoneo", "_realsense", "_xyz"}) {
+    const auto view = std::find_if(dataset.views.begin(), dataset.views.end(), [&](const auto& entry) {
+      return entry.sensor == sensor && entry.scene.filename() == "000030";
+    });
+    if (view == dataset.views.end()) throw std::runtime_error("Download the calibrated XYZ-IBD captures");
+    auto report = XyzBopCapture(dataset, static_cast<std::size_t>(view - dataset.views.begin()), capture, 2);
+    const auto world_camera = ReadPose(report.at("T_base_camera_at_capture"), "BOP camera pose");
+    references.push_back(world_camera * ReadPose(report.at("reference").at("T_camera_object"), "BOP object label"));
+    reports.push_back(run / (sensor.substr(1) + ".json"));
+    SaveReport(reports.back(), report);
+  }
+  auto result = PoseConsistencyResult(reports, kDefaultViewPositionM, kDefaultViewRotationDeg,
+                                      true, voxel_m, correspondence_m, true);
+  // Read the object labels for evaluation only. No reference pose enters fusion or ICP.
+  const auto& first = references.front();
+  for (const auto& reference : references) {
+    if ((reference.translation() - first.translation()).norm() > .002 ||
+        PoseRotationDifferenceDegrees(reference, first) > 1.) {
+      throw std::runtime_error("XYZ-IBD references disagree on the selected object instance");
+    }
+  }
+  auto& validation = result.report.at("held_out_pose_validation");
+  for (auto& fold : validation.at("folds")) {
+    const auto& reference = references.at(fold.at("held_out_view").get<std::size_t>());
+    for (const auto* candidate : {"initial", "refined"}) {
+      if (!fold.contains(candidate)) continue;
+      auto& row = fold.at(candidate);
+      const auto pose = ReadPose(row.at("T_base_object"), "estimated BOP world pose");
+      row["bop_reference"] = {{"position_error_m", (pose.translation() - reference.translation()).norm()},
+                              {"rotation_error_deg", PoseRotationDifferenceDegrees(pose, reference)}};
+    }
+  }
+  const auto output = run / "xyzibd-pose-validation.json";
+  result.report["xyzibd_example"] = {{"capture", capture}, {"scene", "000030"}, {"instance", 2},
+    {"coordinate_frame", "bop_world"}, {"mask_source", "BOP visible annotation"}, {"report", output.u8string()}};
+  SaveReport(output, result.report);
+  return result;
+}
+
 Result EvaluateStudyGuidance(const std::vector<std::filesystem::path>& reports, const std::filesystem::path& root,
                             double position_limit_m, double rotation_limit_deg)
 {

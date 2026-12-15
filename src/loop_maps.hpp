@@ -3,9 +3,11 @@
 #include "map_pair.hpp"
 
 namespace perception {
-using LoopMaps = MapPair;
+struct LoopMaps : MapPair {
+  float voxel_m{};
+};
 
-LoopMaps RebuildLoopMaps(const std::filesystem::path& graph, float voxel,
-                         lidar_viewer::mapping::Progress& progress);
+LoopMaps ReadLoopMaps(const std::filesystem::path& path);
 int RebuildLoopMapsCommand(const std::vector<std::string>& args);
+int ListLoopMapInputsCommand(const std::vector<std::string>& args);
 }

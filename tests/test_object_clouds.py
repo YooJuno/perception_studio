@@ -6,6 +6,8 @@ import unittest
 import numpy as np
 from scipy.spatial.transform import Rotation
 
+from tools.object_clouds import held_out_shape_check, repeat_support
+from tools.object_visibility import ScanRays
 from tools.static_scene import generate
 
 
@@ -49,6 +51,41 @@ def read_pcd(path):
 
 
 class ObjectCloudTests(unittest.TestCase):
+    def test_repeat_support_requires_another_scan_within_radius(self):
+        points = [[0., 0., 0.], [.04, 0., 0.], [.08, 0., 0.], [.2, 0., 0.], [.21, 0., 0.]]
+        accepted = repeat_support(points, [1, 1, 1, 1, 1], [1, 1, 2, 3, 3], .05)
+        np.testing.assert_array_equal(accepted, [False, True, True, False, False])
+
+    def test_held_out_scan_is_removed_from_both_templates(self):
+        holdout = (10, "later-scan", np.array([[0, 0, 0], [6, 0, 0]]),
+                   np.array([[.01, 0., 0., .7], [.18, 0., 0., .7]]), np.array([1, 1]))
+        voxels = {(0, 0, 0): (np.array([.01, 0., 0., 2.1]), 3, 3, 7),
+                  (4, 0, 0): (np.array([.12, 0., 0., .7]), 1, 1, 8),
+                  (6, 0, 0): (np.array([.18, 0., 0., .7]), 1, 1, 10)}
+        result = held_out_shape_check(voxels, holdout, .061)
+        self.assertEqual(result["frame"], "later-scan")
+        self.assertEqual(result["reference_voxels"], 2)
+        self.assertEqual(result["all_observed"]["template_voxels"], 2)
+        self.assertEqual(result["all_observed"]["within_tolerance"], 2)
+        self.assertEqual(result["repeat_observed"]["template_voxels"], 1)
+        self.assertEqual(result["repeat_observed"]["within_tolerance"], 1)
+
+    def test_visibility_needs_a_forward_box_intersection(self):
+        box = dict(center_m=[10., 0., 0.], size_m=[2., 2., 2.], orientation_xyzw=[0., 0., 0., 1.])
+        points = np.array([[4., y, 0.] for y in np.linspace(-.2, .2, 9)]
+                          + [[10., 0., 0.], [16., 0., 0.], [-10., 0., 0.], [0., 9., 0.],
+                             [8.95, 0., 0.]], dtype=np.float32)
+        outcome = ScanRays(points).inspect(box)
+        self.assertEqual(outcome["status"], "foreground")
+        self.assertEqual({key: outcome[key] for key in ("foreground", "inside", "through", "boundary")},
+                         {"foreground": 9, "inside": 1, "through": 1, "boundary": 1})
+        self.assertEqual({p[3] for p in outcome["examples"]["foreground"]}, set(range(9)))
+        np.testing.assert_allclose(outcome["examples"]["inside"][0][:3], [0., 0., 0.])
+        reverse = {**box, "center_m": [-10., 0., 0.], "orientation_xyzw": [0., 0., 1., 0.]}
+        self.assertEqual(ScanRays(points).inspect(reverse)["status"], "limited")
+        self.assertEqual(ScanRays(points[:0]).inspect(box)["status"], "no_resolved_rays")
+        self.assertEqual(ScanRays(points).inspect({**box, "center_m": [0., 0., 0.]})["status"], "sensor_near_box")
+
     def test_self_vehicle_crop_is_excluded_before_overlap_for_unreviewed_detections_only(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
@@ -108,6 +145,10 @@ class ObjectCloudTests(unittest.TestCase):
                              ["measured", "measured", "measured", "empty", "empty", "rejected", "unmeasured", "unmeasured"])
             self.assertEqual(car["observations"][3]["overlap_points"], 2)
             self.assertEqual(car["unmeasured_observations"], 2)
+            for row in car["observations"][-2:]:
+                self.assertEqual(row["visibility"]["inside"], 2)
+                self.assertEqual(row["points"], 0)
+                self.assertNotIn("cloud", row)
             np.testing.assert_allclose(read_pcd(output / car["cloud"])[:, 2], [-.2, .2] * 3, atol=1e-5)
             first = car["observations"][0]
             np.testing.assert_array_equal(np.load(output / first["source_point_indices"]), [0, 1])
