@@ -169,7 +169,7 @@ def nusc_transform(record):
     return transform(nusc._rotation_matrix(rotation), record["translation"])
 
 
-def nusc_frames(root, version, scenes, cap):
+def nusc_frames(root, version, scenes, cap, *, include_mount=False):
     metadata = root / version
     available = {row["name"]: row for row in nusc._records(metadata / "scene.json")}
     names = available if scenes is None else dict.fromkeys(scenes)
@@ -219,6 +219,7 @@ def nusc_frames(root, version, scenes, cap):
                 cameras.append(record)
             cloud = nusc._blob(root, lidar["filename"])
             yield {
+                **({"ego_from_lidar": lidar_mount.tolist()} if include_mount else {}),
                 "dataset": "nuscenes", "scene": scene, "frame": lidar["token"], "sample_token": token,
                 "timestamp_ns": lidar["timestamp"] * 1000, "timestamp_domain": domain,
                 "lidar": str(cloud), "cloud": str(cloud), "world_from_ego": world_from_ego.tolist(),

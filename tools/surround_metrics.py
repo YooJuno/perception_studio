@@ -104,5 +104,7 @@ def evaluate(frames, method, radius):
 if __name__ == "__main__":
     path = Path(sys.argv[1])
     data = json.loads(path.read_text())
-    data["metrics"] = {str(r): {m: evaluate(data["frames"], m, r) for m in ("kf", "ekf", "depth_kf", "depth_ekf", "depth_stop")} for r in (15, 30)}
+    methods = (("depth_kf", "bicycle", "four") if data["type"] == "PoseTracking" else
+               ("kf", "ekf", "depth_kf", "depth_ekf", "depth_stop"))
+    data["metrics"] = {str(r): {m: evaluate(data["frames"], m, r) for m in methods} for r in (15, 30)}
     path.write_text(json.dumps(data, allow_nan=False, separators=(",", ":")))

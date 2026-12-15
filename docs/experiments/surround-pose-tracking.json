@@ -1,0 +1,140 @@
+{
+  "type": "PoseTracking",
+  "schema_version": 2,
+  "dataset": "nuScenes Mini",
+  "frames": 394,
+  "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+  "detector": "YOLOX-s",
+  "trackeval": "1.3.0",
+  "gate_m": 2.0,
+  "timing": {
+    "system": "Darwin",
+    "machine": "arm64",
+    "opencv": "4.11.0",
+    "depth_kf_ms": {
+      "p50": 6.483687495347112,
+      "p95": 10.608564352151
+    },
+    "bicycle_ms": {
+      "p50": 6.6850410075858235,
+      "p95": 10.77102512354031
+    },
+    "four_ms": {
+      "p50": 6.578375003300607,
+      "p95": 10.929456097073851
+    },
+    "scope": "Projection, association and one KF per model after detection, CAN integration and scan I/O"
+  },
+  "parameters": {
+    "wheelbase": 2.59,
+    "track": 1.51,
+    "radius": 0.3,
+    "ratio": 15.0
+  },
+  "archive_sha256": "e22b6a9d56449959a585fb37152665b07d6e38d7850b2a5d90540478cc46450b",
+  "skipped": [],
+  "excluded_frames": 10,
+  "max_skew_ms": 48.349,
+  "metrics": {
+    "15": {
+      "depth_kf": {
+        "moving_pairs": 133,
+        "false_stops": 0,
+        "median_position_m": 0.23434035146634632,
+        "median_parked_mps": 0.6924561770770383,
+        "idf1": 0.7244568724456872,
+        "switches": 82,
+        "matched": 1836,
+        "missed": 327,
+        "false_positives": 650,
+        "handoffs": 274,
+        "retained": 253,
+        "parked_boxes": 515,
+        "parked_pairs": 350,
+        "parked_drift": 226
+      },
+      "bicycle": {
+        "moving_pairs": 125,
+        "false_stops": 0,
+        "median_position_m": 0.22148223115327637,
+        "median_parked_mps": 0.6799776168727272,
+        "idf1": 0.6908161090986575,
+        "switches": 123,
+        "matched": 1830,
+        "missed": 333,
+        "false_positives": 700,
+        "handoffs": 269,
+        "retained": 239,
+        "parked_boxes": 515,
+        "parked_pairs": 323,
+        "parked_drift": 201
+      },
+      "four": {
+        "moving_pairs": 124,
+        "false_stops": 0,
+        "median_position_m": 0.22138448991939927,
+        "median_parked_mps": 0.6883860275936716,
+        "idf1": 0.6942254421478798,
+        "switches": 120,
+        "matched": 1831,
+        "missed": 332,
+        "false_positives": 699,
+        "handoffs": 269,
+        "retained": 238,
+        "parked_boxes": 515,
+        "parked_pairs": 325,
+        "parked_drift": 202
+      }
+    },
+    "30": {
+      "depth_kf": {
+        "moving_pairs": 422,
+        "false_stops": 0,
+        "median_position_m": 0.35517826678317327,
+        "median_parked_mps": 0.6125853227145195,
+        "idf1": 0.5360726230291448,
+        "switches": 430,
+        "matched": 4051,
+        "missed": 2603,
+        "false_positives": 1853,
+        "handoffs": 482,
+        "retained": 427,
+        "parked_boxes": 2109,
+        "parked_pairs": 859,
+        "parked_drift": 501
+      },
+      "bicycle": {
+        "moving_pairs": 418,
+        "false_stops": 0,
+        "median_position_m": 0.33845003735052526,
+        "median_parked_mps": 0.6485664006842426,
+        "idf1": 0.5074015748031496,
+        "switches": 457,
+        "matched": 3981,
+        "missed": 2673,
+        "false_positives": 2065,
+        "handoffs": 471,
+        "retained": 402,
+        "parked_boxes": 2109,
+        "parked_pairs": 809,
+        "parked_drift": 501
+      },
+      "four": {
+        "moving_pairs": 417,
+        "false_stops": 0,
+        "median_position_m": 0.34495937758991785,
+        "median_parked_mps": 0.6445372514360578,
+        "idf1": 0.5091309823677582,
+        "switches": 445,
+        "matched": 3982,
+        "missed": 2672,
+        "false_positives": 2068,
+        "handoffs": 472,
+        "retained": 403,
+        "parked_boxes": 2109,
+        "parked_pairs": 815,
+        "parked_drift": 497
+      }
+    }
+  }
+}

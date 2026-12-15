@@ -15,7 +15,7 @@ else:
     from perception_data import nusc_frames
 
 
-def detect_all(cache, root):
+def detect_all(cache, root, *, include_mount=False):
     vision = Path(__file__).resolve().parents[1] / "modules/vision/python"
     sys.path.insert(0, str(vision))
     import studio_models
@@ -26,7 +26,7 @@ def detect_all(cache, root):
     directory = cache / "detections" / version
     directory.mkdir(parents=True, exist_ok=True)
     # Original calibrated keyframes. No point clouds or instance labels enter the detector.
-    frames = list(nusc_frames(root, "v1.0-mini", None, None))
+    frames = list(nusc_frames(root, "v1.0-mini", None, None, include_mount=include_mount))
     for i, frame in enumerate(frames, 1):
         for camera in frame["cameras"]:
             content = Path(camera["image"]).read_bytes()

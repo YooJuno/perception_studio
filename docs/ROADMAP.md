@@ -2,7 +2,7 @@
 
 현재 개발·평가 범위는 공개 데이터셋이다. 실제 로봇 연결·운용·실기 검증을 완료 조건으로 삼지 않는다.
 
-2026-12-15 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Perception Studio에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
+2026-12-16 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Perception Studio에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
 
 ## 스트라드비젼 주변 카메라 추적
 
@@ -13,8 +13,9 @@
 | 구현·측정 | 카메라 단독·LiDAR 깊이 융합, KF·EKF·정차 보정 | [404프레임](experiments/surround-tracking.json)에서 거리별 IDF1, 누락, 정차 오차와 이동 중 속도 과소 추정 비교 |
 | 구현·측정 | DMPR-PS 주차 구획과 VPS-Net 점유 상태 | [PS2.0 전체 테스트 2,338장](experiments/parking-vision.json), 조건별 오류와 정답 대조 |
 | 구현·실행 | SegFormer 분할과 LiDAR 점유 격자 | [6개 카메라의 도로 관측과 장애물](experiments/surround-semantics.json). 전체 데이터의 분할 정확도 측정은 남음 |
-| 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. 추적에는 아직 기록된 자차 자세 사용 |
-| 다음 | 사선 구획의 실제 방향 추정, 저속·후진 연속 주차 데이터, CAN 추정 자세로 추적 재평가 | 사선 구획 재현율과 점유 오판, 가림 이후 ID 유지율, 자차 위치 오차 영향 |
+| 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. |
+| 구현·측정 | CAN 휠 오도메트리와 카메라·LiDAR 추적 결합 | [394프레임](experiments/surround-pose-tracking.json)에서 센서 시각별 보정, 기록 위치와 ID 성능 비교, 누적 위치 오차 분리 |
+| 다음 | 사선 구획의 실제 방향 추정, 저속·후진 연속 주차 데이터 | 사선 구획 재현율과 점유 오판, 가림 이후 ID 유지율, 자차 위치 오차 영향 |
 | 장비별 검증 | macOS에서 검출 이후 추적 및 주차 모델 p50·p95 측정 | Linux·임베디드 장비에서 동일 입력으로 메모리 사용량, 지연 및 처리율 비교 필요 |
 
 ## 기능별 완료 기준

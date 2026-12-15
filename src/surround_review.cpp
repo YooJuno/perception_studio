@@ -418,9 +418,10 @@ void Trajectories(const Json &sample)
   }
 }
 
+std::array<float, 4> dims{2.59f, 1.51f, .30f, 15.f};
+
 void Motion(const fs::path &home)
 {
-  static std::array<float, 4> dims{2.59f, 1.51f, .30f, 15.f};
   if (!fs::is_regular_file(home / "datasets/nuscenes-mini/raw/v1.0-mini/scene.json")) {
     if (ImGui::Button("Download nuScenes Mini…"))
       OpenNuScenesMiniDownload();
@@ -428,19 +429,7 @@ void Motion(const fs::path &home)
   }
   if (motion.Start(motion.report.is_null() ? "Compare CAN models" : "Run again", "Comparing wheel odometry…"))
     motion.job.StartMotion(home, dims);
-  SameLineIfFits("Vehicle settings");
-  if (ImGui::Button("Vehicle settings"))
-    ImGui::OpenPopup("Geometry");
-  if (ImGui::BeginPopup("Geometry")) {
-    ImGui::TextUnformatted("Assumed geometry for the next run");
-    ImGui::SliderFloat("Wheelbase (m)", &dims[0], 1, 5);
-    ImGui::SliderFloat("Track width (m)", &dims[1], .8f, 3);
-    ImGui::SliderFloat("Wheel radius (m)", &dims[2], .15f, .6f);
-    ImGui::SliderFloat("Steering ratio", &dims[3], 8, 32);
-    if (ImGui::Button("Defaults"))
-      dims = {2.59f, 1.51f, .30f, 15.f};
-    ImGui::EndPopup();
-  }
+  VehicleSettings();
   if (motion.report.is_null()) {
     ImGui::TextWrapped(
         "nuScenes CAN bus · 781 MB. Compare recorded poses against steering and wheel-speed odometry.");
@@ -473,6 +462,25 @@ void Motion(const fs::path &home)
   Trajectories(s);
 }
 } // namespace
+
+const std::array<float, 4> &Geometry() { return dims; }
+
+void VehicleSettings()
+{
+  SameLineIfFits("Vehicle settings");
+  if (ImGui::Button("Vehicle settings"))
+    ImGui::OpenPopup("Geometry");
+  if (ImGui::BeginPopup("Geometry")) {
+    ImGui::TextUnformatted("Assumed geometry for the next run");
+    ImGui::SliderFloat("Wheelbase (m)", &dims[0], 1, 5);
+    ImGui::SliderFloat("Track width (m)", &dims[1], .8f, 3);
+    ImGui::SliderFloat("Wheel radius (m)", &dims[2], .15f, .6f);
+    ImGui::SliderFloat("Steering ratio", &dims[3], 8, 32);
+    if (ImGui::Button("Defaults"))
+      dims = {2.59f, 1.51f, .30f, 15.f};
+    ImGui::EndPopup();
+  }
+}
 
 void Poll()
 {

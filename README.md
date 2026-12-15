@@ -244,6 +244,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | 탭 | 실행 | 확인할 내용 |
 | --- | --- | --- |
 | Tracking | nuScenes Mini 다운로드 → Track nuScenes Mini | 6개 카메라와 LiDAR의 차량·보행자 추적. 표에서 모델을 선택하고 15 m·30 m 범위 전환 |
+| Tracking → CAN motion | Track nuScenes Mini | 같은 카메라·LiDAR KF에서 기록 위치, 자전거, 4륜 전환. Vehicle settings는 Vehicle motion 탭과 공유 |
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | Quick test 또는 Run all 2,338 | 실내·주간·우천·그림자·사선·가로등 조건별 구획과 점유 상태. Next slot error와 Next occupancy error로 오류 검수 |
 | Vehicle motion | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
@@ -266,6 +267,14 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 - [전체 2,338장](docs/experiments/parking-vision.json)에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응. 검출 2,092개 중 2,071개 일치, 정답 2,168개. 정밀도 99.0%, 재현율 95.5%. 사선 구획 재현율 65.4%.
 - 대응된 구획 중 자차 점유 등 21개 제외. 2,050개 중 2,043개 상태 일치. 점유를 빈자리로 오인 6건, 반대 1건. 예측 입구에 수직인 영역을 분류하므로 사선 구획에서 잘못된 영역을 볼 수 있음. 이 조합은 두 논문의 공식 재현 점수와 별도.
+
+**자차 운동과 추적** · [동일한 394프레임 비교](docs/experiments/surround-pose-tracking.json). 카메라 6대와 LiDAR의 개별 시각에 휠 속도·조향각을 적분해 센서 간 시차를 보정. 구간 밖이거나 200 ms를 넘는 CAN 공백을 포함하는 데이터는 제외. CAN 추적기는 고정 센서 보정값과 바퀴 궤적만 사용. 추적 결과를 평가할 때 각 시점 차량 기준으로 정렬하고, 자차의 누적 위치 오차는 첫 시점만 정렬해 별도 표시.
+
+| 15 m 이내 · Fusion KF | IDF1 ↑ | ID 변경 ↓ | 카메라 전환 시 ID 유지 | 누락 ↓ |
+| --- | ---: | ---: | ---: | ---: |
+| 기록 위치 | 72.4% | 82 | 253/274 | 327 |
+| CAN 자전거 모델 | 69.1% | 123 | 239/269 | 333 |
+| CAN 4륜 모델 | 69.4% | 120 | 238/269 | 332 |
 
 **도로와 차량 운동** · [SegFormer B0](https://huggingface.co/nvidia/segformer-b0-finetuned-cityscapes-768-768)의 19개 클래스 마스크와 높이 0.22–2.3 m의 LiDAR 점으로 [선택 프레임 격자](docs/experiments/surround-semantics.json) 생성. 비상업 연구·평가용 모델. 도로 관측은 통행 안전을 보장하지 않음. [nuScenes CAN](https://www.nuscenes.org/tutorials/can_bus_tutorial.html) [공개 미러](https://huggingface.co/datasets/mitanshu17/Nuscenes)에서 781 MB 다운로드. 조향 보정값과 바퀴별 RPM을 사용해 첫 자세에서 적분. 두 모델 모두 미끄럼 없는 평면 운동을 가정. 축간 거리 2.59 m, 윤거 1.51 m, 반지름 0.30 m, 조향비 15는 실험 기본값. [전진 기어 10개 씬, 394개 자세](docs/experiments/vehicle-motion.json).
 

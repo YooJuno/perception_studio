@@ -65,11 +65,12 @@ void FusionReportJob::StartParking(const fs::path& home, bool quick)
   StartReport(root, root / (quick ? "samples" : "runs"), options, "surround_runtime.py");
 }
 
-void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4>& geometry)
+void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4>& geometry, bool tracking)
 {
   std::vector<std::string> args{"--geometry"};
   for (auto number : geometry) args.push_back(std::to_string(number));
-  StartReport(home, home / "vehicle-motion" / "runs", args, "surround_motion.py");
+  StartReport(home, home / (tracking ? "surround-pose-tracking" : "vehicle-motion") / "runs", args,
+              tracking ? "surround_pose_tracking.py" : "surround_motion.py");
 }
 
 void FusionReportJob::StartSemantics(const fs::path& home, const std::string& sample)

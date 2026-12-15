@@ -64,7 +64,14 @@ def integrate(dt, twist):
     )
 
 
-def compare(rows, samples, params):
+def read_samples(source, name):
+    gears = json.loads(source.read(f"can_bus/{name}_vehicle_monitor.json"))
+    if not gears or any(g["gear_position"] != 7 for g in gears):
+        raise ValueError("Only verified drive-gear samples supported")
+    return json.loads(source.read(f"can_bus/{name}_zoe_veh_info.json"))
+
+
+def measurements(samples):
     # Wheel speeds and steering feedback corrected for the steering offset share one CAN timestamp.
     t = np.array([r["utime"] for r in samples], dtype=np.int64)
     rpm = np.array([[r[w + "_wheel_speed"] for w in ("FL", "FR", "RL", "RR")] for r in samples])
@@ -72,11 +79,15 @@ def compare(rows, samples, params):
     if len(t) < 2 or not np.isfinite(rpm).all() or not np.isfinite(steering).all() or np.any(np.diff(t) < 0):
         raise ValueError("Invalid CAN measurements")
     t, unique = np.unique(t, return_index=True)
-    times = np.array([f["timestamp_ns"] // 1000 for f in rows])
-    use = (times >= t[0]) & (times <= t[-1])
-    if use.sum() < 2:
-        raise ValueError("No overlapping pose and wheel data")
-    stamps = times[use]
+    if len(t) < 2:
+        raise ValueError("No distinct CAN timestamps")
+    return t, rpm[unique], steering[unique]
+
+
+def estimate(measures, stamps, params):
+    t, rpm, steering = measures
+    if len(stamps) < 2 or stamps[0] < t[0] or stamps[-1] > t[-1]:
+        raise ValueError("Requested time outside CAN coverage")
     times = np.union1d(t[(t >= stamps[0]) & (t <= stamps[-1])], stamps)
     if np.any(np.diff(stamps) <= 0):
         raise ValueError("Non-increasing pose times")
@@ -84,8 +95,23 @@ def compare(rows, samples, params):
     if np.any(np.diff(t)[overlaps] > 200000):
         raise ValueError("CAN gap exceeds 200 ms")
     mid = times[:-1] + np.diff(times) * 0.5
-    speed = np.stack([np.interp(mid, t, w) for w in rpm[unique].T], axis=1) * params["radius"] * np.pi / 30
-    angle = np.interp(mid, t, steering[unique]) / params["ratio"]
+    speed = np.stack([np.interp(mid, t, w) for w in rpm.T], axis=1) * params["radius"] * np.pi / 30
+    angle = np.interp(mid, t, steering) / params["ratio"]
+    return {
+        key: integrate(np.diff(times) * 1e-6, model)[np.searchsorted(times, stamps)]
+        for key, model in zip(("bicycle", "four"), twists(speed, angle, params["wheelbase"], params["track"]))
+    }
+
+
+def compare(rows, samples, params):
+    measures = measurements(samples)
+    t = measures[0]
+    times = np.array([f["timestamp_ns"] // 1000 for f in rows])
+    use = (times >= t[0]) & (times <= t[-1])
+    if use.sum() < 2:
+        raise ValueError("No overlapping pose and wheel data")
+    stamps = times[use]
+    estimates = estimate(measures, stamps, params)
     poses = np.array([r["world_from_ego"] for r in rows])[use]
     local = np.linalg.inv(poses[0]) @ poses
     gt = np.column_stack((local[:, :2, 3], np.unwrap(np.arctan2(local[:, 1, 0], local[:, 0, 0]))))
@@ -96,8 +122,7 @@ def compare(rows, samples, params):
         duration=float(stamps[-1] - stamps[0]) * 1e-6,
         distance=float(np.linalg.norm(np.diff(gt[:, :2], axis=0), axis=1).sum()),
     )
-    for key, model in zip(("bicycle", "four"), twists(speed, angle, params["wheelbase"], params["track"])):
-        pose = integrate(np.diff(times) * 1e-6, model)[np.searchsorted(times, stamps)]
+    for key, pose in estimates.items():
         errors = np.linalg.norm(gt[:, :2] - pose[:, :2], axis=1)
         scene[key] = dict(
             poses=pose.tolist(),
@@ -108,7 +133,7 @@ def compare(rows, samples, params):
     return scene
 
 
-def run(home, output, params):
+def validate_parameters(params):
     if not all(
         lo <= params[key] <= hi
         for key, lo, hi in [
@@ -119,6 +144,10 @@ def run(home, output, params):
         ]
     ):
         raise ValueError("Invalid vehicle dimensions or steering ratio")
+
+
+def run(home, output, params):
+    validate_parameters(params)
     root = home / "vehicle-motion"
     root.mkdir(parents=True, exist_ok=True)
     groups = defaultdict(list)
@@ -128,10 +157,7 @@ def run(home, output, params):
     with install_lock(root / ".lock"), archive(root) as source:
         for name, frames in groups.items():
             try:
-                gears = json.loads(source.read(f"can_bus/{name}_vehicle_monitor.json"))
-                if not gears or any(g["gear_position"] != 7 for g in gears):
-                    raise ValueError("Only verified drive-gear samples supported")
-                samples = json.loads(source.read(f"can_bus/{name}_zoe_veh_info.json"))
+                samples = read_samples(source, name)
                 scenes.append(compare(frames, samples, params))
             except (KeyError, ValueError) as err:
                 skipped.append(dict(scene=name, reason=str(err)))

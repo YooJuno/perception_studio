@@ -37,16 +37,8 @@ def track(frames, root, *, fusion=False):
         if fusion:
             models.update(depth_kf=Tracker(False), depth_ekf=Tracker(True), depth_stop=Tracker(False, stop_mode=True))
         for frame in group:
-            ego = np.asarray(frame["world_from_ego"])
-            sensors = frame["cameras"]
+            row = frame_metadata(frame, root)
             time = frame["timestamp_ns"]
-            if len(sensors) != 6 or len({c["camera_id"] for c in sensors}) != 6 or any(
-                    abs(c["timestamp_ns"] - time) > 100_000_000 for c in sensors):
-                raise ValueError("Expected six distinct camera views within 100 ms of the keyframe")
-            cameras = [dict(name=c["camera_id"], image=str(Path(c["image"]).relative_to(root).as_posix()),
-                            offset_ms=(c["timestamp_ns"]-time)/1e6) for c in sensors]
-            row = dict(frame=frame["frame"], scene=scene, sample=frame["sample_token"], timestamp_ns=time,
-                       ego=[*ego[:2, 3], np.arctan2(ego[1, 0], ego[0, 0])], cameras=cameras)
             start = clock.perf_counter()
             objects = observations(frame)
             elapsed = (time - group[0]["timestamp_ns"])*1.e-9
@@ -67,7 +59,21 @@ def track(frames, root, *, fusion=False):
     return output
 
 
-def evaluate(rows, root, runtime, output, weights):
+def frame_metadata(frame, root):
+    ego = np.asarray(frame["world_from_ego"])
+    sensors = frame["cameras"]
+    time = frame["timestamp_ns"]
+    if len(sensors) != 6 or len({c["camera_id"] for c in sensors}) != 6 or any(
+            abs(c["timestamp_ns"] - time) > 100_000_000 for c in sensors):
+        raise ValueError("Expected six distinct camera views within 100 ms of the keyframe")
+    cameras = [dict(name=c["camera_id"], image=str(Path(c["image"]).relative_to(root).as_posix()),
+                    offset_ms=(c["timestamp_ns"]-time)/1e6) for c in sensors]
+    row = dict(frame=frame["frame"], scene=frame["scene"], sample=frame["sample_token"], timestamp_ns=time,
+               ego=[*ego[:2, 3], np.arctan2(ego[1, 0], ego[0, 0])], cameras=cameras)
+    return row
+
+
+def attach_labels(rows, root):
     tables = root / "v1.0-mini"
     categories = nusc._index(nusc._records(tables / "category.json"), "token", "category")
     labels = nusc._load_annotations(tables, {r["sample"] for r in rows}, categories)
@@ -81,6 +87,10 @@ def evaluate(rows, root, runtime, output, weights):
             if name in ("car", "pedestrian"):
                 row["gt"].append(dict(id=a.instance_token, kind="person" if name == "pedestrian" else name,
                                       xy=a.translation[:2], parked=(row["sample"], a.instance_token) in parked))
+
+
+def evaluate(rows, root, runtime, output, weights):
+    attach_labels(rows, root)
     data = dict(type="SurroundTracking", schema_version=2, dataset="nuScenes Mini", frames=rows,
                 weights=weights, detector="YOLOX-s", trackeval=TRACK_EVAL, gate_m=2.,
                 max_skew_ms=max(abs(c["offset_ms"]) for r in rows for c in r["cameras"]))
@@ -88,6 +98,10 @@ def evaluate(rows, root, runtime, output, weights):
                           scope="Six views after detection, both filters, including scan I/O for fusion",
                           **{k: dict(zip(("p50", "p95"), np.percentile([r[k] for r in rows], [50,95])))
                              for k in ("camera_ms", "fusion_ms", "stop_filter_ms")})
+    score_report(data, runtime, output)
+
+
+def score_report(data, runtime, output):
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as folder:
         stage = Path(folder) / "result"
