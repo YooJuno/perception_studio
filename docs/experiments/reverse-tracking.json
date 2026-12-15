@@ -1,0 +1,125 @@
+{
+  "dataset": "nuScenes trainval CAM_FRONT",
+  "drives": {
+    "0778": 40,
+    "0731": 41,
+    "0945": 41
+  },
+  "reverse_frames": {
+    "0778": 4,
+    "0731": 10,
+    "0945": 4
+  },
+  "gear_max_offset_ms": 260,
+  "velocity_max_offset_ms": 30,
+  "criterion": "gear code 1 and longitudinal velocity <= -0.15 m/s. Nearest CAN records. Offline only.",
+  "reference": "car and pedestrian centers in the front image and within 30 m. Same class within 2 m in XY. IDs across consecutive matched keyframes only. Includes occluded centers.",
+  "type": "ReverseTracking",
+  "schema_version": 1,
+  "metrics": {
+    "reverse": {
+      "count": 18,
+      "kf": {
+        "matched": 8,
+        "missed": 23,
+        "extras": 6,
+        "kept": 3,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 8,
+        "missed": 23,
+        "extras": 6,
+        "kept": 3,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 9,
+        "missed": 22,
+        "extras": 8,
+        "kept": 2,
+        "switches": 2
+      }
+    },
+    "slow": {
+      "count": 45,
+      "kf": {
+        "matched": 16,
+        "missed": 27,
+        "extras": 27,
+        "kept": 7,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 16,
+        "missed": 27,
+        "extras": 27,
+        "kept": 7,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 16,
+        "missed": 27,
+        "extras": 33,
+        "kept": 7,
+        "switches": 0
+      }
+    },
+    "forward": {
+      "count": 55,
+      "kf": {
+        "matched": 5,
+        "missed": 36,
+        "extras": 19,
+        "kept": 3,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 5,
+        "missed": 36,
+        "extras": 19,
+        "kept": 3,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 7,
+        "missed": 34,
+        "extras": 25,
+        "kept": 4,
+        "switches": 0
+      }
+    },
+    "unknown": {
+      "count": 4,
+      "kf": {
+        "matched": 0,
+        "missed": 2,
+        "extras": 5,
+        "kept": 0,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 0,
+        "missed": 2,
+        "extras": 5,
+        "kept": 0,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 0,
+        "missed": 2,
+        "extras": 5,
+        "kept": 0,
+        "switches": 0
+      }
+    }
+  },
+  "detector": "YOLOX-s",
+  "thresholds": {
+    "kf": 0.35,
+    "ekf": 0.35,
+    "sensitive": 0.15
+  },
+  "revision": "c2a6deff22771a163e33837f4d44f017cadcb4b4",
+  "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
+}

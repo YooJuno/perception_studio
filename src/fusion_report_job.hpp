@@ -26,6 +26,7 @@ public:
   enum class ParkingSet { Full, Quick, Slanted };
   void StartParking(const std::filesystem::path& home, ParkingSet samples, bool vps);
   void StartGapReconstruction(const std::filesystem::path& folder, bool verify);
+  void StartReverseTracking(const std::filesystem::path& home);
   void StartParkingGaps(const std::filesystem::path& home);
   void StartParkingSequence(const std::filesystem::path& home, bool quick, bool firstRecording);
   std::string SurroundProgress() const;

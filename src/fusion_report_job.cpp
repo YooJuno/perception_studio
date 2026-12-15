@@ -82,6 +82,11 @@ void FusionReportJob::StartGapReconstruction(const fs::path& folder, bool verify
   StartReport(folder, root / "runs", options, "object_gap_reconstruction.py");
 }
 
+void FusionReportJob::StartReverseTracking(const fs::path& home)
+{
+  StartReport(home, home / "reverse-tracking" / "runs", {}, "reverse_tracking.py");
+}
+
 void FusionReportJob::StartParkingGaps(const fs::path& home)
 {
   const auto root = home / "parking-gaps";

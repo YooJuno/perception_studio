@@ -3,6 +3,7 @@
 #include "surround_profile_ui.hpp"
 #include "parking_sequence_ui.hpp"
 #include "parking_gaps_ui.hpp"
+#include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
 #include "nuscenes_import_ui.hpp"
@@ -65,7 +66,8 @@ struct Review {
     } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
       throw std::runtime_error("No samples in this review.");
     }
-    const int start = doc.at("type") == "ParkingSequence" ? SequenceStart(doc) : 0;
+    const int start = doc.at("type") == "ParkingSequence" ? SequenceStart(doc) :
+                      doc.at("type") == "ReverseTracking" ? ReverseStart(doc) : 0;
     report = std::move(doc);
     result = file.parent_path();
     error.clear();
@@ -127,6 +129,7 @@ bool firstRecording{};
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
 bool useVps{};
+Review backing{"reverse-tracking", "ReverseTracking"};
 Review gaps{"parking-gaps", "ParkingGaps"};
 Review motion{"vehicle-motion", "VehicleMotion"};
 std::unique_ptr<studio::render::Renderer> renderer;
@@ -628,13 +631,27 @@ std::array<float, 4> dims{2.59f, 1.51f, .30f, 15.f};
 
 void Motion(const fs::path &home)
 {
-  static bool parking{};
-  if (ImGui::RadioButton("CAN odometry", !parking))
-    parking = false;
-  SameLineIfFits("Parking gaps     ");
-  if (ImGui::RadioButton("Parking gaps", parking))
-    parking = true;
-  if (parking) {
+  static int view{};
+  ImGui::RadioButton("CAN odometry", &view, 0);
+  SameLineIfFits("Parking gaps");
+  ImGui::RadioButton("Parking gaps", &view, 1);
+  SameLineIfFits("Reverse tracking");
+  ImGui::RadioButton("Reverse tracking", &view, 2);
+  if (view == 2) {
+    backing.Latest(home);
+    SameLineIfFits("Track 3 drives");
+    if (backing.Start(backing.report.is_null() ? "Track 3 drives" : "Run again", "Tracking maneuvers…"))
+      backing.job.StartReverseTracking(home);
+    if (!backing.error.empty())
+      ImGui::TextWrapped("%s", backing.error.c_str());
+    if (backing.report.is_null())
+      ImGui::TextWrapped("nuScenes · Front camera and CAN. Compare IDs during recorded reversals. "
+                         "492 MB for images and annotations. Also downloads CAN (781 MB) and YOLOX-s if missing.");
+    else
+      ReverseView(home / backing.folder / "images", backing.report, backing.index, Photo);
+    return;
+  }
+  if (view == 1) {
     gaps.Latest(home);
     SameLineIfFits("Compare KF and EKF");
     if (gaps.Start(gaps.report.is_null() ? "Compare KF and EKF" : "Run again", "Loading parking tracks…"))
@@ -778,7 +795,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -813,7 +830,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
     panel->job.Cancel();
 }
 
