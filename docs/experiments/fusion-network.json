@@ -1,0 +1,290 @@
+{
+  "protocol": "One source recording held out per split. KITTI Raw OXTS uncertainty limit 1 m. CPU. Compare all five policies until the first stop for each segment.",
+  "architecture": "Studio convolutional camera and LiDAR encoders, unmodified NAVSIM GPT block, Studio residual waypoint head. No pretrained weights.",
+  "input_check": "Reload each model and replace one or both sensor tensors with per-element training means. Round mean pixels to uint8. Keep history unchanged. This is a sensitivity check, with no retraining.",
+  "datasets": {
+    "nuscenes": {
+      "revision": "0a380a9063d7162ec93d0f51e9990ebac585f720",
+      "block": "navsim.agents.transfuser.transfuser_backbone.GPT",
+      "epochs": 10,
+      "seed": 2026,
+      "width": 24,
+      "device": "cpu",
+      "frames": 227,
+      "camera_channels": [
+        "CAM_BACK",
+        "CAM_BACK_LEFT",
+        "CAM_BACK_RIGHT",
+        "CAM_FRONT",
+        "CAM_FRONT_LEFT",
+        "CAM_FRONT_RIGHT"
+      ],
+      "ridge_ade_m": 0.9702347635774312,
+      "ridge_fde_m": 2.1652837697086635,
+      "open_loop": {
+        "both": {
+          "ade_m": 1.242263,
+          "fde_m": 2.735152
+        },
+        "train_mean_camera": {
+          "ade_m": 1.190813,
+          "fde_m": 2.618728
+        },
+        "train_mean_lidar": {
+          "ade_m": 1.228125,
+          "fde_m": 2.700464
+        },
+        "both_train_means": {
+          "ade_m": 1.176165,
+          "fde_m": 2.581744
+        }
+      },
+      "held_out": [
+        {
+          "scene": "scene-0061",
+          "frames": 21,
+          "ade_m": 1.567497,
+          "fde_m": 3.687938
+        },
+        {
+          "scene": "scene-0103",
+          "frames": 19,
+          "ade_m": 2.509342,
+          "fde_m": 5.596701
+        },
+        {
+          "scene": "scene-0553",
+          "frames": 5,
+          "ade_m": 0.699052,
+          "fde_m": 1.521152
+        },
+        {
+          "scene": "scene-0655",
+          "frames": 31,
+          "ade_m": 1.342814,
+          "fde_m": 2.819174
+        },
+        {
+          "scene": "scene-0757",
+          "frames": 31,
+          "ade_m": 0.748119,
+          "fde_m": 1.527968
+        },
+        {
+          "scene": "scene-0796",
+          "frames": 27,
+          "ade_m": 0.416007,
+          "fde_m": 0.862286
+        },
+        {
+          "scene": "scene-0916",
+          "frames": 18,
+          "ade_m": 1.430264,
+          "fde_m": 3.427115
+        },
+        {
+          "scene": "scene-1077",
+          "frames": 27,
+          "ade_m": 0.883044,
+          "fde_m": 1.920302
+        },
+        {
+          "scene": "scene-1094",
+          "frames": 23,
+          "ade_m": 1.572727,
+          "fde_m": 3.761696
+        },
+        {
+          "scene": "scene-1100",
+          "frames": 25,
+          "ade_m": 1.443709,
+          "fde_m": 2.855659
+        }
+      ],
+      "segments": 21,
+      "skipped_scenes": [
+        "scene-0553"
+      ],
+      "shared_seconds": 61.355006,
+      "recorded_traffic": {
+        "motion": {
+          "outcomes": {
+            "complete": 9,
+            "pose limit": 12
+          },
+          "shared_ade_m": 0.788505
+        },
+        "logged": {
+          "outcomes": {
+            "complete": 10,
+            "pose limit": 11
+          },
+          "shared_ade_m": 0.708576
+        },
+        "fusion": {
+          "outcomes": {
+            "complete": 10,
+            "view limit": 5,
+            "pose limit": 6
+          },
+          "shared_ade_m": 0.712331
+        },
+        "blend": {
+          "outcomes": {
+            "complete": 10,
+            "view limit": 5,
+            "pose limit": 6
+          },
+          "shared_ade_m": 0.695809
+        },
+        "neural": {
+          "outcomes": {
+            "complete": 8,
+            "pose limit": 13
+          },
+          "shared_ade_m": 0.96033
+        }
+      },
+      "replans_after_start": 116,
+      "neural_mean_plan_shift_m": {
+        "camera": 0.044336,
+        "lidar": 0.015476
+      }
+    },
+    "kitti-raw": {
+      "revision": "0a380a9063d7162ec93d0f51e9990ebac585f720",
+      "block": "navsim.agents.transfuser.transfuser_backbone.GPT",
+      "epochs": 10,
+      "seed": 2026,
+      "width": 24,
+      "device": "cpu",
+      "frames": 987,
+      "camera_channels": [
+        "image_00",
+        "image_01",
+        "image_02",
+        "image_03"
+      ],
+      "ridge_ade_m": 1.4254277556495805,
+      "ridge_fde_m": 3.44856317308213,
+      "open_loop": {
+        "both": {
+          "ade_m": 1.519586,
+          "fde_m": 3.489202
+        },
+        "train_mean_camera": {
+          "ade_m": 1.397852,
+          "fde_m": 3.257405
+        },
+        "train_mean_lidar": {
+          "ade_m": 1.622951,
+          "fde_m": 3.715727
+        },
+        "both_train_means": {
+          "ade_m": 1.421717,
+          "fde_m": 3.272527
+        }
+      },
+      "held_out": [
+        {
+          "scene": "2011_09_26_drive_0005_sync",
+          "frames": 37,
+          "ade_m": 0.867669,
+          "fde_m": 1.659605
+        },
+        {
+          "scene": "2011_09_26_drive_0018_sync",
+          "frames": 123,
+          "ade_m": 1.843108,
+          "fde_m": 3.976306
+        },
+        {
+          "scene": "2011_09_26_drive_0019_sync",
+          "frames": 60,
+          "ade_m": 1.782362,
+          "fde_m": 4.001318
+        },
+        {
+          "scene": "2011_09_26_drive_0035_sync",
+          "frames": 48,
+          "ade_m": 1.152558,
+          "fde_m": 2.688878
+        },
+        {
+          "scene": "2011_09_26_drive_0051_sync",
+          "frames": 207,
+          "ade_m": 1.461438,
+          "fde_m": 3.462501
+        },
+        {
+          "scene": "2011_09_26_drive_0084_sync",
+          "frames": 159,
+          "ade_m": 1.348441,
+          "fde_m": 3.155162
+        },
+        {
+          "scene": "2011_09_30_drive_0027_sync",
+          "frames": 108,
+          "ade_m": 1.312469,
+          "fde_m": 3.062688
+        },
+        {
+          "scene": "2011_10_03_drive_0042_sync",
+          "frames": 245,
+          "ade_m": 1.71467,
+          "fde_m": 3.979704
+        }
+      ],
+      "segments": 32,
+      "skipped_scenes": [
+        "2011_09_26_drive_0019_sync"
+      ],
+      "shared_seconds": 90.550912,
+      "recorded_traffic": {
+        "motion": {
+          "outcomes": {
+            "pose limit": 25,
+            "complete": 7
+          },
+          "shared_ade_m": 0.775794
+        },
+        "logged": {
+          "outcomes": {
+            "complete": 7,
+            "pose limit": 25
+          },
+          "shared_ade_m": 0.68921
+        },
+        "fusion": {
+          "outcomes": {
+            "complete": 8,
+            "view limit": 4,
+            "pose limit": 20
+          },
+          "shared_ade_m": 0.687433
+        },
+        "blend": {
+          "outcomes": {
+            "complete": 8,
+            "view limit": 4,
+            "pose limit": 20
+          },
+          "shared_ade_m": 0.623235
+        },
+        "neural": {
+          "outcomes": {
+            "pose limit": 26,
+            "view limit": 3,
+            "complete": 3
+          },
+          "shared_ade_m": 0.873152
+        }
+      },
+      "replans_after_start": 455,
+      "neural_mean_plan_shift_m": {
+        "camera": 0.154994,
+        "lidar": 0.148799
+      }
+    }
+  }
+}

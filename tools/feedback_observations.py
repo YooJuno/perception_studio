@@ -115,12 +115,14 @@ class Observation:
         self.lidar = grid_features(self.points)
         self.pixels = np.concatenate([view.features for view in self.views.values()])
 
-    def observe(self, offset):
+    def observe(self, offset, images=None):
         points = move_points(self.points, offset)
         lidar = grid_features(points)
         features, coverage, front = [], [], None
         for name, view in self.views.items():
             image, fraction, projected = view.observe(offset)
+            if images is not None:
+                images.append(projected)
             features.append(image)
             coverage.append(fraction)
             if name in ("CAM_FRONT", "image_02"):

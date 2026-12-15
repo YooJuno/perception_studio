@@ -93,7 +93,7 @@ def inputs(cache, camera, python):
     return cameras, maps, checkpoint
 
 
-def prepare(args):
+def prepare_environment(args):
     cache = args.cache
     check_source()
     versions = None
@@ -121,12 +121,18 @@ def prepare(args):
     versions = versions or runtime.probe(python, args.device == "cuda")
     if not args.environment:
         publish(marker, pin)
+    return python, versions
+
+
+def prepare(args):
+    cache = args.cache
+    python, versions = prepare_environment(args)
     source, _, _ = inputs(cache, args.model == "camera", python)
     record = {"revision": REVISION, "runtime": versions, "python": str(python),
               "model": args.model, "device": args.device, "managed": not args.environment,
               "input_sha256": sha256(source / "provenance.json")}
     if not args.environment:
-        record["requirements"] = pin["requirements"]
+        record["requirements"] = sha256(runtime.REQUIREMENTS)
     publish(cache / (args.model + ".json"), record)
     status("Ready to train")
 

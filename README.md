@@ -762,6 +762,22 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 주변 차량은 기록을 따라가며, 새로 드러난 표면은 복원하지 않는다. nuScenes는 키프레임에서만 차량·보행자 주석과 가정한 자차 크기(4.5 × 1.9 m)의 평면 겹침을 검사한다. KITTI의 이 녹화에는 해당 주석이 없어 겹침을 평가하지 않는다. 이 실험은 센서 입력과 경로 오차의 관계를 살펴보는 용도다.
 
+#### 카메라·LiDAR 융합 신경망 학습
+
+**Trajectory review**에서 센서 비교를 마친 뒤 **Baseline models → + Fusion network · CPU**를 선택하고 **Run sensor feedback**을 누른다. 앱이 NAVSIM 전용 Python 환경을 준비한다. **+ Fusion network · CUDA**를 선택하면 기존 CUDA용 NAVSIM 환경 폴더를 지정할 수 있다. 데이터는 현재 비교에 사용한 nuScenes Mini 또는 KITTI Raw 녹화를 그대로 쓴다.
+
+- 각 주행을 한 번씩 평가용으로 남기고 나머지 주행에서 10 epoch씩 학습한다. 카메라별 48×24 흑백 영상, LiDAR 2 m 격자(26×20, 높이 두 구간), 과거 이동 1.5초가 입력이다.
+- Studio의 합성곱 인코더와 경로 예측부 사이에 [NAVSIM TransFuser의 GPT 융합 블록](https://github.com/autonomousvision/navsim/blob/0a380a9063d7162ec93d0f51e9990ebac585f720/navsim/agents/transfuser/transfuser_backbone.py#L263)을 연결했다. 등속 경로를 기준으로 0.5초마다 6개 지점의 보정량을 학습한다. 사전 학습 가중치를 쓰지 않은 Studio 실험 모델이다.
+- 학습한 가중치를 비교 폴더의 `fusion-*.npz`로 저장하고, 다시 읽은 모델의 예측이 저장 전과 일치하는지 확인한다. 상단 **3 s forecast**는 기록된 위치에서 예측한 값이다. 아래 표의 ADE는 다섯 방식이 함께 주행한 시간만 사용하므로 네 방식으로 실행한 보고서와 평가 시간이 달라질 수 있다.
+- 구간 목록의 **Largest network loss**와 **Largest network gain**은 재투영 융합 대비 위치 오차가 가장 많이 늘거나 줄어든 구간으로 이동한다. 같은 시점에서 모델을 바꿔 영상과 경로를 비교할 수 있다.
+
+| CPU 검증 | 3초 예측 ADE 기존 → 신경망 | 모의 주행 공통 ADE 기존 → 신경망 | 완주 기존 → 신경망 |
+|---|---:|---:|---:|
+| nuScenes Mini 227프레임 | 0.970 → 1.242 m | 0.712 → 0.960 m | 10 → 8 / 21 |
+| KITTI Raw 위치 필터 적용 987프레임 | 1.425 → 1.520 m | 0.687 → 0.873 m | 8 → 3 / 32 |
+
+기존 모델은 저속 보정을 추가하지 않은 재투영 융합이다. 두 데이터셋 모두 기존 모델의 오차가 더 작았다. [저장 모델 입력별 검증](docs/experiments/fusion-network.json)에서 KITTI의 영상만 학습 구간의 평균 영상으로 바꾸면 ADE가 1.398 m로 줄었고, LiDAR만 평균 격자로 바꾸면 1.623 m로 늘었다. 입력을 바꾼 실험은 해당 센서 없이 다시 학습한 모델의 성능을 뜻하지 않는다. CUDA 실행은 미검증이다.
+
 #### Alpamayo 궤적 검수
 
 Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져온다. 매칭 파일 JSONL에 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `output`을 한 줄씩 기록한다. `output`은 해당 t0의 공식 `output.safetensors` 경로다. `--step-ms`에는 사용한 모델의 예측 간격을 지정한다. 다중 후보의 `--trajectory-set`과 `--sample`은 평가 전에 정한다.

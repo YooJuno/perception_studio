@@ -41,4 +41,25 @@ int main()
   reject("/segments/0/traces/2/0/lidar_delta_m", -1.);
   reject("/annotated_boxes", true);
   reject("/dataset", "unknown");
+  data["schema_version"] = 2;
+  data["policies"].push_back("neural");
+  data["segments"][0]["traces"].push_back(row["traces"][2]);
+  data["segments"][0]["summaries"].push_back(row["summaries"][2]);
+  data["network"] = Json{{"frames", 10}, {"epochs", 10}, {"ade_m", 1.}, {"fde_m", 2.},
+                         {"ridge_ade_m", .8}, {"ridge_fde_m", 1.7}, {"device", "cpu"}};
+  for (const auto name : {"drive", "test"}) {
+    data["network"]["folds"].push_back(Json{{"test_scene", name}, {"training_frames", 5}, {"test_frames", 5},
+      {"training_scenes", Json::array({std::string(name) == "test" ? "drive" : "test"})}, {"ade_m", 1.}, {"fde_m", 2.}});
+  }
+  data["segments"][0]["summaries"][4]["ade_m"] = .5;
+  data["segments"][0]["traces"][4][1]["error_m"] = .5;
+  result = Parse(data, "drive/report.json");
+  if (result.Image() != fs::path("drive") / "0-4-0.jpg" || result.LargestDifference(false) != 0 ||
+      result.LargestDifference(true) != -1)
+    throw std::runtime_error("Wrong fusion network selection");
+  reject("/network/folds/0/training_scenes/0", "drive");
+  reject("/network/folds/0/test_frames", 6);
+  reject("/network/ade_m", 0.);
+  reject("/segments/0/scene", "untrained");
+  reject("/policies/4", "unexpected");
 }

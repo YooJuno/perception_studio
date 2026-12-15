@@ -4,7 +4,7 @@
 
 namespace perception::feedback {
 namespace {
-constexpr const char* Labels[] = {"Motion only", "Fixed sensors", "Reprojected fusion", "Fusion + low-speed prior"};
+constexpr const char* Labels[] = {"Motion only", "Fixed sensors", "Reprojected fusion", "Fusion + low-speed prior", "Fusion network"};
 void Value(std::optional<double> value, const char* format, double scale = 1.)
 {
   ImGui::TableNextColumn();
@@ -22,13 +22,33 @@ void Draw(Review& review)
                       review.annotations ? "2D box checks" : "No contact labels");
   ImGui::SetNextItemWidth(std::min(330.f, ImGui::GetContentRegionAvail().x));
   if (ImGui::BeginCombo("##FeedbackSegment", review.segments[review.selected].label.c_str())) {
+    if (review.network) {
+      for (const bool gain : {false, true}) {
+        const int candidate = review.LargestDifference(gain);
+        if (candidate < 0) continue;
+        if (ImGui::Selectable(gain ? "Largest network gain" : "Largest network loss")) {
+          review.selected = candidate;
+          review.policy = 4;
+          const auto& clip = review.segments[candidate];
+          review.step = static_cast<int>(std::lower_bound(clip.times.begin(), clip.times.end(), clip.common)
+                                         - clip.times.begin());
+          // Stop on the last plan both models computed, before either terminal view.
+          for (const int index : {2, 4})
+            review.step = std::min(review.step, std::max(0, static_cast<int>(clip.policies[index].frames.size())-2));
+          review.playing = false;
+          review.totals = false;
+        }
+        ImGui::SetItemTooltip("Compare shared ADE with reprojected ridge fusion at the same timestamps.");
+      }
+      ImGui::Separator();
+    }
     for (int i = 0; i < int(review.segments.size()); ++i) {
       if (ImGui::Selectable(review.segments[i].label.c_str(), i == review.selected)) {
         review.selected = i;
         review.step = 0;
         review.playing = false;
       }
-      if (i == review.selected) ImGui::SetItemDefaultFocus();
+      if (!review.network && i == review.selected) ImGui::SetItemDefaultFocus();
     }
     ImGui::EndCombo();
   }
@@ -41,15 +61,25 @@ void Draw(Review& review)
     for (const auto& id : review.skipped) ImGui::TextUnformatted(id.c_str());
     ImGui::EndTooltip();
   }
+  if (review.network) {
+    const auto& net = *review.network;
+    ImGui::TextWrapped("3 s forecast  ·  %d held-out frames  ·  ADE / FDE   Ridge %.2f / %.2f m   Network %.2f / %.2f m",
+                       net.frames, net.ridge_ade, net.ridge_fde, net.ade, net.fde);
+    ImGui::SetItemTooltip("Recorded poses, before simulation. Each drive is held out once.\n"
+                          "NAVSIM TransFuser block, Studio encoders and planner. %d epochs per split on %s.",
+                          net.epochs, net.device.c_str());
+  }
+  const int count_policies = static_cast<int>(clip.policies.size());
+  const float table_height = ImGui::GetTextLineHeightWithSpacing() * (count_policies + 1) + 32.f;
   const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp |
                      ImGuiTableFlags_ScrollX;
   const float width = std::max(845.f, ImGui::GetContentRegionAvail().x);
   if (review.totals && ImGui::BeginTable("##FeedbackSummary", 6, flags,
-                         {0.f, ImGui::GetTextLineHeightWithSpacing()*5.f + 32.f}, width)) {
+                         {0.f, table_height}, width)) {
     for (const auto label : {"Policy", "Completed", "Pose limit", "View limit", "Box overlap", "Mean ADE"})
       ImGui::TableSetupColumn(label);
     ImGui::TableHeadersRow();
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < count_policies; ++i) {
       int complete = 0, pose = 0, view = 0, overlap = 0, count = 0;
       double sum = 0.;
       for (const auto& segment : review.segments) {
@@ -77,7 +107,7 @@ void Draw(Review& review)
     }
     ImGui::EndTable();
   }
-  if (!review.totals && ImGui::BeginTable("##FeedbackPolicies", 7, flags, {0.f, ImGui::GetTextLineHeightWithSpacing()*5.f + 32.f}, width)) {
+  if (!review.totals && ImGui::BeginTable("##FeedbackPolicies", 7, flags, {0.f, table_height}, width)) {
     for (const auto label : {"Policy", "Outcome", "Time", "ADE", "Progress", "Jerk RMS", "Policy p95"})
       ImGui::TableSetupColumn(label);
     ImGui::TableHeadersRow();
@@ -85,7 +115,7 @@ void Draw(Review& review)
       ImGui::SetTooltip("Travel along the recorded direction divided by recorded distance. May exceed 100%%.");
     if (ImGui::TableGetHoveredColumn() == 6)
       ImGui::SetTooltip("Input preparation and policy inference. Excludes simulator and rendering time.");
-    for (int i = 0; i < 4; ++i) {
+    for (int i = 0; i < count_policies; ++i) {
       const auto& result = clip.policies[i];
       ImGui::TableNextRow();
       ImGui::TableNextColumn();

@@ -1,6 +1,7 @@
 """Run trained sensor folds in a bounded Waymax ego simulation."""
 import argparse
 from collections import defaultdict
+from contextlib import ExitStack
 from pathlib import Path
 import signal
 from tempfile import TemporaryDirectory
@@ -9,7 +10,8 @@ import numpy as np
 
 if __package__:
     from .feedback_render import render
-    from .feedback_simulation import POLICIES, MAX_SHIFT, MAX_YAW, MIN_SUPPORT, OFFSETS, segments, run_segment
+    from .feedback_neural import training
+    from .feedback_simulation import active_policies, MAX_SHIFT, MAX_YAW, MIN_SUPPORT, OFFSETS, segments, run_segment
     from .imitate import key
     from .nuscenes_download import cancel
     from .occupancy_alignment import reference_boxes
@@ -22,7 +24,8 @@ if __package__:
     from .waymax_runtime import REVISION, prepare
 else:
     from feedback_render import render
-    from feedback_simulation import POLICIES, MAX_SHIFT, MAX_YAW, MIN_SUPPORT, OFFSETS, segments, run_segment
+    from feedback_neural import training
+    from feedback_simulation import active_policies, MAX_SHIFT, MAX_YAW, MIN_SUPPORT, OFFSETS, segments, run_segment
     from imitate import key
     from nuscenes_download import cancel
     from occupancy_alignment import reference_boxes
@@ -95,7 +98,7 @@ def checkpoints(folder, index, fold, scenes):
     return models, hashes
 
 
-def evaluate(manifest, comparison, cache, output):
+def evaluate(manifest, comparison, cache, output, neural=False, environment=None):
     if output.exists():
         raise ValueError("Choose a new feedback folder")
     report, frames, groups, annotations = inputs(manifest, comparison, cache.parent / "datasets")
@@ -106,14 +109,30 @@ def evaluate(manifest, comparison, cache, output):
     prepare(cache)
     episodes, skipped, hashes = [], [], {}
     output.parent.mkdir(parents=True, exist_ok=True)
-    with TemporaryDirectory(dir=output.parent) as work, dynamics(cache) as query:
+    policies = active_policies(neural)
+    with TemporaryDirectory(dir=output.parent) as work, ExitStack() as stack:
         stage = Path(work) / "result"
         stage.mkdir()
+        if neural:
+            worker, network = stack.enter_context(training(cache.parent / "navsim-training", stage, frames,
+                                                           groups, report["camera_channels"], environment))
+        query = stack.enter_context(dynamics(cache))
         # Compile once outside all recorded intervals.
-        query(states=[[0.] * 4] * len(POLICIES), controls=[[0., 0.]] * len(POLICIES), dt=.5)
+        query(states=[[0.] * 4] * len(policies), controls=[[0., 0.]] * len(policies), dt=.5)
         for index, fold in enumerate(report["folds"], 1):
             scene = fold["test_scene"]
             models, hashes[scene] = checkpoints(comparison, index, fold, groups)
+            if neural:
+                print(f"Training TransFuser block · held out {scene}", flush=True)
+                result = worker.request(scene=scene, fold=index)
+                metrics = result["metrics"]
+                if (metrics["test_scene"] != scene or metrics["training_scenes"] != sorted(set(groups)-{scene})
+                        or metrics["test_frames"] != len(groups[scene])
+                        or set(result["predictions"]) != {row["frame"] for row in groups[scene]}):
+                    raise ValueError("Invalid held-out neural predictions")
+                models["neural"] = worker
+                network["folds"].append(metrics)
+                hashes[scene]["neural"] = metrics["sha256"]
             intervals = list(segments(groups[scene]))
             if not intervals:
                 skipped.append(scene)
@@ -121,7 +140,7 @@ def evaluate(manifest, comparison, cache, output):
                 number = len(episodes)
                 print(f"{scene} · feedback segment {number+1}", flush=True)
                 def save_view(step, policy, *view):
-                    render(stage / f"{number}-{policy}-{step}.jpg", POLICIES[policy], *view)
+                    render(stage / f"{number}-{policy}-{step}.jpg", policies[policy], *view)
                 episode = run_segment(interval, frames, models, report["camera_channels"], annotations or {},
                                       query, save_view)
                 # The simulated state has not deviated at the segment start. Any
@@ -131,14 +150,27 @@ def evaluate(manifest, comparison, cache, output):
                     if "plan" in trace[0] and not np.allclose(trace[0]["plan"], baselines[model][scene, episode["start"]],
                                                               atol=1.e-6, rtol=1.e-6):
                         raise ValueError(f"Initial {model} forecast differs from the original comparison in {scene}")
+                if neural:
+                    first = episode["traces"][-1][0]
+                    if "plan" in first and not np.allclose(first["plan"], result["predictions"][episode["start"]],
+                                                            atol=2e-5, rtol=1.e-5):
+                        raise ValueError(f"Replayed sensor inputs differ from held-out prediction for {scene}")
                 episodes.append(episode)
         if not episodes:
             raise ValueError("No continuous two-second sensor intervals in the selected drives")
         payload = dict(type="SensorFeedback", schema_version=1, dataset=report["sensor_dataset"],
-                       waymax_revision=REVISION, policies=POLICIES, segments=episodes, skipped_scenes=skipped,
+                       waymax_revision=REVISION, policies=policies, segments=episodes, skipped_scenes=skipped,
                        comparison_sha256=digest(comparison / "comparison.json"), checkpoints=hashes,
                        annotated_boxes=annotations is not None, max_shift_m=MAX_SHIFT, max_yaw_deg=np.rad2deg(MAX_YAW),
                        minimum_support=MIN_SUPPORT, traffic="recorded")
+        if neural:
+            folds = network["folds"]
+            network["frames"] = sum(f["test_frames"] for f in folds)
+            for metric in ("ade_m", "fde_m"):
+                network[metric] = sum(f[metric]*f["test_frames"] for f in folds)/network["frames"]
+            network["ridge_ade_m"] = report["models"]["motion_fused_residual"]["ade_m"]
+            network["ridge_fde_m"] = report["models"]["motion_fused_residual"]["fde_m"]
+            payload.update(schema_version=2, network=network)
         write_json(stage / "report.json", payload, compact=True)
         stage.rename(output)
     return output / "report.json"
@@ -150,9 +182,11 @@ if __name__ == "__main__":
     parser.add_argument("--comparison", type=Path, required=True)
     parser.add_argument("--waymax", type=Path, required=True)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--neural", action="store_true", help="Train a fifth planner using the NAVSIM TransFuser block")
+    parser.add_argument("--cuda-environment", type=Path, help="Use an existing NAVSIM CUDA environment for training")
     args = parser.parse_args()
     signal.signal(signal.SIGTERM, cancel)
     try:
-        print(evaluate(args.manifest, args.comparison, args.waymax, args.output))
+        print(evaluate(args.manifest, args.comparison, args.waymax, args.output, args.neural or args.cuda_environment is not None, args.cuda_environment))
     except (ValueError, RuntimeError, OSError, KeyError, TypeError, IndexError, np.linalg.LinAlgError) as problem:
         parser.exit(1, f"Sensor feedback: {problem}\n")

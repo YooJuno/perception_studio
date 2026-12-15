@@ -26,7 +26,7 @@ def render(path, policy, step, ego, boxes, obs, points, front, offset):
         corners = corners @ rotation(angle).T + center
         cv2.polylines(canvas, [screen(corners)], True, color, thick, cv2.LINE_AA)
 
-    projected = policy in ("fusion", "blend") and step["support"] is not None
+    projected = policy in ("fusion", "blend", "neural") and step["support"] is not None
     recorded = obs.views["CAM_FRONT" if "CAM_FRONT" in obs.views else "image_02"].preview
     height = recorded.shape[0]
     label(14, 22, "Recorded front camera")

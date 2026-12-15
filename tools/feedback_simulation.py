@@ -4,11 +4,13 @@ from time import perf_counter
 import numpy as np
 
 if __package__:
+    from .feedback_neural import images, bev
     from .feedback_observations import Observation, relative_pose, rotation
     from .imitate import key, predict_features
     from .planner_benchmark import MOTION_HISTORY_NS, motion_features
     from .planner_sensors import low_speed_blend
 else:
+    from feedback_neural import images, bev
     from feedback_observations import Observation, relative_pose, rotation
     from imitate import key, predict_features
     from planner_benchmark import MOTION_HISTORY_NS, motion_features
@@ -21,6 +23,10 @@ MAX_SHIFT = 3.
 MAX_YAW = np.deg2rad(15.)
 MIN_SUPPORT = .7
 MAX_GAP_NS = 750_000_000
+
+
+def active_policies(neural):
+    return (*POLICIES, "neural") if neural else POLICIES
 
 
 def segments(rows):
@@ -126,13 +132,14 @@ def overlap(query, states, boxes):
 
 
 def run_segment(targets, frames, models, rig, annotations, query, save_view):
+    policies = active_policies("neural" in models)
     origin = planar(frames[key(targets[0])])
     first = targets[0]
     times = [n / 1e9 for n in MOTION_HISTORY_NS] + [0.]
     initial = np.r_[np.zeros(3), np.linalg.norm(first["constant_velocity_xy"][0]) * 2.]
-    histories = [[np.r_[pose, 0.] for pose in first["history_xy_yaw"]] + [initial] for _ in POLICIES]
-    traces = [[] for _ in POLICIES]
-    ended = [False] * len(POLICIES)
+    histories = [[np.r_[pose, 0.] for pose in first["history_xy_yaw"]] + [initial] for _ in policies]
+    traces = [[] for _ in policies]
+    ended = [False] * len(policies)
     reference = []
     for index, target in enumerate(targets):
         frame = frames[key(target)]
@@ -150,7 +157,7 @@ def run_segment(targets, frames, models, rig, annotations, query, save_view):
         begin = perf_counter()
         obs = Observation(frame)
         shared_ms = (perf_counter() - begin) * 1000.
-        for i, name in enumerate(POLICIES):
+        for i, name in enumerate(policies):
             if ended[i]:
                 continue
             start = perf_counter()
@@ -163,22 +170,35 @@ def run_segment(targets, frames, models, rig, annotations, query, save_view):
             pixels, lidar = obs.pixels, obs.lidar
             front = obs.views["CAM_FRONT" if "CAM_FRONT" in obs.views else "image_02"].image
             points = obs.points
-            if name in ("fusion", "blend") and not outcome:
-                pixels, lidar, support, front, points = obs.observe(offset)
+            if name in ("fusion", "blend", "neural") and not outcome:
+                if name == "neural":
+                    views = []
+                    pixels, lidar, support, front, points = obs.observe(offset, views)
+                else:
+                    pixels, lidar, support, front, points = obs.observe(offset)
                 step.update(support=support, camera_change=float(np.mean(np.abs(pixels - obs.pixels))),
                             lidar_change=float(np.mean(np.abs(lidar - obs.lidar))))
                 if support < MIN_SUPPORT:
                     outcome = "view limit"
             if not outcome and not final:
                 row = simulated_input(first, histories[i], times)
-                if name == "motion":
+                if name == "neural":
+                    camera_input, lidar_input = images(views), bev(points)
+                    xy = models["neural"].predict(row, camera_input, lidar_input)
+                elif name == "motion":
                     xy = plan(models["motion"], row, rig)
                 else:
                     xy = plan(models["fusion"], row, rig, pixels, lidar, name == "blend")
                 commands[i] = command(state[3], xy, dt)
                 step.update(plan=xy.tolist(), control=commands[i],
                             policy_ms=(perf_counter()-start)*1000. + (0. if name == "motion" else shared_ms))
-                if name in ("fusion", "blend"):
+                if name == "neural":
+                    raw_images = images([view.image for view in obs.views.values()])
+                    restore_cam = models["neural"].predict(row, raw_images, lidar_input)
+                    restore_bev = models["neural"].predict(row, camera_input, bev(obs.points))
+                    step.update(camera_delta_m=float(np.linalg.norm(restore_cam - xy, axis=1).mean()),
+                                lidar_delta_m=float(np.linalg.norm(restore_bev - xy, axis=1).mean()))
+                elif name in ("fusion", "blend"):
                     step.update(sensor_effects(models["fusion"], row, rig, obs, pixels, lidar, name == "blend", xy))
             else:
                 step["outcome"] = outcome or "complete"

@@ -49,10 +49,14 @@ void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::p
 }
 
 void FusionReportJob::StartSensorFeedback(const fs::path& manifest, const fs::path& reports_root,
-                                          const fs::path& comparison)
+                                          const fs::path& comparison, bool neural, const fs::path& cuda_environment)
 {
-  StartReport(manifest, reports_root, {"--comparison", comparison.u8string(), "--waymax",
-              (reports_root.parent_path() / "waymax").u8string()}, "planner_feedback.py");
+  std::vector<std::string> options{"--comparison", comparison.u8string(), "--waymax",
+                                   (reports_root.parent_path() / "waymax").u8string()};
+  if (neural) options.emplace_back("--neural");
+  if (neural && !cuda_environment.empty())
+    options.insert(options.end(), {"--cuda-environment", cuda_environment.u8string()});
+  StartReport(manifest, reports_root, options, "planner_feedback.py");
 }
 
 void FusionReportJob::StartSensorReview(const fs::path& manifest, const fs::path& reports_root,

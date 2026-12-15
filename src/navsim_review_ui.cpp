@@ -111,7 +111,8 @@ std::vector<ReviewScene> scenes;
 PlanningTable planning;
 std::optional<feedback::Review> feedback_review;
 fs::path last_feedback_image, comparison_root;
-bool running_feedback{};
+bool running_feedback{}, train_feedback{}, picking_feedback_env{};
+fs::path feedback_cuda;
 std::size_t selected{};
 bool show{}, camera_only{}, preview_dirty{}, show_scores{};
 ImVec2 review_viewport_size{};
@@ -522,10 +523,14 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
   if (!review_worker.Active()) running_feedback = false;
   if (const auto result = picker.Poll()) {
     const bool import_vla = std::exchange(picking_vla, false);
+    const bool set_cuda = std::exchange(picking_feedback_env, false);
     try {
       if (!result->error.empty()) throw std::runtime_error(result->error);
       if (!result->path.empty()) {
-        if (import_vla) vla_manifest = result->path;
+        if (set_cuda) {
+          train_feedback = true;
+          feedback_cuda = result->path;
+        } else if (import_vla) vla_manifest = result->path;
         else OpenNavsimReview(result->path);
       }
     } catch (const std::exception& problem) {
@@ -623,13 +628,35 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       ImGui::BeginDisabled(!same_source || picker.Active() || review_worker.Active());
       if (ImGui::Button(ready ? "Run sensor feedback" : "Prepare Waymax and run")) {
         try {
-          review_worker.StartSensorFeedback(source, reports_root, comparison_root);
+          review_worker.StartSensorFeedback(source, reports_root, comparison_root, train_feedback, feedback_cuda);
           running_feedback = true;
           error.clear();
         } catch (const std::exception& problem) { error = problem.what(); }
       }
-      ImGui::EndDisabled();
       ImGui::SetItemTooltip("Simulate the ego vehicle with Waymax and reproject recorded camera and LiDAR observations.");
+      const float model_width = ImGui::CalcTextSize("+ Fusion network · CUDA").x + ImGui::GetFrameHeight() + 20.f;
+      if (ImGui::GetItemRectMax().x + model_width + 12.f < ImGui::GetWindowPos().x + ImGui::GetWindowWidth())
+        ImGui::SameLine();
+      ImGui::SetNextItemWidth(model_width);
+      const char* selected_model = !train_feedback ? "Baseline models" :
+          feedback_cuda.empty() ? "+ Fusion network · CPU" : "+ Fusion network · CUDA";
+      if (ImGui::BeginCombo("##FeedbackModel", selected_model)) {
+        if (ImGui::Selectable("Baseline models", !train_feedback)) train_feedback = false;
+        if (ImGui::Selectable("+ Fusion network · CPU", train_feedback && feedback_cuda.empty())) {
+          train_feedback = true;
+          feedback_cuda.clear();
+        }
+        ImGui::SetItemTooltip("Prepare NAVSIM and train the TransFuser block with both sensors for 10 epochs per split.");
+        if (ImGui::Selectable("+ Fusion network · CUDA…", train_feedback && !feedback_cuda.empty())) {
+          try {
+            picker.OpenDirectory(feedback_cuda.empty() ? fs::current_path() : feedback_cuda);
+            picking_feedback_env = true;
+          } catch (const std::exception& problem) { error = problem.what(); }
+        }
+        ImGui::SetItemTooltip("Choose a CUDA-enabled NAVSIM Python 3.9 environment.");
+        ImGui::EndCombo();
+      }
+      ImGui::EndDisabled();
       if (!same_source) ImGui::TextDisabled("Open the matching %s recording first.", planning.dataset.c_str());
     }
     if (session && ImGui::CollapsingHeader("Import Alpamayo output")) {
