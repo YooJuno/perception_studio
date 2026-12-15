@@ -249,7 +249,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
 | Parking video | Data 1 또는 Data 3 → First 120 또는 전체 실행 | 지하주차장 영상과 휠·IMU. Single frame, Multi-frame, VPS-Net 비교. Next inferred로 보완된 구획 확인 |
-| Vehicle motion → Reverse tracking | Track 3 drives | 전방 영상과 CAN을 동기화해 후진 중 차량·보행자 ID 변경 및 누락 검수 |
+| Vehicle motion → Reverse tracking | Track 3 drives | 6방향 카메라와 CAN을 동기화해 후진 중 차량·보행자 ID 변경 및 누락 검수 |
 | Vehicle motion → Parking gaps | Compare KF and EKF | 주차장 궤적에서 1초·2초 관측을 가린 뒤 위치 예측 비교 |
 | Vehicle motion → CAN odometry | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
 
@@ -312,11 +312,15 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Parking video → Camera vs. vehicle motion** · 휠·IMU를 입력하지 않고 연속 영상의 바닥 특징점을 정합해 종방향 속도와 회전율을 추정. **Largest speed gap**으로 휠 환산 속도와 가장 차이가 큰 프레임 이동. 양쪽 속력 모두 0.25 m/s 이상인 경우만 방향 비교. [두 녹화](docs/experiments/parking-motion.json)에서 전체 3,294구간 중 영상 정합 1,545개, 휠과 비교 가능한 구간 1,398개. 절대 속도 차이 중앙값은 두 녹화 모두 약 0.09 m/s, 95백분위는 Data 1에서 1.63 m/s, Data 3에서 0.45 m/s. 센서 간 차이이며 휠 단위는 km/h로 가정. 이전 보고서는 다시 실행하면 표시.
 
-**후진 구간 추적** · **Tools → Surround tracking… → Vehicle motion → Reverse tracking**. 첫 실행은 **Track 3 drives**, 재실행은 **Run again**. [nuScenes trainval 전방 영상·주석](https://huggingface.co/datasets/Xiaodong/Nuscenes-v1.0-trainval-CAM_FRONT) 약 492 MB와 [CAN](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/can_bus/README.md) 781 MB, YOLOX-s 사용. 이미 받은 CAN과 모델은 재사용.
+**후진 구간 추적** · **Tools → Surround tracking… → Vehicle motion → Reverse tracking**. **Six cameras → Track 3 drives**로 시작. 재실행은 **Run again**. [nuScenes trainval 전방 영상·주석](https://huggingface.co/datasets/Xiaodong/Nuscenes-v1.0-trainval-CAM_FRONT) 약 492 MB와 [CAN](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/can_bus/README.md) 781 MB, YOLOX-s 사용. 이미 받은 CAN과 모델은 재사용.
+
+- **Six cameras**는 [DriveCode 공개 자료](https://huggingface.co/datasets/shiftwilliam/DriveCode-data)의 455 × 256 영상 732장을 추가로 사용. 필요한 파일과 색인 약 75 MB만 다운로드. 위쪽은 전방 3대, 아래쪽은 후방 3대. 클릭으로 확대·복귀. 각 카메라 촬영 시각의 차량 자세와 외부 보정값으로 관측을 전방 기준 시점에 정렬. 최대 시차 36.8 ms. 겹치는 화각에 있는 동일 기준 객체는 한 번만 집계.
+- **Front camera**는 1,600 × 900 전방 영상만 사용. 두 모드의 해상도와 평가 대상이 달라 점수 직접 비교는 부적절.
 
 - **Next reverse**로 현재 씬의 후진 프레임 이동. 기어 코드 1과 종방향 속도 −0.15 m/s 이하가 함께 관측된 경우만 후진으로 분류. 영상과 가장 가까운 차량 상태는 260 ms, 속도는 30 ms 이내로 제한. 정체·전환 구간에서 신호가 불명확하면 별도 집계.
-- **Reverse scores**에서 주차장·교차로·공사 구간 122프레임 중 후진 18프레임 비교. 카메라 검출 박스 하단과 기록 자세로 지면 위치를 추정. 전방 화각 안에 중심이 투영된 30 m 이내 차량·보행자에 대해 같은 클래스끼리 평면 거리 2 m 이내 일대일 대응. 가려진 객체도 포함. 연속 두 프레임 모두 대응한 경우만 ID 유지·변경 집계.
-- [실측 결과](docs/experiments/reverse-tracking.json)에서 KF와 EKF는 기준 0.35에서 각각 8/31건 대응, 추가 6건, ID 유지 3건. **KF 0.15 → Next ID change**로 공사 구간의 ID 변경 2건 확인. 빨간 원은 놓친 객체의 기준 중심. 세 장면의 진단용 결과이며 공식 nuScenes 추적 점수와 평가 방식이 다름.
+- **Reverse scores**에서 주차장·교차로·공사 구간 122프레임 중 후진 18프레임 비교. 카메라 검출 박스 하단과 기록 자세로 지면 위치를 추정. 선택한 카메라 중 한 곳 이상에 중심이 투영된 30 m 이내 차량·보행자에 대해 같은 클래스끼리 평면 거리 2 m 이내 일대일 대응. 가려진 객체도 포함. 연속 두 프레임 모두 대응한 경우만 ID 유지·변경 집계.
+- [6방향 결과](docs/experiments/reverse-surround.json)에서 KF 0.35는 205건 중 116건 대응, 누락 89건, 추가 60건. KF 0.15는 120건 대응, 추가 105건, ID 변경 9건. **Next ID change**로 변경 위치 확인. **0778 · Parking lot**의 후진 4프레임은 전방 단독 평가 대상이 없었고, 6방향에서는 28건 중 18건 대응.
+- [전방 단독 결과](docs/experiments/reverse-tracking.json)에서 KF와 EKF는 기준 0.35에서 각각 8/31건 대응, 추가 6건, ID 유지 3건. **KF 0.15 → Next ID change**로 공사 구간의 ID 변경 2건 확인. 빨간 원은 놓친 객체의 기준 중심. 세 장면의 진단용 결과이며 공식 nuScenes 추적 점수와 평가 방식이 다름.
 
 **주차장 관측 공백** · Vehicle motion → Parking gaps. [Dragon Lake Parking](https://zenodo.org/records/10084683) DJI 0001의 421.6초, 10,541프레임 위치 주석 약 73 MB. 5 Hz로 추린 과거 2초 위치만 KF·EKF에 주고 이후 1초·2초 위치는 채점에 사용. Hold는 마지막 위치 유지. Largest error로 두 필터 중 종점 오차가 가장 큰 구간 확인.
 

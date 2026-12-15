@@ -1,4 +1,4 @@
-"""Front-camera ID continuity during recorded low-speed reversals in nuScenes."""
+"""Camera ID continuity during recorded low-speed reversals in nuScenes."""
 
 import argparse
 import json
@@ -10,7 +10,7 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 if __package__:
-    from . import reverse_data, surround_motion
+    from . import reverse_data, reverse_views, surround_motion
     from .fusion_comparison import CATEGORY
     from .nuscenes_download import install_lock
     from .perception_data import nusc_transform
@@ -18,6 +18,7 @@ if __package__:
     from .surround_observations import observations
 else:
     import reverse_data
+    import reverse_views
     import surround_motion
     from fusion_comparison import CATEGORY
     from nuscenes_download import install_lock
@@ -82,7 +83,7 @@ def visible_labels(data, ego, mount, intrinsic):
     return labels
 
 
-def evaluate(tracks, labels, previous):
+def evaluate(tracks, labels, previous, view_count=0):
     live = [r for r in tracks if r["views"]]
     costs = np.full((len(live), len(labels)), 1e6)
     for i, t in enumerate(live):
@@ -94,6 +95,7 @@ def evaluate(tracks, labels, previous):
     pairs = {i: j for i, j in zip(*linear_sum_assignment(costs)) if costs[i, j] <= 2}
     current = {}
     boxes = []
+    views = [dict(boxes=[], missed=[]) for _ in range(view_count)]
     for i, t in enumerate(live):
         status = "extra"
         if i in pairs:
@@ -103,9 +105,18 @@ def evaluate(tracks, labels, previous):
                 "matched" if token not in previous else "kept" if previous[token] == t["id"] else "switch"
             )
         boxes.append(dict(kind=t["kind"], id=t["id"], box=t["views"][0]["box"], status=status))
+        if views:
+            for observation in t["views"]:
+                views[observation["camera"]]["boxes"].append(dict(boxes[-1], box=observation["box"]))
+    if views:
+        for j, label in enumerate(labels):
+            if j not in pairs.values():
+                for index, pixel in label["projections"].items():
+                    views[index]["missed"].append(pixel)
     missed = [label["pixel"] for j, label in enumerate(labels) if j not in pairs.values()]
     return dict(
         boxes=boxes,
+        views=views,
         missed=missed,
         matched=len(current),
         kept=sum(b["status"] == "kept" for b in boxes),
@@ -127,7 +138,49 @@ def summarize(rows):
     return dict(count=len(rows), **out)
 
 
-def replay(scene, frames, root, source, detector):
+def camera_group(frame, root, detector, group):
+    ego = nusc_transform(frame["pose"])
+    stamp = frame["timestamp"]
+    rig, labels, preview = [], {}, []
+    for index, camera in enumerate(group or [frame]):
+        path = root / "views" / Path(camera["filename"]).name if group else root / "images" / f"{stamp}.jpg"
+        image = cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        size = (455, 256) if group else (1600, 900)
+        if image is None or image.shape != (size[1], size[0], 3):
+            raise ValueError("Unexpected nuScenes camera image dimensions")
+        preview.append(image)
+        pose = nusc_transform(camera["pose"])
+        mount = nusc_transform(camera["calibration"])
+        intrinsic = np.asarray(camera["calibration"]["camera_intrinsic"])
+        detections = detector.predict(image)[0]
+        if group:
+            for obj in detections:
+                obj["bbox_xyxy"] = (
+                    np.asarray(obj["bbox_xyxy"]) * np.tile([1600 / size[0], 900 / size[1]], 2)
+                ).tolist()
+        # Express each camera at its capture time relative to the front-camera ego axes.
+        mount_at_keyframe = np.linalg.inv(ego) @ pose @ mount
+        rig.append(
+            dict(
+                K=intrinsic,
+                T_camera_source=np.linalg.inv(mount_at_keyframe),
+                image_size=[1600, 900],
+                detections=detections,
+            )
+        )
+        for label in visible_labels(frame, ego, mount_at_keyframe, intrinsic):
+            entry = labels.setdefault(label["token"], dict(**label, projections={}))
+            entry["projections"][index] = label["pixel"]
+    if group:
+        collage = np.vstack([np.hstack(preview[:3]), np.hstack(preview[3:])])
+        with TemporaryDirectory(dir=root) as tmp:
+            staged = Path(tmp) / "frame.jpg"
+            staged.write_bytes(cv2.imencode(".jpg", collage, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
+            staged.replace(root / "mosaic" / f"{stamp}.jpg")
+    return dict(world_from_ego=ego, world_from_lidar=ego, cameras=rig), list(labels.values())
+
+
+def replay(scene, frames, root, source, detector, groups=None, offset=0, total=None):
     monitor, poses = [
         json.loads(source.read(f"can_bus/scene-{scene}_{key}.json")) for key in ("vehicle_monitor", "pose")
     ]
@@ -136,37 +189,26 @@ def replay(scene, frames, root, source, detector):
     rows = []
     for frame in frames:
         stamp = frame["timestamp"]
-        image = cv2.imdecode(
-            np.frombuffer((root / "images" / f"{stamp}.jpg").read_bytes(), np.uint8), cv2.IMREAD_COLOR
-        )
-        if image is None or image.shape != (900, 1600, 3):
-            raise ValueError("Expected an original nuScenes front camera keyframe")
         elapsed = (stamp - frames[0]["timestamp"]) * 1e-6
-        ego = nusc_transform(frame["pose"])
-        mount = nusc_transform(frame["calibration"])
-        intrinsic = np.asarray(frame["calibration"]["camera_intrinsic"])
-        sensor = dict(
-            K=intrinsic,
-            T_camera_source=np.linalg.inv(mount),
-            image_size=[1600, 900],
-            detections=detector.predict(image)[0],
-        )
-        # The source coordinates here are the ego axes. No point cloud is provided.
-        camera_frame = dict(world_from_ego=ego, world_from_lidar=ego, cameras=[sensor])
+        group = [groups[frame["sample"]][name] for name in reverse_views.CHANNELS] if groups else []
+        camera_frame, labels = camera_group(frame, root, detector, group)
         sensitive = observations(camera_frame)
-        sensor["detections"] = [d for d in sensor["detections"] if d["confidence"] >= 0.35]
+        for sensor in camera_frame["cameras"]:
+            sensor["detections"] = [d for d in sensor["detections"] if d["confidence"] >= 0.35]
         inputs = observations(camera_frame)
         tracks = {k: m.step(elapsed, sensitive if k == "sensitive" else inputs) for k, m in models.items()}
-        labels = visible_labels(frame, ego, mount, intrinsic)
         row = dict(scene=scene, timestamp=stamp, seconds=elapsed, **signals(stamp, monitor, poses))
+        if group:
+            row["filenames"] = [Path(v["filename"]).name for v in group]
+            row["offset_ms"] = [(v["timestamp"] - stamp) / 1000 for v in group]
         for key in models:
-            row[key], history[key] = evaluate(tracks[key], labels, history[key])
+            row[key], history[key] = evaluate(tracks[key], labels, history[key], len(group))
         rows.append(row)
-        print(f"Linking {len(rows)}/{len(frames)}", flush=True)
+        print(f"Linking {offset + len(rows)}/{total or len(frames)}", flush=True)
     return rows
 
 
-def run(home, output):
+def run(home, output, surround=False):
     import studio_models
 
     root = home / "reverse-tracking"
@@ -175,19 +217,26 @@ def run(home, output):
         path.mkdir(parents=True, exist_ok=True)
     with install_lock(root / ".lock"):
         drives = reverse_data.prepare(root)
+        groups = reverse_views.cameras(root, drives) if surround else None
+        if groups:
+            (root / "mosaic").mkdir(exist_ok=True)
+            reverse_views.fetch(root, [c["filename"] for group in groups.values() for c in group.values()])
         studio_models.install_model("yolox_s")
         detector = studio_models.YoloXDetector()
         detector.threshold = 0.15
         rows = []
         with install_lock(can / ".lock"), surround_motion.archive(can) as source:
+            total = sum(len(drive) for drive in drives.values())
             for scene in reverse_data.SCENES:
-                rows.extend(replay(scene, drives[scene], root, source, detector))
+                rows.extend(replay(scene, drives[scene], root, source, detector, groups, len(rows), total))
     groups = {
         name: summarize([r for r in rows if r["direction"] == name])
         for name in ("reverse", "slow", "forward", "unknown")
     }
     report = dict(
         type="ReverseTracking",
+        cameras=reverse_views.CHANNELS if surround else ["CAM_FRONT"],
+        view_revision=reverse_views.REVISION if surround else None,
         schema_version=1,
         frames=rows,
         metrics=groups,
@@ -208,5 +257,6 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("home", type=Path)
     parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--surround", action="store_true")
     args = parser.parse_args()
-    run(args.home, args.output)
+    run(args.home, args.output, args.surround)

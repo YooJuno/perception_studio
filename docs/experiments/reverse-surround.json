@@ -1,0 +1,198 @@
+{
+  "dataset": "nuScenes trainval, DriveCode six-view frames at 455 x 256",
+  "keyframes": 122,
+  "max_abs_skew_ms": 36.785,
+  "criterion": "Gear code 1 and longitudinal velocity <= -0.15 m/s. Nearest CAN monitor within 260 ms, nearest pose velocity within 30 ms, using CAM_FRONT time.",
+  "reference": "One target per annotated instance with center within 30 m and in at least one image. Same class within 2 m in XY. Occluded targets included. ID continuity requires a match in this and the immediately preceding keyframe.",
+  "reverse_by_scene": {
+    "0778": {
+      "count": 4,
+      "kf": {
+        "matched": 18,
+        "missed": 10,
+        "extras": 6,
+        "kept": 16,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 18,
+        "missed": 10,
+        "extras": 6,
+        "kept": 16,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 18,
+        "missed": 10,
+        "extras": 9,
+        "kept": 17,
+        "switches": 0
+      }
+    },
+    "0731": {
+      "count": 10,
+      "kf": {
+        "matched": 87,
+        "missed": 55,
+        "extras": 48,
+        "kept": 73,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 87,
+        "missed": 55,
+        "extras": 48,
+        "kept": 73,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 89,
+        "missed": 53,
+        "extras": 84,
+        "kept": 69,
+        "switches": 5
+      }
+    },
+    "0945": {
+      "count": 4,
+      "kf": {
+        "matched": 11,
+        "missed": 24,
+        "extras": 6,
+        "kept": 9,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 11,
+        "missed": 24,
+        "extras": 6,
+        "kept": 10,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 13,
+        "missed": 22,
+        "extras": 12,
+        "kept": 7,
+        "switches": 4
+      }
+    }
+  },
+  "type": "ReverseTracking",
+  "cameras": [
+    "CAM_FRONT_LEFT",
+    "CAM_FRONT",
+    "CAM_FRONT_RIGHT",
+    "CAM_BACK_LEFT",
+    "CAM_BACK",
+    "CAM_BACK_RIGHT"
+  ],
+  "view_revision": "9f294a24f75b60b34cce40ac81d061a28e610540",
+  "schema_version": 1,
+  "metrics": {
+    "reverse": {
+      "count": 18,
+      "kf": {
+        "matched": 116,
+        "missed": 89,
+        "extras": 60,
+        "kept": 98,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 116,
+        "missed": 89,
+        "extras": 60,
+        "kept": 99,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 120,
+        "missed": 85,
+        "extras": 105,
+        "kept": 93,
+        "switches": 9
+      }
+    },
+    "slow": {
+      "count": 45,
+      "kf": {
+        "matched": 301,
+        "missed": 237,
+        "extras": 185,
+        "kept": 265,
+        "switches": 7
+      },
+      "ekf": {
+        "matched": 299,
+        "missed": 239,
+        "extras": 187,
+        "kept": 265,
+        "switches": 5
+      },
+      "sensitive": {
+        "matched": 312,
+        "missed": 226,
+        "extras": 332,
+        "kept": 274,
+        "switches": 8
+      }
+    },
+    "forward": {
+      "count": 55,
+      "kf": {
+        "matched": 131,
+        "missed": 236,
+        "extras": 130,
+        "kept": 108,
+        "switches": 4
+      },
+      "ekf": {
+        "matched": 131,
+        "missed": 236,
+        "extras": 130,
+        "kept": 108,
+        "switches": 4
+      },
+      "sensitive": {
+        "matched": 138,
+        "missed": 229,
+        "extras": 188,
+        "kept": 109,
+        "switches": 6
+      }
+    },
+    "unknown": {
+      "count": 4,
+      "kf": {
+        "matched": 20,
+        "missed": 15,
+        "extras": 8,
+        "kept": 5,
+        "switches": 0
+      },
+      "ekf": {
+        "matched": 20,
+        "missed": 15,
+        "extras": 8,
+        "kept": 5,
+        "switches": 0
+      },
+      "sensitive": {
+        "matched": 21,
+        "missed": 14,
+        "extras": 17,
+        "kept": 5,
+        "switches": 0
+      }
+    }
+  },
+  "detector": "YOLOX-s",
+  "thresholds": {
+    "kf": 0.35,
+    "ekf": 0.35,
+    "sensitive": 0.15
+  },
+  "revision": "c2a6deff22771a163e33837f4d44f017cadcb4b4",
+  "weights": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063"
+}

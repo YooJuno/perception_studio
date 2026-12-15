@@ -6,6 +6,7 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <string>
+#include <vector>
 
 namespace perception::surround
 {
@@ -17,12 +18,20 @@ constexpr const char *names[]{"KF 0.35", "EKF 0.35", "KF 0.15"};
 constexpr auto green = IM_COL32(50, 240, 172, 255), gold = IM_COL32(255, 195, 78, 255);
 constexpr auto red = IM_COL32(255, 92, 109, 255), blue = IM_COL32(91, 205, 255, 255);
 
-void Overlay(const Json &results)
+constexpr const char *views[]{"All views", "Front left", "Front",     "Front right",
+                              "Rear left", "Rear",       "Rear right"};
+
+void Overlay(const Json &results, ImVec2 a, ImVec2 b, bool compact = false)
 {
-  const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
   const float sx = (b.x - a.x) / 1600.f, sy = (b.y - a.y) / 900.f;
   auto draw = ImGui::GetWindowDrawList();
   draw->PushClipRect(a, b, true);
+  struct Caption {
+    ImVec2 lo, hi;
+    ImU32 color;
+    std::string text;
+  };
+  std::vector<Caption> captions;
   for (const auto &box : results.at("boxes")) {
     const auto v = box.at("box").get<std::array<float, 4>>();
     const auto &status = box.at("status");
@@ -31,13 +40,29 @@ void Overlay(const Json &results)
                        : status == "switch"  ? red
                                              : gold;
     const ImVec2 top{a.x + sx * v[0], a.y + sy * v[1]}, bottom{a.x + sx * v[2], a.y + sy * v[3]};
-    draw->AddRect(top, bottom, color, 2, 0, 2);
-    const auto label = box.at("kind").get<std::string>() + " #" + std::to_string(box.at("id").get<int>()) +
-                       (status == "switch" ? " changed" : "");
+    draw->AddRect(top, bottom, color, 2, 0, compact ? 1.5f : 2.f);
+    const auto label = (compact ? std::string("#") : box.at("kind").get<std::string>() + " #") +
+                       std::to_string(box.at("id").get<int>()) +
+                       (status == "switch" ? (compact ? "!" : " changed") : "");
     const auto size = ImGui::CalcTextSize(label.c_str());
-    const float x = std::max(a.x, std::min(top.x, b.x - size.x - 8)), y = std::max(a.y, top.y - size.y - 5);
-    draw->AddRectFilled({x, y}, {x + size.x + 8, y + size.y + 5}, IM_COL32(8, 14, 23, 235), 3);
-    draw->AddText({x + 4, y + 2}, color, label.c_str());
+    const float w = size.x + 6, h = size.y + 4;
+    if (w > b.x - a.x)
+      continue;
+    const float x = std::clamp(top.x, a.x, b.x - w);
+    for (const float y : {top.y - h, bottom.y, top.y, top.y - 2 * h}) {
+      if (y < a.y || y + h > b.y || (compact && y < a.y + h && x < a.x + 95))
+        continue;
+      if (std::any_of(captions.begin(), captions.end(), [&](const Caption &item) {
+            return x < item.hi.x && x + w > item.lo.x && y < item.hi.y && y + h > item.lo.y;
+          }))
+        continue;
+      captions.push_back({{x, y}, {x + w, y + h}, color, label});
+      break;
+    }
+  }
+  for (const auto &caption : captions) {
+    draw->AddRectFilled(caption.lo, caption.hi, IM_COL32(8, 14, 23, 235), 3);
+    draw->AddText({caption.lo.x + 3, caption.lo.y + 2}, caption.color, caption.text.c_str());
   }
   for (const auto &miss : results.at("missed")) {
     const auto v = miss.get<std::array<float, 2>>();
@@ -62,8 +87,22 @@ int ReverseStart(const Json &report)
                                      : "0945") ||
         row.at("timestamp").get<long long>() <= 0)
       throw std::runtime_error("Invalid maneuver camera frame.");
+    const bool surround = report.contains("cameras") && report.at("cameras").size() == 6;
+    if (surround) {
+      if (row.at("filenames").size() != 6 || row.at("offset_ms").size() != 6)
+        throw std::runtime_error("Incomplete camera group.");
+      for (const auto &value : row.at("filenames")) {
+        const auto &name = value.get_ref<const std::string &>();
+        if (name.size() < 5 || name.compare(name.size() - 4, 4, ".jpg") != 0 ||
+            name.find_first_not_of("0123456789abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ_.+-") !=
+                std::string::npos)
+          throw std::runtime_error("Invalid camera image filename.");
+      }
+    }
     for (const auto key : methods) {
       const auto &scores = row.at(key);
+      if (surround && scores.at("views").size() != 6)
+        throw std::runtime_error("Missing view scores.");
       if (!scores.at("boxes").is_array() || !scores.at("missed").is_array())
         throw std::runtime_error("Missing maneuver comparison. Run the analysis again.");
     }
@@ -82,11 +121,18 @@ int ReverseStart(const Json &report)
 void ReverseView(const std::filesystem::path &images, const Json &report, int &index, PhotoRenderer photo)
 {
   const auto &frames = report.at("frames");
-  static int method{};
+  const bool surround = report.contains("cameras") && report.at("cameras").size() == 6;
+  static int method{}, camera{};
+  static const Json *previous{};
+  const bool changed = previous != &report;
+  if (changed) {
+    camera = 0;
+    previous = &report;
+  }
   static bool playing{};
   static double tick{};
   static int last = -1;
-  if (last + 1 != ImGui::GetFrameCount())
+  if (changed || last + 1 != ImGui::GetFrameCount())
     playing = false;
   last = ImGui::GetFrameCount();
   ImGui::SetNextItemWidth(205);
@@ -102,13 +148,20 @@ void ReverseView(const std::filesystem::path &images, const Json &report, int &i
   SameLineIfFits("KF 0.35           ");
   ImGui::SetNextItemWidth(124);
   ImGui::Combo("##Tracker", &method, names, 3);
-  ImGui::SetItemTooltip("Tracker and minimum YOLOX-s confidence. Front camera with recorded ego poses.");
+  ImGui::SetItemTooltip("Tracker and minimum YOLOX-s confidence. Recorded ego poses.");
+  if (surround) {
+    SameLineIfFits("Front right        ");
+    ImGui::SetNextItemWidth(145);
+    ImGui::Combo("##Direction", &camera, views, 7);
+    ImGui::SetItemTooltip("Click any image to zoom. Click again to return to all six cameras.");
+  }
   int start = boundaries[scene], end = boundaries[scene + 1];
   if (ImGui::TreeNode("Reverse scores")) {
     const auto &stats = report.at("metrics").at("reverse");
     ImGui::TextWrapped("%d reverse frames in 3 drives. Cars and pedestrians within 30 m whose centers "
-                       "project into the front image. Includes occluded objects.",
-                       stats.at("count").get<int>());
+                       "project into %s. Includes occluded objects.",
+                       stats.at("count").get<int>(),
+                       surround ? "any of six images (455 x 256)" : "the front image (1600 x 900)");
     if (ImGui::BeginTable("##Scores", 6, ImGuiTableFlags_RowBg)) {
       for (const char *h : {"Tracker", "Matched", "Missed", "Extra", "ID kept", "ID changed"})
         ImGui::TableSetupColumn(h);
@@ -160,6 +213,7 @@ void ReverseView(const std::filesystem::path &images, const Json &report, int &i
         const auto &candidate = frames.at(j);
         if (candidate.at("direction") == "reverse" && candidate.at(methods[method]).at("switches") != 0) {
           index = j;
+          camera = 0;
           scene = j < 40 ? 0 : j < 81 ? 1 : 2;
           start = boundaries[scene];
           end = boundaries[scene + 1];
@@ -179,9 +233,14 @@ void ReverseView(const std::filesystem::path &images, const Json &report, int &i
   }
   const auto &row = frames.at(index);
   const auto &data = row.at(methods[method]);
-  ImGui::Text("CAM_FRONT   %.2f s   ·   %s", time(index),
+  ImGui::Text("%s   %.2f s   ·   %s", surround ? views[camera] : "CAM_FRONT", time(index),
               row.at("direction").get_ref<const std::string &>().c_str());
   ImGui::SetItemTooltip("Reverse requires gear code 1 and longitudinal speed at or below -0.15 m/s.");
+  if (surround && camera) {
+    SameLineIfFits("Offset +00.0 ms");
+    ImGui::TextDisabled("Offset %+.1f ms", row.at("offset_ms").at(camera - 1).get<double>());
+    ImGui::SetItemTooltip("Image capture time relative to the front camera.");
+  }
   if (row.at("speed").is_number()) {
     SameLineIfFits("-0.00 m/s");
     ImGui::Text("%+.2f m/s", row.at("speed").get<double>());
@@ -196,7 +255,34 @@ void ReverseView(const std::filesystem::path &images, const Json &report, int &i
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x < 50 || area.y < 50)
     return;
-  photo(images / (std::to_string(row.at("timestamp").get<long long>()) + ".jpg"), 0, area.x, area.y);
-  Overlay(data);
+  const auto filename = std::to_string(row.at("timestamp").get<long long>()) + ".jpg";
+  if (!surround || camera) {
+    const auto path = surround ? images / "views" / row.at("filenames").at(camera - 1).get<std::string>()
+                               : images / "images" / filename;
+    photo(path, 0, area.x, area.y);
+    Overlay(surround ? data.at("views").at(camera - 1) : data, ImGui::GetItemRectMin(),
+            ImGui::GetItemRectMax());
+    if (surround && ImGui::IsItemClicked())
+      camera = 0;
+    return;
+  }
+  photo(images / "mosaic" / filename, 0, area.x, area.y);
+  const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+  const float w = (b.x - a.x) / 3.f, h = (b.y - a.y) / 2.f;
+  auto draw = ImGui::GetWindowDrawList();
+  for (int i = 0; i < 6; ++i) {
+    const ImVec2 lo{a.x + (i % 3) * w, a.y + (i / 3) * h}, hi{lo.x + w, lo.y + h};
+    Overlay(data.at("views").at(i), lo, hi, true);
+    const char *name = views[i + 1];
+    const auto size = ImGui::CalcTextSize(name);
+    draw->AddRectFilled(lo, {lo.x + size.x + 10, lo.y + size.y + 6}, IM_COL32(8, 14, 23, 218));
+    draw->AddText({lo.x + 5, lo.y + 3}, IM_COL32_WHITE, name);
+    if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(lo, hi)) {
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      draw->AddRect(lo, hi, blue, 0, 0, 2);
+      if (ImGui::IsMouseClicked(0))
+        camera = i + 1;
+    }
+  }
 }
 } // namespace perception::surround

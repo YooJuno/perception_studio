@@ -129,6 +129,7 @@ bool firstRecording{};
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
 bool useVps{};
+Review sixViews{"reverse-tracking", "ReverseTracking", "surround"};
 Review backing{"reverse-tracking", "ReverseTracking"};
 Review gaps{"parking-gaps", "ParkingGaps"};
 Review motion{"vehicle-motion", "VehicleMotion"};
@@ -638,17 +639,33 @@ void Motion(const fs::path &home)
   SameLineIfFits("Reverse tracking");
   ImGui::RadioButton("Reverse tracking", &view, 2);
   if (view == 2) {
-    backing.Latest(home);
+    static int rig{};
+    SameLineIfFits("Six cameras            ");
+    ImGui::SetNextItemWidth(161);
+    ImGui::BeginDisabled(sixViews.job.Active() || backing.job.Active());
+    ImGui::Combo("##ReverseCameraSource", &rig, "Six cameras\0Front camera\0");
+    ImGui::EndDisabled();
+    auto &selected = rig ? backing : sixViews;
+    selected.Latest(home);
     SameLineIfFits("Track 3 drives");
-    if (backing.Start(backing.report.is_null() ? "Track 3 drives" : "Run again", "Tracking maneuvers…"))
-      backing.job.StartReverseTracking(home);
-    if (!backing.error.empty())
-      ImGui::TextWrapped("%s", backing.error.c_str());
-    if (backing.report.is_null())
-      ImGui::TextWrapped("nuScenes · Front camera and CAN. Compare IDs during recorded reversals. "
-                         "492 MB for images and annotations. Also downloads CAN (781 MB) and YOLOX-s if missing.");
+    if (selected.job.Active()) {
+      static std::string progress;
+      static double updated{};
+      if (ImGui::GetTime() >= updated) {
+        progress = selected.job.SurroundProgress();
+        updated = ImGui::GetTime() + .5;
+      }
+      selected.Start("", progress.empty() ? "Preparing nuScenes…" : progress.c_str());
+    } else if (selected.Start(selected.report.is_null() ? "Track 3 drives" : "Run again", ""))
+      selected.job.StartReverseTracking(home, rig == 0);
+    if (!selected.error.empty())
+      ImGui::TextWrapped("%s", selected.error.c_str());
+    if (selected.report.is_null())
+      ImGui::TextWrapped("nuScenes · %s. Compare IDs during recorded reversals. "
+                         "Downloads %s of images and annotations plus CAN (781 MB) and YOLOX-s if missing.",
+                         rig ? "Front camera" : "Six synchronized views", rig ? "492 MB" : "about 570 MB");
     else
-      ReverseView(home / backing.folder / "images", backing.report, backing.index, Photo);
+      ReverseView(home / selected.folder, selected.report, selected.index, Photo);
     return;
   }
   if (view == 1) {
@@ -795,7 +812,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -830,7 +847,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
     panel->job.Cancel();
 }
 

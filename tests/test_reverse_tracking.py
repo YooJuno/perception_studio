@@ -51,3 +51,68 @@ class ReverseTests(unittest.TestCase):
         self.assertEqual(parts.read(2), b"bc")
         with self.assertRaises(ValueError):
             parts.read(3)
+
+    def test_shared_target_in_two_views_scored_once(self):
+        labels = [
+            dict(kind="car", xy=np.array([1, 0]), token="A", pixel=[1, 4], projections={0: [1, 4], 1: [3, 7]})
+        ]
+        prediction = dict(
+            kind="car",
+            id=7,
+            xy=[1, 0],
+            views=[dict(camera=0, box=[0, 1, 2, 5]), dict(camera=1, box=[0, 2, 4, 8])],
+        )
+        result, history = evaluate([prediction], labels, {"A": 7}, 6)
+        self.assertEqual(result["kept"], 1)
+        self.assertEqual(len(result["boxes"]), 1)
+        self.assertEqual(result["views"][1]["boxes"][0]["box"], [0, 2, 4, 8])
+        result, _ = evaluate([], labels, history, 6)
+        self.assertEqual(len(result["missed"]), 1)
+        self.assertEqual(result["views"][0]["missed"], [[1, 4]])
+        self.assertEqual(result["views"][1]["missed"], [[3, 7]])
+
+    def test_reject_mismatched_camera_zip_member(self):
+        import io
+        from zipfile import ZipFile, ZIP_DEFLATED
+        from tools.reverse_views import extract
+
+        data = io.BytesIO()
+        with ZipFile(data, "w", ZIP_DEFLATED) as z:
+            z.writestr("front.jpg", b"camera")
+            info = z.getinfo("front.jpg")
+        self.assertEqual(extract(data.getvalue(), info), b"camera")
+        with self.assertRaisesRegex(ValueError, "filename"):
+            extract(data.getvalue().replace(b"front.jpg", b"right.jpg"), info)
+        with self.assertRaisesRegex(ValueError, "CRC"):
+            extract(data.getvalue()[:40], info)
+
+    def test_scaled_boxes_and_sensor_exposure_motion(self):
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        from unittest.mock import Mock
+        import cv2
+        from tools.reverse_tracking import camera_group
+
+        detector = Mock()
+        detector.predict.side_effect = lambda image: ([dict(bbox_xyxy=[0, 0, 227.5, 128])], {})
+        origin = dict(rotation=[1, 0, 0, 0], translation=[0, 0, 0])
+        frame = dict(timestamp=123, pose=origin, annotations=[])
+        group = [
+            dict(
+                pose=dict(origin, translation=[i, 0, 0]),
+                calibration=dict(origin, camera_intrinsic=np.eye(3)),
+                filename="test.jpg",
+            )
+            for i in range(6)
+        ]
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "views").mkdir()
+            (root / "mosaic").mkdir()
+            cv2.imwrite(str(root / "views/test.jpg"), np.zeros((256, 455, 3), dtype=np.uint8))
+            model, labels = camera_group(frame, root, detector, group)
+            self.assertEqual(labels, [])
+            self.assertEqual(cv2.imread(str(root / "mosaic/123.jpg")).shape, (512, 1365, 3))
+            sensor = model["cameras"][3]
+            np.testing.assert_allclose(sensor["detections"][0]["bbox_xyxy"], [0, 0, 800, 450])
+            np.testing.assert_allclose(sensor["T_camera_source"][:3, 3], [-3, 0, 0])

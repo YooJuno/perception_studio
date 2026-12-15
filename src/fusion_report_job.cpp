@@ -53,6 +53,8 @@ std::string FusionReportJob::SurroundProgress() const
   auto log = worker_.LogTail(192);
   auto pos = log.rfind("Linking ");
   if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
+  pos = log.rfind("Camera files ");
+  if (pos != std::string::npos) return "Camera files " + log.substr(pos+13,log.find_first_not_of("0123456789/",pos+13)-pos-13);
   pos = log.rfind("Profiling ");
   if (pos != std::string::npos) return "Profiling " + log.substr(pos+10,log.find_first_not_of("0123456789/",pos+10)-pos-10);
   pos = log.rfind("Scoring ");
@@ -82,9 +84,11 @@ void FusionReportJob::StartGapReconstruction(const fs::path& folder, bool verify
   StartReport(folder, root / "runs", options, "object_gap_reconstruction.py");
 }
 
-void FusionReportJob::StartReverseTracking(const fs::path& home)
+void FusionReportJob::StartReverseTracking(const fs::path& home, bool surround)
 {
-  StartReport(home, home / "reverse-tracking" / "runs", {}, "reverse_tracking.py");
+  std::vector<std::string> options;
+  if (surround) options.emplace_back("--surround");
+  StartReport(home, home / "reverse-tracking" / (surround ? "surround" : "runs"), options, "reverse_tracking.py");
 }
 
 void FusionReportJob::StartParkingGaps(const fs::path& home)

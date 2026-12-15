@@ -23,7 +23,8 @@
 | 구현·측정 | Dragon Lake Parking 관측 공백 | [5,235개 구간](experiments/parking-gaps.json)에서 KF·EKF 비교. 차체 방향 기반 후진 추정 18개, 주석 궤적만 사용 |
 | 구현·측정 | 주차장 영상 단독 운동 추정 | [3,294구간 중 1,545구간 정합](experiments/parking-motion.json). 휠·IMU와 비교, 최대 속도 차이 장면 검수 |
 | 구현·측정 | 후진 중 검출과 ID 유지 | [nuScenes 전방 영상·CAN](experiments/reverse-tracking.json) 3개 씬, 후진 18프레임. 주차장 후진 장면은 전방 평가 대상이 없어 교차로·공사 구간을 포함. |
-| 다음 | 후진 중 측후방 검증 | 후방·측방 영상과 주차 구획, 실제 후진 신호가 함께 있는 녹화에서 검증. |
+| 구현·측정 | 후진 중 측후방 포함 6방향 추적 | [3개 씬 732장](experiments/reverse-surround.json)에서 CAN과 6개 카메라 대응, 18개 후진 프레임의 KF·EKF 및 ID 검수. 주차장 씬 4프레임에서 28건 중 18건 대응. |
+| 다음 | 후진 주차 구획 평가 | 6방향 차량·보행자 추적과 별도로 후진 중 주차선 및 점유 정답이 함께 있는 장시간 녹화 검증. |
 | 장비별 검증 | [macOS 전체 CPU 처리 시간](experiments/surround-profile.json), 관측 및 추적 p50·p95와 최대 메모리 측정 | Linux·임베디드 장비에서 동일 입력으로 메모리 사용량, 지연 및 처리율 비교 필요 |
 
 ## 기능별 완료 기준
