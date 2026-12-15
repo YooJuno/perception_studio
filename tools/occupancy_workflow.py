@@ -191,7 +191,7 @@ def execute(args):
             raise ValueError("Expected 81 original validation keyframes.")
         write_json(output / "input.json", {"sha256": digest(recording / "frames.jsonl")})
     if args.action == "coverage":
-        occupancy_coverage.evaluate(recording, labels, output)
+        occupancy_coverage.evaluate(recording, labels, output, raw)
     else:
         run_model(args, raw, labels, recording)
     report = read_json(output / "review.json")

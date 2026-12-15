@@ -7,12 +7,14 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 if __package__:
+    from . import occupancy_alignment as alignment
     from .occupancy_forecast import LabelSequence, MINI_VALIDATION, SHAPE, VOXEL, ORIGIN, FREE, UNKNOWN
     from .occupancy_review import top_labels, COLORS, render_cameras
     from .perception_data import rigid_transform
     from .processing_queue import digest, write_json
     from .research_results import OCC_CLASSES, records
 else:
+    import occupancy_alignment as alignment
     from occupancy_forecast import LabelSequence, MINI_VALIDATION, SHAPE, VOXEL, ORIGIN, FREE, UNKNOWN
     from occupancy_review import top_labels, COLORS, render_cameras
     from perception_data import rigid_transform
@@ -69,7 +71,6 @@ def metrics(hist):
 
 
 def comparison(labels, current, combined):
-    import cv2
     panels = []
     for grid in (current, combined):
         image = np.full((*SHAPE[:2], 3), (23, 29, 38), dtype=np.uint8)
@@ -79,13 +80,43 @@ def comparison(labels, current, combined):
         image[(grid & (labels == FREE)).any(2)] = CONFLICT
         panels.append(image[::-1, ::-1])
     panels.append(top_labels(np.minimum(labels, FREE), labels != UNKNOWN))
+    return triptych(panels, ("Current returns", "Accumulated returns", "Occ3D labels"))
+
+
+def triptych(panels, titles, marker=True):
+    import cv2
     canvas = np.full((450, 1260, 3), (23, 29, 38), dtype=np.uint8)
-    for i, title in enumerate(("Current returns", "Accumulated returns", "Occ3D labels")):
+    for i, title in enumerate(titles):
         x = i * 420 + 10
         cv2.putText(canvas, title, (x, 28), cv2.FONT_HERSHEY_SIMPLEX, .68, (238, 244, 250), 1, cv2.LINE_AA)
         canvas[40:440, x:x+400] = cv2.resize(panels[i], (400, 400), interpolation=cv2.INTER_NEAREST)
-        cv2.drawMarker(canvas, (x+200, 240), (255, 255, 255), cv2.MARKER_TRIANGLE_UP, 10, 1)
+        if marker:
+            cv2.drawMarker(canvas, (x+200, 240), (255, 255, 255), cv2.MARKER_TRIANGLE_UP, 10, 1)
     return cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR)
+
+
+def alignment_detail(labels, before, after, resolved, introduced):
+    import cv2
+    panels = []
+    for grid in (before, after):
+        image = np.full((*SHAPE[:2], 3), (23, 29, 38), dtype=np.uint8)
+        image[(labels < FREE).any(2)] = (55, 68, 82)
+        image[(grid & (labels < FREE)).any(2)] = CURRENT
+        image[(grid & (labels == FREE)).any(2)] = CONFLICT
+        panels.append(image[::-1, ::-1])
+    panels.append(top_labels(np.minimum(labels, FREE), labels != UNKNOWN))
+    # Use the same 16 m crop in all panels. Full frame if nothing changed.
+    delta = (resolved | introduced).sum(2).astype(np.float32)
+    if not delta.any():
+        delta = ((before ^ after) & (labels < FREE)).sum(2).astype(np.float32)
+    crop = None
+    if delta.any():
+        density = cv2.boxFilter(delta, -1, (40, 40), normalize=False, borderType=cv2.BORDER_CONSTANT)
+        x, y = np.unravel_index(density.argmax(), density.shape)
+        x, y = int(np.clip(x, 20, 180)), int(np.clip(y, 20, 180))
+        crop = [x - 20, y - 20, 40]
+        panels = [p[180-x:220-x, 180-y:220-y] for p in panels]
+    return triptych(panels, ("Ego only", "Ego + object poses", "Occ3D labels"), marker=crop is None), crop
 
 
 def save_image(folder, name, image):
@@ -101,14 +132,18 @@ def save_image(folder, name, image):
         path.replace(target)
 
 
-def evaluate(recording, labels, output):
+def evaluate(recording, labels, output, dataset):
+    boxes = alignment.reference_boxes(dataset, recording)
     sequence = LabelSequence(labels, recording / "frames.jsonl", MINI_VALIDATION)
     frames = {row["sample_token"]: row for row in records(recording / "frames.jsonl")}
     if [len(sequence.scenes[name]) for name in MINI_VALIDATION] != [40, 41]:
         raise ValueError("Expected both complete nuScenes Mini validation scenes.")
     rows = []
     hist = np.zeros((UNKNOWN, 3), dtype=np.int64)
+    aligned_hist = np.zeros_like(hist)
+    resolved_count = introduced_count = 0
     for scene in MINI_VALIDATION:
+        owners = deque(maxlen=WINDOW)
         history = deque(maxlen=WINDOW)
         for entry in sequence.scenes[scene]:
             token = entry["sample"]
@@ -117,7 +152,23 @@ def evaluate(recording, labels, output):
             points = read_scan(raw)
             history.append((points, rigid_transform(frame["world_from_lidar"])))
             current, combined = aligned_hits(history, entry["pose"])
+            tracked = alignment.collect(points, history[-1][1], boxes.get(token, ()))
+            owners.append(tracked)
+            corrected = current.copy()
+            for (scan, pose), source in zip(history, owners):
+                if source is tracked:
+                    continue
+                adjusted = alignment.align(scan, pose, source, tracked)
+                corrected |= hit_grid(adjusted, np.linalg.solve(entry["pose"], pose))
             truth = sequence.label(scene, token)
+            resolved, introduced = alignment.changes(truth, FREE, combined, corrected)
+            resolved_count += int(resolved.sum())
+            introduced_count += int(introduced.sum())
+            aligned_result = counts(truth, current, corrected)
+            aligned_hist += aligned_result
+            detail, crop = alignment_detail(truth, combined, corrected, resolved, introduced)
+            detail_name = f"images/{token}-aligned.png"
+            save_image(output, detail_name, detail)
             result = counts(truth, current, combined)
             hist += result
             camera_hashes = {c["image"]: digest(Path(c["image"])) for c in frame["cameras"]}
@@ -128,13 +179,17 @@ def evaluate(recording, labels, output):
             rows.append({"sample_token": token, "scene": scene, "timestamp_ns": entry["time_ns"],
                          "history": len(history), "hits": metrics(result), "lidar_sha256": digest(raw),
                          "camera_sha256": {c["camera_id"]: camera_hashes[c["image"]] for c in frame["cameras"]},
-                         "comparison": grid_name, "cameras": camera_name})
+                         "alignment": {"hits": metrics(aligned_result), "resolved": int(resolved.sum()),
+                                       "introduced": int(introduced.sum()), "crop": crop},
+                         "detail": detail_name, "comparison": grid_name, "cameras": camera_name})
             complete = len(rows) == SAMPLES
             write_json(output / "review.json", {
                 "type": "LidarCoverageReview", "schema_version": 1,
                 "model": "LiDAR coverage · nuScenes Mini", "window": WINDOW, "samples": len(rows),
                 "expected_samples": SAMPLES, "status": "complete" if complete else "running",
                 "complete_split": complete, "hits": metrics(hist), "frames": rows,
+                "alignment": {"source": "nuScenes reference boxes", "hits": metrics(aligned_hist),
+                              "resolved": resolved_count, "introduced": introduced_count},
                 "recording_sha256": digest(recording / "frames.jsonl"),
                 "labels_sha256": digest(labels / "provenance.json"),
                 "classes": [{"name": name, "color_rgb": color.tolist()} for name, color in zip(OCC_CLASSES, COLORS)],

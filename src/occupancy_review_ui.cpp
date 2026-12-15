@@ -28,7 +28,9 @@ fs::path report_path;
 fs::file_time_type modified{};
 Json report;
 std::size_t selected{};
-bool show{}, camera{}, follow = true, dirty{}, was_compact{};
+enum class View { Grid, Camera, Alignment };
+View view = View::Grid;
+bool show{}, follow = true, dirty{}, was_compact{};
 double refreshed{};
 ImVec2 previous_size{};
 std::string error;
@@ -67,6 +69,23 @@ void ValidateHits(const Json& hits)
       totals[2] != number(hits.at("combined")) || number(hits.at("current_free")) > number(hits.at("combined_free")) ||
       number(hits.at("combined_free")) + totals[0] > number(hits.at("visible")))
     throw std::runtime_error("LiDAR coverage totals disagree");
+}
+
+void ValidateAlignment(const Json& row)
+{
+  const auto& base = row.at("hits");
+  const auto& comparison = row.at("alignment");
+  const auto& aligned = comparison.at("hits");
+  ValidateHits(aligned);
+  for (const auto* name : {"visible", "occupied", "current", "current_free"})
+    if (base.at(name) != aligned.at(name)) throw std::runtime_error("Track alignment changed the reference frame");
+  for (const auto* name : {"resolved", "introduced"})
+    if (!comparison.at(name).is_number_unsigned() || comparison.at(name) > base.at("visible"))
+      throw std::runtime_error("Invalid track alignment count");
+  if (comparison.at("resolved") > base.at("combined_free") || comparison.at("introduced") > aligned.at("combined_free") ||
+      base.at("combined_free").get<std::size_t>() + comparison.at("introduced").get<std::size_t>() !=
+      aligned.at("combined_free").get<std::size_t>() + comparison.at("resolved").get<std::size_t>())
+    throw std::runtime_error("Conflicting track alignment totals");
 }
 
 void Reload()
@@ -108,6 +127,8 @@ void Reload()
   }
   std::array<std::array<std::size_t, 3>, 17> totals{};
   std::size_t visible{}, current_free{}, combined_free{}, history{};
+  const bool has_alignment = coverage && loaded.contains("alignment");
+  std::size_t resolved{}, introduced{}, aligned_total{};
   std::set<std::string> tokens;
   std::string scene;
   for (const auto& row : loaded.at("frames")) {
@@ -116,6 +137,18 @@ void Reload()
     if (coverage) {
       const auto& hits = row.at("hits");
       ValidateHits(hits);
+      if (has_alignment) {
+        ValidateAlignment(row);
+        const auto& comparison = row.at("alignment");
+        const auto& crop = comparison.at("crop");
+        if (!crop.is_null() && (!crop.is_array() || crop.size() != 3 || crop[2] != 40 ||
+            !crop[0].is_number_unsigned() || !crop[1].is_number_unsigned() || crop[0] > 160 || crop[1] > 160))
+          throw std::runtime_error("Invalid track alignment detail");
+        resolved += comparison.at("resolved").get<std::size_t>();
+        introduced += comparison.at("introduced").get<std::size_t>();
+        aligned_total += comparison.at("hits").at("combined").get<std::size_t>();
+        Asset(row, "detail");
+      }
       if (scene != row.at("scene")) { scene = row.at("scene").get<std::string>(); history = 0; }
       history = std::min(history + 1, std::size_t{5});
       if (!row.at("history").is_number_unsigned() || row.at("history") != history)
@@ -139,6 +172,13 @@ void Reload()
         hits.at("current_free") != current_free || hits.at("combined_free") != combined_free)
       throw std::runtime_error("LiDAR report totals disagree with the selected frames");
   }
+  if (has_alignment) {
+    ValidateAlignment(loaded);
+    const auto& comparison = loaded.at("alignment");
+    if (comparison.at("source") != "nuScenes reference boxes" || comparison.at("resolved") != resolved ||
+        comparison.at("introduced") != introduced || comparison.at("hits").at("combined") != aligned_total)
+      throw std::runtime_error("Invalid reference alignment comparison");
+  }
   const auto old_count = report.empty() ? 0u : report.at("frames").size();
   if (follow && loaded.at("frames").size() > old_count) selected = loaded.at("frames").size() - 1;
   selected = std::min(selected, loaded.at("frames").size() - 1);
@@ -149,7 +189,7 @@ void Reload()
 
 void Upload()
 {
-  const auto path = Asset(report.at("frames").at(selected), camera ? "cameras" : "comparison");
+  const auto path = Asset(report.at("frames").at(selected), view == View::Camera ? "cameras" : view == View::Alignment ? "detail" : "comparison");
   std::ifstream input(path, std::ios::binary);
   const std::vector<unsigned char> bytes{std::istreambuf_iterator<char>(input), {}};
   const auto image = cv::imdecode(bytes, cv::IMREAD_COLOR);
@@ -224,11 +264,46 @@ void Scores()
   ImGui::EndTable();
 }
 
-void Images(bool inputs)
+void AlignmentSummary()
 {
-  if (camera != inputs) { camera = inputs; dirty = true; }
+  ImGui::TextWrapped("Offline comparison using nuScenes reference boxes for vehicles and pedestrians.");
+  if (ImGui::Button("Largest change")) {
+    const auto& rows = report.at("frames");
+    const auto changed = [](const Json& r) {
+      const auto& a = r.at("alignment");
+      return a.at("resolved").get<std::size_t>() + a.at("introduced").get<std::size_t>();
+    };
+    const auto best = std::max_element(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
+      return changed(a) < changed(b);
+    });
+    selected = std::distance(rows.begin(), best);
+    follow = false;
+    dirty = true;
+  }
+  SameLineIfFits("Orange = free-space conflict");
+  ImGui::TextColored({1.f,.50f,.37f,1.f}, "Orange = free-space conflict");
+  const auto& row = report.at("frames").at(selected);
+  const auto scores = [](const Json& data, const char* scope) {
+    const auto& before = data.at("hits");
+    const auto& after = data.at("alignment").at("hits");
+    ImGui::TextWrapped("%s   ·   Free voxels hit   %zu vs %zu   ·   Occupied voxels hit   %zu vs %zu", scope,
+        before.at("combined_free").get<std::size_t>(), after.at("combined_free").get<std::size_t>(),
+        before.at("combined").get<std::size_t>(), after.at("combined").get<std::size_t>());
+  };
+  scores(report, "All frames");
+  scores(row, "Selected frame");
+  const auto& crop = row.at("alignment").at("crop");
+  if (crop.is_null()) ImGui::TextDisabled("Full frame   ·   No change in visible voxels");
+  else ImGui::TextWrapped("16 m detail   ·   Center in ego frame   X %.1f m   Y %.1f m   ·   Counts use full frames",
+                          .4 * (crop[0].get<int>() + 20) - 40., .4 * (crop[1].get<int>() + 20) - 40.);
+}
+
+void Images(View next)
+{
+  if (view != next) { view = next; dirty = true; }
   if (IsCoverage()) {
-    if (camera) ImGui::TextDisabled("Current scan   ·   Near (orange) to far (blue)   ·   Camera capture times compensated");
+    if (view == View::Alignment) AlignmentSummary();
+    else if (view == View::Camera) ImGui::TextDisabled("Current scan   ·   Near (orange) to far (blue)   ·   Camera capture times compensated");
     else {
       const auto& row = report.at("frames").at(selected);
       ImGui::TextColored({.36f,.80f,.91f,1.f}, "Current");
@@ -239,9 +314,10 @@ void Images(bool inputs)
       SameLineIfFits("5 scans");
       const auto history = row.at("history").get<std::size_t>();
       ImGui::TextDisabled("%zu scan%s", history, history == 1 ? "" : "s");
+      CoverageNumbers(report.at("hits"), "All frames");
       CoverageNumbers(row.at("hits"), "Selected frame");
     }
-  } else if (!camera) {
+  } else if (view == View::Grid) {
     const auto& row = report.at("frames").at(selected);
     for (const auto* key : {"correct", "extra", "missed", "wrong_class"}) {
       if (std::string(key) != "correct") ImGui::SameLine();
@@ -286,7 +362,7 @@ void OpenOccupancyReview(const fs::path& path)
   }
   HideOccupancySetup();
   show = true;
-  camera = false;
+  view = View::Grid;
   dirty = true;
   error.clear();
 }
@@ -361,8 +437,7 @@ void DrawOccupancyReview(const fs::path& datasets)
       ImGui::TextWrapped("%s | %s | %zu / %zu frames", report.at("model").get_ref<const std::string&>().c_str(),
                          report.at("status").get_ref<const std::string&>().c_str(), count,
                          report.at("expected_samples").get<std::size_t>());
-      if (IsCoverage()) CoverageNumbers(report.at("hits"), "All frames");
-      else ImGui::Text("%smIoU: %.2f%% | Selected: %.2f%%", report.at("complete_split").get<bool>() ? "" : "Partial ",
+      if (!IsCoverage()) ImGui::Text("%smIoU: %.2f%% | Selected: %.2f%%", report.at("complete_split").get<bool>() ? "" : "Partial ",
                   report.at("miou").get<double>() * 100., row.at("miou").get<double>() * 100.);
       ImGui::BeginDisabled(selected == 0);
       if (ImGui::Button("Previous")) { --selected; follow = false; dirty = true; }
@@ -381,8 +456,12 @@ void DrawOccupancyReview(const fs::path& datasets)
         ImGui::EndCombo();
       }
       if (ImGui::BeginTabBar("##OccupancyViews")) {
-        if (ImGui::BeginTabItem(IsCoverage() ? "LiDAR / labels" : "Prediction / labels")) { Images(false); ImGui::EndTabItem(); }
-        if (ImGui::BeginTabItem(IsCoverage() ? "Camera projection" : "6 input cameras")) { Images(true); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(IsCoverage() ? "LiDAR / labels" : "Prediction / labels")) { Images(View::Grid); ImGui::EndTabItem(); }
+        if (ImGui::BeginTabItem(IsCoverage() ? "Camera projection" : "6 input cameras")) { Images(View::Camera); ImGui::EndTabItem(); }
+        if (IsCoverage() && report.contains("alignment") && ImGui::BeginTabItem("Object motion")) {
+          Images(View::Alignment);
+          ImGui::EndTabItem();
+        }
         if (ImGui::BeginTabItem("Class scores")) { if (IsCoverage()) CoverageScores(); else Scores(); ImGui::EndTabItem(); }
         ImGui::EndTabBar();
       }

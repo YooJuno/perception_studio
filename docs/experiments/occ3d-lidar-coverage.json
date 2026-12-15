@@ -118,5 +118,42 @@
       70722,
       161699
     ]
+  },
+  "reference_alignment": {
+    "source": "nuScenes reference boxes",
+    "scope": "Offline vehicle and pedestrian alignment using annotated poses. No predicted track evaluation.",
+    "occupied_hit": 672498,
+    "free_hit": 21243,
+    "resolved": 15710,
+    "introduced": 0,
+    "occupied_hit_by_class": {
+      "others": 3422,
+      "barrier": 0,
+      "bicycle": 510,
+      "bus": 7344,
+      "car": 51922,
+      "construction_vehicle": 0,
+      "motorcycle": 2471,
+      "pedestrian": 9930,
+      "traffic_cone": 130,
+      "trailer": 0,
+      "truck": 7946,
+      "driveable_surface": 139216,
+      "other_flat": 48,
+      "sidewalk": 44072,
+      "terrain": 22524,
+      "manmade": 221270,
+      "vegetation": 161693
+    },
+    "per_scene": {
+      "scene-0103": {
+        "free_before": 16557,
+        "free_after": 9084
+      },
+      "scene-0916": {
+        "free_before": 20396,
+        "free_after": 12159
+      }
+    }
   }
 }
