@@ -115,6 +115,7 @@ struct Review {
 };
 
 Review road{"surround-semantics", "SurroundSemantics"};
+Review axes{"", "SurroundAxes", "axes"};
 Review serialCpu{"surround-profile", "SurroundProfile", "serial"};
 Review autoCpu{"surround-profile", "SurroundProfile", "auto"};
 Review ten{"surround-semantics", "SurroundLidarseg", "scores-scenes"};
@@ -707,6 +708,33 @@ void VehicleSettings()
   }
 }
 
+void VehicleAxes(const fs::path &home, const fs::path &source, const AxisCamera &photo)
+{
+  static fs::path previous;
+  if (previous != source) {
+    if (axes.job.Active()) {
+      axes.job.Cancel();
+      ImGui::TextDisabled("Switching recordings…");
+      return;
+    }
+    previous = source;
+    axes.report = nullptr;
+    axes.error.clear();
+    axes.scanned = false;
+  }
+  axes.Latest(source.parent_path().parent_path());
+  SameLineIfFits("Fit vehicle axes");
+  if (axes.Start(axes.report.is_null() ? "Fit vehicle axes" : "Run again", "Fitting vehicle axes…"))
+    axes.job.StartAxes(home, source);
+  if (!axes.error.empty())
+    ImGui::TextWrapped("%s", axes.error.c_str());
+  if (axes.report.is_null())
+    ImGui::TextWrapped("Use Fusion KF camera boxes and LiDAR points. Compare OpenCV minimum-area rectangles "
+                       "with PythonRobotics L-shape fitting. Original source downloaded on first use.");
+  else
+    AxesView(axes.report, axes.index, photo);
+}
+
 void ProfileButton(const fs::path &home, bool busy)
 {
   const bool active = serialCpu.job.Active() || autoCpu.job.Active();
@@ -750,7 +778,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -785,7 +813,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
     panel->job.Cancel();
 }
 

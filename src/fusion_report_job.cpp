@@ -96,6 +96,11 @@ void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4
               tracking ? "surround_pose_tracking.py" : "surround_motion.py");
 }
 
+void FusionReportJob::StartAxes(const fs::path& home, const fs::path& source)
+{
+  StartReport(home, source.parent_path().parent_path() / "axes", {"--source", source.u8string()}, "surround_axes.py");
+}
+
 void FusionReportJob::StartProfile(const fs::path& home, bool parallel)
 {
   const auto mode = parallel ? "auto" : "serial";

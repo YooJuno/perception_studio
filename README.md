@@ -244,6 +244,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | 탭 | 실행 | 확인할 내용 |
 | --- | --- | --- |
 | Tracking | nuScenes Mini 다운로드 → Track nuScenes Mini | 6개 카메라와 LiDAR의 차량·보행자 추적. 표에서 모델을 선택하고 15 m·30 m 범위 전환 |
+| Tracking → Vehicle axis | 센서 추적 후 Fit vehicle axes | 차량별 LiDAR 점과 카메라 영상, 최소 면적·L자 피팅의 차체 축 오차 비교 |
 | Tracking → CAN motion | Track nuScenes Mini | 같은 카메라·LiDAR KF에서 기록 위치, 자전거, 4륜 전환. Vehicle settings는 Vehicle motion 탭과 공유 |
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
@@ -275,6 +276,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 15 m 이내 404프레임에서 가림 구간 27건. Fusion KF는 직전에 24건, 양쪽에서 21건을 관측했고 17건에서 같은 ID를 유지. Camera KF는 각각 12건, 7건, 3건. 가시성 라벨은 사후 평가에만 사용.
 
 **끊긴 ID 연결** · Tracking → Fusion Link → Review links. 같은 씬에서 최대 3초 간격으로 분리된 Fusion KF 궤적을 양방향 속도 예측과 영상 색 분포로 대조. 이후 장면까지 사용하며 관측 위치와 누락 수는 그대로 유지. [30 m 이내](docs/experiments/surround-relink.json) ID 변경 477 → 461회, 가림 전후 ID 유지 35 → 39건(양쪽 관측 64건). 연결 전 KF 기준으로 정답 ID 일치 16건, 불일치 1건, 판정 불가 3건. 불일치부터 양쪽 카메라로 검수.
+
+**차체 축 추정** · Tracking → Vehicle axis. Fusion KF 차량 중심 반경 2.8 m와 카메라 상자 안의 반사점 사용. 20점 미만, 최소 면적 사각형의 긴 변이 2.4 m 미만, 짧은 변이 2.7 m 초과 또는 장단비가 1.3 미만인 관측은 제외. 정답은 피팅 후 2 m 이내 차량끼리 일대일 대응. 각도 오차는 앞뒤를 구분하지 않는 0–90° 범위. 흰 선은 정답 축, 주황은 최소 면적, 청록은 L자 피팅. 축 길이는 구분용.
+
+[30 m 이내 관측 3,207건](docs/experiments/surround-axes.json) 중 후보 1,408건, 채점 1,262건. OpenCV 최소 면적 사각형과 [PythonRobotics L자 피팅](https://github.com/AtsushiSakai/PythonRobotics/tree/ef64608ceb0012f2a0b3d532fddc80243e807cfa/Mapping/rectangle_fitting)의 중앙값은 각각 4.83°와 1.73°, 90백분위는 56.08°와 60.09°. Next large error는 L자 오차 30° 이상, Next disagreement는 두 방법의 추정 차이 20° 이상인 사례로 이동.
 
 **주행 영상 분할 검수** · Road and obstacles → Compare with LiDAR labels → 10 scene starts 또는 All 404 frames → Evaluate. [nuScenes lidarseg Mini](https://www.nuscenes.org/tutorials/nuscenes_lidarseg_panoptic_tutorial.html) 주석 약 1.8 MB를 별도 내려받아 해시 검증. 평가 중단 후 재실행 시 저장된 분할 마스크 재사용.
 

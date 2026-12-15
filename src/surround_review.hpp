@@ -1,4 +1,5 @@
 #pragma once
+#include "surround_axes_ui.hpp"
 #include <array>
 #include <filesystem>
 #include <nlohmann/json_fwd.hpp>
@@ -6,6 +7,7 @@
 namespace perception::surround
 {
 void Poll();
+void VehicleAxes(const std::filesystem::path &home, const std::filesystem::path &source, const AxisCamera &photo);
 void ProfileButton(const std::filesystem::path &home, bool busy);
 const std::array<float, 4> &Geometry();
 void VehicleSettings();

@@ -38,6 +38,8 @@ FusionReportJob job;
 std::unique_ptr<studio::render::Renderer> renderer;
 std::array<CameraImage, 2> images;
 Json report;
+fs::path reportFile;
+bool axisMode{};
 bool can_mode{}, visible{}, requested{}, near_only{true}, playing{};
 enum class EventGroup { Tracking, Parked, Occlusion, Relink };
 EventGroup selectedGroup{};
@@ -197,6 +199,7 @@ void Load(const fs::path& file)
   model = can_mode ? "four" : with_depth ? "depth_kf" : "kf";
   near_only = true;
   report = std::move(data);
+  reportFile = file;
   event_index = -1;
   frame = first;
   camera = 0;
@@ -246,7 +249,7 @@ struct Captions {
 };
 
 void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
-                int slot, float width, float height, ImU32 color)
+                int slot, float width, float height, ImU32 color, const char* filter = nullptr)
 {
   const auto& c = row.at("cameras").at(channel);
   const auto file = raw / fs::u8path(c.at("image").get<std::string>());
@@ -270,7 +273,7 @@ void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
   const auto start = ImGui::GetItemRectMin();
   Captions names;
   draw->PushClipRect(start, ImGui::GetItemRectMax(), true);
-  for (const auto& t : row.at(model)) {
+  for (const auto& t : row.at(filter ? filter : model)) {
     const auto id = t.at("id").get<int>();
     if (selected >= 0 && selected != id) continue;
     const auto& ego = row.at("ego");
@@ -623,10 +626,16 @@ void DrawSurroundTracking(const fs::path& home)
         std::error_code ec;
         ImGui::BeginDisabled(job.Active());
         bool use_can = can_mode;
-        if (ImGui::RadioButton("Sensors", !can_mode)) use_can = false;
+        if (ImGui::RadioButton("Sensors", !can_mode && !axisMode)) { use_can = false; axisMode = false; }
         ImGui::SameLine();
-        if (ImGui::RadioButton("CAN motion", can_mode)) use_can = true;
+        if (ImGui::RadioButton("CAN motion", can_mode)) { use_can = true; axisMode = false; }
         ImGui::SetItemTooltip("Compare the same camera + LiDAR tracker using recorded poses or wheel odometry.");
+        SameLineIfFits("Vehicle axis      ");
+        if (ImGui::RadioButton("Vehicle axis", axisMode)) {
+          axisMode = true;
+          use_can = false;
+          playing = false;
+        }
         ImGui::EndDisabled();
         if (use_can != can_mode) {
           can_mode = use_can;
@@ -637,31 +646,41 @@ void DrawSurroundTracking(const fs::path& home)
           error.clear();
           latest();
         }
-        SameLineIfFits("Track nuScenes Mini");
-        if (job.Active()) {
-          ImGui::TextUnformatted("Tracking vehicles and pedestrians…");
-          ImGui::SameLine();
-          if (ImGui::Button("Stop")) job.Cancel();
-        } else if (!fs::is_regular_file(raw / "v1.0-mini/scene.json", ec)) {
-          if (ImGui::Button("Download nuScenes Mini…")) OpenNuScenesMiniDownload();
-        } else if (ImGui::Button(report.is_null() ? "Track nuScenes Mini" : "Run again")) {
+        if (axisMode && !report.is_null() && report.value("schema_version", 1) == 2) {
           try {
-            if (can_mode) job.StartMotion(home, surround::Geometry(), true);
-            else job.StartSurroundTracking(home);
-            error.clear();
+            surround::VehicleAxes(home, reportFile, [&](int n, int view, int id, float w, float h) {
+              DrawCamera(raw, report.at("frames").at(n), view, id, 0, w, h, aqua, "depth_kf");
+            });
+          } catch (const std::exception& problem) { error = problem.what(); }
+        } else {
+          SameLineIfFits("Track nuScenes Mini");
+          if (job.Active()) {
+            ImGui::TextUnformatted("Tracking vehicles and pedestrians…");
+            ImGui::SameLine();
+            if (ImGui::Button("Stop")) job.Cancel();
+          } else if (!fs::is_regular_file(raw / "v1.0-mini/scene.json", ec)) {
+            if (ImGui::Button("Download nuScenes Mini…")) OpenNuScenesMiniDownload();
+          } else if (ImGui::Button(report.is_null() ? "Track nuScenes Mini" : "Run again")) {
+            try {
+              if (can_mode) job.StartMotion(home, surround::Geometry(), true);
+              else job.StartSurroundTracking(home);
+              error.clear();
+            }
+            catch (const std::exception& problem) { error = problem.what(); }
           }
-          catch (const std::exception& problem) { error = problem.what(); }
-        }
-        if (can_mode) surround::VehicleSettings();
-        else ImGui::SetItemTooltip("YOLOX-s and TrackEval are installed on first use. Uses recorded ego poses and camera calibration.");
-        if (!can_mode && fs::is_regular_file(raw / "v1.0-mini/scene.json", ec))
-          surround::ProfileButton(home, job.Active());
-        if (report.is_null())
-          ImGui::TextWrapped("%s", can_mode ? "Compare recorded poses, bicycle and 4-wheel odometry with Fusion KF. Downloads nuScenes CAN bus (781 MB) on first use."
-                                             : "Compare camera and camera + LiDAR tracking on six views. Inspect ID changes between views.");
-        else {
-          try { Review(raw); }
-          catch (const std::exception& problem) { error = problem.what(); playing = false; }
+          if (can_mode) surround::VehicleSettings();
+          else ImGui::SetItemTooltip("YOLOX-s and TrackEval are installed on first use. Uses recorded ego poses and camera calibration.");
+          if (!can_mode && !axisMode && fs::is_regular_file(raw / "v1.0-mini/scene.json", ec))
+            surround::ProfileButton(home, job.Active());
+          if (axisMode)
+            ImGui::TextWrapped("Run sensor tracking first to get camera boxes and LiDAR depth for vehicle fitting.");
+          else if (report.is_null())
+            ImGui::TextWrapped("%s", can_mode ? "Compare recorded poses, bicycle and 4-wheel odometry with Fusion KF. Downloads nuScenes CAN bus (781 MB) on first use."
+                                               : "Compare camera and camera + LiDAR tracking on six views. Inspect ID changes between views.");
+          else {
+            try { Review(raw); }
+            catch (const std::exception& problem) { error = problem.what(); playing = false; }
+          }
         }
         if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
         ImGui::EndTabItem();

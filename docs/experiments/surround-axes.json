@@ -1,0 +1,24 @@
+{
+  "type": "SurroundAxes",
+  "schema_version": 1,
+  "source_sha256": "6250858033e2f765416a0cbac063f3615d4c58524672572d731ef1092cd9911b",
+  "revision": "ef64608ceb0012f2a0b3d532fddc80243e807cfa",
+  "observed": 3207,
+  "supported": 1408,
+  "metrics": {
+    "area": {
+      "median": 4.826326085269585,
+      "p90": 56.08316989096343,
+      "within10": 782
+    },
+    "lshape": {
+      "median": 1.7290000245248507,
+      "p90": 60.09287392407667,
+      "within10": 1023
+    }
+  },
+  "scored": 1262,
+  "protocol": "nuScenes Mini, 404 keyframes. Observed Fusion KF car tracks within 30 m. At least 20 LiDAR returns per candidate, inside camera box and 2.8 m center radius. Reject short or ambiguous extents. One-to-one car center match within 2 m after fitting. Unsigned error modulo 180 degrees.",
+  "fit": "OpenCV minAreaRect and PythonRobotics LShapeFitting CLOSENESS, default angle step. Filter dimensions measured with minAreaRect. Counts are per observation.",
+  "report_sha256": "51385a7e983864cffba9f9905bfdd3abf8dc9efa31001c8587905e4a0253bc32"
+}

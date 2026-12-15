@@ -11,6 +11,7 @@
 | 단계 | 범위 | 확인 기준 |
 | --- | --- | --- |
 | 구현·측정 | 카메라 단독·LiDAR 깊이 융합, KF·EKF·정차 보정 | [404프레임](experiments/surround-tracking.json)에서 거리별 IDF1, 누락, 정차 오차와 이동 중 속도 과소 추정 비교 |
+| 구현·측정 | 차량 축 방향 | [1,262건](experiments/surround-axes.json)에서 L자 피팅·최소 면적 비교. 앞뒤 구분은 제외 |
 | 구현·측정 | DMPR-PS·VPS-Net 구획 및 점유 상태 | [PS2.0 전체 테스트 2,338장](experiments/parking-vision.json), [사선 방향과 빈자리 오판 비교](experiments/parking-vps.json) |
 | 구현·측정 | SegFormer 분할과 LiDAR 점유 격자 | [6개 카메라의 도로 관측과 장애물](experiments/surround-semantics.json), [10개 씬 시작점의 lidarseg 대응](experiments/surround-lidarseg-scenes.json). 클래스별 누락·과검출 검수 |
 | 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. |
@@ -170,5 +171,6 @@ KITTI 도심·주거 도로 각 120프레임에서 카메라 네 대와 LiDAR의
 | --- | --- |
 | 주행 평가 · 루프 후보 | NAVSIM과 InLiER를 원저자 Git 서브모듈로 고정. Studio 도구는 입력을 원본 형식으로 준비하고 실행 결과를 가져온다. [서브모듈 목록](../.gitmodules) |
 | 지면 분리 · LiDAR 오도메트리 · 객체 검출 | 지면 분리 서브모듈, 고정 리비전의 오도메트리 소스, 체크섬이 있는 모델 배포본 사용. 빌드용 패치와 코드·모델 출처를 LiDAR 모듈에 기록. [LiDAR 외부 구성요소](../modules/lidar/THIRD_PARTY_NOTICES.md) |
+| 차량 축 방향 | [PythonRobotics](https://github.com/AtsushiSakai/PythonRobotics/tree/ef64608ceb0012f2a0b3d532fddc80243e807cfa) MIT. 원본 소스와 LICENSE를 내려받아 SHA-256 확인 후 별도 프로세스에서 LShapeFitting 실행. 점 선택과 사후 평가는 Studio 코드 |
 | 영상 인식 · 서라운드 뷰 | 원본 모델 아키텍처나 고정한 배포본을 별도 실행 환경에서 연결. 모델별 소스 및 데이터셋 조건은 Vision 모듈에 기록. [Vision 외부 구성요소](../modules/vision/THIRD_PARTY_NOTICES.md) |
 | 3D 머신 비전 | FoundationPose는 macOS에서 SpatialHub 0.1.8 ONNX 포트 사용. SAM 2.1 Tiny는 Meta 원본 PyTorch 실행기와 ONNX Community 양자화 모델을 선택해 사용. 설치 기록과 새 추론 리포트에 실제 코드 리비전, 런타임 및 모델 파일 SHA-256을 기록. [NVIDIA 원본](https://github.com/NVlabs/FoundationPose) · [SpatialHub 실행기](https://spatialhub-ai.github.io/spatialhub/models/foundationpose/) · [Meta 원본](https://github.com/facebookresearch/sam2/tree/2b90b9f5ceec907a1c18123530e92e794ad901a4) · [SAM 2.1 ONNX 배포본](https://huggingface.co/onnx-community/sam2.1-hiera-tiny-ONNX/tree/814a066640debee5a91e70aa401fb8e17e030503) |
