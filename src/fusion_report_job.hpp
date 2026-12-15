@@ -29,6 +29,8 @@ public:
   void StartReverseTracking(const std::filesystem::path& home, bool surround);
   void StartParkingGaps(const std::filesystem::path& home);
   void StartParkingSequence(const std::filesystem::path& home, bool quick, bool firstRecording);
+  void StartVehicleQuality(const std::filesystem::path& effort, const std::string& draft_digest,
+                           const std::filesystem::path& dataset = {});
   void StartParkingClip(const std::filesystem::path& home, const std::filesystem::path& folder);
   std::string SurroundProgress() const;
   void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry, bool tracking = false);

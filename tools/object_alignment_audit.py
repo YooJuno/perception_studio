@@ -104,6 +104,8 @@ def score_method(tracks, assignments, claims, transform):
             adjusted = original @ np.linalg.inv(rigid_transform(proposal[transform]))
             results.append({"track_id": track["track_id"], "profile": track["profile"], "scene": track["scene"], "frame": token,
                             "instance": reference["id"], "motion": reference.get("motion", "unknown_box"),
+                            "reference_box": {"center_m": reference["center"], "size_m": reference.get("size"),
+                                              "orientation_xyzw": reference["orientation_xyzw"]},
                             "original": error(original, truth),
                             "adjusted": error(adjusted, truth), "lidar_from_adjusted_box": adjusted.tolist()})
     summary = {"scored": len(results), "skipped": dict(skipped), "proposals": len(results) + sum(skipped.values())}

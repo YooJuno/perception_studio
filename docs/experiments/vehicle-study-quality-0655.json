@@ -1,0 +1,72 @@
+{
+  "dataset": "nuScenes v1.0-mini scene-0655",
+  "purpose": "Software consistency check only. No human edits or time measurements.",
+  "procedure": "For each method, save both starts for every proposed frame, with no edits. Match only unambiguous official instances. Independently reconstruct the world-space center and heading from raw sample_data, ego_pose, calibrated_sensor and sample_annotation tables. Check original and proposed starts before and after saving.",
+  "tolerance": {
+    "center_m": 1e-07,
+    "axis_deg": 1e-07,
+    "heading_deg": 1e-07
+  },
+  "methods": {
+    "icp": {
+      "proposals": 118,
+      "matched": 99,
+      "excluded": {
+        "no_verified_association": 19
+      },
+      "boxes_checked": 396,
+      "original": {
+        "center_m": 0.2954406795143646,
+        "axis_deg": 1.1605144017819506,
+        "heading_deg": 49.70678292938505,
+        "opposite_heading": 27
+      },
+      "proposed": {
+        "center_m": 0.2948341900390582,
+        "axis_deg": 1.9628712612167756,
+        "heading_deg": 50.17921217119956,
+        "opposite_heading": 27
+      }
+    },
+    "oriented": {
+      "proposals": 149,
+      "matched": 143,
+      "excluded": {
+        "no_verified_association": 6
+      },
+      "boxes_checked": 572,
+      "original": {
+        "center_m": 0.3172972959587039,
+        "axis_deg": 2.337088029635334,
+        "heading_deg": 25.89912237796212,
+        "opposite_heading": 19
+      },
+      "proposed": {
+        "center_m": 0.3172972959587039,
+        "axis_deg": 1.889177175762608,
+        "heading_deg": 25.535370382794778,
+        "opposite_heading": 19
+      }
+    },
+    "stationary": {
+      "proposals": 149,
+      "matched": 143,
+      "excluded": {
+        "no_verified_association": 6
+      },
+      "boxes_checked": 572,
+      "original": {
+        "center_m": 0.3172972959587039,
+        "axis_deg": 2.337088029635334,
+        "heading_deg": 25.89912237796212,
+        "opposite_heading": 19
+      },
+      "proposed": {
+        "center_m": 0.3137376074592169,
+        "axis_deg": 1.889177175762608,
+        "heading_deg": 25.535370382794778,
+        "opposite_heading": 19
+      }
+    }
+  }
+}

@@ -105,6 +105,17 @@ void FusionReportJob::StartParkingSequence(const fs::path& home, bool quick, boo
   StartReport(home, folder / (quick ? "samples" : "runs"), args, "surround_runtime.py");
 }
 
+void FusionReportJob::StartVehicleQuality(const fs::path& effort, const std::string& draft_digest,
+                                          const fs::path& dataset)
+{
+  const auto root = effort.parent_path() / "quality";
+  if (fs::is_symlink(root)) throw std::runtime_error("Invalid study quality folder");
+  std::vector<std::string> options{"--runner", lidar_viewer::ExecutablePath().u8string(),
+                                   "--draft-sha256", draft_digest};
+  if (!dataset.empty()) options.insert(options.end(), {"--dataset", dataset.u8string()});
+  StartReport(effort, root, options, "vehicle_study_quality.py");
+}
+
 void FusionReportJob::StartParkingClip(const fs::path& home, const fs::path& folder)
 {
   StartReport(home, home / "parking-sequences/local/runs", {"--task", "sequence", "--clip", folder.u8string()},
