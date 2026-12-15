@@ -23,6 +23,8 @@ public:
   void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                             const std::filesystem::path& predictions, const std::filesystem::path& reference,
                             const std::string& model);
+  void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                               const std::filesystem::path& report);
   void StartSensorFeedback(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                            const std::filesystem::path& comparison, bool neural,
                            const std::filesystem::path& cuda_environment);

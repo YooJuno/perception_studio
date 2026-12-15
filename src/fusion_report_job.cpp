@@ -48,6 +48,13 @@ void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::p
     "--model", model, "--cache", (reports_root / "upstream").u8string()}, "vector_map_review.py");
 }
 
+void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs::path& reports_root,
+                                              const fs::path& report)
+{
+  StartReport(manifest, reports_root / "camera-confirmation", {"--report", report.u8string()},
+              "camera_confirmation.py");
+}
+
 void FusionReportJob::StartSensorFeedback(const fs::path& manifest, const fs::path& reports_root,
                                           const fs::path& comparison, bool neural, const fs::path& cuda_environment)
 {

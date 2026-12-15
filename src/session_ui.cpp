@@ -33,6 +33,7 @@
 #include <cmath>
 #include <cstdlib>
 #include <functional>
+#include <fstream>
 #include <future>
 #include <limits>
 #include <set>
@@ -51,7 +52,7 @@ std::vector<std::size_t> active_scene_indices;
 std::optional<LidarSessionSource> next_lidar_scene;
 std::optional<NativeLidarView> remembered_lidar_view;
 lidar_viewer::FileDialog picker;
-enum class PickInput {Session, NuScenes, Quality, Labels, Tracks, MappingReport, LoopReport};
+enum class PickInput {Session, CameraConfirmation, NuScenes, Quality, Labels, Tracks, MappingReport, LoopReport};
 PickInput pick_input{};
 std::future<PreparedSession> loading;
 std::shared_ptr<const PreparedSession> pending_session;
@@ -254,6 +255,29 @@ void DrawDrivingExamples(bool available)
 {
   if (!ImGui::BeginMenu("Driving examples", available)) return;
   const auto datasets = DrivingDatasets();
+  if (!datasets.empty()) {
+    const auto folder = datasets.parent_path() / "fusion-reports" / "camera-confirmation";
+    std::error_code ec;
+    std::filesystem::path latest;
+    auto newest = std::filesystem::file_time_type::min();
+    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
+      const auto result = entry.path() / "result";
+      if (!std::filesystem::is_regular_file(result / "frames.jsonl", ec) ||
+          !std::filesystem::is_regular_file(result / "camera_matches.json", ec)) continue;
+      const auto time = std::filesystem::last_write_time(result / "report.json", ec);
+      if (!ec && time > newest) { newest = time; latest = result; }
+    }
+    if (!latest.empty() && ImGui::MenuItem("nuScenes · Camera + LiDAR detection")) {
+      try {
+        LoadSessionForDialog(latest / "frames.jsonl");
+        pick_input = PickInput::CameraConfirmation;
+        show_dialog = false;
+      } catch (const std::exception& problem) {
+        error = problem.what();
+        show_dialog = true;
+      }
+    }
+  }
   const std::pair<const char*, std::vector<const char*>> examples[] = {
     {"KITTI · City traffic", {"prepared-city"}},
     {"KITTI · Residential loop", {"prepared-residential-loop-07"}},
@@ -389,6 +413,14 @@ void PollFilePicker()
       auto new_session = loading.get();
       if (new_session.frames.size() > static_cast<std::size_t>(std::numeric_limits<int>::max())) {
         throw std::runtime_error("The frame list is too large");
+      }
+      if (pick_input == PickInput::CameraConfirmation) {
+        pick_input = PickInput::Session;
+        std::size_t index = 0;
+        std::ifstream selected(new_session.manifest.parent_path() / "preview-frame.txt");
+        if (!(selected >> index) || index >= new_session.frames.size()) index = 0;
+        OpenCameraLidarPreview(std::make_shared<PreparedSession>(std::move(new_session)), index, "CAM_FRONT");
+        return;
       }
       pending_session = std::make_shared<PreparedSession>(std::move(new_session));
       pending_review_root = LocalSessionLabels(*pending_session);

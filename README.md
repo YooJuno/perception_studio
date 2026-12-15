@@ -62,6 +62,12 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 **Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 프레임을 넘기며 **Camera only**, **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 결과 선택에는 가져온 센서 조합만 표시한다. 영상 위에는 **Image only**, **LiDAR points**, **3D boxes**, **Points + boxes** 중 표시할 내용을 고른다. 같은 녹화의 검토 창을 다시 열면 비교 보고서와 선택한 검출 결과를 계속 볼 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
 
+**Check with cameras**는 가져온 nuScenes 녹화에서 LiDAR 단독 검출 보고서를 열면 나타난다. 첫 실행 시 YOLOX-s 가중치(36 MB)를 받아 CPU에서 여섯 방향의 영상을 처리한다. 저장한 결과는 **Tools → Driving examples → nuScenes · Camera + LiDAR detection**에서 다시 연다. **Labels**로 객체 종류와 LiDAR에서 3D 박스 중심까지의 거리를 표시한다.
+
+- **LiDAR only**와 **Camera + LiDAR** 전환으로 영상 확인 전후 비교
+- 각 카메라의 촬영 시점에 맞춰 3D 박스를 투영한 뒤 같은 종류의 영상 검출과 IoU 0.30 이상인 쌍을 겹침이 큰 순으로 일대일 연결. 한 방향 이상에서 확인된 박스만 유지하며 위치와 신뢰도는 LiDAR 원본 값 사용
+- nuScenes Mini 검증 81프레임에서 CenterPoint base(최소 점수 0.35)의 오검출은 247개에서 34개로 감소하고 미검출은 1,097개에서 1,678개로 증가. 영상에서 가려지거나 작게 보이는 물체와 두 모델의 공통 분류에 없는 물체도 제외될 수 있다. 수치는 앱의 프레임별 중심 거리 2 m 기준
+
 앱에서 가져온 nuScenes 녹화는 **Load dataset labels**로 공식 주석을 바로 열 수 있다. 저장된 LCF3D 실행 폴더가 있으면 같은 **Open results…**에서 `provenance.json`을 선택한다. 앱이 예측·평가 파일의 해시와 녹화의 센서 메타데이터를 확인한 뒤 비교 보고서를 만들고 연다. 이 변환은 CPU에서 실행되며, 생성된 보고서는 Perception Studio 데이터 폴더의 `fusion-reports` 아래에 보관된다.
 
 **Open results…**는 카메라 단독, LiDAR 단독 또는 카메라·LiDAR를 사용한 표준 nuScenes 검출 JSON도 연다. 전체 검증 분할 결과에서 현재 녹화의 샘플 토큰을 찾아 가져오므로 Mini만 따로 잘라낼 필요가 없다. 모든 녹화 샘플의 결과가 필요하며, 검출이 없는 프레임은 빈 배열로 표시한다. 가져온 파일의 이름과 SHA-256은 보고서에 기록된다. [nuScenes 검출 JSON 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md#results-format)
