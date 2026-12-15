@@ -248,7 +248,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
 | Parking video | Data 1 또는 Data 3 → First 120 또는 전체 실행 | 지하주차장 영상과 휠·IMU. Single frame, Multi-frame, VPS-Net 비교. Next inferred로 보완된 구획 확인 |
-| Vehicle motion | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
+| Vehicle motion → Parking gaps | Compare KF and EKF | 주차장 궤적에서 1초·2초 관측을 가린 뒤 위치 예측 비교 |
+| Vehicle motion → CAN odometry | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
 
 **추적** · nuScenes Mini 10개 씬, 404개 시점, 영상 2,424장. [30 m 포함 전체 측정값](docs/experiments/surround-tracking.json)
 
@@ -296,6 +297,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 - **Single frame**은 T자·ㄱ자 도색 방향, 폭, 평행 조건으로 검출. **Multi-frame**은 앞뒤 영상을 정합해 5개 이상 프레임에서 지지받은 입구를 추정. 현재 프레임 단독 근거가 약하면 ~ 표시. **VPS-Net**은 주차 사진과 같은 가중치 사용.
 - [이동 보정](docs/experiments/parking-sequence.json)은 휠 속도(km/h 가정)와 IMU 각속도, 양방향 광류와 RANSAC 사용. 센서는 50 ms 이내 값만 대응. 영상 간격 200 ms 초과 또는 이동 보정 실패 시 추적 초기화. 160–500 ms 간격으로 다시 관측한 ID에 + 표시.
 - Data 3의 첫 120프레임에서 검출 조건 조정. 나머지 구간과 Data 1은 고정 설정으로 검증. Data 3의 참조점 번호 오류 4프레임은 채점 제외. 구획 ID·점유 변화는 진단용. 두 영상 모두 네 휠이 동시에 후진인 프레임은 없음.
+
+**주차장 관측 공백** · Vehicle motion → Parking gaps. [Dragon Lake Parking](https://zenodo.org/records/10084683) DJI 0001의 421.6초, 10,541프레임 위치 주석 약 73 MB. 5 Hz로 추린 과거 2초 위치만 KF·EKF에 주고 이후 1초·2초 위치는 채점에 사용. Hold는 마지막 위치 유지. Largest error로 두 필터 중 종점 오차가 가장 큰 구간 확인.
+
+[5,235개 구간](docs/experiments/parking-gaps.json)에서 첫 1초 변위가 양 끝 차체 방향의 반대로 각각 0.5 m를 넘으면 후진으로 분류. 차량 3대 18개 구간의 2초 뒤 평균 종점 오차는 Hold 1.277 m, KF 0.431 m, EKF 0.420 m. 구간 간격은 1초로 일부 중첩. 실제 기어 신호와 영상 검출 없이 정답 ID별 위치 예측만 비교.
 
 **자차 운동과 추적** · [동일한 394프레임 비교](docs/experiments/surround-pose-tracking.json). 카메라 6대와 LiDAR의 개별 시각에 휠 속도·조향각을 적분해 센서 간 시차를 보정. 구간 밖이거나 200 ms를 넘는 CAN 공백을 포함하는 데이터는 제외. CAN 추적기는 고정 센서 보정값과 바퀴 궤적만 사용. 추적 결과를 평가할 때 각 시점 차량 기준으로 정렬하고, 자차의 누적 위치 오차는 첫 시점만 정렬해 별도 표시.
 

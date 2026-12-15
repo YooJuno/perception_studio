@@ -1,6 +1,7 @@
 #include "surround_review.hpp"
 #include "surround_scores.hpp"
 #include "parking_sequence_ui.hpp"
+#include "parking_gaps_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
 #include "nuscenes_import_ui.hpp"
@@ -119,6 +120,7 @@ bool firstRecording{};
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
 bool useVps{};
+Review gaps{"parking-gaps", "ParkingGaps"};
 Review motion{"vehicle-motion", "VehicleMotion"};
 std::unique_ptr<studio::render::Renderer> renderer;
 std::array<studio::render::Texture, 2> textures;
@@ -619,6 +621,26 @@ std::array<float, 4> dims{2.59f, 1.51f, .30f, 15.f};
 
 void Motion(const fs::path &home)
 {
+  static bool parking{};
+  if (ImGui::RadioButton("CAN odometry", !parking))
+    parking = false;
+  SameLineIfFits("Parking gaps     ");
+  if (ImGui::RadioButton("Parking gaps", parking))
+    parking = true;
+  if (parking) {
+    gaps.Latest(home);
+    SameLineIfFits("Compare KF and EKF");
+    if (gaps.Start(gaps.report.is_null() ? "Compare KF and EKF" : "Run again", "Loading parking tracks…"))
+      gaps.job.StartParkingGaps(home);
+    if (!gaps.error.empty())
+      ImGui::TextWrapped("%s", gaps.error.c_str());
+    if (gaps.report.is_null())
+      ImGui::TextWrapped("Dragon Lake Parking · 73 MB. Compare track predictions during short gaps using "
+                         "recorded vehicle and pedestrian positions. Includes inferred reverse motion.");
+    else
+      ParkingGapsView(gaps.report);
+    return;
+  }
   if (!fs::is_regular_file(home / "datasets/nuscenes-mini/raw/v1.0-mini/scene.json")) {
     if (ImGui::Button("Download nuScenes Mini…"))
       OpenNuScenesMiniDownload();
@@ -681,7 +703,7 @@ void VehicleSettings()
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road, &ten, &allFrames}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -716,7 +738,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &motion, &road, &ten, &allFrames})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &gaps, &motion, &road, &ten, &allFrames})
     panel->job.Cancel();
 }
 

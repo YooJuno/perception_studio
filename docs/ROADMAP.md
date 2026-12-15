@@ -18,6 +18,7 @@
 | 구현·측정 | 가시성 변화에 따른 ID 복구 | [가림 구간](experiments/surround-visibility.json)의 이전·이후 카메라 영상과 실제 관측 ID 비교. 누락 건수 별도 집계 |
 | 구현·측정 | Fusion Link 오프라인 ID 연결 | [기존 KF와 연결 후 비교](experiments/surround-relink.json). 30 m 범위에서 정답 ID가 다른 연결 1건, 판정 불가 3건 |
 | 구현·측정 | ParkRecon3D 연속 구획 추적 | [두 녹화 3,296프레임](experiments/parking-temporal.json)에서 단일·다중 프레임별 입구 검출 비교. ID와 점유 변화는 진단용 |
+| 구현·측정 | Dragon Lake Parking 관측 공백 | [5,235개 구간](experiments/parking-gaps.json)에서 KF·EKF 비교. 차체 방향 기반 후진 추정 18개, 주석 궤적만 사용 |
 | 다음 | 후진 신호와 영상이 겹치는 주차 데이터 확보 | 주차 중 ID 유지·오판과 실제 진행 방향 검증 |
 | 장비별 검증 | macOS에서 검출 이후 추적 및 주차 모델 p50·p95 측정 | Linux·임베디드 장비에서 동일 입력으로 메모리 사용량, 지연 및 처리율 비교 필요 |
 

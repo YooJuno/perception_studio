@@ -72,6 +72,12 @@ void FusionReportJob::StartParking(const fs::path& home, ParkingSet samples, boo
   StartReport(root, root / folder, options, "surround_runtime.py");
 }
 
+void FusionReportJob::StartParkingGaps(const fs::path& home)
+{
+  const auto root = home / "parking-gaps";
+  StartReport(root, root / "runs", {}, "parking_gaps.py");
+}
+
 void FusionReportJob::StartParkingSequence(const fs::path& home, bool quick, bool firstRecording)
 {
   std::vector<std::string> args{"--task","sequence","--recording",firstRecording ? "data1" : "data3"};
