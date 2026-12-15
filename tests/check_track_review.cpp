@@ -4,6 +4,7 @@
 #include <chrono>
 #include <cmath>
 #include <fstream>
+#include <iostream>
 #include <stdexcept>
 
 using namespace perception;
@@ -67,8 +68,15 @@ const TrackObservation& ByFrame(const ReviewTrack& track, std::size_t frame)
 }
 }
 
-int main()
+int main(int argc, char** argv)
 {
+  if (argc == 4) {
+    const auto recording = std::make_shared<const PreparedSession>(ReadPreparedSession(std::filesystem::u8path(argv[1])));
+    const auto snapshot = SnapshotUnreviewedTracks(recording, std::filesystem::u8path(argv[2]), std::filesystem::u8path(argv[3]));
+    Check(Json::parse(std::ifstream(snapshot)).at("accepted_labels").empty(), "Snapshot contains approved boxes");
+    std::cout << snapshot.u8string() << '\n';
+    return 0;
+  }
   const TestDirectory directory;
   const auto manifest = directory.path / "frames.jsonl";
   const auto source = directory.path / "tracklets.jsonl";
@@ -81,6 +89,24 @@ int main()
   }
 
   const auto session = std::make_shared<const PreparedSession>(ReadPreparedSession(manifest));
+  const auto profiles = directory.path / "profiles.jsonl";
+  {
+    std::ofstream file(profiles);
+    for (const auto name : {"studio", "fast", "studio"})
+      file << Json{{"scene", "street"}, {"profile", name}}.dump() << '\n';
+    file << Json{{"scene", "elsewhere"}, {"profile", "different"}}.dump() << '\n';
+  }
+  Check(TrackProfilesForScene(profiles, "street") == std::vector<std::string>{"fast", "studio"},
+        "Tracker choices must be scene-specific and unique");
+  bool missing = false;
+  try { TrackProfilesForScene(profiles, "missing"); } catch (const std::runtime_error&) { missing = true; }
+  Check(missing, "A mismatched scene must not show a usable profile");
+  const auto snapshot = SnapshotUnreviewedTracks(session, source, directory.path / "runs");
+  const auto input = Json::parse(std::ifstream(snapshot));
+  Check(input.at("accepted_labels").empty() && input.at("source_tracklets") == source.u8string() &&
+        input.at("tracks").at(0).at("observations").at(2).at("evidence") == "predicted_gap" &&
+        TrackProfilesForScene(snapshot, "street") == std::vector<std::string>{"studio"},
+        "Processing must preserve predictions without approving or publishing a review");
   auto review = ReadTrackReview(session, source);
   Check(review.tracks.size() == 3, "Both fragments and the overlapping track are required");
   Check(DefaultTrackReviewFile(*session) == source, "The default source file could not be found");

@@ -396,9 +396,9 @@ void DrawNuScenesTrackReview(const fs::path& static_runs)
     } else if (dialog.ready) {
       ImGui::BeginDisabled(busy);
       const bool open = PrimaryAction("Open tracks");
-      SameLineIfFits("Static background...");
+      SameLineIfFits("Static map and objects…");
       ImGui::BeginDisabled(static_runs.empty());
-      const bool static_background = ImGui::Button("Static background...");
+      const bool static_background = ImGui::Button("Static map and objects…");
       ImGui::EndDisabled();
       bool compare = false;
       bool export_tracks = false;

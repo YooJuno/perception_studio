@@ -15,6 +15,7 @@ struct ObjectGapPreview {
   std::array<std::vector<Vec3>, 3> returns;
   std::vector<Vec3> box;
   std::size_t boundary{};
+  std::vector<Vec3> NearbyBounds() const;
 };
 
 ObjectGapPreview ReadObjectGapPreview(const nlohmann::json& observation);

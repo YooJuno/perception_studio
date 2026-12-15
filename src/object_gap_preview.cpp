@@ -57,10 +57,25 @@ ObjectGapPreview ReadObjectGapPreview(const nlohmann::json& observation)
   return result;
 }
 
+std::vector<Vec3> ObjectGapPreview::NearbyBounds() const
+{
+  auto bounds = box;
+  if (bounds.empty()) return bounds;
+  // Keep the object readable when some rays travel far beyond it.
+  const auto corner = box.back();
+  const float limit = 16.f * canvas::Dot(corner, corner);
+  for (const auto& group : returns)
+    for (const auto& point : group)
+      if (canvas::Dot(point, point) <= limit) bounds.push_back(point);
+  return bounds;
+}
+
 void DrawObjectGapPreview(const ObjectGapPreview& preview, const std::vector<Vec3>& shape,
                           canvas::MapView& view, int& inspected)
 {
+  ImGui::Spacing();
   ImGui::TextWrapped("%s", VisibilityLabel(preview.status));
+  ImGui::SetItemTooltip("Dots are a sample of the counted returns. Grey points are from other measured scans.");
   for (std::size_t i = 0; i < kKinds.size(); ++i) {
     if (i) ImGui::SameLine();
     ImGui::TextColored(kColors[i], "%s %zu", kLabels[i], preview.counts[i]);
@@ -69,8 +84,8 @@ void DrawObjectGapPreview(const ObjectGapPreview& preview, const std::vector<Vec
     ImGui::SameLine();
     ImGui::TextDisabled("Boundary %zu", preview.boundary);
   }
-  ImGui::TextDisabled("%zu voxels from other measured scans", shape.size());
-  ImGui::SameLine();
+  if (ImGui::GetContentRegionAvail().x > 520.f) ImGui::SameLine();
+  else ImGui::NewLine();
   if (ImGui::SmallButton("Fit evidence")) {
     auto bounds = preview.box;
     for (const auto& group : preview.returns) bounds.insert(bounds.end(), group.begin(), group.end());
@@ -78,19 +93,22 @@ void DrawObjectGapPreview(const ObjectGapPreview& preview, const std::vector<Vec
   }
   ImGui::SameLine();
   if (ImGui::SmallButton("Fit object")) view.Fit(preview.box);
+  ImGui::SetItemTooltip("%zu voxels from other measured scans", shape.size());
   const mapping::MethodResult geometry{mapping::Method::Gicp, {}, {}};
-  canvas::DrawMap(view, geometry, geometry, {}, shape, false, 0, 0, inspected, 1.f);
+  const float available = ImGui::GetContentRegionAvail().y;
+  const float size = std::clamp((available - ImGui::GetFrameHeightWithSpacing()) / 185.f, .58f, 1.f);
+  canvas::DrawMap(view, geometry, geometry, {}, shape, false, 0, 0, inspected, size);
 
   // Use the shared object view's camera and canvas for the evidence overlay.
   auto* draw = ImGui::GetWindowDrawList();
   const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
-  const auto [right, up] = view.Axes();
+  const auto axes = view.Axes();
   const float scale = .86f * view.zoom *
       std::min((max.x - min.x) / view.fitted_width, (max.y - min.y) / view.fitted_height);
   const auto project = [&](const Vec3& point) {
     const auto relative = point - view.center;
-    return ImVec2{(min.x + max.x) * .5f + canvas::Dot(relative, right) * scale,
-                  (min.y + max.y) * .5f - canvas::Dot(relative, up) * scale};
+    return ImVec2{(min.x + max.x) * .5f + canvas::Dot(relative, axes.first) * scale,
+                  (min.y + max.y) * .5f - canvas::Dot(relative, axes.second) * scale};
   };
   draw->PushClipRect(min, max, true);
   const auto box_color = ImGui::GetColorU32(ImGuiCol_TextDisabled);

@@ -1,0 +1,80 @@
+{
+  "dataset": "nuScenes v1.0-mini",
+  "tracker_profile": "studio",
+  "scope": "Coverage of track observations with visibility evidence. Counts are per object, not independent timestamps or verified occlusions.",
+  "definitions": {
+    "runs": "Consecutive observations on one track in the same scene and clock domain",
+    "bracketed": "Runs with immediately adjacent measured crops on both sides",
+    "projectable_triplets": "Bracketed runs with a decoded calibrated camera view at both endpoints and one focus observation, each within 50 ms of its scan",
+    "projected_return_samples": "Sampled LiDAR returns projected inside the selected full camera image, before UI cropping"
+  },
+  "audit": "perception_object_gaps_test <filtered-scene-0103> <filtered-scene-0916>",
+  "reviewed": [
+    {
+      "bracketed": 22,
+      "frames": 113,
+      "projectable_frames": 113,
+      "projectable_triplets": 22,
+      "projected_return_samples": 4183,
+      "runs": 86,
+      "runs_with_foreground": 18,
+      "scene": "scene-0103",
+      "statuses": {
+        "foreground": 21,
+        "inside": 1,
+        "limited": 2,
+        "mixed": 87,
+        "through": 2
+      }
+    },
+    {
+      "bracketed": 17,
+      "frames": 106,
+      "projectable_frames": 106,
+      "projectable_triplets": 17,
+      "projected_return_samples": 6885,
+      "runs": 74,
+      "runs_with_foreground": 27,
+      "scene": "scene-0916",
+      "statuses": {
+        "foreground": 37,
+        "mixed": 66,
+        "through": 3
+      }
+    }
+  ],
+  "raw_snapshot": [
+    {
+      "bracketed": 21,
+      "frames": 111,
+      "projectable_frames": 111,
+      "projectable_triplets": 21,
+      "projected_return_samples": 3957,
+      "runs": 85,
+      "runs_with_foreground": 18,
+      "scene": "scene-0103",
+      "statuses": {
+        "foreground": 21,
+        "inside": 1,
+        "limited": 2,
+        "mixed": 85,
+        "through": 2
+      }
+    },
+    {
+      "bracketed": 16,
+      "frames": 105,
+      "projectable_frames": 105,
+      "projectable_triplets": 16,
+      "projected_return_samples": 6747,
+      "runs": 74,
+      "runs_with_foreground": 27,
+      "scene": "scene-0916",
+      "statuses": {
+        "foreground": 37,
+        "mixed": 65,
+        "through": 3
+      }
+    }
+  ]
+}

@@ -742,7 +742,7 @@ void DrawSessionMenu(bool busy)
       if (CanEvaluateTracking(frame) && ImGui::MenuItem("Tracking evaluation...", nullptr, false, !output.empty())) {
         OpenTrackingEvaluation(frame, output / "tracking-evaluations");
       }
-      if (CanCleanStaticScene(frame) && ImGui::MenuItem("Static background...", nullptr, false, !output.empty())) {
+      if (CanCleanStaticScene(frame) && ImGui::MenuItem("Static map and objects…", nullptr, false, !output.empty())) {
         OpenStaticMap(frame.scene, defaults, "studio", output / "static-scenes");
       }
     } catch (const std::exception& problem) {

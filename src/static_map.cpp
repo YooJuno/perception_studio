@@ -147,7 +147,7 @@ StaticSceneSummary ReadStaticSceneSummary(const fs::path& filtered)
   if (!input) throw std::runtime_error("Cannot open the static scene report");
   const auto report = json::parse(input);
   if (report.value("type", "") != "StaticScene" || report.value("schema_version", 0) != 1) {
-    throw std::runtime_error("Choose a filtered recording created by Static background");
+    throw std::runtime_error("Choose a filtered recording created by Static map and objects");
   }
   StaticSceneSummary summary{Count(report, "frames"), Count(report, "posed_frames"), Count(report, "changed_scans"),
     Count(report, "removed_points"), report.contains("stationary_observations") ? Count(report, "stationary_observations") : 0,

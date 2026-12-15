@@ -7,6 +7,7 @@
 #include "stride_review_ui.hpp"
 #include "drivema_review_ui.hpp"
 #include "grasp_review_ui.hpp"
+#include "gap_review_ui.hpp"
 #include "occupancy_review_ui.hpp"
 #include "occupancy_forecast_ui.hpp"
 #include "vector_map_review_ui.hpp"
@@ -127,6 +128,7 @@ void ReleaseWorkspaceImages()
   ReleaseOccupancyReviewImages();
   ReleaseOccupancyForecastImages();
   ReleaseGraspReview();
+  ReleaseGapImages();
   ReleaseVectorMapReview();
 }
 

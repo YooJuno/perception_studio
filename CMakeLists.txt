@@ -33,7 +33,7 @@ add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
 add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp
-  src/track_review.cpp src/fusion_results.cpp src/road_label_results.cpp)
+  src/track_review.cpp src/fusion_results.cpp src/road_label_results.cpp src/object_gaps.cpp)
 target_include_directories(perception_review_core PUBLIC include)
 target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json
   PRIVATE ${OpenCV_LIBS} OpenSSL::Crypto)
@@ -48,7 +48,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/loop_review.cpp src/loop_review_ui.cpp src/loop_optimizer_ui.cpp src/loop_graph_worker.cpp src/lidar_research_ui.cpp
   src/loop_gnss_ui.cpp src/loop_maps.cpp src/loop_maps_ui.cpp src/loop_rpe_ui.cpp
   src/map_pair.cpp src/mapping_review.cpp src/mapping_review_ui.cpp src/session_mapping.cpp src/session_motion.cpp
-  src/static_map.cpp src/static_map_ui.cpp src/object_gap_preview.cpp src/object_alignment.cpp src/object_alignment_ui.cpp
+  src/static_map.cpp src/static_map_ui.cpp src/gap_review_ui.cpp src/object_gap_preview.cpp src/object_alignment.cpp src/object_alignment_ui.cpp
   src/stationary_alignment.cpp src/vehicle_revision.cpp src/vehicle_review_ui.cpp src/dynamic_map_review_ui.cpp src/background_review.cpp
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
@@ -121,6 +121,10 @@ if(BUILD_TESTING)
   target_include_directories(perception_grasp_validation_test PRIVATE src)
   target_link_libraries(perception_grasp_validation_test PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
   add_test(NAME perception_grasp_validation COMMAND perception_grasp_validation_test)
+  add_executable(perception_object_gaps_test tests/check_object_gaps.cpp)
+  target_include_directories(perception_object_gaps_test PRIVATE src)
+  target_link_libraries(perception_object_gaps_test PRIVATE perception_review_core ${OpenCV_LIBS})
+  add_test(NAME perception_object_gaps COMMAND perception_object_gaps_test)
   add_test(NAME perception_industrial COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_industrial.py"
     "$<TARGET_FILE:perception_studio>")
   add_test(NAME perception_vehicle_alignment COMMAND "${Python3_EXECUTABLE}" "${PERCEPTION_ROOT}/tests/check_vehicle_alignment.py"

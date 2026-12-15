@@ -1,0 +1,393 @@
+#include "gap_review_ui.hpp"
+#include "object_gaps.hpp"
+#include "object_gap_preview.hpp"
+#include "perception/workspace.hpp"
+#include "scene.hpp"
+
+#include <imgui.h>
+#include <Eigen/Geometry>
+#include <lidar_viewer/data_io.hpp>
+#include <opencv2/imgcodecs.hpp>
+#include <opencv2/imgproc.hpp>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <future>
+
+namespace perception {
+namespace {
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+namespace canvas = lidar_viewer::mapping_ui;
+
+struct Photo {
+  cv::Mat pixels;
+  std::string label;
+  std::string channel;
+  std::string message;
+  double offset_ms{};
+  GapPixels samples;
+  std::vector<std::array<double, 4>> edges;
+};
+struct Context {
+  std::array<Photo, 3> photos;
+  std::vector<Vec3> shape;
+  ObjectGapPreview preview;
+  float side_yaw{};
+};
+struct Browser {
+  std::optional<GapIndex> index;
+  std::future<GapIndex> preparing;
+  std::future<Context> reading;
+  std::optional<Context> data;
+  std::vector<std::size_t> visible;
+  int filter{}, position{}, inspected{};
+  std::size_t row{};
+  bool outline = true;
+  int enlarged = -1;
+  std::optional<std::size_t> oriented_run;
+  std::string error;
+  canvas::MapView view;
+  std::array<std::unique_ptr<studio::render::Renderer>, 3> renderers;
+  std::array<studio::render::Texture, 3> textures{};
+} state;
+
+Photo ReadPhoto(std::string label, const std::vector<GapImage>& options, const Json* gap = nullptr)
+{
+  Photo output;
+  output.label = std::move(label);
+  output.message = "No synchronized view";
+  for (const auto& option : options) {
+    try {
+      if (!fs::is_regular_file(option.image) || fs::file_size(option.image) > 40'000'000) continue;
+      std::ifstream input(option.image, std::ios::binary);
+      const std::vector<unsigned char> encoded{std::istreambuf_iterator<char>(input), {}};
+      if (encoded.empty()) continue;
+      const auto image = cv::imdecode(encoded, cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
+      if (image.cols != option.dimensions[0] || image.rows != option.dimensions[1] || image.empty()) continue;
+      const auto& box = option.projection.bounds;
+      const double width = std::max({200., (box[2] - box[0]) * 1.8, (box[3] - box[1]) * 2.25});
+      const int w = std::min(image.cols, int(std::ceil(width)));
+      const int h = std::min(image.rows, int(std::ceil(width * .65)));
+      const int x = std::clamp(int((box[0] + box[2] - w) / 2), 0, image.cols - w);
+      const int y = std::clamp(int((box[1] + box[3] - h) / 2), 0, image.rows - h);
+      cv::Mat crop = image(cv::Rect(x, y, w, h));
+      if (w > 800) cv::resize(crop, crop, {800, std::max(1, 800 * h / w)}, 0, 0, cv::INTER_AREA);
+      cv::cvtColor(crop, output.pixels, cv::COLOR_BGR2RGBA);
+      for (const auto& e : option.projection.edges)
+        output.edges.push_back({(e[0]-x)/w, (e[1]-y)/h, (e[2]-x)/w, (e[3]-y)/h});
+      if (gap) {
+        output.samples = ProjectGapReturns(*gap, option);
+        for (auto& group : output.samples)
+          for (auto& point : group) point = {(point[0]-x)/w, (point[1]-y)/h};
+      }
+      output.channel = option.channel;
+      output.offset_ms = option.offset_ms;
+      break;
+    } catch (const std::exception&) {
+      output.message = "Image unavailable";
+    }
+  }
+  return output;
+}
+
+Context LoadContext(const fs::path& folder, Json track, GapRun run, std::size_t row, const GapIndex& index)
+{
+  Context result;
+  const auto& rows = track.at("observations");
+  result.preview = ReadObjectGapPreview(rows.at(row));
+  // Place the sensor to the left so the depth ordering is visible across the wide canvas.
+  const auto& box = rows.at(row).at("box_lidar");
+  const auto center = box.at("center_m").get<std::array<double,3>>();
+  const auto q = box.at("orientation_xyzw").get<std::array<double,4>>();
+  const Eigen::Quaterniond rotation(q[3], q[0], q[1], q[2]);
+  if (!std::isfinite(rotation.norm()) || std::abs(rotation.norm() - 1.) > 1e-5)
+    throw std::runtime_error("Invalid box orientation");
+  const Eigen::Vector3d ray = rotation.conjugate() * Eigen::Map<const Eigen::Vector3d>(center.data());
+  result.side_yaw = static_cast<float>(std::atan2(ray.y(), -ray.x()));
+  auto cameras = index.Cameras(track, row);
+  result.photos[1] = ReadPhoto("Gap", cameras, &rows.at(row));
+  const auto adjacent = [&](std::optional<std::size_t> neighbor, std::string label) {
+    if (!neighbor) {
+      Photo missing;
+      missing.label = label;
+      missing.message = "No adjacent measurement";
+      return missing;
+    }
+    auto options = index.Cameras(track, *neighbor);
+    const auto& channel = result.photos[1].channel;
+    std::stable_partition(options.begin(), options.end(), [&](const auto& image) { return image.channel == channel; });
+    const long double dt = static_cast<long double>(rows.at(*neighbor).at("timestamp_ns").get<std::int64_t>()) -
+                             rows.at(row).at("timestamp_ns").get<std::int64_t>();
+    label += "   " + std::to_string(std::llround(dt / 1e6L)) + " ms";
+    return ReadPhoto(std::move(label), options);
+  };
+  result.photos[0] = adjacent(run.before, "Before");
+  result.photos[2] = adjacent(run.after, "After");
+  if (track.at("points") != 0) {
+    const auto file = fs::u8path(track.at("cloud").get<std::string>());
+    if (file.has_root_path() || file.empty() || file.lexically_normal() != file ||
+        *file.begin() != "objects" || file.extension() != ".pcd" || fs::is_symlink(folder / file) ||
+        fs::file_size(folder / file) > 128 * 1024 * 1024) throw std::runtime_error("Invalid gap object cloud");
+    const auto frame = LoadFramePoints(FrameHandle{folder / file, InputFormat::Pcd});
+    for (const auto& p : frame.points) result.shape.push_back({p.x, p.y, p.z});
+  }
+  return result;
+}
+
+const GapRun& Current()
+{
+  return state.index->runs.at(state.visible.at(state.position));
+}
+
+void Request(const Json& tracks, std::optional<std::size_t> selected = {})
+{
+  const auto& run = Current();
+  const auto& track = tracks.at(run.track);
+  state.row = selected.value_or(run.focus);
+  if (!selected && state.filter == 3) {
+    for (auto j = run.first; j <= run.last; ++j) {
+      if (track.at("observations").at(j).at("visibility").at("status") == "through") {
+        state.row = j;
+        break;
+      }
+    }
+  }
+  state.error.clear();
+  state.data.reset();
+  state.enlarged = -1;
+  state.textures = {};
+  state.reading = std::async(std::launch::async, LoadContext, state.index->session.manifest.parent_path(),
+                             track, run, state.row, std::cref(*state.index));
+}
+
+void Filter(const Json& tracks, int track = -1, int row = -1)
+{
+  state.visible.clear();
+  state.position = 0;
+  std::optional<std::size_t> target;
+  const auto& runs = state.index->runs;
+  for (std::size_t i = 0; i < runs.size(); ++i) {
+    const auto& run = runs[i];
+    const auto& rows = tracks.at(run.track).at("observations");
+    bool foreground = false, through = false;
+    for (auto j = run.first; j <= run.last; ++j) {
+      const auto& kind = rows.at(j).at("visibility").at("status");
+      foreground |= kind == "foreground";
+      through |= kind == "through";
+    }
+    if ((state.filter == 1 && !foreground) || (state.filter == 2 && !run.Bracketed()) ||
+        (state.filter == 3 && !through) || (state.filter == 4 && (foreground || through))) continue;
+    if (track == int(run.track) && row >= int(run.first) && row <= int(run.last)) {
+      state.position = static_cast<int>(state.visible.size());
+      target = row;
+    }
+    state.visible.push_back(i);
+  }
+  if (!state.visible.empty()) Request(tracks, target);
+}
+
+void DrawPhoto(int i, float w, float h)
+{
+  const auto& photo = state.data->photos[i];
+  auto& texture = state.textures[i];
+  if (!texture.handle && !photo.pixels.empty()) {
+    auto& renderer = state.renderers[i];
+    if (!renderer) renderer = studio::render::CreateOpenGLRenderer();
+    const auto& image = photo.pixels;
+    texture = renderer->UploadImage({image.datastart, image.dataend}, image.cols, image.rows);
+  }
+  ImGui::BeginGroup();
+  const bool compact = ImGui::CalcTextSize(photo.label.c_str()).x + ImGui::GetStyle().ItemSpacing.x +
+                       ImGui::CalcTextSize(photo.channel.c_str()).x > w;
+  ImGui::TextUnformatted(photo.label.c_str());
+  if (texture.handle && compact)
+    ImGui::SetItemTooltip("%s   %+.1f ms relative to LiDAR", photo.channel.c_str(), photo.offset_ms);
+  if (texture.handle && !compact) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s", photo.channel.c_str());
+    ImGui::SetItemTooltip("Camera relative to LiDAR   %+.1f ms", photo.offset_ms);
+  }
+  const auto lo = ImGui::GetCursorScreenPos();
+  const ImVec2 hi{lo.x + w, lo.y + h};
+  ImGui::PushID(i);
+  if (ImGui::InvisibleButton("##Gap image", {w,h}) && texture.handle)
+    state.enlarged = state.enlarged == i ? -1 : i;
+  ImGui::PopID();
+  if (texture.handle && ImGui::IsItemHovered()) ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(lo, hi, IM_COL32(19,26,35,255), 4.f);
+  if (texture.handle) {
+    const float scale = std::min(w / texture.width, h / texture.height);
+    const float width = scale * texture.width, height = scale * texture.height;
+    const auto project = [&](double x, double y) {
+      return ImVec2{lo.x + .5f*(w-width) + float(x)*width, lo.y + .5f*(h-height) + float(y)*height};
+    };
+    draw->AddImage(ImTextureID(texture.handle), project(0,0), project(1,1));
+    if (state.outline) {
+      draw->PushClipRect(project(0,0), project(1,1), true);
+      const auto color = i == 1 ? IM_COL32(255,181,72,255) : IM_COL32(80,237,197,255);
+      for (const auto& line : photo.edges) {
+        const auto a = project(line[0],line[1]), b = project(line[2],line[3]);
+        draw->AddLine(a,b,IM_COL32(0,0,0,155),3.f);
+        draw->AddLine(a,b,color,1.4f);
+      }
+      constexpr ImU32 colors[]{IM_COL32(255,160,54,255), IM_COL32(88,239,168,255), IM_COL32(84,185,255,255)};
+      for (int group = 0; group < 3; ++group) {
+        for (const auto& pixel : photo.samples[group]) {
+          const auto pos = project(pixel[0], pixel[1]);
+          draw->AddCircleFilled(pos, 2.5f, IM_COL32(0,0,0,215), 8);
+          draw->AddCircleFilled(pos, 1.65f, colors[group], 8);
+        }
+      }
+      draw->PopClipRect();
+    }
+  } else {
+    draw->PushClipRect(lo, hi, true);
+    draw->AddText(nullptr, 0.f, {lo.x+8,lo.y+h*.5f-12.f}, IM_COL32(173,185,199,255),
+                  photo.message.c_str(), nullptr, std::max(1.f, w-16.f));
+    draw->PopClipRect();
+  }
+  ImGui::EndGroup();
+}
+}
+
+void ReleaseGapImages()
+{
+  state.textures = {};
+  for (auto& renderer : state.renderers) renderer.reset();
+}
+
+void ResetGapReview()
+{
+  // The image reader borrows the immutable index until it returns.
+  if (state.reading.valid()) state.reading.wait();
+  state = {};
+}
+
+bool DrawGapReview(const fs::path& folder, const Json& tracks, int track, int observation,
+                   bool allow_open, const fs::path& source, void (*open_recording)(fs::path, std::string_view))
+{
+  using namespace std::chrono_literals;
+  if (!state.index) {
+    if (!state.preparing.valid()) state.preparing = std::async(std::launch::async, [folder, tracks] {
+      return IndexObjectGaps(ReadPreparedSession(folder), tracks);
+    });
+    if (state.preparing.wait_for(0s) != std::future_status::ready) {
+      ImGui::TextDisabled("Finding gaps…");
+      return false;
+    }
+    try { state.index = state.preparing.get(); }
+    catch (const std::exception& e) {
+      state.index.emplace();
+      state.error = e.what();
+      return false;
+    }
+    Filter(tracks, track, observation);
+  }
+  if (state.reading.valid() && state.reading.wait_for(0s) == std::future_status::ready) {
+    try {
+      state.data = state.reading.get();
+      const auto run = state.visible.at(state.position);
+      if (state.oriented_run != run) {
+        state.view.yaw = state.data->side_yaw;
+        state.view.pitch = .62f;
+        state.oriented_run = run;
+      }
+      state.view.Fit(state.data->preview.NearbyBounds());
+    } catch (const std::exception& e) { state.error = e.what(); }
+  }
+  ImGui::BeginDisabled(state.reading.valid());
+  const float available = ImGui::GetContentRegionAvail().x;
+  const bool compact = available < 690.f;
+  ImGui::SetNextItemWidth(compact ? 170.f : 190.f);
+  if (ImGui::Combo("##Filter", &state.filter, "All gaps\0Foreground blocks\0Before and after\0Rays through box\0Other gaps\0"))
+    Filter(tracks);
+  if (!state.visible.empty()) {
+    if (available > 435.f) ImGui::SameLine();
+    int position = state.position + 1;
+    ImGui::SetNextItemWidth(compact ? 150.f : 198.f);
+    const auto format = "Gap %d of " + std::to_string(state.visible.size());
+    bool changed = ImGui::SliderInt("##Gap", &position, 1, int(state.visible.size()), format.c_str(), ImGuiSliderFlags_AlwaysClamp);
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##Previous gap", ImGuiDir_Left)) {
+      position = position == 1 ? int(state.visible.size()) : position - 1;
+      changed = true;
+    }
+    ImGui::SameLine();
+    if (ImGui::ArrowButton("##Next gap", ImGuiDir_Right)) {
+      position = position == int(state.visible.size()) ? 1 : position + 1;
+      changed = true;
+    }
+    if (changed) {
+      state.position = position - 1;
+      Request(tracks);
+    }
+    const auto& run = Current();
+    if (run.first != run.last) {
+      const float width = compact ? 145.f : 178.f;
+      if (ImGui::GetItemRectMax().x + width + ImGui::GetStyle().ItemSpacing.x <=
+          ImGui::GetCursorScreenPos().x + available) ImGui::SameLine();
+      ImGui::SetNextItemWidth(width);
+      int frame = int(state.row - run.first + 1);
+      const auto label = "Frame %d of " + std::to_string(run.last - run.first + 1);
+      if (ImGui::SliderInt("##Gap frame", &frame, 1, int(run.last-run.first+1), label.c_str(), ImGuiSliderFlags_AlwaysClamp))
+        Request(tracks, run.first + frame - 1);
+    }
+  }
+  ImGui::EndDisabled();
+  if (state.visible.empty()) {
+    ImGui::TextWrapped("%s", state.error.empty() ? "No gaps match this filter." : state.error.c_str());
+    return false;
+  }
+  if (state.reading.valid()) { ImGui::TextDisabled("Loading camera and LiDAR views…"); return false; }
+  if (!state.error.empty()) { ImGui::TextWrapped("%s", state.error.c_str()); return false; }
+  const auto& run = Current();
+  const auto& current = tracks.at(run.track);
+  const auto& row = current.at("observations").at(state.row);
+  const auto& data = *state.data;
+  const auto frame = state.index->Find(current, state.row);
+  ImGui::AlignTextToFramePadding();
+  ImGui::Text("%s #%s    ·    %s", row.at("class_name").get_ref<const std::string&>().c_str(),
+              current.at("track_id").get_ref<const std::string&>().c_str(),
+              row.at("evidence") == "predicted_gap" ? "Tracker prediction" :
+              row.at("evidence") == "interpolated" ? "Interpolated box" : "Empty crop");
+  if (frame) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("Scan %zu", *frame + 1);
+  }
+  const bool photos = std::any_of(data.photos.begin(), data.photos.end(), [](const Photo& p) { return !p.pixels.empty(); });
+  if (photos) {
+    SameLineIfFits("Overlay");
+    ImGui::Checkbox("Overlay", &state.outline);
+  }
+  if (frame && allow_open) {
+    SameLineIfFits("Open source scan");
+    if (ImGui::SmallButton("Open source scan")) {
+      open_recording(source, row.at("frame").get_ref<const std::string&>());
+      return true;
+    }
+  }
+  if (photos && state.enlarged >= 0) {
+    SameLineIfFits("All views");
+    if (ImGui::Button("All views")) state.enlarged = -1;
+    if (state.enlarged >= 0) {
+      DrawPhoto(state.enlarged, std::max(1.f, ImGui::GetContentRegionAvail().x),
+                std::clamp(ImGui::GetContentRegionAvail().y - 85.f, 160.f, 525.f));
+      return false;
+    }
+  }
+  if (photos) {
+    const float w = std::max(1.f, (ImGui::GetContentRegionAvail().x - 2*ImGui::GetStyle().ItemSpacing.x)/3);
+    const float h = std::clamp(std::min(w*.65f, ImGui::GetContentRegionAvail().y - 300.f), 85.f, 195.f);
+    for (int i = 0; i < 3; ++i) {
+      if (i) ImGui::SameLine();
+      DrawPhoto(i, w, h);
+    }
+  }
+  DrawObjectGapPreview(data.preview, data.shape, state.view, state.inspected);
+  return false;
+}
+}

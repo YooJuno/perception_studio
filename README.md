@@ -907,13 +907,13 @@ Boreas 71.9초 주행에서 9번과 18번 스캔의 차량을 검토해 #151을 
 
 ## 움직이는 객체를 제외한 점군
 
-KITTI Raw, nuScenes, Boreas Objects 세션에서 **LiDAR → Tracks → Static background…**로 열거나, Boreas 트래킹 평가에서 수정본을 저장한 뒤 **Static map…**을 누른다. 저장한 트랙 수정본이나 원본 tracklet과 프로필을 선택한다. 여러 시각에서 움직임이 확인된 검출 박스의 내부 점을 제외한다. 반려한 박스·트래커 예측·보간 박스는 제거에 사용하지 않는다. **Approved detections only**를 켜면 삭제할 박스를 승인한 검출로 한정한다.
+KITTI Raw, nuScenes, Boreas Objects 세션에서 **LiDAR → Tracks → Static map and objects…**로 열거나, Boreas 트래킹 평가에서 수정본을 저장한 뒤 **Static map…**을 누른다. 저장한 수정본이나 원본 트랙을 연다. 현재 씬에 있는 트래커 프로필이 여러 개일 때만 목록에서 선택한다. 여러 시각에서 움직임이 확인된 검출 박스의 내부 점을 제외한다. 반려한 박스·트래커 예측·보간 박스는 제거에 사용하지 않는다. **Approved detections only**를 켜면 삭제할 박스를 승인한 검출로 한정한다.
 
 **Original**과 **Filtered**는 같은 스캔 시각의 기준 자세와 같은 복셀 크기로 만든 지도다. **Open filtered session**에서 필터링한 녹화를 열어 다른 매핑 알고리즘을 실행할 수 있다. Boreas 71.9초 주행에서 348스캔을 같은 자세로 누적했고, 346스캔에서 2,202,060점을 제외했다. 공개 차량·보행자 박스로 움직임을 분류할 수 있었던 192스캔에서 이동 박스 내부 점의 80.75%가 제거됐고, 정지 박스 내부 점의 99.80%가 남았다.
 
-**Motion filter**에서 정지·이동 판정 속도와 제거 박스 여유를 조절한다. 기본 설정은 0.30 m/s·1.00 m/s·0 m이며, 실제 값은 결과 보고서에 저장한다. 새 필터 결과 폴더를 옮겨도 원본 데이터와 연결해 앱에서 스캔·지도·주석 평가를 열 수 있다. 별도로 실행하는 검출기의 `scans.tsv`는 생성 위치의 절대 경로를 저장한다.
+**Map and filter settings**에서 정지·이동 판정 속도와 제거 박스 여유를 조절한다. 기본 설정은 0.30 m/s·1.00 m/s·0 m이며, 실제 값은 결과 보고서에 저장한다. 새 필터 결과 폴더를 옮겨도 원본 데이터와 연결해 앱에서 스캔·지도·주석 평가를 열 수 있다. 별도로 실행하는 검출기의 `scans.tsv`는 생성 위치의 절대 경로를 저장한다.
 
-nuScenes 검출 결과의 **Review tracks... → Static background...**에서 트랙을 불러오거나 검출 실행 폴더의 `track-review/tracklets.jsonl`을 직접 고를 수 있다. 원본 트랙은 **Motion filter → Use measured nuScenes sweeps for motion**을 지원한다. 확인된 실측 스윕에서 속도를 계산하고 선택한 키프레임의 박스만 필터링한다. 저장한 수정본을 불러오면 검수 상태를 기존 방식으로 처리한다. 실측 스윕을 쓴 결과에는 지원 스윕 수와 입력을 식별할 수 있는 해시를 저장한다.
+nuScenes 검출 결과의 **Review tracks... → Static map and objects…**에서 트랙을 불러오거나 검출 실행 폴더의 `track-review/tracklets.jsonl`을 직접 고를 수 있다. 원본 트랙에서 객체 누적을 끈 경우 **Map and filter settings → Use measured nuScenes sweeps for motion**을 지원한다. 확인된 실측 스윕에서 속도를 계산하고 선택한 키프레임의 박스만 필터링한다. 저장한 수정본을 불러오면 검수 상태를 기존 방식으로 처리한다. 실측 스윕을 쓴 결과에는 지원 스윕 수와 입력을 식별할 수 있는 해시를 저장한다.
 
 ```sh
 "$python" tools/session_runs.py tracks "$prepared" "$run/tracks.tsv" \
@@ -933,7 +933,7 @@ KITTI 00 예제의 141개 스캔에서 정적 지도 15,987,036점을 생성했�
 
 ### 가려진 배경 복원 검증
 
-**Static map benchmark… → Check background recovery**에서 움직이는 물체 뒤의 배경을 비교한다. KTH 정답으로 현재 스캔의 가림 영역을 정하고 과거 10개 스캔으로만 후보를 만든다. 이후 5개 스캔에서 드러난 배경 중 현재 스캔에 없던 지점을 기준으로 25cm 이내 복원 여부를 판정한다. 표에서 방법을 바꾸면 같은 위치에서 결과를 볼 수 있다. **All scans in table**을 끄면 선택한 스캔만 집계한다.
+**Static map benchmark… → Check background recovery**에서 움직이는 물체 뒤의 배경을 비교한다. KTH 정답으로 현재 스캔의 가림 영역을 정하고 과거 10개 스캔으로만 후보를 만든다. 이후 5개 스캔에서 드러난 배경 중 현재 스캔에 없던 지점을 기준으로 25cm 이내 복원 여부를 판정한다. **Compare alignment methods**에서 지표를 펼치거나 상단 목록에서 방법을 바꾸면 같은 위치에서 결과를 볼 수 있다. **All scans in table**을 끄면 선택한 스캔만 집계한다.
 
 | KITTI 00 예제 8개 구간 | 복원한 기준 복셀 / 2,593 | 확인된 후보 | 빈 공간과 충돌한 후보 | 미확인 후보 |
 | --- | ---: | ---: | ---: | ---: |
@@ -945,9 +945,13 @@ KITTI 00 예제의 141개 스캔에서 정적 지도 15,987,036점을 생성했�
 
 ### 검수 트랙의 객체 점군 누적
 
-**Tracks → Static background…**에서 저장한 ReviewedTracklets JSON과 프로필을 선택하고 **Accumulate reviewed objects**를 켠다. **Object voxel (m)**와 **Box inset (m)**를 정한 뒤 **Create filtered recording**을 누른다. 결과의 **Object clouds**에서 객체와 관측을 고르고 **Single scan / Accumulated**를 전환한다. **Maps**에서는 같은 자세와 복셀을 적용한 원본·동적 점 제거 지도를 비교한다. **Open saved result…**에서 이전 결과의 summary.json을 다시 연다.
+**Tracks → Static map and objects…**에서 원본 `tracklets.jsonl` 또는 검수본 `tracks.json`을 열고 **Build object clouds and review gaps → Build map and objects**를 선택한다. 원본을 쓰면 별도 작업 사본을 생성한다. 기존 검수본과 승인 상태는 그대로 유지된다. 복셀 크기·박스 여백은 **Map and filter settings**에서 조절한다.
 
-**Next evidence frame → Ray evidence**에서 예측·보간 박스나 점 추출이 비어 있는 박스를 확인한다. 그 박스를 지나는 실제 LiDAR 반환점이 박스 앞, 안, 뒤 어느 곳에 있는지 색으로 표시한다. 경계 10cm 이내의 모호한 반환점은 따로 집계한다. 최소 5개 반환점에서 한 위치가 80% 이상일 때만 우세하다고 표시한다. 회색 점군은 다른 프레임에서 누적한 객체 형상이며 색 점과 함께 보고 **Open source scan**으로 원본 구간을 연다. [레이 기반 LiDAR 관측 모델](https://www.ipb.uni-bonn.de/wp-content/papercite-data/pdf/hornung13auro.pdf#page=4)
+- **Object clouds**에서 객체와 관측을 고른 뒤 단일 스캔과 누적 형상을 비교한다. **Review this gap**을 누르면 해당 관측으로 이동한다.
+- **Review gaps**에서 예측·보간 박스와 점이 없는 관측을 연속 구간으로 확인한다. **Before and after**는 직전과 직후에 모두 실측이 있는 구간만 표시한다. 같은 시계 기준 50 ms 이내의 보정된 카메라 영상이 있으면 박스와 라이다 반사점 표본을 겹쳐 표시한다. 영상 클릭으로 확대, **Overlay**로 표시 전환, **Open source scan**으로 원본 확인.
+- **Maps**에서 같은 자세와 복셀 크기로 만든 원본·동적 점 제거 지도를 비교한다. **Open saved result…**에서 이전 결과의 `summary.json`을 다시 연다.
+
+주황색은 박스 앞, 녹색은 내부, 파란색은 뒤의 반사점이다. 경계 10 cm 이내는 별도 집계한다. 분류 가능한 반사점이 5개 이상이고 한 위치의 비율이 80% 이상이면 그 위치를 표시한다. 회색 점군은 다른 관측에서 누적한 형상이다. 앞쪽 반사점이 많으면 가림 후보로 검토한다. 박스 위치 오류도 같은 양상을 보일 수 있다. [관측 모델](https://www.ipb.uni-bonn.de/wp-content/papercite-data/pdf/hornung13auro.pdf#page=4) · [nuScenes 두 씬 검증 결과](docs/experiments/nuscenes-gap-review.json)
 
 **Seen in 2+ scans**는 다른 관측의 반사점이 복셀 길이 두 배 안에 있는 형상만 표시한다. **Held-out scan check**는 마지막 실측 스캔을 두 템플릿에서 빼고, 그 스캔의 복셀을 전체 누적과 반복 관측 형상에 각각 대조한다. nuScenes Mini 두 씬의 94개 비교 가능한 트랙에서 6cm 안에 들어온 시험 복셀은 전체 누적 2,607/7,797, 반복 관측 829/7,797이었다. 반복 관측 조건이 형상의 범위를 크게 줄인 사례다.
 
@@ -959,7 +963,7 @@ nuScenes 결과의 **Annotation check → Evaluate official boxes**에서 같은
 
 ### 차량별 자세 정합과 검증
 
-**Static background… → Object clouds → Vehicle alignment**에서 실측 스캔이 세 장 이상인 승용차·트럭·버스를 선택한다. 표에서 방법을 바꾸면 같은 시점에서 마지막 스캔과 맞는 점과 어긋난 점을 확인할 수 있다. 마지막 스캔은 정합 기준 선택과 보정 계산에서 제외한다. 사용자가 승인한 박스와 원본 트랙은 그대로 유지한다.
+**Static map and objects… → Object clouds → Vehicle alignment**에서 실측 스캔이 세 장 이상인 승용차·트럭·버스를 선택한다. **Compare alignment methods**에서 지표를 펼치거나 상단 목록에서 방법을 바꾸면 같은 시점에서 마지막 스캔과 맞는 점과 어긋난 점을 확인할 수 있다. 마지막 스캔은 정합 기준 선택과 보정 계산에서 제외한다. 사용자가 승인한 박스와 원본 트랙은 그대로 유지한다.
 
 - **Original poses** — 앞선 스캔별 복셀 중심을 원래 객체 좌표에서 누적한다. 방법 간 점 수를 맞추기 위해 전체 점군을 다시 복셀화하지 않는다.
 - **PCL ICP** — 앞선 스캔 중 점이 가장 많은 관측에 정합한다. 후보마다 점의 20%를 별도로 남겨 개선 여부를 검사한다. 이동 20cm·회전 7°를 넘거나 관측이 부족하면 원래 자세를 유지한다.
@@ -1008,7 +1012,7 @@ python tools/lidar_research_workflow.py run --method kiss-matcher --cache ./rese
 
 nuScenes에서 자동 검출된 미검수 `car`, `bus`, `truck` 박스가 스캔 시각의 자차 원점을 수평면에서 포함하면 객체 누적에서 제외한다. `ego_vehicle` 상태와 제외 건수를 결과에 남기며, 수동 승인 및 공식 주석은 기존대로 처리한다. 같은 시각의 차량 자세가 있는 프레임에서만 이 판정을 적용한다.
 
-**Static background → Accumulate reviewed objects → Remove road points from object crops**를 켜면 LiDAR Studio의 LineFit으로 지면을 추정한다. 미검수 차량 박스의 바닥에서 15cm 이내인 지면 판정점만 객체 누적에서 뺀다. 마스크와 원본 스캔의 점 순서를 맞추고, 판정이 불명확한 점과 해당 관측을 비워 버릴 제거는 보류한다. 관측별 제외 건수와 사용한 마스크의 해시를 `objects/index.json`에 기록한다. CLI에서는 아래 객체 누적 명령에 `--object-ground-runner "$app"`을 추가한다. [LineFit 원본 구현](https://github.com/lorenwel/linefit_ground_segmentation)
+**Static map and objects → Build object clouds and review gaps → Map and filter settings → Remove road points from object crops**를 켜면 LiDAR Studio의 LineFit으로 지면을 추정한다. 미검수 차량 박스의 바닥에서 15cm 이내인 지면 판정점만 객체 누적에서 뺀다. 마스크와 원본 스캔의 점 순서를 맞추고, 판정이 불명확한 점과 해당 관측을 비워 버릴 제거는 보류한다. 관측별 제외 건수와 사용한 마스크의 해시를 `objects/index.json`에 기록한다. CLI에서는 아래 객체 누적 명령에 `--object-ground-runner "$app"`을 추가한다. [LineFit 원본 구현](https://github.com/lorenwel/linefit_ground_segmentation)
 
 결과의 objects/index.json에는 씬·트랙·원본 ID, 정수 나노초·클럭, 관측/예측/보간·검수 상태, 실제 사용한 박스·pose, 스캔 SHA-256과 원본 점 인덱스, 복셀·inset 설정이 남는다. objects/tracks.json과 objects/source-frames.jsonl은 실행에 사용한 입력 사본이다. 모델 실행 요약이 원본 tracklets 옆에서 확인되면 함께 저장한다. 단일 관측과 누적 PCD는 동일한 객체 좌표계의 XYZI 점군이다.
 

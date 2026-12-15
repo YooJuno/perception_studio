@@ -45,6 +45,7 @@ struct TrackReviewLocation {
 TrackReview ReadTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path);
 std::filesystem::path LatestTrackReviewFile(const std::filesystem::path& revisions);
 std::filesystem::path DefaultTrackReviewFile(const PreparedSession& session);
+std::vector<std::string> TrackProfilesForScene(const std::filesystem::path& path, std::string_view scene);
 const char* TrackEvidenceName(TrackEvidence evidence);
 std::array<TrackReviewLocation, 2> LocateTrackSwitch(const TrackReview& review, const TrackSwitchFocus& focus);
 std::optional<std::size_t> ConflictingTrackFrame(const ReviewTrack& first, const ReviewTrack& second);
@@ -52,6 +53,8 @@ bool CanJoinTracks(const ReviewTrack& first, const ReviewTrack& second);
 void JoinTracks(TrackReview& review, std::size_t target, std::size_t fragment);
 std::size_t ProposeTrackGaps(const TrackReview& review, ReviewTrack& track, double max_gap_s);
 std::filesystem::path ExportTrackReview(const TrackReview& review);
+std::filesystem::path SnapshotUnreviewedTracks(std::shared_ptr<const PreparedSession> session,
+    const std::filesystem::path& source, const std::filesystem::path& runs);
 
 void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path,
                      std::optional<std::size_t> initial_frame = std::nullopt);

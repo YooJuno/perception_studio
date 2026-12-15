@@ -278,6 +278,46 @@ std::filesystem::path DefaultTrackReviewFile(const PreparedSession& session)
   return std::filesystem::is_regular_file(original, status) ? original : std::filesystem::path{};
 }
 
+std::vector<std::string> TrackProfilesForScene(const std::filesystem::path& path, std::string_view scene)
+{
+  std::ifstream stream(path);
+  if (!stream) throw std::runtime_error("Cannot open this track file. Choose another file.");
+  std::set<std::string> names;
+  const auto add = [&](const Json& row) {
+    if (row.at("scene") != scene) return;
+    const auto& name = row.at("profile").get_ref<const std::string&>();
+    if (!name.empty() && name.find('\0') == std::string::npos) names.insert(name);
+  };
+  try {
+    if (path.extension() == ".json") {
+      const auto document = Json::parse(stream);
+      if (document.at("type") != "ReviewedTracklets" || !document.at("tracks").is_array())
+        throw std::runtime_error("Choose a saved track revision.");
+      for (const auto& row : document.at("tracks")) add(row);
+    } else {
+      std::string line;
+      while (std::getline(stream, line))
+        if (line.find_first_not_of(" \t\r") != std::string::npos) add(Json::parse(line));
+      if (stream.bad()) throw std::runtime_error("Could not read all tracker profiles.");
+    }
+  } catch (const Json::exception&) {
+    throw std::runtime_error("Choose a tracklets JSONL file or a saved tracks.json revision.");
+  }
+  if (names.empty()) throw std::runtime_error("No tracks for " + std::string(scene) + ". Choose the matching recording.");
+  return {names.begin(), names.end()};
+}
+
+std::filesystem::path SnapshotUnreviewedTracks(std::shared_ptr<const PreparedSession> session,
+    const std::filesystem::path& source, const std::filesystem::path& runs)
+{
+  if (!session || runs.empty() || source.extension() != ".jsonl")
+    throw std::runtime_error("Choose a recording and its original tracklets.jsonl file.");
+  auto review = ReadTrackReview(std::move(session), source);
+  // A processing input must never become the user's latest manual review.
+  review.revision_root = runs / "object-inputs";
+  return ExportTrackReview(review);
+}
+
 TrackReview ReadTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path)
 {
   std::ifstream stream(path);

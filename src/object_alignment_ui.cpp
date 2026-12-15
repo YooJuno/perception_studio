@@ -24,29 +24,42 @@ void DrawVehicleAlignment(const ObjectAlignment& result, canvas::MapView& view, 
                          {"Stationary pose", "stationary", result.stationary, result.consensus}};
   const int count = result.stationary.empty() ? 2 : 4;
   if (method >= count) method = 1;
-  ImGui::Text("ICP refined %zu of %zu earlier scans  ·  %zu held-out voxels  ·  %.0f mm match radius",
-              report.at("adjusted_scans").get<std::size_t>(), scans.size(), result.held_out.size(),
-              report.at("radius_m").get<double>() * 1000.);
-  ImGui::SetItemTooltip("The last measured crop is reserved for evaluation. Reviewed boxes stay fixed.");
-  if (ImGui::BeginTable("Vehicle shape check", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
-    for (auto label : {"Vehicle shape", "Matched", "Median distance", "90th percentile"}) ImGui::TableSetupColumn(label);
-    ImGui::TableHeadersRow();
-    for (int i = 0; i < count; ++i) {
-      const auto& score = report.at(choices[i].key);
-      ImGui::TableNextColumn();
-      if (ImGui::Selectable(choices[i].label, method == i,
-                            ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_SpanAllColumns))
-        method = i;
-      if (i >= 2) ImGui::SetItemTooltip(i == 2 ? "Common vehicle orientation, original centers" :
-                                                  "Common orientation and median center in world coordinates");
-      ImGui::TableNextColumn();
-      ImGui::Text("%zu / %zu", score.at("matched").get<std::size_t>(), result.held_out.size());
-      for (const auto* field : {"median_m", "p90_m"}) {
+  ImGui::SetNextItemWidth(175.f);
+  const char* labels[]{"Original poses", "PCL ICP", "Stationary axis", "Stationary pose"};
+  ImGui::Combo("##Vehicle method", &method, labels, count);
+  ImGui::SameLine();
+  const auto& current = report.at(choices[method].key);
+  ImGui::Text("%zu / %zu match   ·   %.1f mm median",
+              current.at("matched").get<std::size_t>(), result.held_out.size(),
+              current.at("median_m").get<double>() * 1000.);
+  ImGui::SetItemTooltip("Measured against the last scan, excluded from registration.");
+  if (ImGui::TreeNode("Compare alignment methods")) {
+    ImGui::Text("ICP refined %zu of %zu earlier scans  ·  %zu held-out voxels  ·  %.0f mm match radius",
+                report.at("adjusted_scans").get<std::size_t>(), scans.size(), result.held_out.size(),
+                report.at("radius_m").get<double>() * 1000.);
+    ImGui::SetItemTooltip("The last measured crop is reserved for evaluation. Reviewed boxes stay fixed.");
+    if (ImGui::BeginTable("Vehicle shape check", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+      for (auto label : {"Vehicle shape", "Matched", "Median distance", "90th percentile"}) ImGui::TableSetupColumn(label);
+      ImGui::TableHeadersRow();
+      for (int i = 0; i < count; ++i) {
+        const auto& score = report.at(choices[i].key);
         ImGui::TableNextColumn();
-        ImGui::Text("%.1f mm", 1000. * score.at(field).get<double>());
+        if (ImGui::Selectable(choices[i].label, method == i,
+                              ImGuiSelectableFlags_NoAutoClosePopups | ImGuiSelectableFlags_SpanAllColumns))
+          method = i;
+        if (i >= 2) ImGui::SetItemTooltip(i == 2 ? "Common vehicle orientation, original centers" :
+                                                    "Common orientation and median center in world coordinates");
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu / %zu", score.at("matched").get<std::size_t>(), result.held_out.size());
+        for (const auto* field : {"median_m", "p90_m"}) {
+          ImGui::TableNextColumn();
+          ImGui::Text("%.1f mm", 1000. * score.at(field).get<double>());
+        }
       }
+      ImGui::EndTable();
     }
-    ImGui::EndTable();
+    if (ImGui::SmallButton("Copy alignment report")) ImGui::SetClipboardText(report.dump(2).c_str());
+    ImGui::TreePop();
   }
   ImGui::Checkbox("Last scan", &show_test);
   const ImVec4 hit{.17f,.91f,.61f,1.f}, miss{1.f,.43f,.35f,1.f};
@@ -56,9 +69,6 @@ void DrawVehicleAlignment(const ObjectAlignment& result, canvas::MapView& view, 
     ImGui::SameLine();
     ImGui::TextColored(miss, "Unmatched");
   }
-  ImGui::SameLine();
-  if (ImGui::SmallButton("Copy alignment report")) ImGui::SetClipboardText(report.dump(2).c_str());
-  ImGui::SetItemTooltip("Frame identities, rigid transforms, rejection reasons and held-out scores");
   if (ImGui::TreeNode("Review frame corrections")) {
     const char* methods[]{"", "icp", "oriented", "stationary"};
     const auto* field = method ? VehicleTransform(methods[method]) : "";

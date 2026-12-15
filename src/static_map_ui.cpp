@@ -2,6 +2,7 @@
 #include "static_map.hpp"
 #include "mapping_canvas.hpp"
 #include "object_gap_preview.hpp"
+#include "gap_review_ui.hpp"
 #include "object_alignment_ui.hpp"
 #include "vehicle_revision.hpp"
 #include "content_digest.hpp"
@@ -26,7 +27,7 @@ namespace {
 namespace fs = std::filesystem;
 namespace mapping = lidar_viewer::mapping;
 namespace canvas = lidar_viewer::mapping_ui;
-constexpr auto kTitle = "Static background";
+constexpr auto kTitle = "Static map and objects";
 enum class PickInput { Tracks, Result, AnnotationDataset, AnnotationComparison, VehicleDraft };
 lidar_viewer::FileDialog picker;
 lidar_viewer::TrainingJob filtering;
@@ -38,7 +39,20 @@ std::optional<StaticSceneSummary> summary;
 std::optional<MapPair> result;
 fs::path tracklets, runs, filtered;
 std::string scene, error;
-std::array<char, 120> profile{};
+std::string profile;
+std::future<std::vector<std::string>> reading_profiles;
+std::future<fs::path> preparing_input;
+std::vector<std::string> profiles;
+
+void RefreshProfiles()
+{
+  profiles.clear();
+  error.clear();
+  if (!tracklets.empty())
+    reading_profiles = std::async(std::launch::async, [file = tracklets, selected_scene = scene] {
+      return TrackProfilesForScene(file, selected_scene);
+    });
+}
 bool approved_only{}, show{}, accumulate_objects{}, can_audit{};
 bool remove_object_ground{};
 ImVec2 dialog_viewport_size{};
@@ -66,7 +80,7 @@ struct ObjectPurity {
 std::vector<std::optional<ObjectPurity>> object_purity;
 std::array<char, 120> object_search{};
 int object_index{}, observation_index{}, object_display = 1;
-bool repeated_shape{};
+bool repeated_shape{}, has_gaps{};
 struct ObjectPointSets {
   std::array<std::vector<Vec3>, 3> points;
   std::optional<ObjectAlignment> alignment;
@@ -200,6 +214,8 @@ std::vector<std::optional<ObjectPurity>> ReadObjectPurity(const fs::path& file,
 
 void ReadObjects(std::string_view selected_track = {}, std::string_view selected_frame = {})
 {
+  ResetGapReview();
+  has_gaps = false;
   object_report = {};
   vehicle_picks.clear();
   vehicle_draft.clear();
@@ -229,6 +245,7 @@ void ReadObjects(std::string_view selected_track = {}, std::string_view selected
   for (const auto& track : report.at("tracks")) {
     if (!track.at("observations").is_array() || track.at("observations").empty())
       throw std::runtime_error("An object cloud track has no observations");
+    for (const auto& row : track.at("observations")) has_gaps |= row.contains("visibility");
   }
   object_purity = ReadObjectPurity(path.parent_path() / "point-purity.json", contents, report.at("tracks"));
   object_digest = ContentSha256(contents);
@@ -447,12 +464,17 @@ void LoadStaticResult(const fs::path& source, std::string_view selected_track = 
   result.reset();
   ReadObjects(selected_track, selected_frame);
   ReadAnnotationContext();
-  result_page = object_report.is_null() ? 0 : 1;
+  result_page = object_report.is_null() ? 0 : selected_frame.empty() ? 1 : 3;
   if (summary->posed_frames >= 2) Build();
 }
 
 void Poll()
 {
+  if (reading_profiles.valid() && reading_profiles.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    profiles = reading_profiles.get();
+    if (std::find(profiles.begin(), profiles.end(), profile) == profiles.end())
+      profile = profiles.size() == 1 ? profiles.front() : std::string{};
+  }
   if (saving_vehicle.valid() && saving_vehicle.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     vehicle_draft = saving_vehicle.get();
     vehicle_picks.clear();
@@ -463,14 +485,8 @@ void Poll()
     std::vector<Vec3> bounds = object_points[1];
     bounds.insert(bounds.end(), object_points[0].begin(), object_points[0].end());
     if (object_gap) {
-      bounds.insert(bounds.end(), object_gap->box.begin(), object_gap->box.end());
-      if (object_display == 2) {
-        const auto corner = object_gap->box.back();
-        const float limit = 9.f * canvas::Dot(corner, corner);
-        for (const auto& group : object_gap->returns)
-          for (const auto& point : group)
-            if (canvas::Dot(point, point) <= limit) bounds.push_back(point);
-      }
+      const auto evidence = object_display == 2 ? object_gap->NearbyBounds() : object_gap->box;
+      bounds.insert(bounds.end(), evidence.begin(), evidence.end());
     }
     object_view.Fit(bounds);
   }
@@ -490,6 +506,7 @@ void Poll()
         LoadStaticResult(picked->path);
       } else {
         tracklets = std::move(picked->path);
+        RefreshProfiles();
         accumulate_objects = tracklets.extension() == ".json";
         approved_only = false;
         motion.use_nuscenes_sweeps = false;
@@ -507,6 +524,7 @@ void Poll()
       }
       summary = ReadStaticSceneSummary(filtered);
       ReadObjects();
+      result_page = object_report.is_null() ? 0 : 1;
       ReadAnnotationContext();
       if (summary->posed_frames >= 2) Build();
     }
@@ -533,59 +551,82 @@ void Poll()
   }
 }
 
-void DrawInput(const PreparedSession& session, bool busy)
+void DrawInput(const std::shared_ptr<const PreparedSession>& recording, bool busy)
 {
-  ImGui::BeginDisabled(busy || filtering.Running() || rebuilding.valid() || object_loading.valid() || picker.Active());
-  if (ImGui::Button("Open saved result...")) {
-    picking = PickInput::Result;
-    picker.OpenFile(runs);
+  const auto& session = *recording;
+  const bool nu_scenes = HasNuScenesStaticScans(session, scene);
+  const auto start = [&](const fs::path& input) {
+    filtered = StartStaticScene(filtering, session, scene, input, profile, approved_only, runs,
+                                motion, accumulate_objects, object_voxel, object_inset,
+                                nu_scenes && accumulate_objects && !approved_only && remove_object_ground);
+  };
+  if (preparing_input.valid()) {
+    if (preparing_input.wait_for(std::chrono::seconds(0)) == std::future_status::ready)
+      start(preparing_input.get());
+    else ImGui::TextDisabled("Preparing a copy of the original tracks…");
+    return;
   }
-  ImGui::EndDisabled();
+  if (filtering.Running()) return;
+  ImGui::BeginDisabled(busy || filtering.Running() || rebuilding.valid() || object_loading.valid() ||
+                       picker.Active() || reading_profiles.valid());
   ImGui::TextUnformatted(scene.c_str());
-  ImGui::BeginDisabled(busy || filtering.Running() || picker.Active());
-  const bool choose = ImGui::Button("Track file...");
+  const bool choose = ImGui::Button(tracklets.empty() ? "Choose track file…" : "Change tracks…");
   if (!tracklets.empty()) {
     ImGui::SameLine();
     ImGui::TextUnformatted(tracklets.filename().u8string().c_str());
-    if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", tracklets.u8string().c_str());
+    ImGui::SetItemTooltip("%s", tracklets.u8string().c_str());
   }
-  ImGui::SetNextItemWidth(125.f);
-  ImGui::InputText("Tracker profile", profile.data(), profile.size());
-  const bool nu_scenes = HasNuScenesStaticScans(session, scene);
-  if (tracklets.extension() == ".json") {
-    ImGui::Checkbox("Approved detections only", &approved_only);
-    ImGui::Checkbox("Accumulate reviewed objects", &accumulate_objects);
+  if (reading_profiles.valid()) ImGui::TextDisabled("Reading tracker profiles…");
+  if (profiles.size() > 1) {
+    ImGui::SetNextItemWidth(260.f);
+    if (ImGui::BeginCombo("Tracker profile", profile.empty() ? "Choose a profile" : profile.c_str())) {
+      for (const auto& name : profiles)
+        if (ImGui::Selectable(name.c_str(), name == profile)) profile = name;
+      ImGui::EndCombo();
+    }
+  }
+  const bool revision = tracklets.extension() == ".json";
+  if (!profiles.empty()) {
+    if (ImGui::Checkbox("Build object clouds and review gaps", &accumulate_objects) && accumulate_objects)
+      motion.use_nuscenes_sweeps = false;
+    if (!revision && accumulate_objects)
+      ImGui::TextDisabled("Uses a separate copy. No detections will be approved.");
+  }
+  if (!profiles.empty() && ImGui::TreeNode("Map and filter settings")) {
+    if (profiles.size() == 1) ImGui::TextDisabled("Profile   %s", profile.c_str());
+    if (revision) ImGui::Checkbox("Approved detections only", &approved_only);
     if (accumulate_objects) {
-      ImGui::SetNextItemWidth(125.f);
+      ImGui::SetNextItemWidth(150.f);
       ImGui::SliderFloat("Object voxel (m)", &object_voxel, .01f, .5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-      ImGui::SetNextItemWidth(125.f);
+      ImGui::SetNextItemWidth(150.f);
       ImGui::SliderFloat("Box inset (m)", &object_inset, 0.f, .5f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
       if (nu_scenes && !approved_only) {
         ImGui::Checkbox("Remove road points from object crops", &remove_object_ground);
         ImGui::SetItemTooltip("LineFit ground removal near the bottom of unreviewed vehicle boxes.");
       }
     }
-  }
-  ImGui::SetNextItemWidth(125.f);
-  ImGui::SliderFloat("Map voxel (m)", &voxel, .2f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
-  if (ImGui::TreeNode("Motion filter")) {
+    ImGui::SetNextItemWidth(150.f);
+    ImGui::SliderFloat("Map voxel (m)", &voxel, .2f, 2.f, "%.2f", ImGuiSliderFlags_AlwaysClamp);
     ImGui::SetNextItemWidth(160.f);
     ImGui::InputDouble("Stationary speed (m/s)", &motion.stationary_m_s, .05, 0., "%.3f");
     ImGui::SetNextItemWidth(160.f);
     ImGui::InputDouble("Moving speed (m/s)", &motion.moving_m_s, .05, 0., "%.3f");
     ImGui::SetNextItemWidth(160.f);
     ImGui::InputDouble("Box padding (m)", &motion.padding_m, .05, 0., "%.3f");
-    if (nu_scenes && !NuScenesSweepDetectionRun(tracklets).empty()) {
+    if (!accumulate_objects && nu_scenes && !NuScenesSweepDetectionRun(tracklets).empty())
       ImGui::Checkbox("Use measured nuScenes sweeps for motion", &motion.use_nuscenes_sweeps);
-      if (ImGui::IsItemHovered()) ImGui::SetTooltip("Estimate speed with confirmed measured sweeps. The result keeps the selected keyframes.");
-    }
     ImGui::TreePop();
   }
   const bool valid_motion = motion.Valid();
-  if (!valid_motion) ImGui::TextWrapped("Set increasing nonnegative speeds and nonnegative box padding.");
-  ImGui::BeginDisabled(tracklets.empty() || profile.front() == '\0' || !valid_motion);
-  const bool run = PrimaryAction("Create filtered recording");
+  if (!valid_motion) ImGui::TextWrapped("In Map and filter settings, use increasing nonnegative speeds and nonnegative box padding.");
+  ImGui::BeginDisabled(profiles.empty() || profile.empty() || !valid_motion);
+  const bool run = PrimaryAction(accumulate_objects ? "Build map and objects" : "Create filtered recording");
   ImGui::EndDisabled();
+  SameLineIfFits("Open saved result…");
+  if (ImGui::Button("Open saved result…")) {
+    picking = PickInput::Result;
+    picker.OpenFile(runs);
+  }
   ImGui::EndDisabled();
   if (choose) {
     picking = PickInput::Tracks;
@@ -593,9 +634,9 @@ void DrawInput(const PreparedSession& session, bool busy)
   }
   if (run) {
     error.clear();
-    filtered = StartStaticScene(filtering, session, scene, tracklets, profile.data(), approved_only, runs,
-                               motion, accumulate_objects, object_voxel, object_inset,
-                               nu_scenes && accumulate_objects && !approved_only && remove_object_ground);
+    if (accumulate_objects && !revision)
+      preparing_input = std::async(std::launch::async, SnapshotUnreviewedTracks, recording, tracklets, runs);
+    else start(tracklets);
   }
 }
 
@@ -661,24 +702,15 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
       observation_index = scan - 1;
       LoadObjectPoints();
     }
-    int gap = -1;
-    for (int offset = 1; offset < count; ++offset) {
-      const auto index = (static_cast<std::size_t>(observation_index) + static_cast<std::size_t>(offset)) % observations.size();
-      if (observations[index].contains("visibility")) {
-        gap = static_cast<int>(index);
-        break;
-      }
-    }
-    if (gap >= 0) {
-      SameLineIfFits("Next evidence frame");
-      if (ImGui::SmallButton("Next evidence frame")) {
-        observation_index = gap;
-        object_display = 2;
-        LoadObjectPoints();
-      }
-    }
   } else if (count == 1) {
     ImGui::TextDisabled("1 track scan");
+  }
+  if (object_display != 3 && observations.at(observation_index).contains("visibility")) {
+    SameLineIfFits("Review this gap");
+    if (ImGui::SmallButton("Review this gap")) {
+      ResetGapReview();
+      result_page = 3;
+    }
   }
   ImGui::RadioButton("Single scan", &object_display, 0);
   ImGui::SameLine();
@@ -693,7 +725,7 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
     SameLineIfFits("Ray evidence");
     ImGui::RadioButton("Ray evidence", &object_display, 2);
   }
-  ImGui::SameLine();
+  SameLineIfFits("Top view");
   if (ImGui::Checkbox("Top view", &object_view.top))
     object_view.Fit(object_display == 2 && object_gap ? object_gap->box : object_points[1]);
   if ((object_display == 1 || object_display == 2) && track.value("repeat_points", std::size_t{})) {
@@ -740,68 +772,75 @@ bool DrawObjects(bool busy, void (*open_recording)(fs::path, std::string_view))
     return false;
   }
   const auto& observation = observations.at(observation_index);
-  ImGui::Text("%zu measured returns from %zu scans · %zu accumulated voxels",
-    track.at("measured_points").get<std::size_t>(), track.at("measured_scans").get<std::size_t>(),
-    track.at("points").get<std::size_t>());
-  if (static_cast<std::size_t>(object_index) < object_purity.size() && object_purity[object_index]) {
-    const auto& purity = *object_purity[object_index];
-    if (purity.evaluated) {
-      ImGui::TextWrapped("Semantic purity %.1f%% | %zu ego returns",
-        100. * purity.matching / purity.evaluated, purity.ego);
-    } else ImGui::TextWrapped("Semantic purity unavailable (no labeled returns)");
-    if (ImGui::BeginItemTooltip()) {
-      ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.f);
-      ImGui::TextWrapped("nuScenes Panoptic labels · %zu of %zu labeled returns match their reported class",
-        purity.matching, purity.evaluated);
-      if (purity.top_other_points)
-        ImGui::TextWrapped("Most common other label %s · %zu returns", purity.top_other_class.c_str(), purity.top_other_points);
-      if (purity.void_points || purity.unknown)
-        ImGui::TextWrapped("%zu void and %zu unknown returns excluded", purity.void_points, purity.unknown);
-      if (const auto without_ego = purity.evaluated - purity.ego; purity.ego && without_ego)
-        ImGui::Text("Purity excluding ego %.1f%% (%zu labeled returns)", 100. * purity.matching / without_ego, without_ego);
-      ImGui::PopTextWrapPos();
-      ImGui::EndTooltip();
-    }
-  }
-  ImGui::TextUnformatted(ObjectObservationLabel(observation.at("status").get_ref<const std::string&>(),
-    observation.at("evidence").get_ref<const std::string&>()));
-  ImGui::SetItemTooltip("LiDAR frame %s", observation.at("frame").get_ref<const std::string&>().c_str());
-  if (object_gap) {
-    SameLineIfFits("Open source scan");
-    ImGui::BeginDisabled(busy || object_loading.valid());
-    const bool open = ImGui::SmallButton("Open source scan");
-    ImGui::EndDisabled();
-    if (open) {
-      open_recording(summary->original, observation.at("frame").get_ref<const std::string&>());
-      return true;
-    }
-  }
-  if (observation.value("overlap_points", 0) > 0)
-    ImGui::TextDisabled("%zu ambiguous overlapping returns excluded", observation.at("overlap_points").get<std::size_t>());
-  if (const auto removed = observation.value("ground_points_removed", std::size_t{}))
-    ImGui::TextDisabled("%zu ground-classified returns removed", removed);
-  if (const auto check = track.find("held_out_shape"); check != track.end() && check->is_object() &&
-      ImGui::TreeNode("Held-out scan check")) {
-    const auto n = check->at("reference_voxels").get<std::size_t>();
-    ImGui::TextDisabled("%zu test voxels · %.0f mm match radius", n, check->at("tolerance_m").get<double>() * 1000.);
-    for (const auto* name : {"all_observed", "repeat_observed"}) {
-      const auto& score = check->at(name);
-      const auto label = std::string_view(name) == "all_observed" ? "All measured voxels" : "Seen in 2+ training scans";
-      if (!score.is_null()) {
-        ImGui::Text("%s · %zu / %zu matched · %.0f mm median", label, score.at("within_tolerance").get<std::size_t>(),
-                    n, score.at("median_distance_m").get<double>() * 1000.);
+  if (object_display == 0 && observations.at(observation_index).at("status") != "measured")
+    ImGui::TextDisabled("%s", ObjectObservationLabel(observation.at("status").get_ref<const std::string&>(),
+                         observation.at("evidence").get_ref<const std::string&>()));
+  if (ImGui::TreeNode("Scan details")) {
+    ImGui::Text("%zu measured returns from %zu scans · %zu accumulated voxels",
+      track.at("measured_points").get<std::size_t>(), track.at("measured_scans").get<std::size_t>(),
+      track.at("points").get<std::size_t>());
+    if (static_cast<std::size_t>(object_index) < object_purity.size() && object_purity[object_index]) {
+      const auto& purity = *object_purity[object_index];
+      if (purity.evaluated) {
+        ImGui::TextWrapped("Semantic purity %.1f%% | %zu ego returns",
+          100. * purity.matching / purity.evaluated, purity.ego);
+      } else ImGui::TextWrapped("Semantic purity unavailable (no labeled returns)");
+      if (ImGui::BeginItemTooltip()) {
+        ImGui::PushTextWrapPos(ImGui::GetFontSize() * 32.f);
+        ImGui::TextWrapped("nuScenes Panoptic labels · %zu of %zu labeled returns match their reported class",
+          purity.matching, purity.evaluated);
+        if (purity.top_other_points)
+          ImGui::TextWrapped("Most common other label %s · %zu returns", purity.top_other_class.c_str(), purity.top_other_points);
+        if (purity.void_points || purity.unknown)
+          ImGui::TextWrapped("%zu void and %zu unknown returns excluded", purity.void_points, purity.unknown);
+        if (const auto without_ego = purity.evaluated - purity.ego; purity.ego && without_ego)
+          ImGui::Text("Purity excluding ego %.1f%% (%zu labeled returns)", 100. * purity.matching / without_ego, without_ego);
+        ImGui::PopTextWrapPos();
+        ImGui::EndTooltip();
       }
     }
-    ImGui::BeginDisabled(busy || object_loading.valid());
-    const bool open = ImGui::SmallButton("Open held-out scan");
-    ImGui::EndDisabled();
-    ImGui::TreePop();
-    if (open) {
-      open_recording(summary->original, check->at("frame").get_ref<const std::string&>());
-      return true;
+    ImGui::TextUnformatted(ObjectObservationLabel(observation.at("status").get_ref<const std::string&>(),
+      observation.at("evidence").get_ref<const std::string&>()));
+    ImGui::SetItemTooltip("LiDAR frame %s", observation.at("frame").get_ref<const std::string&>().c_str());
+    if (object_gap) {
+      SameLineIfFits("Open source scan");
+      ImGui::BeginDisabled(busy || object_loading.valid());
+      const bool open = ImGui::SmallButton("Open source scan");
+      ImGui::EndDisabled();
+      if (open) {
+        ImGui::TreePop();
+        open_recording(summary->original, observation.at("frame").get_ref<const std::string&>());
+        return true;
+      }
     }
+    if (observation.value("overlap_points", 0) > 0)
+      ImGui::TextDisabled("%zu ambiguous overlapping returns excluded", observation.at("overlap_points").get<std::size_t>());
+    if (const auto removed = observation.value("ground_points_removed", std::size_t{}))
+      ImGui::TextDisabled("%zu ground-classified returns removed", removed);
+    if (const auto check = track.find("held_out_shape"); check != track.end() && check->is_object() &&
+        ImGui::TreeNode("Held-out scan check")) {
+      const auto n = check->at("reference_voxels").get<std::size_t>();
+      ImGui::TextDisabled("%zu test voxels · %.0f mm match radius", n, check->at("tolerance_m").get<double>() * 1000.);
+      for (const auto* name : {"all_observed", "repeat_observed"}) {
+        const auto& score = check->at(name);
+        const auto label = std::string_view(name) == "all_observed" ? "All measured voxels" : "Seen in 2+ training scans";
+        if (!score.is_null()) {
+          ImGui::Text("%s · %zu / %zu matched · %.0f mm median", label, score.at("within_tolerance").get<std::size_t>(),
+                      n, score.at("median_distance_m").get<double>() * 1000.);
+        }
+      }
+      ImGui::BeginDisabled(busy || object_loading.valid());
+      const bool open = ImGui::SmallButton("Open held-out scan");
+      ImGui::EndDisabled();
+      ImGui::TreePop();
+      if (open) {
+        ImGui::TreePop();
+        open_recording(summary->original, check->at("frame").get_ref<const std::string&>());
+        return true;
+      }
+    }
+  ImGui::TreePop();
   }
-  ImGui::TextDisabled("Object coordinates in metres · geometric box crops");
   if (object_loading.valid()) ImGui::TextDisabled("Reading object clouds...");
   const auto& shape = object_points[repeated_shape ? 2 : 1];
   if (object_display == 2 && object_gap) {
@@ -1061,20 +1100,36 @@ bool DrawAnnotationAudit(bool busy, void (*open_recording)(fs::path, std::string
   return true;
 }
 
-bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
+void DrawResultTabs()
 {
   if (!object_report.is_null() || can_audit) {
     ImGui::BeginDisabled(auditing.Running());
-    ImGui::RadioButton("Maps", &result_page, 0);
+    const auto page = [&](const char* name, int value) {
+      if (value != 0) SameLineIfFits(name);
+      ImGui::PushStyleColor(ImGuiCol_Button, result_page == value ? ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive) : ImVec4{});
+      if (ImGui::Button(name)) result_page = value;
+      ImGui::PopStyleColor();
+    };
+    page("Maps", 0);
     if (!object_report.is_null()) {
-      ImGui::SameLine();
-      ImGui::RadioButton("Object clouds", &result_page, 1);
+      page("Object clouds", 1);
+      if (has_gaps) page("Review gaps", 3);
     }
-    if (can_audit) {
-      ImGui::SameLine();
-      ImGui::RadioButton("Annotation check", &result_page, 2);
-    }
+    if (can_audit) page("Annotation check", 2);
     ImGui::EndDisabled();
+    if (!vehicle_picks.empty() && result_page != 1)
+      ImGui::TextWrapped("Save or clear the selected corrections in Object clouds before opening another recording.");
+    ImGui::Separator();
+  }
+}
+
+bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
+{
+  if (!object_report.is_null() || can_audit) {
+    if (result_page == 3 && has_gaps && !object_report.is_null())
+      return DrawGapReview(filtered, object_report.at("tracks"), object_index, observation_index,
+                           !busy,
+                           summary->original, open_recording);
     if (result_page == 1) return DrawObjects(busy, open_recording);
     if (result_page == 2) return DrawAnnotationAudit(busy, open_recording);
   }
@@ -1105,7 +1160,7 @@ bool DrawResult(bool busy, void (*open_recording)(fs::path, std::string_view))
 
 void OpenStaticResult(const fs::path& folder, std::string_view selected_track, std::string_view selected_frame)
 {
-  if (filtering.Running() || auditing.Running() || rebuilding.valid() || object_loading.valid() || saving_vehicle.valid())
+  if (preparing_input.valid() || filtering.Running() || auditing.Running() || rebuilding.valid() || object_loading.valid() || saving_vehicle.valid())
     throw std::runtime_error("Wait for the current static background job");
   LoadStaticResult(folder, selected_track, selected_frame);
   show = true;
@@ -1147,8 +1202,8 @@ void OpenStaticMap(std::string selected_scene, fs::path tracks, std::string_view
   object_points = {};
   object_gap.reset();
   result_page = 0;
-  profile.fill('\0');
-  std::copy_n(selected_profile.begin(), std::min(selected_profile.size(), profile.size() - 1), profile.begin());
+  profile = selected_profile;
+  RefreshProfiles();
   summary.reset();
   result.reset();
   selected = 1;
@@ -1175,14 +1230,17 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
   dialog_viewport_size = size;
   try {
     Poll();
-    if (!summary && session) DrawInput(*session, busy);
+    if (!summary && session) DrawInput(session, busy);
     if (filtering.Running()) {
       ImGui::TextDisabled("%s", filtering.Stopping() ? "Canceling..." : "Filtering moving-object points...");
       ImGui::BeginDisabled(filtering.Stopping());
       if (ImGui::Button("Cancel")) filtering.Cancel();
       ImGui::EndDisabled();
     }
-    if (summary) {
+    if (summary) DrawResultTabs();
+    const bool cannot_leave = busy || !vehicle_picks.empty() || saving_vehicle.valid() ||
+                              progress || object_loading.valid() || picker.Active();
+    if (summary && (result_page == 0 || (object_report.is_null() && !can_audit))) {
       ImGui::Text("%zu points removed across %zu / %zu scans", summary->removed_points, summary->changed_scans, summary->frames);
       if (summary->motion_support_sweeps)
         ImGui::TextDisabled("Motion estimated with %zu measured sweeps", summary->motion_support_sweeps);
@@ -1190,7 +1248,7 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
         ImGui::TextDisabled("%zu observations skipped because the scan pose or LiDAR box is missing", summary->missing_geometry_or_pose);
       if (summary->posed_frames != summary->frames) ImGui::TextDisabled("%zu scans have a reference pose", summary->posed_frames);
       if (!filtering.Running() && !auditing.Running() && !progress) {
-        ImGui::BeginDisabled(busy);
+        ImGui::BeginDisabled(cannot_leave);
         const bool open = PrimaryAction("Open filtered session");
         ImGui::EndDisabled();
         if (open) {
@@ -1199,7 +1257,7 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
         }
       }
     }
-    if (progress) {
+    if (progress && result_page == 0) {
       const auto total = summary->posed_frames * 2;
       const auto count = progress->completed.load();
       ImGui::Text("Building maps from shared poses · %zu / %zu", count, total);
@@ -1208,12 +1266,12 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
       if (ImGui::Button("Cancel map build")) progress->cancel.store(true);
       ImGui::EndDisabled();
     }
-    if ((result || !object_report.is_null() || can_audit) && DrawResult(busy, open_recording)) ImGui::CloseCurrentPopup();
+    if ((result || !object_report.is_null() || can_audit) && DrawResult(cannot_leave, open_recording)) ImGui::CloseCurrentPopup();
   } catch (const std::exception& problem) {
     error = problem.what();
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::BeginDisabled(filtering.Running() || auditing.Running() || progress || object_loading.valid() || saving_vehicle.valid());
+  ImGui::BeginDisabled(preparing_input.valid() || reading_profiles.valid() || filtering.Running() || auditing.Running() || progress || object_loading.valid() || saving_vehicle.valid());
   if (ImGui::Button(vehicle_picks.empty() ? "Close" : "Discard selection and close")) {
     picker.Cancel();
     ImGui::CloseCurrentPopup();
