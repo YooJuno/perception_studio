@@ -34,6 +34,29 @@ def compile_cell(xml, cell):
     return spec.compile()
 
 
+def outline(model, data, geom, vertical):
+    """Project the actual contacting primitive along 32 support directions."""
+    import mujoco as mj
+    dims = [0, vertical]
+    matrix = data.geom_xmat[geom].reshape(3, 3)[dims]
+    theta = np.arange(32) * (2 * np.pi / 32)
+    axis = np.c_[np.cos(theta), np.sin(theta)] @ matrix
+    size = model.geom_size[geom]
+    kind = model.geom_type[geom]
+    if kind == mj.mjtGeom.mjGEOM_BOX:
+        local = np.sign(axis) * size
+    else:
+        if kind == mj.mjtGeom.mjGEOM_CYLINDER:
+            normal = axis[:, :2]
+            normal = normal / np.maximum(np.linalg.norm(normal, axis=1, keepdims=True), 1e-12)
+            local = np.c_[normal * size[0], np.zeros(len(axis))]
+        else:
+            local = axis * size[0]
+        local[:, 2] += np.sign(axis[:, 2]) * size[1]
+    points = (local @ matrix.T + data.geom_xpos[geom, dims]).round(6)
+    return points[np.any(points != np.roll(points, 1, axis=0), axis=1)].tolist()
+
+
 def equipment_contact(model, data):
     for contact in data.contact:
         for a, b in (contact.geom, contact.geom[::-1]):
@@ -45,5 +68,6 @@ def equipment_contact(model, data):
                 links = np.vstack((data.xanchor, data.site("attachment_site").xpos, tip))
                 return dict(box=int(name.split("_")[1]), link=link, point_m=contact.pos.round(6).tolist(),
                             links_m=links.round(6).tolist(),
+                            outlines_m=[outline(model, data, b, axis) for axis in (1, 2)],
                             joints_deg=np.degrees(data.qpos).round(6).tolist())
     return None

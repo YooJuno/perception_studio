@@ -25,6 +25,7 @@
 | Dataset lab | 강건 정합, sparse bundle adjustment, TSDF 메쉬, SIFT/ORB·원본 SuperPoint/LightGlue와 RGB-D 센서 보정. 소형 NeRF RGB/RGB-D와 Gaussian Splatting CPU 학습·저장 가중치 렌더, 분리 촬영 평가, 동일 픽셀 비교와 NeRF 밀도 메쉬 추출. 원본 3DGS 입력과 평가 카메라 내보내기. BOP 전체 꼭짓점 MSSD·MSPD·ADD·ADI를 원본과 대조. 작업 취소, 도구별 최근 결과, 결과 묶음 내보내기와 이동 후 재열기. [범위·사용법](DATASET_LAB.md) |
 | 산업용 3D 시점 비교·누적 | RGB-D 결과에 마스크의 관측점·CAD 표본 저장, 정합한 점군의 CAD 표본 관측률·잔차 비교. XYZ-IBD 네 촬영에서 단일·센서 제외·전체 센서 합의의 가상 TCP 오차를 BOP 주석으로 채점. 고정 14개 BOP 입력 다운로드, CPU/CUDA 실행 선택과 센서별 결과 재검토. |
 | 산업용 3D 자세 보정 검증 | PCL ICP로 다른 시점의 깊이를 맞춘 후 제외한 촬영 위에 CAD를 겹쳐 비교. XYZ-IBD의 세 센서에서 제외 시점 잔차, inlier 비율, BOP 위치·회전 오차 저장. [공개 RGB-D](https://xyz-ibd.github.io/) |
+| 관절 자세 사이 설비 검사 | 관절각 선형 보간과 이동 한계로 가상 박스 간섭 검사. XYZ-IBD 부품 15의 후퇴 표본 90–100 mm 사이에서 10 mm 가상 박스와의 손목 접촉 재현. [실험 조건과 한계](DATASET_LAB.md#관절-자세-사이의-설비-접촉) |
 | 가상 설비와 로봇 팔의 접촉 | 가상 기둥과 선반 두 개를 배치한 XYZ-IBD 실험에서 센서·접근·후퇴를 통과한 조건은 첫 후보 255건, 대체 후보 포함 264건. [접촉 위치와 관절 자세 검수](DATASET_LAB.md#가상-설비와의-접촉-검사) |
 | 파지 후 가상 팔의 수직 후퇴 | 선택한 관절 자세에서 손목 방향을 유지하며 베이스 Z축으로 100mm 후퇴. XYZ-IBD의 센서·접근 통과 건 중 X=0.50m에서 313/315, X=0.72m에서 204/261건이 전 구간 표본을 통과. [후퇴 조건과 한계](DATASET_LAB.md#수직-후퇴-검사) |
 | 로봇 접근 실패 시 대체 파지 | XYZ-IBD의 같은 촬영·부품·모델 안에서 두 센서가 고른 다음 자세로 변경. 가상 UR5e의 원점 X=0.72 m에서 접근 실패 87건 중 8건에 대체 자세가 있었고, 3건은 평가용 센서 검사도 통과. [원본 재검증](experiments/xyzibd-arm-alternatives.json) |

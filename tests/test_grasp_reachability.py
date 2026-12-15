@@ -3,15 +3,56 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from types import SimpleNamespace
+from unittest.mock import patch
 
 import numpy as np
 
+from tools.grasp_sweep import EquipmentSweep, PROTOCOL, separated
 from tools.grasp_workcell import layout
 from tools.grasp_arm import Arm, flange_target, mount, wrap_near
 from tools.grasp_reachability import checked_pose, read
 
 
 class GraspReachTest(unittest.TestCase):
+    def test_subdivision_preserves_unwrapped_motion_and_fails_closed(self):
+        sweep = EquipmentSweep.__new__(EquipmentSweep)
+        sweep.model = None
+        sweep.state = SimpleNamespace(qpos=np.zeros(6), ncon=0)
+        def forward(model, data):
+            data.ncon = int(abs(data.qpos[0] - 3.15) < 1e-9)
+        sweep.mj = SimpleNamespace(mj_fwdPosition=forward)
+        sweep._clear = lambda half_delta: False
+        with patch("tools.grasp_sweep.equipment_contact", return_value={"link": "tool"}) as contact:
+            result = sweep.check(np.full(6, 3.1), np.full(6, 3.3))
+            self.assertEqual(result["interval"]["fraction"], .25)
+            contact.assert_called_once()
+        with patch.dict(PROTOCOL, max_nodes=3):
+            self.assertEqual(sweep.check(np.zeros(6), np.ones(6)), "unresolved_clearance")
+            self.assertEqual(sweep.nodes, 3)
+        self.assertFalse(separated(.01, .01))
+        self.assertTrue(separated(.011, .01))
+
+    def test_sweep_in_approach_and_retreat_order(self):
+        arm = Arm.__new__(Arm)
+        arm.home = np.zeros(6)
+        arm.limits = np.tile([-3., 3.], (6, 1))
+        arm.ik = lambda pose: [np.full(6, pose[2, 3])]
+        arm.configuration = lambda pose, q: (q, 0., 0., np.zeros((7, 3)))
+        edges = []
+        def check(a, b):
+            edges.append((a[0], b[0]))
+            return "unresolved_clearance" if len(edges) == 2 else None
+        arm.sweep = SimpleNamespace(check=check)
+        result = arm.solve(np.eye(4), .05)
+        self.assertEqual(result["passed_samples"], 2)
+        self.assertEqual(result["reasons"], ["unresolved_clearance"])
+        np.testing.assert_allclose(edges, [[-.01, 0], [-.02, -.01]], atol=1e-8)
+        edges.clear()
+        result = arm.retreat(np.eye(4), {"joints_deg": [0.] * 6})
+        self.assertEqual(result["passed_samples"], 1)
+        np.testing.assert_allclose(edges, [[0, .01], [.01, .02]], atol=1e-8)
+
     def test_equipment_layout(self):
         self.assertIsNone(layout(None, .16))
         post = [.48, .16, .28, .12, .08, .56]

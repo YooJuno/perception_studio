@@ -11,6 +11,7 @@ import numpy as np
 from grasp_reachability import parts, read, REV, REPO
 from research_source import pinned_checkout
 from grasp_workcell import compile_cell, layout
+from grasp_sweep import PROTOCOL
 
 
 def require(condition, message):
@@ -49,6 +50,51 @@ def check_contacts(model, data, report):
     return dict(counts)
 
 
+def check_intervals(model, data, report):
+    """Independent fixed sampling of accepted edges, plus replay of both ends of every interval witness."""
+    if "equipment_sweep" not in report:
+        return {}
+    require(report["equipment_sweep"] == PROTOCOL and "workcell" in report, "Unexpected sweep settings")
+    counts = Counter()
+
+    def replay(q):
+        data.qpos[:] = np.radians(q)
+        mujoco.mj_fwdPosition(model, data)
+        require(data.ncon == 0, "Unexpected intermediate contact")
+
+    for path in report["paths"]:
+        prev = None
+        for phase, segment in (("approach", path), ("retreat", path.get("retreat"))):
+            if not segment:
+                continue
+            for point in segment["samples"]:
+                q = np.asarray(point["joints_deg"])
+                if prev is not None:
+                    for i in range(1, 8):
+                        replay(prev + (q - prev) * (i / 8))
+                        counts["intermediate_poses"] += 1
+                    counts["intervals"] += 1
+                prev = q
+            if "unresolved_clearance" in segment["reasons"]:
+                counts["unresolved"] += 1
+            hit = segment.get("contact", {})
+            if "interval" not in hit:
+                continue
+            edge = hit["interval"]
+            start, end = (np.asarray(edge[key]) for key in ("start_deg", "end_deg"))
+            t = edge["fraction"]
+            anchor = segment["samples"][0]["joints_deg"] if phase == "approach" else prev
+            require(np.allclose(end if phase == "approach" else start, anchor, atol=1e-6, rtol=0),
+                    "Interval does not join the recorded motion")
+            require(0 < t < 1 and np.max(np.abs(end - start)) <= 12.00001 and
+                    np.allclose(start + t * (end - start), hit["joints_deg"], atol=1e-6, rtol=0),
+                    "Invalid interpolated joint pose")
+            replay(start)
+            replay(end)
+            counts["intermediate_contacts"] += 1
+    return dict(equipment_sweep=dict(PROTOCOL, **counts))
+
+
 def audit(xml, source, fingerprint, report):
     require(report["source_sha256"] == fingerprint and report["menagerie_revision"] == REV, "Wrong source")
     x, y, z, yaw, tool = report["fixture"]
@@ -57,6 +103,7 @@ def audit(xml, source, fingerprint, report):
     model = compile_cell(xml, cell)
     data = mujoco.MjData(model)
     contacts = check_contacts(model, data, report)
+    sweep = check_intervals(model, data, report)
     c, s = math.cos(math.radians(yaw)), math.sin(math.radians(yaw))
     rotation = np.array([[c, s, 0], [s, -c, 0], [0, 0, -1]])
     checks, worst_mm, worst_deg = 0, 0., 0.
@@ -162,7 +209,7 @@ def audit(xml, source, fingerprint, report):
             lifted += int(path.get("retreat", {}).get("status") == "reachable")
         paired[label] = dict(sensor=clear, approach=approach, retreat=lifted if report.get("retreat") else None)
     require(paired["first"]["approach"] == report["summary"]["paired_opening"]["both"], "Incorrect count")
-    return dict(**(dict(workcell=cell, rejected_contacts=contacts) if cell else {}),
+    return dict(**sweep, **(dict(workcell=cell, rejected_contacts=contacts) if cell else {}),
                 paired_opening_passes=paired, retry=dict(recovered), fixture=report["fixture"],
                 counts=report["summary"], paired_opening_clear_blocked=dict(failed),
                 checks=checks, retreat_checks=retreat_checks, worst_tip_mm=round(worst_mm, 6), worst_axis_deg=round(worst_deg, 6))

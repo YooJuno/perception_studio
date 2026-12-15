@@ -232,7 +232,9 @@ def main():
                   retreat=dict(axis="base_z", sample_count=RETREAT_STEPS, spacing_m=SPACING_M),
                   joint_limits_rad=arm.limits.tolist())
     if cell:
+        from grasp_sweep import PROTOCOL
         result["workcell"] = cell
+        result["equipment_sweep"] = PROTOCOL
     raw = json.dumps(result, separators=(",", ":"), allow_nan=False)
     if len(raw) > 16_000_000:
         raise ValueError("Report too large, run a single part")

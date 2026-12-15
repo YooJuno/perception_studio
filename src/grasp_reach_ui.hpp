@@ -11,7 +11,7 @@ struct GraspReachView {
   nlohmann::json result;
   const nlohmann::json* selected{};
   int method = 3, filter = 0, index = 0, step = 5;
-  bool use_retry{}, show_contact{true};
+  bool use_retry{}, show_contact{true}, has_intervals{};
   bool Settings();
   void Load(nlohmann::json data);
   const nlohmann::json* Draw(bool has_source);

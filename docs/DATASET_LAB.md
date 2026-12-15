@@ -266,7 +266,7 @@ XYZ-IBD 장면 30의 21개 부품·4개 촬영에서 두 센서로 폭과 깊이
 
 대체 후보 선정에는 평가 센서를 쓰지 않는다. 대체 후 평가 센서 통과 수가 달라지는 이유다. 네 가지 선택 방법 전체에서 설비를 포함한 관절 표본 30,790개를 재검사하고, 저장한 거부 자세에서 접근 접촉 239건과 후퇴 접촉 2건을 재현했다. [검증 수치와 설비 좌표](experiments/xyzibd-virtual-equipment.json)
 
-10 mm 간격의 관절 자세에 대한 검사다. 표본 사이의 연속 충돌, 운반할 부품의 형상과 하중, 임의의 실제 설비와의 간섭은 검증하지 않았다.
+이 표는 10 mm 간격의 자세만 검사한 기존 실험이다. 아래의 구간 검사에서도 기둥·선반 조건의 통과 수는 같았다.
 
 ```sh
 .venv/bin/python tools/grasp_reachability.py "$cache" --input grasp-study/report.json \
@@ -274,4 +274,25 @@ XYZ-IBD 장면 30의 21개 부품·4개 촬영에서 두 센서로 폭과 깊이
   --equipment .5 0 .82 .5 .30 .05 --output arm-cell
 "$cache/ur5e-ik-v1/bin/python" tools/grasp_arm_audit.py "$cache" grasp-study/report.json \
   arm-0.50/report.json arm-cell/report.json
+```
+
+### 관절 자세 사이의 설비 접촉
+
+새 보고서에서 가상 설비를 사용하면 10 mm 간격의 목표 자세 사이도 검사한다. 기존 보고서는 **Recheck reach**로 갱신한다.
+
+1. **XYZ-IBD → All 21 parts → Check arm reach**에서 기본 위치(X=0.50 m, Y=0, Z=1 m, yaw=0°, 공구 길이 160 mm)를 사용한다.
+2. **Arm setup…**에서 기존 박스를 모두 제거하고 **10 mm test box → Recheck reach**를 누른다.
+3. **Two sensors + opening → Between poses**에서 부품 15, 촬영 37, GG-CNN2의 첫 후보를 연다. 외곽선은 접촉한 손목의 충돌 형상, 흰 원은 접촉점이다. **Show passed samples**로 직전 자세와 비교한다.
+
+이 가상 박스는 실제 XYZ-IBD 후보에서 추출한 경로의 검출 누락을 재현하도록 배치했다. 기존 접근 6개와 후퇴 10개 자세는 모두 통과했다. 후퇴 목표 90 mm와 100 mm 사이의 관절 변위 50% 지점에서 두 번째 손목 링크가 박스에 닿았다. 표시한 비율은 접촉을 확인한 보간 위치다. 최초 접촉 시각이나 손끝 이동률을 의미하지 않는다.
+
+각 관절각을 선형 보간한다. 구간 중간 자세에서 팔·공구의 충돌 형상과 고정 박스의 투영 간격을 계산한다. 관절별 회전 반경 상한과 각변위의 곱을 더해 계산한 이동 한계보다 간격이 크면 그 구간을 통과시킨다. 나머지는 구간을 이등분해 다시 확인한다. 최대 깊이 12 또는 구간당 1,023회 계산 후에도 간격이 불확실하면 해당 관절 해를 제외하고 **Clearance uncertain**으로 구분한다.
+
+[두 실험의 재검사 결과](experiments/xyzibd-equipment-sweep.json)에서 중복 경로를 제외한 통과 구간 18,553개를 별도의 균등 분할 방식으로 다시 확인했다. 각 구간의 양 끝을 제외한 7개 위치, 총 129,871개 중간 자세에서 추가 접촉은 없었다. 이 구간 검사는 가상 팔·공구와 지정한 고정 박스 사이에만 적용한다. 팔 자체 접촉과 베이스 평면은 기존 표본 검사만 사용한다. 운반물, 실제 제어기의 보간 방식, 실물 장비의 보정 오차는 평가하지 않았다.
+
+```sh
+.venv/bin/python tools/grasp_reachability.py "$cache" --input grasp-study/report.json \
+  --fixture .5 0 1 0 .16 --equipment .757123 -.134826 .582028 .01 .01 .01 --output arm-thin
+"$cache/ur5e-ik-v1/bin/python" tools/grasp_arm_audit.py "$cache" grasp-study/report.json \
+  arm-cell/report.json arm-thin/report.json
 ```

@@ -59,6 +59,16 @@ int main(int argc, char** argv)
     catch (const std::exception&) { continue; }
     throw std::runtime_error("Accepted an invalid equipment contact");
   }
+  auto interval = segment;
+  auto& edge = interval["contact"]["interval"];
+  edge = {{"fraction", .5}, {"start_deg", {-1,0,0,0,0,0}}, {"end_deg", {1,0,0,0,0,0}}};
+  workcell::Validate(interval, boxes, true);
+  for (double fraction : {0., .2, 1.}) {
+    edge["fraction"] = fraction;
+    try { workcell::Validate(interval, boxes, true); }
+    catch (const std::exception&) { continue; }
+    throw std::runtime_error("Accepted inconsistent intermediate contact");
+  }
   const auto fixture = Example();
   ValidateGraspFolds(fixture);
   auto wrong = fixture;

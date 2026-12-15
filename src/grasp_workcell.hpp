@@ -31,7 +31,17 @@ inline Boxes Read(const json& report)
   return result;
 }
 
-inline void Validate(const json& segment, const Boxes& boxes)
+inline bool Swept(const json& report)
+{
+  if (!report.contains("equipment_sweep")) return false;
+  const auto& protocol = report.at("equipment_sweep");
+  if (!report.contains("workcell") || protocol.at("method") != "joint_linear_projection_v1" ||
+      protocol.at("max_depth") != 12 || protocol.at("max_nodes") != 1023 || protocol.at("tolerance_m") != 1e-7)
+    throw std::runtime_error("Unexpected equipment sweep settings");
+  return true;
+}
+
+inline void Validate(const json& segment, const Boxes& boxes, bool swept = false)
 {
   const auto& reasons = segment.at("reasons");
   if (!reasons.is_array() || (std::find(reasons.begin(), reasons.end(), "equipment") != reasons.end()) != segment.contains("contact"))
@@ -44,6 +54,32 @@ inline void Validate(const json& segment, const Boxes& boxes)
     throw std::runtime_error("Invalid equipment contact");
   for (double q : hit.at("joints_deg").get<std::array<double, 6>>())
     if (!std::isfinite(q)) throw std::runtime_error("Invalid contact joints");
+  if (hit.contains("outlines_m")) {
+    const auto& outlines = hit.at("outlines_m");
+    if (!outlines.is_array() || outlines.size() != 2) throw std::runtime_error("Invalid contact projections");
+    for (const auto& polygon : outlines) {
+      if (!polygon.is_array() || polygon.size() < 3 || polygon.size() > 32)
+        throw std::runtime_error("Invalid contact outline");
+      for (const auto& point : polygon) {
+        if (!point.is_array() || point.size() != 2) throw std::runtime_error("Invalid outline vertex");
+        for (double x : point.get<std::array<double, 2>>())
+          if (!std::isfinite(x) || std::abs(x) > 8.) throw std::runtime_error("Invalid outline coordinate");
+      }
+    }
+  }
+  if (hit.contains("interval")) {
+    const auto& interval = hit.at("interval");
+    const auto t = interval.at("fraction").get<double>();
+    if (!swept || !(t > 0. && t < 1.) || interval.at("start_deg").size() != 6 || interval.at("end_deg").size() != 6)
+      throw std::runtime_error("Invalid equipment sweep interval");
+    for (int i = 0; i < 6; ++i) {
+      const double a = interval.at("start_deg").at(i).get<double>();
+      const double b = interval.at("end_deg").at(i).get<double>();
+      if (!std::isfinite(a) || !std::isfinite(b) || std::abs(a - b) > 12.00001 ||
+          std::abs(a + t * (b - a) - hit.at("joints_deg").at(i).get<double>()) > 1e-6)
+        throw std::runtime_error("Invalid interpolated equipment contact");
+    }
+  }
   const auto check = [](const json& point) {
     if (!point.is_array() || point.size() != 3) throw std::runtime_error("Invalid contact point");
     for (double x : point.get<std::array<double, 3>>())

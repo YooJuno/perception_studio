@@ -4,8 +4,10 @@ import math
 import numpy as np
 
 if __package__:
+    from .grasp_sweep import EquipmentSweep
     from .grasp_workcell import compile_cell, equipment_contact
 else:
+    from grasp_sweep import EquipmentSweep
     from grasp_workcell import compile_cell, equipment_contact
 
 MAX_STEP = math.radians(12)
@@ -40,12 +42,16 @@ def wrap_near(q, previous, limits):
 
 
 class Arm:
+    sweep = None
+
     def __init__(self, xml, cell=None):
         import mujoco as mj
         from ur_analytic_ik import ur5e
         self.ik = ur5e.inverse_kinematics
         self.mj = mj
         m = self.m = compile_cell(xml, cell)
+        if cell:
+            self.sweep = EquipmentSweep(m, cell)
         self.d = mj.MjData(m)
         self.site = m.site("attachment_site").id
         self.floor_geoms = np.flatnonzero(m.geom_group == 3)
@@ -102,7 +108,7 @@ class Arm:
             pose = goal.copy()
             pose[:3, 3] += step * offset
             solutions = np.asarray(self.ik(pose), dtype=float).reshape(-1, 6)
-            following, reasons, contact = {}, set(), None
+            following, reasons, contact, contact_path = {}, set(), None, None
             for raw in solutions:
                 if not np.isfinite(raw).all():
                     continue
@@ -128,12 +134,28 @@ class Arm:
                     if step and np.max(np.abs(q - prev)) > MAX_STEP:
                         reasons.add("discontinuous")
                         continue
+                    if step and self.sweep is not None:
+                        # Approach is solved backwards. Check the stored joint
+                        # precision, in the order the arm would actually move.
+                        pair = [q, prev] if backward else [prev, q]
+                        start, end = np.radians(np.degrees(pair).round(6))
+                        issue = self.sweep.check(start, end)
+                        if isinstance(issue, dict):
+                            if contact_path is None:
+                                contact, contact_path = issue, history
+                            reasons.add("equipment")
+                            continue
+                        if issue:
+                            reasons.add(issue)
+                            continue
                     entry = dict(joints_deg=np.degrees(q).round(6).tolist(), links_m=links.round(6).tolist(),
                                  margin_deg=round(math.degrees(margin), 6), residual_mm=round(error * 1000, 6),
                                  residual_deg=round(math.degrees(angle), 7))
                     following.setdefault(tuple(q), (history + [entry], q))
             if not following:
                 path, _ = min(frontier, key=lambda item: np.linalg.norm(item[1] - self.home))
+                if contact_path is not None:
+                    path = contact_path
                 return dict(status="blocked", passed_samples=len(path), reasons=sorted(reasons) or ["no_ik"],
                             samples=path[::-1] if backward else path, **({"contact": contact} if contact else {}))
             frontier = list(following.values())
@@ -152,9 +174,10 @@ class Arm:
                 return result
             if best is None or result["passed_samples"] > best["passed_samples"]:
                 best = result
-            else:
-                if result["passed_samples"] == best["passed_samples"]:
-                    best["reasons"] = sorted(set(best["reasons"] + result["reasons"]))
-                    if "contact" in result and "contact" not in best:
-                        best["contact"] = result["contact"]
+            elif result["passed_samples"] == best["passed_samples"]:
+                reasons = sorted(set(best["reasons"] + result["reasons"]))
+                # Keep the chosen witness with its own IK history and wrist flip.
+                if "contact" in result and ("contact" not in best or "interval" in result["contact"]):
+                    best = result
+                best["reasons"] = reasons
         return best
