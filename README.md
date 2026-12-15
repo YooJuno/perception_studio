@@ -764,6 +764,8 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 #### 카메라·LiDAR 융합 신경망 학습
 
+저장한 결과는 **Vision → Tools → Driving models → Trajectory review → Saved simulations**에서 연다. 데이터셋별 최신 **Fusion network**를 선택하면 가장 길게 재생할 수 있는 구간이 먼저 열린다. **Play**로 재생하고 **Input check**로 카메라·LiDAR 특징을 학습 구간의 평균값으로 바꾼 실험을 비교한다.
+
 **Trajectory review**에서 센서 비교를 마친 뒤 **Baseline models → + Fusion network · CPU**를 선택하고 **Run sensor feedback**을 누른다. 앱이 NAVSIM 전용 Python 환경을 준비한다. **+ Fusion network · CUDA**를 선택하면 기존 CUDA용 NAVSIM 환경 폴더를 지정할 수 있다. 데이터는 현재 비교에 사용한 nuScenes Mini 또는 KITTI Raw 녹화를 그대로 쓴다.
 
 - 각 주행을 한 번씩 평가용으로 남기고 나머지 주행에서 10 epoch씩 학습한다. 카메라별 48×24 흑백 영상, LiDAR 2 m 격자(26×20, 높이 두 구간), 과거 이동 1.5초가 입력이다.

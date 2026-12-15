@@ -1,6 +1,7 @@
 #pragma once
 
 #include <algorithm>
+#include <array>
 #include <set>
 #include <cmath>
 #include <filesystem>
@@ -33,11 +34,16 @@ struct Segment {
   std::vector<double> times;
 };
 
+struct Score {
+  double ade{}, fde{};
+};
+
 struct Training {
   int frames{}, epochs{};
   double ade{}, fde{}, ridge_ade{}, ridge_fde{};
   std::string device;
   std::set<std::string> scenes;
+  std::optional<std::array<Score, 3>> checks;
 };
 
 struct Review {
@@ -100,7 +106,7 @@ inline Review Parse(const Json& report, const fs::path& file)
     Training record{model.at("frames").get<int>(), model.at("epochs").get<int>(),
                     Number(model.at("ade_m")), Number(model.at("fde_m")),
                     Number(model.at("ridge_ade_m")), Number(model.at("ridge_fde_m")),
-                    model.at("device").get<std::string>(), {}};
+                    model.at("device").get<std::string>(), {}, {}};
     if (record.frames <= 0 || record.epochs <= 0 || record.ade < 0 || record.fde < 0 ||
         record.ridge_ade < 0 || record.ridge_fde < 0 || (record.device != "cpu" && record.device != "cuda"))
       throw std::runtime_error("Invalid fusion training results");
@@ -111,6 +117,7 @@ inline Review Parse(const Json& report, const fs::path& file)
       if (!record.scenes.insert(fold.at("test_scene").get<std::string>()).second)
         throw std::runtime_error("Repeated evaluation scene");
     }
+    if (folds.front().contains("input_check")) record.checks.emplace();
     double ade = 0., fde = 0.;
     int frames = 0;
     for (const auto& fold : folds) {
@@ -123,6 +130,19 @@ inline Review Parse(const Json& report, const fs::path& file)
           train.size() + 1 != record.scenes.size() || train.size() != fold.at("training_scenes").size() ||
           !std::includes(record.scenes.begin(), record.scenes.end(), train.begin(), train.end()))
         throw std::runtime_error("Inconsistent fusion training split");
+      if (fold.contains("input_check") != record.checks.has_value())
+        throw std::runtime_error("Missing sensor check for a training split");
+      if (record.checks) {
+        std::size_t i = 0;
+        for (const auto* name : {"camera", "lidar", "both"}) {
+          const auto& score = fold.at("input_check").at(name);
+          const auto ma = Number(score.at("ade_m")), mf = Number(score.at("fde_m"));
+          if (ma < 0. || mf < 0.) throw std::runtime_error("Invalid sensor check");
+          auto& avg = (*record.checks)[i++];
+          avg.ade += ma * count / record.frames;
+          avg.fde += mf * count / record.frames;
+        }
+      }
       frames += count;
       ade += count * a;
       fde += count * f;
@@ -204,6 +224,13 @@ inline Review Parse(const Json& report, const fs::path& file)
     }
     review.segments.push_back(std::move(segment));
   }
+  if (review.network) {
+    // Start with the longest available neural rollout, even if every run terminated early.
+    const auto duration = [](const Segment& s) { return s.times[s.policies[4].frames.size()-1]; };
+    const auto longest = std::max_element(review.segments.begin(), review.segments.end(),
+                                        [&](const auto& a, const auto& b) { return duration(a) < duration(b); });
+    review.selected = static_cast<int>(std::distance(review.segments.begin(), longest));
+  }
   return review;
 }
 
@@ -212,6 +239,39 @@ inline Review Read(const fs::path& file)
   if (fs::file_size(file) > 64 * 1024 * 1024) throw std::runtime_error("Feedback report too large");
   std::ifstream source(file);
   return Parse(Json::parse(source), file);
+}
+
+struct Recent {
+  fs::path file;
+  std::string label;
+};
+
+inline std::vector<Recent> RecentRuns(const fs::path& folder)
+{
+  std::vector<std::pair<fs::file_time_type, fs::path>> files;
+  std::error_code ec;
+  if (folder.empty() || !fs::is_directory(folder, ec)) return {};
+  for (const auto& entry : fs::directory_iterator(folder, fs::directory_options::skip_permission_denied)) {
+    auto path = entry.path() / "result" / "report.json";
+    if (!fs::is_regular_file(path, ec) || fs::file_size(path, ec) > 64 * 1024 * 1024) continue;
+    const auto time = fs::last_write_time(path, ec);
+    if (!ec) files.emplace_back(time, std::move(path));
+  }
+  std::sort(files.rbegin(), files.rend());
+  std::vector<Recent> recent;
+  std::set<std::string> added;
+  for (const auto& file : files) {
+    try {
+      const auto run = Read(file.second);
+      const auto label = run.dataset + (run.network ? " · Fusion network" : " · Baseline models");
+      if (!added.insert(label).second) continue;
+      recent.push_back({file.second, label + " · " + std::to_string(run.segments.size()) + " segments"});
+      if (added.size() == 4) break;
+    } catch (const std::exception&) {
+      // Skip unrelated or incomplete reports.
+    }
+  }
+  return recent;
 }
 
 void Draw(Review& review);

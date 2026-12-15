@@ -62,4 +62,12 @@ int main()
   reject("/network/ade_m", 0.);
   reject("/segments/0/scene", "untrained");
   reject("/policies/4", "unexpected");
+  for (auto& fold : data["network"]["folds"])
+    for (const auto name : {"camera", "lidar", "both"})
+      fold["input_check"][name] = Json{{"ade_m", 1.}, {"fde_m", 2.}};
+  data["network"]["folds"][1]["input_check"]["lidar"]["ade_m"] = 2.;
+  result = Parse(data, "drive/report.json");
+  if (!result.network->checks || result.network->checks->at(1).ade != 1.5)
+    throw std::runtime_error("Wrong aggregate input sensitivity");
+  reject("/network/folds/0/input_check/camera/ade_m", -1.);
 }

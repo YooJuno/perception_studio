@@ -54,6 +54,21 @@ def weights(module):
     return {k: t.detach().cpu().numpy().copy() for k, t in module.state_dict().items()}
 
 
+def input_check(model, data, train, test, args):
+    """Restore the same weights and history for each training-mean replacement."""
+    camera, lidar, history = args
+    average_camera = data["camera"][train].mean(0).round().astype(np.uint8)
+    average_lidar = data["lidar"][train].mean(0)
+    cam = torch.as_tensor(average_camera, device=camera.device).expand_as(camera)
+    grid = torch.as_tensor(average_lidar, device=lidar.device).expand_as(lidar)
+    scores = {}
+    for mode, views, points in (("camera", cam, lidar), ("lidar", camera, grid), ("both", cam, grid)):
+        predicted = model(views, points, history).cpu().numpy() + data["prior"][test]
+        errors = np.linalg.norm(predicted-data["reference"][test], axis=-1)
+        scores[mode] = dict(ade_m=float(errors.mean()), fde_m=float(errors[:, -1].mean()))
+    return scores
+
+
 def fit(data, held, path, device):
     train = np.flatnonzero(data["scene"] != held)
     test = np.flatnonzero(data["scene"] == held)
@@ -101,9 +116,10 @@ def fit(data, held, path, device):
         torch.testing.assert_close(net.eval()(*args), pred, rtol=0, atol=0)
         xy = pred.cpu().numpy()+data["prior"][test]
         errors = np.linalg.norm(xy-data["reference"][test], axis=-1)
+        checks = input_check(restored, data, train, test, args)
     metrics = dict(test_scene=held, training_scenes=training_scenes, training_frames=len(train), test_frames=len(test),
                    checkpoint=path.name, sha256=hashlib.sha256(path.read_bytes()).hexdigest(), update_l2=changes,
-                   loss=losses, ade_m=float(errors.mean()), fde_m=float(errors[:, -1].mean()))
+                   loss=losses, input_check=checks, ade_m=float(errors.mean()), fde_m=float(errors[:, -1].mean()))
     return restored, dict(metrics=metrics, predictions=dict(zip(data["frame"][test], xy.tolist())))
 
 

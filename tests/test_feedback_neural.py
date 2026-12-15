@@ -69,6 +69,8 @@ class NeuralFeedbackTests(unittest.TestCase):
             data["camera"][9:] = 0
             data["lidar"][9:] = 0.
             b = train(2)
+            self.assertEqual(set(a["metrics"]["input_check"]), {"camera", "lidar", "both"})
+            self.assertGreater(b["metrics"]["input_check"]["both"]["ade_m"], 400.)
             self.assertNotEqual(a["predictions"], b["predictions"])
             self.assertGreater(b["metrics"]["ade_m"], 400.)
             self.assertEqual(a["metrics"]["training_scenes"], ["train"])

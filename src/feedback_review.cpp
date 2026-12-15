@@ -13,6 +13,38 @@ void Value(std::optional<double> value, const char* format, double scale = 1.)
 }
 }
 
+static void InputCheck(const Training& net)
+{
+  if (!net.checks) return;
+  if (ImGui::GetContentRegionAvail().x > 875.f) ImGui::SameLine();
+  if (ImGui::SmallButton("Input check")) ImGui::OpenPopup("##SensorInputs");
+  if (!ImGui::BeginPopup("##SensorInputs")) return;
+  ImGui::Text("3 s forecast   ·   %d held-out frames", net.frames);
+  const auto width = std::min(530.f, ImGui::GetMainViewport()->WorkSize.x - 50.f);
+  if (ImGui::BeginTable("##InputMetrics", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH, {width, 0.f})) {
+    ImGui::TableSetupColumn("Network input", ImGuiTableColumnFlags_WidthStretch, 2.f);
+    for (auto name : {"ADE", "FDE", "ADE change"})
+      ImGui::TableSetupColumn(name, ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableHeadersRow();
+    const char* labels[] = {"Recorded inputs", "Mean cameras", "Mean LiDAR", "Both means"};
+    for (int i = 0; i < 4; ++i) {
+      const auto score = i == 0 ? Score{net.ade, net.fde} : (*net.checks)[i-1];
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn(); ImGui::TextUnformatted(labels[i]);
+      Value(score.ade, "%.3f m");
+      Value(score.fde, "%.3f m");
+      ImGui::TableNextColumn();
+      if (i) ImGui::Text("%+.3f m", score.ade - net.ade);
+      else ImGui::TextDisabled("-");
+    }
+    ImGui::EndTable();
+  }
+  ImGui::PushTextWrapPos(ImGui::GetCursorPosX()+width);
+  ImGui::TextDisabled("Replace inputs with training averages. The network and motion history stay fixed. Negative change means lower error.");
+  ImGui::PopTextWrapPos();
+  ImGui::EndPopup();
+}
+
 void Draw(Review& review)
 {
   ImGui::SameLine();
@@ -68,6 +100,7 @@ void Draw(Review& review)
     ImGui::SetItemTooltip("Recorded poses, before simulation. Each drive is held out once.\n"
                           "NAVSIM TransFuser block, Studio encoders and planner. %d epochs per split on %s.",
                           net.epochs, net.device.c_str());
+    InputCheck(net);
   }
   const int count_policies = static_cast<int>(clip.policies.size());
   const float table_height = ImGui::GetTextLineHeightWithSpacing() * (count_policies + 1) + 32.f;

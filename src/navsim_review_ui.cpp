@@ -558,6 +558,27 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       try { picker.OpenDirectory(root.empty() ? fs::current_path() : root); }
       catch (const std::exception& problem) { error = problem.what(); }
     }
+    if (!reports_root.empty()) {
+      static std::vector<feedback::Recent> recent;
+      ImGui::SameLine();
+      if (ImGui::Button("Saved simulations")) {
+        try {
+          recent = feedback::RecentRuns(reports_root);
+          ImGui::OpenPopup("##StoredFeedback");
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      if (ImGui::BeginPopup("##StoredFeedback")) {
+        if (recent.empty()) ImGui::TextDisabled("Run sensor feedback after comparing cameras and LiDAR.");
+        else ImGui::TextDisabled("Latest by dataset and model");
+        for (const auto& item : recent) {
+          if (ImGui::Selectable(item.label.c_str())) {
+            try { OpenNavsimReview(item.file); }
+            catch (const std::exception& problem) { error = problem.what(); }
+          }
+        }
+        ImGui::EndPopup();
+      }
+    }
     ImGui::EndDisabled();
     if (feedback_review && (!planning.rows.empty() || !scenes.empty())) {
       ImGui::SameLine();
@@ -624,7 +645,7 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
           planning.dataset == "nuScenes" && (!session || (!session->frames.empty() && session->frames.front().dataset == "nuscenes"));
       std::error_code ec;
       const bool ready = fs::is_regular_file(home / "waymax" / "runtime.json", ec);
-      if (ImGui::GetContentRegionAvail().x > 910.f) ImGui::SameLine();
+      if (ImGui::GetContentRegionAvail().x > 1190.f) ImGui::SameLine();
       ImGui::BeginDisabled(!same_source || picker.Active() || review_worker.Active());
       if (ImGui::Button(ready ? "Run sensor feedback" : "Prepare Waymax and run")) {
         try {
