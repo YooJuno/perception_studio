@@ -1,4 +1,5 @@
 #include "feedback_review.hpp"
+#include <chrono>
 
 using namespace perception::feedback;
 
@@ -70,4 +71,28 @@ int main()
   if (!result.network->checks || result.network->checks->at(1).ade != 1.5)
     throw std::runtime_error("Wrong aggregate input sensitivity");
   reject("/network/folds/0/input_check/camera/ade_m", -1.);
+
+  const auto folder = fs::temp_directory_path() /
+    ("trajectory-analysis-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+  if (!RecentRuns(folder).empty() || !fs::create_directory(folder)) throw std::runtime_error("Expected a clean folder");
+  const auto simulation = folder / "simulation" / "result";
+  fs::create_directories(simulation);
+  std::ofstream(simulation / "report.json") << data;
+  std::ofstream(simulation / "0-4-0.jpg") << "preview";
+  for (const auto* name : {"first", "second", "incomplete"}) {
+    const auto base = folder / name / "result";
+    const auto scene = base / "review" / "case";
+    fs::create_directories(scene);
+    std::ofstream(base / "report.json") << "{}";
+    std::ofstream(base / "comparison.json") << Json{{"protocol","recorded_pose_open_loop"},
+      {"sensor_dataset","kitti-raw"}, {"sensor_ablation",true}};
+    std::ofstream(scene / "metrics.json") << "{}";
+    if (base.parent_path().filename() != "incomplete") std::ofstream(scene / "review.png") << "preview";
+  }
+  const auto recent = RecentRuns(folder);
+  fs::remove_all(folder);
+  if (recent.size() != 2 || recent[0].cases == recent[1].cases ||
+      recent[0].dataset != "KITTI Raw" || recent[1].dataset != "KITTI Raw")
+    throw std::runtime_error("Expected saved cases and simulation grouped separately");
+
 }

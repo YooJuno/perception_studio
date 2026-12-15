@@ -244,6 +244,8 @@ inline Review Read(const fs::path& file)
 struct Recent {
   fs::path file;
   std::string label;
+  std::string dataset;
+  bool cases{};
 };
 
 inline std::vector<Recent> RecentRuns(const fs::path& folder)
@@ -262,11 +264,35 @@ inline std::vector<Recent> RecentRuns(const fs::path& folder)
   std::set<std::string> added;
   for (const auto& file : files) {
     try {
+      const auto dir = file.second.parent_path();
+      const auto scores = dir / "comparison.json";
+      if (fs::is_regular_file(scores)) {
+        if (!fs::is_directory(dir / "review") || fs::file_size(scores) > 64 * 1024 * 1024) continue;
+        std::ifstream input(scores);
+        const auto report = Json::parse(input);
+        const auto id = report.value("sensor_dataset", "");
+        if (report.value("protocol", "") != "recorded_pose_open_loop" || !report.value("sensor_ablation", false)
+            || (id != "kitti-raw" && id != "nuscenes")) continue;
+        const std::string dataset = id == "kitti-raw" ? "KITTI Raw" : "nuScenes";
+        if (added.count(dataset)) continue;
+        int count = 0;
+        for (const auto& scene : fs::directory_iterator(dir / "review")) {
+          if (!scene.is_directory()) continue;
+          if (!fs::is_regular_file(scene.path() / "metrics.json") || !fs::is_regular_file(scene.path() / "review.png"))
+            throw std::runtime_error("Incomplete trajectory case");
+          ++count;
+        }
+        if (!count) continue;
+        added.insert(dataset);
+        recent.push_back({dir / "review", dataset + " · " + std::to_string(count) + " cases", dataset, true});
+        continue;
+      }
       const auto run = Read(file.second);
+      if (!fs::is_regular_file(run.Image())) continue;
       const auto label = run.dataset + (run.network ? " · Fusion network" : " · Baseline models");
       if (!added.insert(label).second) continue;
-      recent.push_back({file.second, label + " · " + std::to_string(run.segments.size()) + " segments"});
-      if (added.size() == 4) break;
+      recent.push_back({file.second, label + " · " + std::to_string(run.segments.size()) + " segments", run.dataset});
+      if (added.size() == 6) break;
     } catch (const std::exception&) {
       // Skip unrelated or incomplete reports.
     }

@@ -841,9 +841,9 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 {
   PollFilePicker();
   const auto datasets = DrivingDatasets();
+  DrawNavsimReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "trajectory-reviews");
   if (current == Workspace::Vision) {
     DrawVectorMapReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "vector-map-reviews");
-    DrawNavsimReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "trajectory-reviews");
     DrawWaymaxReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "waymax");
     DrawStrideReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "stride-qa");
     DrawDriveMaReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "drivema");

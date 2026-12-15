@@ -1,4 +1,5 @@
 #include "navsim_review_ui.hpp"
+#include "perception/workspace.hpp"
 #include "navsim_training_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "fusion_report_job.hpp"
@@ -114,7 +115,7 @@ fs::path last_feedback_image, comparison_root;
 bool running_feedback{}, train_feedback{}, picking_feedback_env{};
 fs::path feedback_cuda;
 std::size_t selected{};
-bool show{}, camera_only{}, preview_dirty{}, show_scores{};
+bool show{}, analysis_requested{}, run_options{}, camera_only{}, preview_dirty{}, show_scores{};
 ImVec2 review_viewport_size{};
 std::string error;
 std::unique_ptr<studio::render::Renderer> renderer;
@@ -500,6 +501,7 @@ void OpenNavsimReview(const std::filesystem::path& input)
   feedback_review.reset();
   comparison_root = open_scores ? report_path.parent_path() : directory.parent_path();
   show_scores = open_scores;
+  run_options = false;
   selected = 0;
   camera_only = false;
   preview_dirty = true;
@@ -507,10 +509,16 @@ void OpenNavsimReview(const std::filesystem::path& input)
   show = true;
 }
 
+void OpenTrajectoryAnalysis()
+{
+  analysis_requested = true;
+  show = true;
+}
+
 void DrawNavsimReviewMenu(bool busy)
 {
   if (ImGui::MenuItem("Train a planner…", nullptr, false, !busy)) OpenNavsimTraining();
-  if (ImGui::MenuItem("Trajectory review…", nullptr, false, !busy)) show = true;
+  if (ImGui::MenuItem("Trajectory analysis…", nullptr, false, !busy)) OpenTrajectoryAnalysis();
 }
 
 void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, const fs::path& reports_root)
@@ -538,6 +546,26 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
     }
   }
   if (!show) return;
+  if (std::exchange(analysis_requested, false)) {
+    if (!feedback_review && scenes.empty() && planning.rows.empty() && !review_worker.Active() && !picker.Active()) {
+      try {
+        auto recent = feedback::RecentRuns(reports_root);
+        const auto dataset = session && !session->frames.empty() ? session->frames.front().dataset : "";
+        const auto preferred = dataset == "kitti-raw" ? "KITTI Raw" : dataset == "nuscenes" ? "nuScenes" : "";
+        // Prefer the active recording, then recorded cases. Keep newest first on ties.
+        const auto rank = [&](const auto& item) { return 2 * (item.dataset == preferred) + item.cases; };
+        std::stable_sort(recent.begin(), recent.end(), [&](const auto& a, const auto& b) { return rank(a) > rank(b); });
+        for (const auto& item : recent) {
+          try {
+            OpenNavsimReview(item.file);
+            break;
+          } catch (const std::exception& problem) { error = problem.what(); }
+        }
+      } catch (const std::exception& problem) { error = problem.what(); }
+    }
+    ImGui::SetNextWindowCollapsed(false);
+    ImGui::SetNextWindowFocus();
+  }
   const auto* viewport = ImGui::GetMainViewport();
   const auto size = viewport->WorkSize;
   const bool viewport_changed = size.x != review_viewport_size.x || size.y != review_viewport_size.y;
@@ -547,42 +575,47 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
   ImGui::SetNextWindowSize({std::min(1240.f, limit.x), std::min(780.f, limit.y)},
                           viewport_changed ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
   review_viewport_size = size;
-  const char* title = feedback_review ? "Sensor feedback###TrajectoryReview" :
+  const char* title = feedback_review ? "Trajectory analysis · Simulation###TrajectoryReview" :
     !planning.rows.empty() || (!scenes.empty() && scenes[selected].recorded) ?
-    "Recorded trajectory review###TrajectoryReview" :
-    scenes.empty() ? "Trajectory review###TrajectoryReview" : "NAVSIM review###TrajectoryReview";
+    "Trajectory analysis · Prediction vs. actual###TrajectoryReview" :
+    scenes.empty() ? "Trajectory analysis###TrajectoryReview" : "Trajectory analysis · NAVSIM###TrajectoryReview";
   if (ImGui::Begin(title, &show)) {
     const bool compact_scores = planning.rows.size() == 1 && !scenes.empty();
     ImGui::BeginDisabled(picker.Active() || review_worker.Active());
-    if (ImGui::Button("Open review folder")) {
-      try { picker.OpenDirectory(root.empty() ? fs::current_path() : root); }
-      catch (const std::exception& problem) { error = problem.what(); }
-    }
     if (!reports_root.empty()) {
       static std::vector<feedback::Recent> recent;
-      ImGui::SameLine();
-      if (ImGui::Button("Saved simulations")) {
+      if (ImGui::Button("Saved results")) {
         try {
           recent = feedback::RecentRuns(reports_root);
           ImGui::OpenPopup("##StoredFeedback");
         } catch (const std::exception& problem) { error = problem.what(); }
       }
       if (ImGui::BeginPopup("##StoredFeedback")) {
-        if (recent.empty()) ImGui::TextDisabled("Run sensor feedback after comparing cameras and LiDAR.");
-        else ImGui::TextDisabled("Latest by dataset and model");
-        for (const auto& item : recent) {
-          if (ImGui::Selectable(item.label.c_str())) {
-            try { OpenNavsimReview(item.file); }
-            catch (const std::exception& problem) { error = problem.what(); }
+        if (recent.empty()) ImGui::TextDisabled("No saved results yet.");
+        for (bool cases : {true, false}) {
+          bool first = true;
+          for (const auto& item : recent) {
+            if (item.cases != cases) continue;
+            if (first) ImGui::TextDisabled("%s", cases ? "Prediction vs. actual" : "Simulation");
+            first = false;
+            if (ImGui::Selectable(item.label.c_str())) {
+              try { OpenNavsimReview(item.file); }
+              catch (const std::exception& problem) { error = problem.what(); }
+            }
           }
         }
         ImGui::EndPopup();
       }
+      SameLineIfFits("Open folder…");
+    }
+    if (ImGui::Button("Open folder…")) {
+      try { picker.OpenDirectory(root.empty() ? fs::current_path() : root); }
+      catch (const std::exception& problem) { error = problem.what(); }
     }
     ImGui::EndDisabled();
-    if (feedback_review && (!planning.rows.empty() || !scenes.empty())) {
-      ImGui::SameLine();
-      if (ImGui::Button("Back to comparison")) {
+    if (feedback_review) {
+      SameLineIfFits("Back to comparison");
+      if (ImGui::Button(planning.rows.empty() && scenes.empty() ? "New comparison" : "Back to comparison")) {
         feedback_review.reset();
         preview_dirty = true;
         preview = {};
@@ -603,7 +636,20 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       return;
     }
     const bool kitti = session && !session->frames.empty() && session->frames.front().dataset == "kitti-raw";
-    if (!session || kitti || (!session->frames.empty() && session->frames.front().dataset == "nuscenes")) {
+    const bool empty = scenes.empty() && planning.rows.empty();
+    if (!compact_scores && !planning.rows.empty() && !scenes.empty()) {
+      SameLineIfFits("View scores");
+      if (ImGui::Button(show_scores ? "View cases" : "View scores")) show_scores = !show_scores;
+    }
+    if (!empty) {
+      SameLineIfFits("Run options");
+      if (ImGui::Button(run_options ? "Hide options" : "Run options")) run_options = !run_options;
+      ImGui::SetItemTooltip("Start a new comparison or simulate a recorded drive.");
+    } else if (!review_worker.Active() && error.empty()) {
+      ImGui::TextWrapped("Compare 3-second trajectories from cameras and LiDAR. Choose nuScenes Mini or open a prepared KITTI drive.");
+    }
+    const bool configure = empty || run_options;
+    if (configure && (!session || kitti || (!session->frames.empty() && session->frames.front().dataset == "nuscenes"))) {
       const auto source = session ? session->manifest :
           reports_root.parent_path() / "datasets" / "nuscenes-mini" / "prepared" / "frames.jsonl";
       std::error_code ec;
@@ -611,7 +657,6 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
           std::any_of(session->frames.begin(), session->frames.end(), [&](const auto& frame) {
             return frame.scene != session->frames.front().scene;
           }) : fs::is_regular_file(source, ec));
-      if (ImGui::GetContentRegionAvail().x > 410.f) ImGui::SameLine();
       ImGui::BeginDisabled(picker.Active() || review_worker.Active() || reports_root.empty());
       if (!multiple) {
         if (ImGui::Button("Choose nuScenes Mini scenes…")) OpenNuScenesMiniDownload();
@@ -634,11 +679,7 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       }
       ImGui::EndDisabled();
     }
-    if (!compact_scores && !planning.rows.empty() && !scenes.empty()) {
-      if (ImGui::GetContentRegionAvail().x > 520.f) ImGui::SameLine();
-      if (ImGui::Button(show_scores ? "View cases" : "View scores")) show_scores = !show_scores;
-    }
-    if (planning.sensor_comparison && !reports_root.empty()) {
+    if (configure && planning.sensor_comparison && !reports_root.empty()) {
       const auto home = reports_root.parent_path();
       const auto source = session ? session->manifest : home / "datasets" / "nuscenes-mini" / "prepared" / "frames.jsonl";
       const bool same_source = kitti ? planning.dataset == "KITTI Raw" :
@@ -680,7 +721,7 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       ImGui::EndDisabled();
       if (!same_source) ImGui::TextDisabled("Open the matching %s recording first.", planning.dataset.c_str());
     }
-    if (session && ImGui::CollapsingHeader("Import Alpamayo output")) {
+    if (configure && session && ImGui::CollapsingHeader("Import Alpamayo output")) {
       ImGui::BeginDisabled(picker.Active() || review_worker.Active());
       if (ImGui::Button(vla_manifest.empty() ? "Output manifest…" : "Change output manifest…")) {
         try {

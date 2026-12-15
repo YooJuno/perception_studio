@@ -145,7 +145,9 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
   const char* next_name = vision ? "LiDAR" : "Vision";
   const auto& io = ImGui::GetIO();
   bool confirm = !busy && !io.WantTextInput && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_K, false);
+  const bool inline_analysis = vision || ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 65.f;
   const auto draw_tools = [&] {
+    if (!inline_analysis && ImGui::MenuItem("Trajectory analysis")) OpenTrajectoryAnalysis();
     DrawSessionMenu(busy);
     if (vision && ImGui::BeginMenu("Driving models")) {
       DrawNavsimReviewMenu(busy);
@@ -187,6 +189,11 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
       draw_tools();
       ImGui::EndCombo();
     }
+  }
+  if (inline_analysis) {
+    SameLineIfFits("Trajectory analysis");
+    if (ImGui::Button("Trajectory analysis")) OpenTrajectoryAnalysis();
+    ImGui::SetItemTooltip("Compare predicted and recorded vehicle paths or inspect a simulation.");
   }
   ImGui::EndDisabled();
   if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);

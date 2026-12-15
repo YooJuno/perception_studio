@@ -303,7 +303,7 @@ int Run(std::vector<std::string> args)
   }
   if (workspace == Workspace::Vision && args.size() > 1 &&
       (args[1] == "--navsim-review" || args[1] == "--trajectory-review")) {
-    if (args.size() < 3) throw std::runtime_error("Trajectory review needs a review directory or score report");
+    if (args.size() < 3) throw std::runtime_error("Trajectory analysis needs a review directory or score report");
     perception::OpenNavsimReview(std::filesystem::u8path(args[2]));
     args.erase(args.begin() + 1, args.begin() + 3);
   }

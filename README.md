@@ -691,7 +691,7 @@ perception_studio vision --trajectory-review planning-run/review
 perception_studio vision --trajectory-review planning-run/comparison.json
 ```
 
-기록 pose에서 정차·정지 진입·재출발·좌우 회전을 분류한다. 정차 기준은 0.5 m/s 이하, 재출발과 정지 진입의 이동 기준은 1 m/s 이상이다. 시작 전과 예측 구간 끝의 0.5초를 비교한다. 회전은 2 m 이상 이동하면서 처음 방향 대비 15° 이상 바뀐 경우다. 회전과 속도 변화가 한 프레임에서 겹칠 수 있다. 보고서에는 프레임 수와 함께, 같은 조건이 이어진 구간의 개수와 구간별 동일 가중치 평균을 기록한다. 중간에 조건이 바뀌거나 시각 차이가 750 ms를 넘으면 구간을 나눈다. Vision 메뉴의 **Trajectory review…**에서 등속·카메라 예측 궤적과 원본 영상, 기록 궤적을 함께 검수한다. 평가 폴더에서 생성한 `review`를 열면 **View scores**에서 동작별 ADE·FDE와 구간 수를 비교할 수 있다.
+기록 pose에서 정차·정지 진입·재출발·좌우 회전을 분류한다. 정차 기준은 0.5 m/s 이하, 재출발과 정지 진입의 이동 기준은 1 m/s 이상이다. 시작 전과 예측 구간 끝의 0.5초를 비교한다. 회전은 2 m 이상 이동하면서 처음 방향 대비 15° 이상 바뀐 경우다. 회전과 속도 변화가 한 프레임에서 겹칠 수 있다. 보고서에는 프레임 수와 함께, 같은 조건이 이어진 구간의 개수와 구간별 동일 가중치 평균을 기록한다. 중간에 조건이 바뀌거나 시각 차이가 750 ms를 넘으면 구간을 나눈다. 첫 화면의 **Trajectory analysis**에서 등속·카메라 예측 궤적과 원본 영상, 기록 궤적을 함께 검수한다. 평가 폴더에서 생성한 `review`를 열면 **View scores**에서 동작별 ADE·FDE와 구간 수를 비교할 수 있다.
 
 nuScenes Mini는 `--all-scenes`로 준비한 폴더 하나를 두 도구에 전달한다. 10개 씬의 339개 평가 프레임에서 3초 ADE는 등속 1.35 m, 카메라 직접 예측 8.39 m, 카메라 잔차 예측 2.19 m였다. 재출발은 1개 구간에서 2프레임이 집계됐다.
 
@@ -707,7 +707,7 @@ perception_studio vision --trajectory-review motion-comparison
 
 #### 카메라·LiDAR 주행 궤적 비교
 
-**Driving examples → Download nuScenes Mini…**에서 장면을 두 개 이상 가져온 뒤 **Vision → Tools → Driving models → Trajectory review → Compare cameras + LiDAR**를 누른다. **All frames**에서 정차·정지 진입·좌회전·우회전 등 기록에 있는 조건을 고른다. **View cases**에서 전방 영상에 투영한 LiDAR와 실제·예측 궤적을 확인한다. 점선 원은 정차 시 0.5 m 기준이다.
+**Driving examples → Download nuScenes Mini…**에서 장면을 두 개 이상 가져온 뒤 **Trajectory analysis → Compare cameras + LiDAR**를 누른다. **All frames**에서 정차·정지 진입·좌회전·우회전 등 기록에 있는 조건을 고른다. **View cases**에서 전방 영상에 투영한 LiDAR와 실제·예측 궤적을 확인한다. 점선 원은 정차 시 0.5 m 기준이다.
 
 Mini 10장면에서 1.5초 이력과 3초 정답이 있는 305개 구간 중 카메라가 LiDAR보다 늦은 78개를 제외했다. 227개 구간을 모든 모델에 공통 사용하고 한 장면씩 학습에서 제외해 예측했다. 0.5초 간격 6개 지점의 평균 거리 오차가 ADE, 마지막 지점의 오차가 FDE다.
 
@@ -725,7 +725,7 @@ Mini 10장면에서 1.5초 이력과 3초 정답이 있는 305개 구간 중 카
 
 #### KITTI Raw 주행별 검증
 
-KITTI Raw 녹화를 열고 **Trajectory review → Compare installed KITTI drives**를 누른다. 현재 녹화와 앱 데이터셋 폴더(`prepared*/frames.jsonl`)의 다른 주행을 묶는다. 같은 주행의 여러 녹화 중 가장 긴 하나를 사용하고, 현재 주행은 열어 둔 녹화를 우선한다. 서로 다른 주행이 두 개 이상 필요하다.
+KITTI Raw 녹화를 열고 **Trajectory analysis → Compare installed KITTI drives**를 누른다. 현재 녹화와 앱 데이터셋 폴더(`prepared*/frames.jsonl`)의 다른 주행을 묶는다. 같은 주행의 여러 녹화 중 가장 긴 하나를 사용하고, 현재 주행은 열어 둔 녹화를 우선한다. 서로 다른 주행이 두 개 이상 필요하다.
 
 - 카메라 4대, Velodyne 원본 XYZI, 차량 자세 사용. 차량 자세 시각 이후에 기록된 영상이나 스캔은 제외한다. 센서 시각의 자세를 보간해 차량 좌표계로 옮긴다.
 - **Filter poses**는 선택 사항이다. 녹화 중 [OXTS 위치 불확실성 필드](https://github.com/utiasSTARS/pykitti/blob/master/pykitti/utils.py)가 1 m를 넘거나 패킷이 누락된 주행을 통째로 제외한다. 1 m는 이 비교에 사용한 기준이다. 결과에 제외한 주행과 사유를 표시한다.
@@ -743,7 +743,7 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 #### 센서 피드백 주행
 
-**Trajectory review**에서 위의 nuScenes 또는 KITTI 비교를 마친 뒤 **Run sensor feedback**을 누른다. 첫 실행의 **Prepare Waymax and run**은 전용 실행 환경도 설치한다. 구간과 모델을 선택하고 **Play**를 누르면 전방 카메라와 점군 위에 기록 차량(주황), 모의 차량과 3초 계획(초록)이 표시된다. **All segments**에서 전체 구간의 종료 사유를 확인한다.
+**Trajectory analysis**에서 위의 nuScenes 또는 KITTI 비교를 마친 뒤 **Run options → Run sensor feedback**을 누른다. 첫 실행의 **Prepare Waymax and run**은 전용 실행 환경도 설치한다. 구간과 모델을 선택하고 **Play**를 누르면 전방 카메라와 점군 위에 기록 차량(주황), 모의 차량과 3초 계획(초록)이 표시된다. **All segments**에서 전체 구간의 종료 사유를 확인한다.
 
 평가 장면을 학습에서 제외한 모델을 그대로 불러온다. 과거 1.5초의 기록으로 시작한 뒤 매번 3초 경로를 예측하고 1초 지점을 따라 [Waymax 자전거 모델](https://github.com/waymo-research/waymax/blob/a64dfec9be8576b60d9cecc94f406d9812d4a7d0/waymax/dynamics/bicycle_model.py)로 다음 센서 시각까지 이동한다. 다음 예측에는 모의 차량의 이동 이력이 들어간다.
 
@@ -764,9 +764,12 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 #### 카메라·LiDAR 융합 신경망 학습
 
-저장한 결과는 **Vision → Tools → Driving models → Trajectory review → Saved simulations**에서 연다. 데이터셋별 최신 **Fusion network**를 선택하면 가장 길게 재생할 수 있는 구간이 먼저 열린다. **Play**로 재생하고 **Input check**로 카메라·LiDAR 특징을 학습 구간의 평균값으로 바꾼 실험을 비교한다.
+첫 화면 상단의 **Trajectory analysis**에서 저장된 궤적 비교를 연다. 새로 분석하려면 **Run options**를 누른다. 저장한 결과가 없으면 실행 옵션이 바로 보인다. 별도 파일 선택 없이 **Saved results**에서 데이터셋과 결과를 변경할 수 있다. 좁은 LiDAR 화면에서는 **LiDAR tools → Trajectory analysis**를 사용한다.
 
-**Trajectory review**에서 센서 비교를 마친 뒤 **Baseline models → + Fusion network · CPU**를 선택하고 **Run sensor feedback**을 누른다. 앱이 NAVSIM 전용 Python 환경을 준비한다. **+ Fusion network · CUDA**를 선택하면 기존 CUDA용 NAVSIM 환경 폴더를 지정할 수 있다. 데이터는 현재 비교에 사용한 nuScenes Mini 또는 KITTI Raw 녹화를 그대로 쓴다.
+- **Prediction vs. actual** → **KITTI Raw** 또는 **nuScenes** → **Next case**로 카메라·LiDAR 조합에 따른 3초 예측 경로와 실제 궤적 비교
+- **Simulation** → **Fusion network** → **Play**로 가장 긴 구간부터 재생. **Input check**에서 카메라·LiDAR 특징을 학습 구간의 평균값으로 바꾼 실험과 비교
+
+**Trajectory analysis**에서 센서 비교를 마친 뒤 **Run options → Baseline models → + Fusion network · CPU**를 선택하고 **Run sensor feedback**을 누른다. 앱이 NAVSIM 전용 Python 환경을 준비한다. **+ Fusion network · CUDA**를 선택하면 기존 CUDA용 NAVSIM 환경 폴더를 지정할 수 있다. 데이터는 현재 비교에 사용한 nuScenes Mini 또는 KITTI Raw 녹화를 그대로 쓴다.
 
 - 각 주행을 한 번씩 평가용으로 남기고 나머지 주행에서 10 epoch씩 학습한다. 카메라별 48×24 흑백 영상, LiDAR 2 m 격자(26×20, 높이 두 구간), 과거 이동 1.5초가 입력이다.
 - Studio의 합성곱 인코더와 경로 예측부 사이에 [NAVSIM TransFuser의 GPT 융합 블록](https://github.com/autonomousvision/navsim/blob/0a380a9063d7162ec93d0f51e9990ebac585f720/navsim/agents/transfuser/transfuser_backbone.py#L263)을 연결했다. 등속 경로를 기준으로 0.5초마다 6개 지점의 보정량을 학습한다. 사전 학습 가중치를 쓰지 않은 Studio 실험 모델이다.
@@ -784,7 +787,7 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져온다. 매칭 파일 JSONL에 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `output`을 한 줄씩 기록한다. `output`은 해당 t0의 공식 `output.safetensors` 경로다. `--step-ms`에는 사용한 모델의 예측 간격을 지정한다. 다중 후보의 `--trajectory-set`과 `--sample`은 평가 전에 정한다.
 
-**Vision → Tools → Driving models → Trajectory review → Import Alpamayo output**에서 매칭 파일과 후보 번호를 선택할 수 있다. 공식 0.1초 간격 출력과 차량이 기록한 3초 궤적을 비교해 ADE/FDE를 표시한다. 같은 폴더에 공식 `output.json`이 있으면 선택한 후보의 설명과 당시 내비게이션 입력도 함께 표시한다. [NVIDIA 원본 출력 형식](https://github.com/NVlabs/alpamayo2-edge/blob/02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e/src/alpamayo2_edge/inference.py)
+**Trajectory analysis → Import Alpamayo output**에서 매칭 파일과 후보 번호를 선택할 수 있다. 공식 0.1초 간격 출력과 차량이 기록한 3초 궤적을 비교해 ADE/FDE를 표시한다. 같은 폴더에 공식 `output.json`이 있으면 선택한 후보의 설명과 당시 내비게이션 입력도 함께 표시한다. [NVIDIA 원본 출력 형식](https://github.com/NVlabs/alpamayo2-edge/blob/02f55a7aeabc1a2b9f7a80445c08e40bddc89f5e/src/alpamayo2_edge/inference.py)
 
 ```sh
 "$python" -m pip install safetensors
@@ -863,7 +866,7 @@ Python 3.9에서 검증한 CPU 의존성은 `tools/requirements/navsim-cpu.txt`�
 
 **Closed-loop driving… → Driving policies → Prepare V-Max**에서 전용 환경을 준비한다. **Experiment**에서 비교할 정책을 고르고 **Training settings**에서 학습량과 장면 수를 정한 뒤 **Train and evaluate**를 누른다. Waymo 장면 ID로 중복을 제거하고 학습과 검증을 분리한다. **Held-out scene**에서 궤적과 중단 원인, 진행률, 승차감, V-Max 점수를 확인한다. **Step p95**는 매 장면 첫 스텝을 제외한 정책 실행과 시뮬레이터 갱신 시간의 95백분위수다. [V-Max 논문](https://arxiv.org/abs/2503.08388) · [원본 평가 방식](https://github.com/valeoai/V-Max/blob/a0c1b8e1a24817c9d741b38f8299957b1b532176/docs/6_evaluation.md)
 
-**IDM vs PDM → Compare planners**는 학습 없이 같은 장면에서 원본 Expert·IDM·PDM을 실행한다. PDM 행은 첫 스텝에서 시작한다. **15 proposals**로 4초 후보 궤적과 최고점 경로(녹색)를 확인한다. 제동이 우선하면 해당 후보를 주황색으로 표시한다. 경로 선택에는 기록에서 추출한 도로 정보가 들어간다. 카메라와 LiDAR 원본을 쓰는 예측 실험은 **Trajectory review**에 있다.
+**IDM vs PDM → Compare planners**는 학습 없이 같은 장면에서 원본 Expert·IDM·PDM을 실행한다. PDM 행은 첫 스텝에서 시작한다. **15 proposals**로 4초 후보 궤적과 최고점 경로(녹색)를 확인한다. 제동이 우선하면 해당 후보를 주황색으로 표시한다. 경로 선택에는 기록에서 추출한 도로 정보가 들어간다. 카메라와 LiDAR 원본을 쓰는 예측 실험은 **Trajectory analysis**에 있다.
 
 나머지 정책 행을 누르면 첫 박스 겹침·도로 이탈·신호 위반 시점으로 이동한다. 이벤트가 없으면 마지막 스텝을 보여준다. **Replay incident**는 직전 최대 1초를 재생하고 첫 이벤트에서 멈춘다. 지도에는 선택한 정책의 주변 차량만 표시한다. 다른 정책의 주행이 먼저 끝나면 해당 자차의 궤적만 남긴다. 박스 겹침 판정은 V-Max 결과를 유지하고, 저장한 평면 박스로 겹친 차량 ID를 찾을 수 있을 때만 주황색으로 강조한다.
 
@@ -959,7 +962,7 @@ python tools/navsim_evaluation.py score warmup-ltf/first.jsonl warmup-ltf/second
   --selection regressions --count 3 --output navsim-review
 ```
 
-Vision 메뉴에서 **Trajectory review…**를 열고 `navsim-review` 폴더를 선택한다. 점수가 크게 떨어진 장면부터 찾아 전방 영상과 BEV 궤적을 비교하고, **Original camera**로 원본 영상을 볼 수 있다. `perception_studio vision --navsim-review navsim-review`로 바로 열 수 있다. 각 장면의 `metrics.json`에는 공식 하위 점수가 있고, 원본 주행의 기록 궤적은 `reference.json`에 저장된다.
+**Trajectory analysis → Open folder…**에서 `navsim-review` 폴더를 선택한다. 점수가 크게 떨어진 장면부터 찾아 전방 영상과 BEV 궤적을 비교하고, **Original camera**로 원본 영상을 볼 수 있다. `perception_studio vision --navsim-review navsim-review`로 바로 열 수 있다. 각 장면의 `metrics.json`에는 공식 하위 점수가 있고, 원본 주행의 기록 궤적은 `reference.json`에 저장된다.
 
 두 모델을 `--branch-details`로 평가했다면 `navsim_review.py --stage second --selection weighted-loss`로 종합 점수 손실이 큰 장면을 고른다. 검수 창의 **Score details**에서 차로 유지, 통행 가능 영역과 승차감 점수를 비교한다. 해당 장면의 앞선 1단계 장면도 같은 폴더에 내보내면 **Open Stage 1**에서 바로 이동할 수 있다.
 
