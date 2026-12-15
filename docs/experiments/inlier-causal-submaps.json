@@ -32,7 +32,13 @@
             "nonrevisit_with_candidate": 0,
             "queries_with_candidate": 4,
             "nearby_only": 0,
-            "reference_scans": 343
+            "reference_scans": 343,
+            "misses": {
+              "not_verified": 53,
+              "failed_verification": 28,
+              "below_threshold": 1,
+              "pose_disagreement": 0
+            }
           },
           "pairs": {
             "consistent": 6,
@@ -53,7 +59,13 @@
             "nonrevisit_with_candidate": 0,
             "queries_with_candidate": 11,
             "nearby_only": 0,
-            "reference_scans": 343
+            "reference_scans": 343,
+            "misses": {
+              "not_verified": 50,
+              "failed_verification": 14,
+              "below_threshold": 11,
+              "pose_disagreement": 0
+            }
           },
           "pairs": {
             "consistent": 29,
@@ -74,7 +86,13 @@
             "nonrevisit_with_candidate": 0,
             "queries_with_candidate": 13,
             "nearby_only": 0,
-            "reference_scans": 343
+            "reference_scans": 343,
+            "misses": {
+              "not_verified": 46,
+              "failed_verification": 12,
+              "below_threshold": 19,
+              "pose_disagreement": 0
+            }
           },
           "pairs": {
             "unavailable": 4,
@@ -137,5 +155,6 @@
       ],
       "timestamp_status_pose_sha256": "c7dc1ed04cf884a75637c9af053ed0324b442dd6211bba933800c71cf887d35f"
     }
-  ]
+  ],
+  "misses": "KITTI residential only. Furthest stage reached by a measured, eligible prior visit per missed query. Verification success from the upstream per_pair_verify CSV. Not verified does not establish the underlying cause."
 }

@@ -240,6 +240,17 @@ LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
     info.nearby = count(c.at("nearby_only"));
     info.missing = count(c.at("reference_missing"));
     info.gaps = count(run.at("gaps"));
+    const auto read_misses = [&](const Json& coverage, std::size_t matches) -> std::optional<MissedRevisits> {
+      if (!coverage.contains("misses")) return std::nullopt;
+      const auto& m = coverage.at("misses");
+      MissedRevisits missed{count(m.at("not_verified")), count(m.at("failed_verification")),
+                            count(m.at("below_threshold")), count(m.at("pose_disagreement"))};
+      if (std::uint64_t(matches) + missed.not_verified + missed.failed + missed.below_threshold +
+          missed.disagreement != info.positives)
+        throw std::runtime_error("The missed revisit counts do not match the reference total");
+      return missed;
+    };
+    info.misses = read_misses(c, info.matches);
     if (run.contains("submap_scans")) {
       info.window = count(run.at("submap_scans"));
       info.full_windows = count(run.at("full_windows"));
@@ -255,6 +266,7 @@ LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
           if (count(c.at(key)) != count(ref.at(key)))
             throw std::runtime_error("The two searches use different reference scans");
         info.single_matches = count(ref.at("consistent_queries"));
+        info.single_misses = read_misses(ref, info.single_matches);
         info.single_alerts = count(ref.at("nonrevisit_with_candidate"));
         info.single_queries = count(ref.at("queries_with_candidate"));
         info.single_seconds = Metric(base.at("search_seconds"));

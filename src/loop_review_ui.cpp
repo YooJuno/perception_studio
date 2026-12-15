@@ -98,6 +98,35 @@ void PollJobs()
   }
 }
 
+void DrawMissedRevisits(const RevisitSearch& info)
+{
+  if (!info.misses || !info.positives) return;
+  const auto& m = *info.misses;
+  const auto& single = info.single_misses;
+  if (!ImGui::BeginTable("##RevisitMisses", single ? 3 : 2, ImGuiTableFlags_RowBg)) return;
+  ImGui::TableSetupColumn("Missed revisits");
+  ImGui::TableSetupColumn("Single scan", ImGuiTableColumnFlags_WidthFixed);
+  if (single) ImGui::TableSetupColumn("Accumulated", ImGuiTableColumnFlags_WidthFixed);
+  ImGui::TableHeadersRow();
+  const auto row = [&](const char* label, const char* hint, std::size_t MissedRevisits::*field) {
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    ImGui::TextWrapped("%s", label);
+    ImGui::SetItemTooltip("%s", hint);
+    if (single) {
+      ImGui::TableNextColumn();
+      ImGui::Text("%zu", (*single).*field);
+    }
+    ImGui::TableNextColumn();
+    ImGui::Text("%zu", m.*field);
+  };
+  row("No nearby scan checked", "No eligible earlier scan reached geometric verification.", &MissedRevisits::not_verified);
+  row("Verification failed", "No eligible pair passed the geometric check.", &MissedRevisits::failed);
+  row("Below minimum score", "Verification succeeded but the score was too low.", &MissedRevisits::below_threshold);
+  row("Pose mismatch", "Accepted transforms disagreed with the measured poses.", &MissedRevisits::disagreement);
+  ImGui::EndTable();
+}
+
 void DrawOverlay(const char* orientation)
 {
   const auto available = ImGui::GetContentRegionAvail();
@@ -254,6 +283,7 @@ void DrawLoopReview()
         ImGui::TextWrapped("No nearby reference   %zu / %zu with a candidate", info.alerts, info.negatives);
       if (info.nearby || info.missing)
         ImGui::TextWrapped("No recorded departure   %zu   ·   Missing reference   %zu", info.nearby, info.missing);
+      DrawMissedRevisits(info);
       if (ImGui::SmallButton("Copy report path")) ImGui::SetClipboardText(review->source.u8string().c_str());
       ImGui::TreePop();
     }
@@ -267,7 +297,12 @@ void DrawLoopReview()
         "The search found no revisit candidates in this recording.");
     } else if (error.empty() && review && review->search) {
       const auto& info = *review->search;
-      if (info.positives) ImGui::TextWrapped("No matches for %zu reference revisits. Try a lower minimum score in Search settings.", info.positives);
+      if (info.positives) {
+        ImGui::TextWrapped("No matches for %zu reference revisits.", info.positives);
+        if (info.misses && info.misses->below_threshold)
+          ImGui::TextWrapped("%zu fell below the minimum score. Review Search settings.", info.misses->below_threshold);
+        else if (info.misses) ImGui::TextWrapped("See Search details for missed revisits.");
+      }
       else if (info.negatives) ImGui::TextWrapped("The recorded poses show no returns in %zu comparable scans.", info.negatives);
       else ImGui::TextWrapped("No matches. The reference data cannot confirm a departure and return.");
     } else if (error.empty()) ImGui::TextUnformatted("No loop candidates in this report.");

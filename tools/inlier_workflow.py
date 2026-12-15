@@ -1,5 +1,6 @@
 """Run the pinned InLiER module on Studio odometry, then check against independent scan poses."""
 import argparse
+import csv
 import json
 import math
 import os
@@ -82,7 +83,28 @@ def prepare(cache):
     return metadata
 
 
-def coverage(stamps, truth, candidates, exclusion_s, radius):
+def verification_pairs(folder, stamps):
+    """The original per-pair export contains every attempted geometric verification."""
+    files = list(folder.rglob("per_pair_verify_*.csv"))
+    if len(files) != 1:
+        raise ValueError("Expected one InLiER verification table.")
+    pairs = {}
+    with files[0].open(newline="", encoding="utf-8") as stream:
+        rows = csv.DictReader(stream)
+        if not {"query_idx", "db_idx", "success"}.issubset(rows.fieldnames or []):
+            raise ValueError("Missing InLiER verification columns.")
+        for row in rows:
+            q, a = int(row["query_idx"]), int(row["db_idx"])
+            if not 0 <= a < q < len(stamps) or row["success"] not in ("0", "1"):
+                raise ValueError("Invalid verification scan pair.")
+            group = pairs.setdefault(stamps[q], {})
+            if stamps[a] in group:
+                raise ValueError("Duplicate verification scan pair.")
+            group[stamps[a]] = row["success"] == "1"
+    return pairs
+
+
+def coverage(stamps, truth, candidates, exclusion_s, radius, verified=None):
     """Count queries with any eligible earlier measured position inside the reference radius."""
     from itertools import product
     from bisect import bisect_right
@@ -94,6 +116,8 @@ def coverage(stamps, truth, candidates, exclusion_s, radius):
         return tuple(math.floor(x / radius) for x in p)
     returned = set()
     confirmed = defaultdict(list)
+    emitted = defaultdict(set)
+    misses = dict(not_verified=0, failed_verification=0, below_threshold=0, pose_disagreement=0)
     accepted = set(stamps)
     gap = round(exclusion_s * 1e9)
     for row in candidates:
@@ -101,6 +125,9 @@ def coverage(stamps, truth, candidates, exclusion_s, radius):
         if a not in accepted or q not in accepted or q - a <= gap:
             raise ValueError("InLiER returned an excluded scan pair")
         returned.add(q)
+        if verified is not None and not verified.get(q, {}).get(a):
+            raise ValueError("Accepted pair missing from the successful verification rows.")
+        emitted[q].add(a)
         if row["reference_check"]["status"] == "consistent":
             confirmed[q].append(a)
     counts = dict(accepted_scans=len(stamps), outside_window=0, reference_missing=0,
@@ -145,7 +172,21 @@ def coverage(stamps, truth, candidates, exclusion_s, radius):
         if first != stamp:
             if departed(first, stamp, current):
                 counts["revisit_queries"] += 1
-                counts["consistent_queries"] += int(any(departed(a, stamp, current) for a in confirmed[stamp]))
+                matched = any(departed(a, stamp, current) for a in confirmed[stamp])
+                counts["consistent_queries"] += int(matched)
+                if not matched and verified is not None:
+                    # Attribute each missed query once, to the furthest stage any valid anchor reached.
+                    attempts = {a: ok for a, ok in verified.get(stamp, {}).items()
+                                if a in positions and stamp - a > gap and math.dist(current, positions[a]) <= radius
+                                and departed(a, stamp, current)}
+                    if emitted.get(stamp, set()).intersection(attempts):
+                        misses["pose_disagreement"] += 1
+                    elif any(attempts.values()):
+                        misses["below_threshold"] += 1
+                    elif attempts:
+                        misses["failed_verification"] += 1
+                    else:
+                        misses["not_verified"] += 1
             else:
                 counts["nearby_only"] += 1
         else:
@@ -162,6 +203,8 @@ def coverage(stamps, truth, candidates, exclusion_s, radius):
         else:
             context = "nearby_only"
         row["reference_check"]["visit"] = context
+    if verified is not None:
+        counts["misses"] = misses
     return counts
 
 
@@ -174,13 +217,14 @@ def search(args, cli, recording, trajectory, output, count, accepted, truth):
                      "--trajectory", trajectory, "--threshold", args.threshold, "--inlier", cli,
                      "--submap-scans", count, "--exclusion-seconds", args.exclusion_seconds, "--output", folder])
         seconds = time.monotonic() - started
+        verified = verification_pairs(folder / "inlier", accepted)
         closures = output / "closures.jsonl"
         shutil.copyfile(folder / "closures.jsonl", closures)
     status("Checking candidate transforms against recorded reference poses")
     run_process([sys.executable, "-Es", TOOLS / "loop_validation.py", closures, "--output", output / "report.json"])
     report = json.loads((output / "report.json").read_text())
     counts = coverage(accepted, truth, report["candidates"], args.exclusion_seconds,
-                      report["limits"]["reference_distance_m"])
+                      report["limits"]["reference_distance_m"], verified)
     ranges = windows(accepted, count, args.exclusion_seconds)
     return report, {"coverage": counts, "submap_scans": count, "search_seconds": seconds,
                     "full_windows": sum(len(r) == count for r in ranges)}
