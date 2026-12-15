@@ -51,18 +51,30 @@ void FusionReportJob::StartVectorMapReview(const fs::path& manifest, const fs::p
 std::string FusionReportJob::SurroundProgress() const
 {
   auto log = worker_.LogTail(192);
-  const auto pos = log.rfind("DMPR-PS ");
+  auto pos = log.rfind("Linking ");
+  if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
+  pos = log.rfind("Parking ");
   if (pos == std::string::npos) return {};
   const auto start = pos+8;
   return log.substr(start,log.find_first_not_of("0123456789/",start)-start);
 }
 
-void FusionReportJob::StartParking(const fs::path& home, bool quick)
+void FusionReportJob::StartParking(const fs::path& home, ParkingSet samples, bool vps)
 {
   const auto root = home / "parking-vision";
   std::vector<std::string> options{"--task","parking"};
-  if (quick) options.emplace_back("--quick");
-  StartReport(root, root / (quick ? "samples" : "runs"), options, "surround_runtime.py");
+  if (samples == ParkingSet::Quick) options.emplace_back("--quick");
+  if (samples == ParkingSet::Slanted) options.emplace_back("--slanted");
+  if (vps) options.emplace_back("--vps");
+  const auto folder = samples == ParkingSet::Full ? (vps ? "vps-runs" : "runs") : "samples";
+  StartReport(root, root / folder, options, "surround_runtime.py");
+}
+
+void FusionReportJob::StartParkingSequence(const fs::path& home, bool quick)
+{
+  std::vector<std::string> args{"--task","sequence"};
+  if (quick) args.emplace_back("--quick");
+  StartReport(home, home / "parking-sequences" / (quick ? "samples" : "runs"), args, "surround_runtime.py");
 }
 
 void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4>& geometry, bool tracking)

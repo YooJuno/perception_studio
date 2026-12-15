@@ -61,8 +61,8 @@ ARTIFACTS = {
 }
 
 
-def acquire(root, name):
-    url, offset, size, digest = ARTIFACTS[name]
+def acquire(root, name, artifacts=ARTIFACTS, total=TOTAL):
+    url, offset, size, digest = artifacts[name]
     target = root / name
     if target.is_file() and target.stat().st_size == size:
         if checksum_file(target) == digest:
@@ -79,9 +79,9 @@ def acquire(root, name):
         ) as response, pending.open("wb") as out:
             if (
                 offset is not None
-                and response.headers.get("Content-Range") != f"bytes {offset}-{offset+size-1}/{TOTAL}"
+                and response.headers.get("Content-Range") != f"bytes {offset}-{offset+size-1}/{total}"
             ):
-                raise ValueError("PS2.0 test range unavailable. Retry the original dataset download.")
+                raise ValueError("Parking data range unavailable. Retry the original dataset download.")
             while chunk := response.read(1024**2):
                 if out.tell() + len(chunk) > size:
                     raise ValueError(f"Unexpected length for {name}")
@@ -96,7 +96,9 @@ def acquire(root, name):
 class TestArchive(io.RawIOBase):
     """Expose only testing/all and the central index without downloading training images."""
 
-    def __init__(self, prefix, tail):
+    def __init__(self, prefix, tail, total=TOTAL, prefix_size=ARTIFACTS["ps-test.bin"][2]):
+        self.total = total
+        self.prefix_size = prefix_size
         self.prefix, self.tail = prefix, tail
         self.pos = 0
 
@@ -107,24 +109,24 @@ class TestArchive(io.RawIOBase):
         return self.pos
 
     def seek(self, offset, whence=0):
-        new = [0, self.pos, TOTAL][whence] + offset
+        new = [0, self.pos, self.total][whence] + offset
         if new < 0:
             raise OSError("Invalid dataset offset")
         self.pos = new
         return new
 
     def read(self, size=-1):
-        end = TOTAL if size < 0 else min(TOTAL, self.pos + size)
+        end = self.total if size < 0 else min(self.total, self.pos + size)
         if end <= self.pos:
             return b""
-        if self.pos >= TOTAL - len(self.tail):
-            start = TOTAL - len(self.tail)
+        if self.pos >= self.total - len(self.tail):
+            start = self.total - len(self.tail)
             data = self.tail[self.pos - start : end - start]
-        elif end <= ARTIFACTS["ps-test.bin"][2]:
+        elif end <= self.prefix_size:
             self.prefix.seek(self.pos)
             data = self.prefix.read(end - self.pos)
         else:
-            raise ValueError("Only the PS2.0 test split is installed")
+            raise ValueError("Only the requested test split is installed")
         self.pos = end
         return data
 

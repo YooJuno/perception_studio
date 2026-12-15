@@ -46,14 +46,17 @@ def load_classifier(root, work, device):
     classifier = PortableClassifier()
 
     @torch.inference_mode()
-    def classify(image, entrances):
+    def classify(image, entrances, polygons=None):
         rgb = cv2.cvtColor(image, cv2.COLOR_BGR2RGB)
         answers = []
-        for entrance in entrances:
-            a, b = np.array(entrance).reshape(2, 2) * 600 - 0.5
-            # DMPR-PS gives directed endpoints. Reuse that direction, never a ground-truth angle.
-            c, d = compute_two_points(90, a, b)
-            polygon = np.rint([a, b, c, d]).astype(np.int32)
+        for index, entrance in enumerate(entrances):
+            if polygons is None:
+                a, b = np.array(entrance).reshape(2, 2) * 600 - 0.5
+                # DMPR-PS gives directed endpoints, but does not predict an angle.
+                c, d = compute_two_points(90, a, b)
+                polygon = np.rint([a, b, c, d]).astype(np.int32)
+            else:
+                polygon = polygons[index]
             try:
                 with np.errstate(divide="ignore", invalid="ignore"):
                     status = classifier.vps_classify(rgb, polygon.copy())

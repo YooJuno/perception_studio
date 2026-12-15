@@ -1,0 +1,174 @@
+{
+  "type": "ParkingVision",
+  "schema_version": 1,
+  "dataset": "PS2.0",
+  "quick": false,
+  "slanted": false,
+  "detector": "VPS-Net",
+  "threshold": 0.9,
+  "device": "cpu",
+  "system": "Darwin",
+  "machine": "arm64",
+  "p50_ms": 208.9558334555477,
+  "p95_ms": 338.26371078612294,
+  "metrics": {
+    "All": {
+      "matches": 2153,
+      "predictions": 2166,
+      "labels": 2168,
+      "precision": 0.9939981532779316,
+      "recall": 0.9930811808118081,
+      "angles": {
+        "matched": 2153,
+        "within_10": 2153,
+        "total_error": 118
+      },
+      "occupancy": {
+        "correct": 2129,
+        "classified": 2135,
+        "excluded": 18,
+        "false_free": 5,
+        "false_busy": 1,
+        "unknown": 0,
+        "occupied": 547,
+        "vacant": 1588
+      }
+    },
+    "indoor-parking lot": {
+      "matches": 339,
+      "predictions": 339,
+      "labels": 343,
+      "precision": 1.0,
+      "recall": 0.9883381924198251,
+      "angles": {
+        "matched": 339,
+        "within_10": 339,
+        "total_error": 0
+      },
+      "occupancy": {
+        "correct": 332,
+        "classified": 332,
+        "excluded": 7,
+        "false_free": 0,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 153,
+        "vacant": 179
+      }
+    },
+    "outdoor-normal daylight": {
+      "matches": 776,
+      "predictions": 781,
+      "labels": 778,
+      "precision": 0.9935979513444302,
+      "recall": 0.9974293059125964,
+      "angles": {
+        "matched": 776,
+        "within_10": 776,
+        "total_error": 0
+      },
+      "occupancy": {
+        "correct": 765,
+        "classified": 767,
+        "excluded": 9,
+        "false_free": 2,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 216,
+        "vacant": 551
+      }
+    },
+    "outdoor-shadow": {
+      "matches": 694,
+      "predictions": 694,
+      "labels": 695,
+      "precision": 1.0,
+      "recall": 0.9985611510791367,
+      "angles": {
+        "matched": 694,
+        "within_10": 694,
+        "total_error": 0
+      },
+      "occupancy": {
+        "correct": 690,
+        "classified": 692,
+        "excluded": 2,
+        "false_free": 1,
+        "false_busy": 1,
+        "unknown": 0,
+        "occupied": 96,
+        "vacant": 596
+      }
+    },
+    "outdoor-slanted": {
+      "matches": 73,
+      "predictions": 81,
+      "labels": 81,
+      "precision": 0.9012345679012346,
+      "recall": 0.9012345679012346,
+      "angles": {
+        "matched": 73,
+        "within_10": 73,
+        "total_error": 118
+      },
+      "occupancy": {
+        "correct": 72,
+        "classified": 73,
+        "excluded": 0,
+        "false_free": 1,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 33,
+        "vacant": 40
+      }
+    },
+    "outdoor-street light": {
+      "matches": 100,
+      "predictions": 100,
+      "labels": 100,
+      "precision": 1.0,
+      "recall": 1.0,
+      "angles": {
+        "matched": 100,
+        "within_10": 100,
+        "total_error": 0
+      },
+      "occupancy": {
+        "correct": 100,
+        "classified": 100,
+        "excluded": 0,
+        "false_free": 0,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 15,
+        "vacant": 85
+      }
+    },
+    "outdoor-rainy": {
+      "matches": 171,
+      "predictions": 171,
+      "labels": 171,
+      "precision": 1.0,
+      "recall": 1.0,
+      "angles": {
+        "matched": 171,
+        "within_10": 171,
+        "total_error": 0
+      },
+      "occupancy": {
+        "correct": 170,
+        "classified": 171,
+        "excluded": 0,
+        "false_free": 1,
+        "false_busy": 0,
+        "unknown": 0,
+        "occupied": 34,
+        "vacant": 137
+      }
+    }
+  },
+  "frames": 2338,
+  "vps_revision": "17051d2807ceb84ab4268b6a5c1d3f78b85a291e",
+  "evaluator_revision": "72dc056abe0a953049cc62aca0cc6b85f12b03f0",
+  "timing_note": "Concurrent workloads on development host. Not a deployment latency measurement."
+}

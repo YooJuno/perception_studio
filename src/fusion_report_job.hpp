@@ -23,7 +23,9 @@ public:
   void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                             const std::filesystem::path& predictions, const std::filesystem::path& reference,
                             const std::string& model);
-  void StartParking(const std::filesystem::path& home, bool quick);
+  enum class ParkingSet { Full, Quick, Slanted };
+  void StartParking(const std::filesystem::path& home, ParkingSet samples, bool vps);
+  void StartParkingSequence(const std::filesystem::path& home, bool quick);
   std::string SurroundProgress() const;
   void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry, bool tracking = false);
   void StartSemantics(const std::filesystem::path& home, const std::string& sample);

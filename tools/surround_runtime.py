@@ -14,10 +14,14 @@ else:
 
 def launch():
     parser = argparse.ArgumentParser()
-    parser.add_argument("--task", required=True, choices=["parking", "semantics"])
+    parser.add_argument("--task", required=True, choices=["parking", "semantics", "sequence"])
     options, arguments = parser.parse_known_args()
     task = options.task
-    script = {"parking": "parking_vision.py", "semantics": "surround_semantics.py"}[task]
+    script = {
+        "sequence": "parking_sequence.py",
+        "parking": "parking_vision.py",
+        "semantics": "surround_semantics.py",
+    }[task]
     home = Path(arguments[0])
     if script == "parking_vision.py":
         home = home.parent

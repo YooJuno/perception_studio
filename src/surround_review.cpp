@@ -1,4 +1,5 @@
 #include "surround_review.hpp"
+#include "parking_sequence_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
 #include "nuscenes_import_ui.hpp"
@@ -36,6 +37,7 @@ const char *Str(const Json &value)
 struct Review {
   const char *folder;
   const char *type;
+  const char *runsFolder{"runs"};
   FusionReportJob job;
   std::string error;
   fs::path result;
@@ -57,10 +59,11 @@ struct Review {
     } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
       throw std::runtime_error("No samples in this review.");
     }
+    const int start = doc.at("type") == "ParkingSequence" ? SequenceStart(doc) : 0;
     report = std::move(doc);
     result = file.parent_path();
     error.clear();
-    index = 0;
+    index = start;
   }
 
   void Latest(const fs::path &home)
@@ -70,7 +73,7 @@ struct Review {
     scanned = true;
     std::error_code ec;
     std::vector<std::pair<fs::file_time_type, fs::path>> reports;
-    auto runs = home / folder / "runs";
+    auto runs = home / folder / runsFolder;
     for (const auto &run : fs::directory_iterator(runs, ec)) {
       const auto file = run.path() / "result/report.json";
       auto time = fs::last_write_time(file, ec);
@@ -106,7 +109,10 @@ struct Review {
 };
 
 Review road{"surround-semantics", "SurroundSemantics"};
-Review parking{"parking-vision", "ParkingVision"};
+Review sequence{"parking-sequences", "ParkingSequence"};
+Review dmpr{"parking-vision", "ParkingVision"};
+Review vps{"parking-vision", "ParkingVision", "vps-runs"};
+bool useVps{};
 Review motion{"vehicle-motion", "VehicleMotion"};
 std::unique_ptr<studio::render::Renderer> renderer;
 std::array<studio::render::Texture, 2> textures;
@@ -198,10 +204,30 @@ void Road(const fs::path &home, const Json &tracking, int &frame, int &camera)
 
 void Slots(const fs::path &home)
 {
-  const auto &report = parking.report;
-  static fs::path saved;
+  using Set = FusionReportJob::ParkingSet;
   static double refresh{};
   static std::string progress;
+  auto &previous = useVps ? vps : dmpr;
+  ImGui::BeginDisabled(previous.job.Active());
+  bool next = useVps;
+  if (ImGui::RadioButton("DMPR-PS", !useVps))
+    next = false;
+  ImGui::SetItemTooltip("Directed entrances. Occupancy assumes a right angle.");
+  ImGui::SameLine();
+  if (ImGui::RadioButton("VPS-Net", useVps))
+    next = true;
+  ImGui::SetItemTooltip("Predict entrance, angle and occupancy from the same image.");
+  ImGui::EndDisabled();
+  auto &parking = next ? vps : dmpr;
+  if (next != useVps) {
+    useVps = next;
+    parking.Latest(home);
+    if (!previous.report.is_null() && !parking.report.is_null() &&
+        previous.report.at("frames").size() == parking.report.at("frames").size())
+      parking.index = previous.index;
+  }
+  const auto &report = parking.report;
+  SameLineIfFits("Run all 2,338");
   if (parking.job.Active()) {
     if (ImGui::GetTime() >= refresh) {
       progress = parking.job.SurroundProgress();
@@ -210,25 +236,27 @@ void Slots(const fs::path &home)
     parking.Start("", progress.empty() ? "Preparing parking models…" : ("Detecting slots " + progress).c_str());
   } else {
     progress.clear();
-    if (ImGui::Button("Run all 2,338")) {
-      parking.error.clear();
-      parking.job.StartParking(home, false);
-    }
-    SameLineIfFits("Quick test");
-    if (!report.is_null() && report.value("quick", false)) {
-      ImGui::TextDisabled("12-image sample");
-      if (!saved.empty()) {
-        SameLineIfFits("Full results");
-        if (ImGui::Button("Full results"))
-          parking.Load(saved);
+    auto run = [&](const char *name, Set samples) {
+      if (ImGui::Button(name)) {
+        parking.error.clear();
+        parking.job.StartParking(home, samples, useVps);
       }
-    } else if (ImGui::Button("Quick test")) {
-      if (!report.is_null())
-        saved = parking.result / "report.json";
-      parking.error.clear();
-      parking.job.StartParking(home, true);
-    }
+    };
+    run("Run all 2,338", Set::Full);
+    SameLineIfFits("Slanted 48");
+    run("Slanted 48", Set::Slanted);
+    SameLineIfFits("Quick test");
+    run("Quick test", Set::Quick);
     ImGui::SetItemTooltip("Two images per condition. Uses the same dataset and original model weights.");
+    if (!report.is_null() && (report.value("quick", false) || report.value("slanted", false))) {
+      SameLineIfFits("Full results");
+      if (ImGui::Button("Full results")) {
+        parking.scanned = false;
+        parking.Latest(home);
+        if (report.value("quick", false) || report.value("slanted", false))
+          parking.error = "No full results yet. Choose Run all 2,338.";
+      }
+    }
   }
   if (report.is_null()) {
     ImGui::TextWrapped("DMPR-PS + VPS-Net · 2,338 PS2.0 images. First run downloads test data, original models "
@@ -239,9 +267,18 @@ void Slots(const fs::path &home)
   const auto &metrics = report.at("metrics");
   if (!metrics.contains(group))
     group = "All";
-  SameLineIfFits("outdoor-normal daylight     ");
-  ImGui::SetNextItemWidth(215);
-  if (ImGui::BeginCombo("##Condition", group.c_str())) {
+  if (report.value("quick", false)) {
+    ImGui::TextDisabled("12-image sample");
+    SameLineIfFits("outdoor-normal daylight     ");
+  }
+  const bool slanted = report.value("slanted", false);
+  if (slanted) {
+    group = "outdoor-slanted";
+    ImGui::TextDisabled("48 slanted views");
+  } else {
+    ImGui::SetNextItemWidth(215);
+  }
+  if (!slanted && ImGui::BeginCombo("##Condition", group.c_str())) {
     for (const auto &item : metrics.items())
       if (ImGui::Selectable(item.key().c_str(), item.key() == group)) {
         group = item.key();
@@ -253,6 +290,12 @@ void Slots(const fs::path &home)
   SameLineIfFits("Precision 100.0%    Recall 100.0%");
   ImGui::Text("Precision %.1f%%   Recall %.1f%%", 100 * totals.at("precision").get<double>(),
               100 * totals.at("recall").get<double>());
+  if (totals.contains("angles") && useVps) {
+    const auto &angles = totals.at("angles");
+    SameLineIfFits("Angle within 10 deg 2338/2338");
+    ImGui::Text("Angle within 10 deg %d/%d", angles.at("within_10").get<int>(), angles.at("matched").get<int>());
+    ImGui::SetItemTooltip("Matched entrances only. VPS-Net predicts 67, 90 or 129 degrees.");
+  }
   const bool occupancy = totals.contains("occupancy");
   static bool showStates = true;
   if (occupancy) {
@@ -303,10 +346,21 @@ void Slots(const fs::path &home)
     }
     ImGui::EndDisabled();
   }
+  if (useVps && totals.contains("angles") && totals.at("angles").at("within_10") != totals.at("matches")) {
+    SameLineIfFits("Next angle error");
+    if (ImGui::Button("Next angle error")) {
+      for (int j = 1; j <= count; ++j) {
+        if (!frames.at(selected[(idx + j) % count]).at("angle_errors").empty()) {
+          idx = (idx + j) % count;
+          break;
+        }
+      }
+    }
+  }
   SameLineIfFits("Next image");
   if (ImGui::Button("Next image"))
     idx = (idx + 1) % count;
-  ImGui::SameLine();
+  SameLineIfFits("Image 2338             ");
   int number = idx + 1;
   ImGui::SetNextItemWidth(-1);
   if (ImGui::SliderInt("##Image", &number, 1, count, "Image %d", ImGuiSliderFlags_AlwaysClamp))
@@ -359,18 +413,35 @@ void Slots(const fs::path &home)
         if (wrong)
           caption += state == 0 ? " / GT occupied" : " / GT vacant";
       }
+      const int angle = type ? (item.contains("truth_angles") ? item.at("truth_angles").at(i).get<int>() : 90)
+                             : (item.contains("angles") ? item.at("angles").at(i).get<int>() : 90);
+      const float theta = angle * .01745329252f;
+      const float ox = d * (std::cos(theta) * dx + std::sin(theta) * dy);
+      const float oy = d * (std::cos(theta) * dy - std::sin(theta) * dx);
+      if (useVps && !type) {
+        if (!caption.empty()) caption += "  ";
+        caption += std::to_string(angle) + " deg";
+        for (const auto &pair : pairs) {
+          if (pair.at(0) != i) continue;
+          const int gt = item.at("truth_angles").at(pair.at(1).get<int>()).get<int>();
+          if (std::abs(angle - gt) > 10) {
+            caption += " / GT " + std::to_string(gt);
+            wrong = true;
+          }
+        }
+      }
       draw->PushClipRect(start, end, true);
       draw->AddLine(a, b, IM_COL32(0, 0, 0, 180), 5);
       draw->AddLine(a, b, color, 3);
       for (auto point : {a, b}) {
-        draw->AddLine(point, {point.x + d * dy, point.y - d * dx}, color, 3);
+        draw->AddLine(point, {point.x + ox, point.y + oy}, color, 3);
         draw->AddCircleFilled(point, 4, color);
       }
       if (!caption.empty()) {
         const auto size = ImGui::CalcTextSize(caption.c_str());
         if (size.x + 10 < side && size.y + 6 < side) {
-          const float x = std::clamp((a.x + b.x - size.x) / 2 + d * dy, start.x, end.x - size.x - 10);
-          const float y = std::clamp((a.y + b.y - size.y) / 2 - d * dx, start.y, end.y - size.y - 6);
+          const float x = std::clamp((a.x + b.x - size.x) / 2 + ox, start.x, end.x - size.x - 10);
+          const float y = std::clamp((a.y + b.y - size.y) / 2 + oy, start.y, end.y - size.y - 6);
           draw->AddRectFilled({x, y}, {x + size.x + 10, y + size.y + 6}, IM_COL32(9, 18, 27, 240), 3);
           draw->AddText({x + 5, y + 3}, wrong ? rose : gray, caption.c_str());
         }
@@ -378,6 +449,39 @@ void Slots(const fs::path &home)
       draw->PopClipRect();
     }
   }
+}
+
+void ParkingVideo(const fs::path &home)
+{
+  if (sequence.job.Active()) {
+    static std::string progress;
+    static double updated{};
+    if (ImGui::GetTime() >= updated) {
+      progress = sequence.job.SurroundProgress();
+      updated = ImGui::GetTime() + .5;
+    }
+    sequence.Start("", progress.empty() ? "Preparing ParkRecon3D…" : progress.c_str());
+  } else {
+    if (sequence.Start("Run 1,870 frames", ""))
+      sequence.job.StartParkingSequence(home, false);
+    SameLineIfFits("First 120");
+    if (!sequence.report.is_null() && sequence.report.value("quick", false)) {
+      if (ImGui::Button("Full results")) {
+        sequence.scanned = false;
+        sequence.Latest(home);
+        if (sequence.report.value("quick", false))
+          sequence.error = "No full results yet. Choose Run 1,870 frames.";
+      }
+    } else if (!sequence.job.Active() && ImGui::Button("First 120")) {
+      sequence.error.clear();
+      sequence.job.StartParkingSequence(home, true);
+    }
+  }
+  if (sequence.report.is_null()) {
+    ImGui::TextWrapped("ParkRecon3D · Underground parking, 188 s. Track slot entrances with VPS-Net or line markings. First use downloads 480 MB of video and sensor data plus missing VPS-Net files.");
+    return;
+  }
+  SequenceView(home / "parking-sequences/images", sequence.report, sequence.index, Photo);
 }
 
 void Trajectories(const Json &sample)
@@ -484,7 +588,7 @@ void VehicleSettings()
 
 void Poll()
 {
-  for (auto *panel : {&parking, &motion, &road}) {
+  for (auto *panel : {&dmpr, &vps, &sequence, &motion, &road}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -512,13 +616,14 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
     ImGui::EndTabItem();
   };
   page("Road and obstacles", road, [&] { Road(home, tracking, frame, camera); });
-  page("Parking slots", parking, [&] { Slots(home); });
+  page("Parking slots", useVps ? vps : dmpr, [&] { Slots(home); });
+  page("Parking video", sequence, [&] { ParkingVideo(home); });
   page("Vehicle motion", motion, [&] { Motion(home); });
 }
 
 void Cancel()
 {
-  for (auto *panel : {&parking, &motion, &road})
+  for (auto *panel : {&dmpr, &vps, &sequence, &motion, &road})
     panel->job.Cancel();
 }
 

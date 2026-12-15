@@ -1,0 +1,182 @@
+"""ParkRecon3D data3 AVM replay. Keep network inference independent of evaluation labels."""
+
+import argparse
+import hashlib
+import io
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from zipfile import ZipFile
+
+import cv2
+import numpy as np
+
+if __package__:
+    from .parking_data import acquire, TestArchive, VPS_REVISION
+    from .parking_occupancy import load_classifier
+    from .parking_geometry import load_detector
+    from .nuscenes_download import install_lock
+else:
+    from parking_data import acquire, TestArchive, VPS_REVISION
+    from parking_occupancy import load_classifier
+    from parking_geometry import load_detector
+    from nuscenes_download import install_lock
+
+REVISION = "f30877abb31698f2ebe6fb11c7b31d8f8c519838"
+URL = f"https://huggingface.co/datasets/pipa83165/ParkRecon3D/resolve/{REVISION}/data3.zip"
+TOTAL = 2075078397
+BEV = 477164864
+PARTS = {
+    "data3.bev": (
+        URL + "?part=bev",
+        0,
+        BEV,
+        "69eda549b2cdb67f40f0025bf4164854a6376ea6d72dfe4d76edd3a33c1a01e9",
+    ),
+    "data3.tail": (
+        URL + "?part=tail",
+        TOTAL - 3000000,
+        3000000,
+        "a8e21868b131f5bdbc8bc54bb5edcd936fcc138c4888ff4aa8368cb0fc02d46c",
+    ),
+}
+BASE = "data3/BEV/Data/"
+CROP = np.array([47, 186])
+SCALE = 600 / 1260
+PPM = 95 * SCALE
+
+
+def closest(rows, stamp, tolerance_ns=50_000_000):
+    t = rows[:, 0]
+    i = int(np.searchsorted(t, stamp))
+    idx = min({max(0, i - 1), min(len(t) - 1, i)}, key=lambda j: (abs(t[j] - stamp), j))
+    if abs(t[idx] - stamp) <= tolerance_ns:
+        return rows[idx, 1:]
+    return None
+
+
+def reference(data):
+    accepted = []
+    for a, b, *_ in data["slots"]:
+        if not all(1 <= i <= len(data["marks"]) for i in (a, b)):
+            return None  # Incomplete references. Replay the image but exclude it from scoring.
+        pair = (np.asarray([data["marks"][int(i) - 1][:2] for i in (a, b)]) - CROP) * SCALE
+        if np.all((pair >= 0) & (pair < 600)):
+            accepted.append(pair.tolist())
+    return accepted
+
+
+def analyze(home, quick):
+    import torch
+
+    root = home / "parking-sequences"
+    weights = home / "parking-vision"
+    weights.mkdir(exist_ok=True)
+    root.mkdir(exist_ok=True)
+    cv2.setNumThreads(2)
+    torch.set_num_threads(4)
+    device = "cuda" if torch.cuda.is_available() else "cpu"
+    version = hashlib.sha256(
+        (VPS_REVISION + torch.__version__ + device + cv2.__version__ + "crop1260-v1").encode()
+    ).hexdigest()
+    cache = root / "detections" / version
+    cache.mkdir(exist_ok=True, parents=True)
+    images = root / "images"
+    images.mkdir(exist_ok=True)
+    rows = []
+    with TemporaryDirectory(dir=root) as work:
+        prefix, tail = (acquire(root, name, PARTS, TOTAL) for name in PARTS)
+        # Verified immutable assets are shared. Model extraction uses this run’s private directory.
+        classify = load_classifier(weights, Path(work), device)
+        predict = load_detector(weights, Path(work), device)
+        with prefix.open("rb") as fp, ZipFile(TestArchive(fp, tail.read_bytes(), TOTAL, BEV)) as z:
+
+            def samples(sensor):
+                a = np.loadtxt(io.BytesIO(z.read(f"data3/{sensor}/Data/data.csv")), delimiter=",")
+                if not np.isfinite(a).all() or np.any(np.diff(a[:, 0]) < 0):
+                    raise ValueError("Invalid sensor timestamps")
+                return a
+
+            wheel, imu = samples("Wheel"), samples("IMU")
+            times = [int(line.split(",")[0]) for line in z.read(BASE + "data.csv").decode().splitlines()]
+            if len(times) != 1870 or np.any(np.diff(times) <= 0):
+                raise ValueError("Unexpected ParkRecon3D time series")
+            if quick:
+                times = times[:120]
+            for i, stamp in enumerate(times):
+                raw = z.read(BASE + f"Image/{stamp}.jpg")
+                key = hashlib.sha256(raw).hexdigest()
+                record = cache / (key + ".json")
+                preview = images / f"{stamp}.jpg"
+                if not record.exists() or not preview.exists():
+                    image = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+                    if image is None or image.shape != (1632, 1354, 3):
+                        raise ValueError("Invalid ParkRecon3D BEV image")
+                    x, y = CROP
+                    frame = cv2.resize(
+                        image[y : y + 1260, x : x + 1260], (600, 600), interpolation=cv2.INTER_AREA
+                    )
+                    polygons, angles = predict(frame)
+                    states = classify(frame, polygons, polygons)
+                    for s, angle in zip(states, angles):
+                        s["angle"] = angle
+                    tmp = Path(work) / "image.jpg"
+                    tmp.write_bytes(cv2.imencode(".jpg", frame, [cv2.IMWRITE_JPEG_QUALITY, 95])[1].tobytes())
+                    tmp.replace(preview)
+                    tmp = Path(work) / "cache.json"
+                    tmp.write_text(json.dumps(states, allow_nan=False))
+                    tmp.replace(record)
+                speeds = closest(wheel, stamp)
+                gyro = closest(imu, stamp)
+                rows.append(
+                    dict(
+                        timestamp_ns=stamp,
+                        detected=json.loads(record.read_text()),
+                        wheel=None if speeds is None else speeds[:4].tolist(),
+                        gyro_z=None if gyro is None else float(gyro[2]),
+                    )
+                )
+                if i % 5 == 0:
+                    print(f"Parking {i+1}/{len(times)}", flush=True)
+            for row in rows:
+                row["truth"] = reference(json.loads(z.read(BASE + "label/" + str(row["timestamp_ns"]) + ".json")))
+    return rows, device
+
+
+def run(home, output, quick):
+    root = home / "parking-sequences"
+    root.mkdir(exist_ok=True, parents=True)
+    with install_lock(root / ".lock"):
+        rows, device = analyze(home, quick)
+        if __package__:
+            from .parking_tracks import track
+        else:
+            from parking_tracks import track
+        metrics = track(rows, root / "images", PPM)
+        report = dict(
+            type="ParkingSequence",
+            schema_version=1,
+            dataset="ParkRecon3D data3",
+            revision=REVISION,
+            detector="VPS-Net",
+            vps_revision=VPS_REVISION,
+            device=device,
+            quick=quick,
+            metrics=metrics,
+            frames=rows,
+        )
+        output.parent.mkdir(exist_ok=True, parents=True)
+        with TemporaryDirectory(dir=output.parent) as work:
+            stage = Path(work) / "result"
+            stage.mkdir()
+            (stage / "report.json").write_text(json.dumps(report, allow_nan=False))
+            stage.rename(output)
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser()
+    parser.add_argument("home", type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--quick", action="store_true")
+    args = parser.parse_args()
+    run(args.home, args.output, args.quick)

@@ -18,16 +18,18 @@ from scipy.io import loadmat
 from scipy.optimize import linear_sum_assignment
 
 if __package__:
+    from .parking_geometry import load_detector, score_angles
     from .parking_occupancy import load_classifier, evaluate_occupancy
     from .parking_data import acquire, dataset, REVISION
     from .nuscenes_download import install_lock
 else:
+    from parking_geometry import load_detector, score_angles
     from parking_occupancy import load_classifier, evaluate_occupancy
     from parking_data import acquire, dataset, REVISION
     from nuscenes_download import install_lock
 
 
-def load_upstream(root, work):
+def load_upstream(root, work, vps=False):
     import torch
 
     with ZipFile(acquire(root, "upstream.zip")) as src:
@@ -45,6 +47,8 @@ def load_upstream(root, work):
 
     device = "cuda" if torch.cuda.is_available() else "cpu"
     torch.set_num_threads(4)
+    if vps:
+        return None, ps_evaluate.get_ground_truths, match_slots, device
     model = inference.DirectionalPointDetector(3, 32, inference.config.NUM_FEATURE_MAP_CHANNEL)
     model.load_state_dict(torch.load(acquire(root, "dmpr-ps.pth"), map_location="cpu", weights_only=True))
     model.to(device).eval()
@@ -74,7 +78,7 @@ def sample_conditions(tests):
     return [entry for items in groups.values() for entry in (items[0], items[len(items) // 2])]
 
 
-def run(root, output, quick=False):
+def run(root, output, quick=False, vps=False, slanted=False):
     root.mkdir(exist_ok=True, parents=True)
     output.parent.mkdir(parents=True, exist_ok=True)
     with install_lock(root / ".lock"), TemporaryDirectory(dir=output.parent) as tmp:
@@ -83,12 +87,17 @@ def run(root, output, quick=False):
         result.mkdir()
         images = root / "test-images"
         images.mkdir(exist_ok=True)
-        predict, truths, match, device = load_upstream(root, work)
+        predict, truths, match, device = load_upstream(root, work, vps)
         classify = load_classifier(root, work, device)
+        if vps:
+            predict = load_detector(root, work, device)
+            from data import Slot
         rows, times = [], []
         stats = defaultdict(lambda: np.zeros(3, dtype=int))
         with dataset(root) as (archive, tests):
-            if quick:
+            if slanted:
+                tests = [pair for pair in tests if pair[1] == "outdoor-slanted"]
+            elif quick:
                 tests = sample_conditions(tests)
             for idx, (name, group) in enumerate(tests):
                 content = archive.read(name)
@@ -96,8 +105,14 @@ def run(root, output, quick=False):
                 if img is None or img.shape != (600, 600, 3):
                     raise ValueError("Invalid PS2.0 image")
                 start = perf_counter()
-                predicted = predict(img)
-                occupancy = classify(img, predicted)
+                if vps:
+                    polygons, angles = predict(img)
+                    predicted = [Slot(*((p[:2].flatten() + 0.5) / 600)) for p in polygons]
+                    occupancy = classify(img, predicted, polygons)
+                else:
+                    predicted = predict(img)
+                    angles = [90] * len(predicted)
+                    occupancy = classify(img, predicted)
                 times.append((perf_counter() - start) * 1000)
                 label = loadmat(io.BytesIO(archive.read(name[:-4] + ".mat")))
                 gt = truths(label)
@@ -116,12 +131,14 @@ def run(root, output, quick=False):
                         group=group,
                         predicted=predicted,
                         truth=gt,
+                        angles=angles,
+                        truth_angles=[int(slot[3]) for slot in label["slots"]],
                         pairs=pairs,
                         occupancy=occupancy,
                     )
                 )
                 if quick or idx % 10 == 0:
-                    print(f"DMPR-PS {idx+1}/{len(tests)}", flush=True)
+                    print(f"Parking {idx+1}/{len(tests)}", flush=True)
         summary = {
             k: dict(
                 matches=int(m),
@@ -138,7 +155,9 @@ def run(root, output, quick=False):
             revision=REVISION,
             dataset="PS2.0",
             quick=quick,
-            threshold=0.5,
+            slanted=slanted,
+            detector="VPS-Net" if vps else "DMPR-PS",
+            threshold=0.9 if vps else 0.5,
             device=device,
             system=platform.system(),
             machine=platform.machine(),
@@ -147,6 +166,7 @@ def run(root, output, quick=False):
             metrics=summary,
             frames=rows,
         )
+        score_angles(report)
         evaluate_occupancy(root, report)
         (result / "report.json").write_text(json.dumps(report, allow_nan=False))
         result.rename(output)
@@ -156,6 +176,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser()
     parser.add_argument("root", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--quick", action="store_true")
+    parser.add_argument("--vps", action="store_true")
+    subset = parser.add_mutually_exclusive_group()
+    subset.add_argument("--quick", action="store_true")
+    subset.add_argument("--slanted", action="store_true")
     args = parser.parse_args()
-    run(args.root, args.output, args.quick)
+    run(args.root, args.output, args.quick, args.vps, args.slanted)

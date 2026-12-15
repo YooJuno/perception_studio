@@ -84,6 +84,17 @@ class VehicleTests(unittest.TestCase):
 
 
 class ParkingTests(unittest.TestCase):
+    def test_orientation_uses_matched_order_and_excludes_unmatched(self):
+        from tools.parking_geometry import score_angles
+
+        row = dict(group="outdoor-slanted", angles=[129, 67, 90, 90],
+                   truth_angles=[77, 125, 67], pairs=[[0, 1], [1, 0], [3, 2]])
+        data = dict(frames=[row], metrics={"All": {}, "outdoor-slanted": {}})
+        score_angles(data)
+        self.assertEqual(row["angle_errors"], [3])
+        for key in ("All", "outdoor-slanted"):
+            self.assertEqual(data["metrics"][key]["angles"], dict(matched=3, within_10=2, total_error=37))
+
     def test_one_match_per_stall(self):
         self.assertEqual(len(score([1, 1, 2], [1, 2], lambda p, g: p == g)), 2)
         self.assertEqual(score([1], [2], lambda p, g: p == g), [])
