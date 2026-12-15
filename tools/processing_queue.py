@@ -30,12 +30,13 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def write_json(path, value):
+def write_json(path, value, *, compact=False):
     path.parent.mkdir(parents=True, exist_ok=True)
     pending = path.with_name("." + path.name + "." + uuid.uuid4().hex)
     try:
         with pending.open("x", encoding="utf-8") as stream:
-            json.dump(value, stream, ensure_ascii=False, allow_nan=False, indent=2)
+            json.dump(value, stream, ensure_ascii=False, allow_nan=False, indent=None if compact else 2,
+                      separators=(",", ":") if compact else None)
             stream.write("\n")
             stream.flush()
             os.fsync(stream.fileno())

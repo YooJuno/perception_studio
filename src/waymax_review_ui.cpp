@@ -1,5 +1,5 @@
 #include "waymax_review_ui.hpp"
-#include "vmax_replay.hpp"
+#include "vmax_plans.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
@@ -25,6 +25,8 @@ constexpr auto kTitle = "Closed-loop driving";
 constexpr std::array<const char*, 2> kTraffic{"recorded_traffic", "reactive_traffic"};
 constexpr std::array<const char*, 3> kPolicies{"expert", "first", "final"};
 constexpr std::array<const char*, 3> kMatchedPolicies{"expert", "imitation", "hybrid"};
+constexpr std::array<const char*, 3> kPlanners{"expert", "idm", "pdm"};
+constexpr std::array<const char*, 3> kPlannerLabels{"Expert", "IDM", "PDM"};
 constexpr std::array<const char*, 3> kPpoLabels{"Expert", "Early PPO", "Final PPO"};
 constexpr std::array<const char*, 3> kMatchedLabels{"Expert", "Imitation only", "BC + SAC"};
 
@@ -63,15 +65,16 @@ struct PolicyScenario {
   std::array<PolicyMetrics, kPolicies.size()> metrics;
   std::vector<std::array<float, 2>> road;
   rollout::Policies trajectories;
+  std::vector<rollout::Plan> plans;
 };
 
 struct PolicyReview {
   std::vector<PolicyScenario> scenarios;
   std::string file, device;
   int training_scenes{}, first_steps{}, steps{}, updates{};
-  bool paired{};
+  bool paired{}, planners{};
   int hybrid_il{}, hybrid_rl{};
-  const auto& Labels() const { return paired ? kMatchedLabels : kPpoLabels; }
+  const auto& Labels() const { return planners ? kPlannerLabels : paired ? kMatchedLabels : kPpoLabels; }
 };
 
 enum class Pick { Report, Recording };
@@ -92,7 +95,8 @@ int scenario_index{}, frame_index{};
 rollout::Playback playback;
 int policy_index{}, traffic_policy = 2, training_scenes = 4, heldout_scenes = 2, transitions = 128;
 int first_record{}, case_count = 3, simulated_steps = 42;
-int experiment{}, matched_epochs = 4;
+int experiment{}, matched_epochs = 4, planner_scenes = 6;
+bool show_proposals = true;
 bool showing{}, playing{}, cancelled{};
 std::optional<bool> select_policy_tab;
 double next_frame{}, next_log{};
@@ -156,14 +160,16 @@ void Start(const fs::path& cache, Job job)
   } else {
     if (!vmax_runtime) throw std::runtime_error("Prepare V-Max first");
     const bool paired = experiment == 1;
-    const auto run = NewRun(cache / (paired ? "matched-runs" : "ppo-runs"));
+    const bool planners = experiment == 2;
+    const auto run = NewRun(cache / (planners ? "planner-runs" : paired ? "matched-runs" : "ppo-runs"));
     pending_result = run / "results/vmax-pilot.json";
     std::vector<std::string> command{vmax_runtime->python.u8string(), "-u", (tools / "vmax_pilot.py").u8string(),
       "--run", pending_result.parent_path().u8string(), "--waymax", runtime->upstream.u8string(),
       "--upstream", vmax_runtime->upstream.u8string(), "--first", std::to_string(first_record),
-      "--training-scenes", std::to_string(training_scenes), "--heldout-scenes", std::to_string(heldout_scenes),
+      "--training-scenes", std::to_string(training_scenes), "--heldout-scenes", std::to_string(planners ? planner_scenes : heldout_scenes),
       "--transitions", std::to_string(paired ? matched_epochs * 320 : transitions)};
     if (paired) command.push_back("--paired");
+    if (planners) command.push_back("--planners");
     if (!recording.empty()) command.insert(command.end(), {"--records", recording.u8string()});
     worker.StartCommand(command, run / "pilot.log");
   }
@@ -291,11 +297,12 @@ PolicyReview ReadPolicyReview(const Json& report)
 {
   PolicyReview result;
   result.paired = report.at("type") == "VMaxMatchedPolicy";
-  const auto& policies = result.paired ? kMatchedPolicies : kPolicies;
+  result.planners = report.at("type") == "VMaxPlanners";
+  const auto& policies = result.planners ? kPlanners : result.paired ? kMatchedPolicies : kPolicies;
   const auto& scenes = report.at("scenes");
   const auto train = scenes.at("train").get<std::vector<std::string>>();
   const auto test = scenes.at("heldout").get<std::vector<std::string>>();
-  if (train.size() < 4 || train.size() > 128 || test.empty() || test.size() > 32 ||
+  if ((result.planners ? !train.empty() : train.size() < 4) || train.size() > 128 || test.empty() || test.size() > 32 ||
       std::set<std::string>(train.begin(), train.end()).size() != train.size() ||
       std::find(train.begin(), train.end(), "") != train.end())
     throw std::runtime_error("Invalid V-Max training or validation scenes");
@@ -303,8 +310,10 @@ PolicyReview ReadPolicyReview(const Json& report)
   result.device = report.at("device").get<std::string>();
   result.file = report.at("input").at("file").get<std::string>();
   const auto& training = report.at("training");
-  result.steps = training.at("transitions").get<int>();
-  if (result.paired) {
+  if (!result.planners) result.steps = training.at("transitions").get<int>();
+  if (result.planners) {
+    if (!training.is_null() || !report.contains("replay")) throw std::runtime_error("Invalid planner experiment");
+  } else if (result.paired) {
     const auto& control = training.at("policies").at("imitation");
     const auto& hybrid = training.at("policies").at("hybrid");
     result.updates = control.at("il_gradient_steps").get<int>();
@@ -353,7 +362,12 @@ PolicyReview ReadPolicyReview(const Json& report)
         const auto& trajectory = replay->at("policies").at(policies[i]);
         if (!trajectory.is_array() || trajectory.size() != static_cast<std::size_t>(row.steps + 1))
           throw std::runtime_error("Invalid V-Max replay length");
-        for (const auto& frame : trajectory) scenario.trajectories[i].push_back(ReadSnapshot(frame));
+        for (const auto& frame : trajectory) {
+          auto& path = scenario.trajectories[i];
+          path.push_back(ReadSnapshot(frame));
+          if (result.planners && i == 2 && path.size() < trajectory.size())
+            scenario.plans.push_back(rollout::ReadPlan(frame.at("plan"), path.back().ego));
+        }
       }
     }
     result.scenarios.push_back(std::move(scenario));
@@ -380,7 +394,8 @@ void FocusPolicy(int index)
 {
   traffic_policy = index;
   const auto& scene = policy_review.scenarios[policy_index];
-  playback.Seek(rollout::FirstEvent(scene.trajectories[index]).value_or(scene.metrics[index].steps));
+  if (policy_review.planners && index == 2) playback.Seek(0);
+  else playback.Seek(rollout::FirstEvent(scene.trajectories[index]).value_or(scene.metrics[index].steps));
 }
 
 void DrawPolicyMap(const PolicyScenario& scene)
@@ -431,15 +446,38 @@ void DrawPolicyMap(const PolicyScenario& scene)
     ImGui::SameLine();
     ImGui::TextDisabled("%.2f m from Expert", std::hypot(expert[0] - traffic.ego.pose[0], expert[1] - traffic.ego.pose[1]));
   }
+  const auto* plan = traffic_policy == 2 && policy_frame < static_cast<int>(scene.plans.size())
+      ? &scene.plans[policy_frame] : nullptr;
+  if (plan) {
+    ImGui::SameLine();
+    ImGui::Checkbox("15 proposals", &show_proposals);
+    ImGui::SameLine();
+    ImGui::TextDisabled("Best #%d   %.3f", plan->chosen + 1, plan->scores[plan->chosen]);
+    if (plan->braking) {
+      ImGui::SameLine();
+      ImGui::TextColored({1.f,.68f,.25f,1.f}, "Brake override");
+    }
+    if (!show_proposals) plan = nullptr;
+  }
   const float height = std::clamp(ImGui::GetContentRegionAvail().y - 5.f, 175.f, 490.f);
   ImGui::InvisibleButton("##PPO scene", {std::max(1.f, ImGui::GetContentRegionAvail().x), height});
   const auto min = ImGui::GetItemRectMin(), max = ImGui::GetItemRectMax();
   const auto& center = traffic.ego.pose;
   const bool inspect_overlap = event && path[*event].overlap > .5;
-  const float scale = std::min(max.x - min.x, max.y - min.y) / (inspect_overlap ? 22.f : 40.f);
+  float scale = std::min(max.x - min.x, max.y - min.y) / (inspect_overlap ? 22.f : 40.f);
+  auto cx = center[0], cy = center[1];
+  if (plan) {
+    auto x1 = cx - 8.f, x2 = cx + 8.f, y1 = cy - 8.f, y2 = cy + 8.f;
+    for (const auto& candidate : plan->paths) for (const auto& pt : candidate) {
+      x1 = std::min(x1, pt[0]); x2 = std::max(x2, pt[0]);
+      y1 = std::min(y1, pt[1]); y2 = std::max(y2, pt[1]);
+    }
+    cx = (x1 + x2) * .5f; cy = (y1 + y2) * .5f;
+    scale = std::min((max.x - min.x) / (x2 - x1 + 12.f), (max.y - min.y) / (y2 - y1 + 12.f));
+  }
   const auto project = [&](float x, float y) {
-    return ImVec2{(min.x + max.x) * .5f + (x - center[0]) * scale,
-                  (min.y + max.y) * .5f - (y - center[1]) * scale};
+    return ImVec2{(min.x + max.x) * .5f + (x - cx) * scale,
+                  (min.y + max.y) * .5f - (y - cy) * scale};
   };
   auto* draw = ImGui::GetWindowDrawList();
   draw->AddRectFilled(min, max, IM_COL32(13, 19, 25, 255), 6.f);
@@ -464,6 +502,22 @@ void DrawPolicyMap(const PolicyScenario& scene)
     if (policy_frame == step && side != static_cast<std::size_t>(traffic_policy))
       DrawBox(draw, trajectory[step].ego, (kPolicyColors[side] & ~IM_COL32_A_MASK) | IM_COL32(0, 0, 0, 135), 1.f, project);
   }
+  if (plan) {
+    const auto line = [&](int candidate, ImU32 tint, float weight) {
+      ImVec2 pixels[11];
+      for (int i = 0; i < 11; ++i) {
+        const auto& pt = plan->paths[candidate][i];
+        pixels[i] = project(pt[0], pt[1]);
+      }
+      draw->AddPolyline(pixels, 11, tint, ImDrawFlags_None, weight);
+      draw->AddCircleFilled(pixels[10], weight + 1.f, tint);
+    };
+    for (int i = 0; i < 15; ++i)
+      if (i != plan->chosen) line(i, IM_COL32(154,178,218,101), 1.f);
+    const auto tint = plan->braking ? IM_COL32(255,167,70,255) : IM_COL32(100,244,171,255);
+    line(plan->chosen, tint, 2.5f);
+    draw->AddText({min.x + 10.f, min.y + 9.f}, tint, plan->braking ? "4 s proposal · overridden" : "4 s proposal");
+  }
   DrawBox(draw, traffic.ego, kPolicyColors[traffic_policy], 2.5f, project);
   const ImVec2 tick{min.x + 14.f, max.y - 15.f};
   const ImVec2 end{tick.x + 5.f * scale, tick.y};
@@ -478,14 +532,15 @@ void DrawPolicyReview()
   if (policy_review.scenarios.empty()) return;
   if (ImGui::TreeNode("Run details")) {
     ImGui::TextWrapped("%s  ·  %s", policy_review.file.c_str(), policy_review.device.c_str());
-    ImGui::TextDisabled("%d training scenes  ·  %zu held out  ·  %d transitions  ·  %d gradient updates",
+    if (policy_review.planners) ImGui::TextDisabled("%zu scenes  ·  Route derived from recording", policy_review.scenarios.size());
+    else ImGui::TextDisabled("%d training scenes  ·  %zu held out  ·  %d transitions  ·  %d gradient updates",
                         policy_review.training_scenes, policy_review.scenarios.size(), policy_review.steps, policy_review.updates);
     if (policy_review.paired)
       ImGui::TextDisabled("BC + SAC  ·  %d imitation updates  ·  %d reinforcement updates", policy_review.hybrid_il, policy_review.hybrid_rl);
     ImGui::TreePop();
   }
   ImGui::SetNextItemWidth(245.f);
-  if (ImGui::BeginCombo("Held-out scene", policy_review.scenarios[policy_index].id.c_str())) {
+  if (ImGui::BeginCombo(policy_review.planners ? "Scene" : "Held-out scene", policy_review.scenarios[policy_index].id.c_str())) {
     for (std::size_t i = 0; i < policy_review.scenarios.size(); ++i) {
       ImGui::PushID(static_cast<int>(i));
       if (ImGui::Selectable(policy_review.scenarios[i].id.c_str(), i == static_cast<std::size_t>(policy_index))) {
@@ -522,7 +577,7 @@ void DrawPolicyReview()
     ImGui::TableNextColumn();
     const auto color = ImGui::ColorConvertU32ToFloat4(kPolicyColors[step]);
     std::string name = labels[step];
-    if (step && !policy_review.paired) name += " · " + std::to_string(step == 1 ? policy_review.first_steps : policy_review.steps) + " steps";
+    if (step && !policy_review.paired && !policy_review.planners) name += " · " + std::to_string(step == 1 ? policy_review.first_steps : policy_review.steps) + " steps";
     if (replay) {
       ImGui::PushStyleColor(ImGuiCol_Text, color);
       if (ImGui::Selectable(name.c_str(), static_cast<int>(step) == traffic_policy,
@@ -602,11 +657,11 @@ void OpenWaymaxReview(const fs::path& report)
   std::ifstream file(report);
   const auto data = Json::parse(file);
   const auto type = data.at("type").get<std::string>();
-  if (data.at("schema_version") != 1 || (type != "WaymaxClosedLoopReview" && type != "VMaxPpoPilot" && type != "VMaxMatchedPolicy"))
+  if (data.at("schema_version") != 1 || (type != "WaymaxClosedLoopReview" && type != "VMaxPpoPilot" && type != "VMaxMatchedPolicy" && type != "VMaxPlanners"))
     throw std::runtime_error("Choose a Waymax or V-Max report");
-  if (type == "VMaxPpoPilot" || type == "VMaxMatchedPolicy") {
+  if (type != "WaymaxClosedLoopReview") {
     policy_review = ReadPolicyReview(data);
-    experiment = policy_review.paired ? 1 : 0;
+    experiment = policy_review.planners ? 2 : policy_review.paired ? 1 : 0;
     policy_index = 0;
     FocusPolicy(2);
     select_policy_tab = true;
@@ -744,18 +799,22 @@ void DrawWaymaxReview(const fs::path& default_cache)
     DrawTrafficReview();
     ImGui::EndTabItem();
   }
-  if (ImGui::BeginTabItem("Policy training", nullptr, select(true))) {
+  if (ImGui::BeginTabItem("Driving policies", nullptr, select(true))) {
     if (select_policy_tab == true) select_policy_tab.reset();
     if (runtime && !vmax_runtime) launch("Prepare V-Max", Job::VmaxSetup);
     if (runtime && vmax_runtime) {
       ImGui::BeginDisabled(worker.Running());
       ImGui::SetNextItemWidth(245.f);
-      ImGui::Combo("Experiment", &experiment, "PPO checkpoints\0Imitation vs BC + SAC\0");
+      ImGui::Combo("Experiment", &experiment, "PPO checkpoints\0Imitation vs BC + SAC\0IDM vs PDM\0");
       ImGui::EndDisabled();
       ImGui::SameLine();
-      launch("Train and evaluate", Job::Pilot);
+      launch(experiment == 2 ? "Compare planners" : "Train and evaluate", Job::Pilot);
       ImGui::BeginDisabled(worker.Running());
-      if (ImGui::TreeNode("Training settings")) {
+      if (experiment == 2) {
+        ImGui::SameLine();
+        ImGui::SetNextItemWidth(105.f);
+        ImGui::SliderInt("Scenes", &planner_scenes, 1, 32, "%d", ImGuiSliderFlags_AlwaysClamp);
+      } else if (ImGui::TreeNode("Training settings")) {
         ImGui::SetNextItemWidth(110.f);
         ImGui::SliderInt("Training scenes", &training_scenes, 4, 128, "%d", ImGuiSliderFlags_AlwaysClamp);
         ImGui::SetNextItemWidth(110.f);

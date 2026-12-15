@@ -6,7 +6,15 @@ import jax
 import numpy as np
 
 
-def capture(generator, env, step_fn, seed):
+def pdm_proposals(observation):
+    from vmax.agents.rule_based import pdm
+    obs = jax.tree.map(lambda value: value[0], observation)
+    selected, _, _, paths, _, scores, danger, _, _ = pdm.generate_unrolls(obs)
+    return selected, paths, scores, danger
+
+
+def capture(generator, env, step_fn, seed, plans=False):
+    inspect = jax.jit(pdm_proposals) if plans else None
     reset, step = jax.jit(env.reset), jax.jit(step_fn)
     replay = []
     key = jax.random.PRNGKey(seed)
@@ -27,7 +35,7 @@ def capture(generator, env, step_fn, seed):
         road = state.state.roadgraph_points
         xy = np.asarray(road.xy)[0] - origin
         keep = np.asarray(road.valid)[0] & np.all(np.abs(xy) <= 150., axis=-1)
-        version = {"origin": origin.tolist(), "road": xy[keep].round(3).tolist(), "frames": []}
+        version = {"origin": origin.tolist(), "road": xy[keep].astype(float).round(3).tolist(), "frames": []}
         timings = []
         while True:
             current = state.state.current_sim_trajectory
@@ -45,6 +53,16 @@ def capture(generator, env, step_fn, seed):
                 break
             if len(version["frames"]) > 80:
                 raise ValueError("The held-out simulation exceeded the V-Max horizon")
+            if inspect is not None:
+                selected, paths, scores, danger = jax.device_get(inspect(state.observation))
+                best = int(np.argmax(scores))
+                if (paths.ndim != 3 or paths.shape[0] != 15 or paths.shape[1] < 41 or paths.shape[-1] != 2 or
+                        scores.shape != (15,) or not np.isfinite(scores).all() or
+                        not np.isfinite(paths).all() or not np.array_equal(selected, paths[best])):
+                    raise ValueError(f"Unexpected PDM candidates: {paths.shape}, scores {scores}")
+                version["frames"][-1]["plan"] = dict(
+                    chosen=best, braking=bool(danger), scores=scores.astype(float).tolist(),
+                    paths=paths[:, :41:4].astype(float).round(3).tolist())
             scene_key, step_key = jax.random.split(scene_key)
             jax.block_until_ready((state, step_key))
             start = perf_counter()

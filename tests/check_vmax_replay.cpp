@@ -1,4 +1,4 @@
-#include "vmax_replay.hpp"
+#include "vmax_plans.hpp"
 
 #include <stdexcept>
 
@@ -11,6 +11,25 @@ static void Check(bool value)
 
 int main()
 {
+  using Json = nlohmann::json;
+  Plan example;
+  example.paths[7][1] = {2.f, 3.f};
+  example.scores[7] = .9;
+  Json data{{"chosen", 7u}, {"paths", example.paths}, {"scores", example.scores}, {"braking", true}};
+  Box preview_ego{};
+  preview_ego.pose = {10.f, 20.f, 1.57079633f, 0.f, 0.f};
+  const auto plan = ReadPlan(data, preview_ego);
+  Check(plan.chosen == 7 && plan.braking && std::abs(plan.paths[7][1][0] - 7.f) < 1e-5f &&
+        std::abs(plan.paths[7][1][1] - 22.f) < 1e-5f);
+  const auto rejected = [&](Json invalid) {
+    try { ReadPlan(invalid, preview_ego); } catch (const std::runtime_error&) { return true; }
+    return false;
+  };
+  data["chosen"] = 6u;
+  Check(rejected(data));
+  data["chosen"] = 7u;
+  data["paths"].erase(0);
+  Check(rejected(data));
   Policies paths;
   Check(CommonSteps(paths) == 0 && !ExpertADE(paths, 1));
   paths[0].resize(5);

@@ -1,4 +1,4 @@
-"""Compare V-Max PPO checkpoints or matched BC and BC-SAC policies on held-out Waymo scenes."""
+"""Compare V-Max planners, PPO checkpoints or matched BC and BC-SAC policies on Waymo scenes."""
 
 import argparse
 import csv
@@ -130,7 +130,7 @@ def evaluate(kind):
     from vmax.scripts.evaluate.evaluate import run_evaluation
     from vmax.simulator import make_data_generator
 
-    actor = "expert" if kind == "expert" else "ai"
+    actor = kind if kind in ("expert", "idm", "pdm") else "ai"
     def scenarios():
         # The evaluator's policy RNG remains seeded, while the input preserves TFRecord order.
         return make_data_generator("heldout.tfrecord", max_num_objects=64, include_sdc_paths=False,
@@ -140,7 +140,7 @@ def evaluate(kind):
                                                          "evaluations", 64, False, False)
     run_evaluation(env, scenarios(), step_fn, result, termination_keys=keys, seed=SEED)
     Path(f"{kind}-metrics.csv").write_bytes((Path(result) / "evaluation_episodes.csv").read_bytes())
-    write_json(Path(f"{kind}-replay.json"), capture(scenarios(), env, step_fn, SEED))
+    write_json(Path(f"{kind}-replay.json"), capture(scenarios(), env, step_fn, SEED, plans=kind == "pdm"), compact=True)
 
 
 def read_metrics(path, tokens):
@@ -197,7 +197,7 @@ def train_matched(execute, source, folder, transitions):
     return {"requested_transitions": transitions, "transitions": steps, "policies": runs}
 
 
-def pilot(source, waymax, recording, folder, first, train_count, heldout_count, transitions, paired=False):
+def pilot(source, waymax, recording, folder, first, train_count, heldout_count, transitions, paired=False, planners=False):
     verify_checkout(source, REVISION, "vmax")
     verify_checkout(waymax, WAYMAX_REVISION, "waymax")
     official = recording is None
@@ -211,7 +211,9 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
     checksum = digest(recording)
     if official and checksum != FIXTURE_SHA256:
         raise ValueError("The official Waymax example failed verification")
-    scene_ids = split_records(recording, folder, first, train_count, heldout_count)
+    scene_ids = split_records(recording, folder, first, 0 if planners else train_count, heldout_count)
+    if planners:
+        (folder / "train.tfrecord").unlink()
     if digest(recording) != checksum:
         raise ValueError("The input recording changed during the split")
     write_json(folder / "split.json", {**scene_ids, "source_sha256": checksum})
@@ -225,7 +227,9 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
                 tail = (folder / log).read_text(encoding="utf-8", errors="replace")[-1600:]
                 raise ValueError(f"Original V-Max failed. {log}\n{tail}") from issue
 
-    if paired:
+    if planners:
+        training, models = None, {}
+    elif paired:
         training = train_matched(execute, source, folder, transitions)
         models = {name: (folder / "pilot" / name, "model_final.pkl") for name in training["policies"]}
     else:
@@ -241,7 +245,8 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
         checkpoints[kind] = {"path": checkpoint.relative_to(folder).as_posix(), "sha256": digest(checkpoint)}
     if len({item["sha256"] for item in checkpoints.values()}) != len(checkpoints):
         raise ValueError("V-Max checkpoints are identical")
-    for kind in ("expert", *models):
+    policies = ("expert", "idm", "pdm") if planners else ("expert", *models)
+    for kind in policies:
         print(f"Evaluating {kind} on the same held-out split", flush=True)
         execute([str(Path(__file__).resolve()), "--evaluate", kind], f"{kind}.log")
         metrics[kind] = read_metrics(folder / f"{kind}-metrics.csv", scene_ids["heldout"])
@@ -261,11 +266,12 @@ def pilot(source, waymax, recording, folder, first, train_count, heldout_count, 
             entry["policies"][kind] = frames
             outcomes["warm_step_p95_ms"] = replay["warm_step_p95_ms"]
 
-    write_json(folder / "vmax-pilot.json", {"type": "VMaxMatchedPolicy" if paired else "VMaxPpoPilot", "schema_version": 1,
+    report_type = "VMaxPlanners" if planners else "VMaxMatchedPolicy" if paired else "VMaxPpoPilot"
+    write_json(folder / "vmax-pilot.json", {"type": report_type, "schema_version": 1,
                "vmax_revision": REVISION, "waymax_revision": WAYMAX_REVISION, "device": "cpu",
                "input": {"file": recording.name, "sha256": checksum, "official": official, "first": first},
                "scenes": scene_ids, "seed": SEED, "checkpoints": checkpoints,
-               "training": training, "metrics": metrics, "replay": rollout})
+               "training": training, "metrics": metrics, "replay": rollout}, compact=True)
 
 
 def train_ppo(execute, source, folder, transitions):
@@ -293,14 +299,16 @@ def main():
     operation = parser.add_mutually_exclusive_group(required=True)
     operation.add_argument("--prepare", type=Path, metavar="CACHE")
     operation.add_argument("--run", type=Path, metavar="OUTPUT_FOLDER")
-    operation.add_argument("--evaluate", choices=("expert", "first", "final", "imitation", "hybrid"), help=argparse.SUPPRESS)
+    operation.add_argument("--evaluate", choices=("expert", "first", "final", "imitation", "hybrid", "idm", "pdm"), help=argparse.SUPPRESS)
     parser.add_argument("--waymax", type=Path)
     parser.add_argument("--upstream", type=Path)
     parser.add_argument("--records", type=Path)
     parser.add_argument("--first", type=int, default=0)
     parser.add_argument("--training-scenes", type=int, default=4)
     parser.add_argument("--heldout-scenes", type=int, default=2)
-    parser.add_argument("--paired", action="store_true", help="Compare imitation updates with alternating imitation and SAC")
+    experiment = parser.add_mutually_exclusive_group()
+    experiment.add_argument("--planners", action="store_true", help="Evaluate original IDM and PDM without training")
+    experiment.add_argument("--paired", action="store_true", help="Compare imitation updates with alternating imitation and SAC")
     parser.add_argument("--transitions", type=int, default=128)
     args = parser.parse_args()
 
@@ -318,7 +326,7 @@ def main():
         elif args.upstream and args.first >= 0 and 4 <= args.training_scenes <= 128 \
                 and 1 <= args.heldout_scenes <= 32 and 64 <= args.transitions <= 65536:
             pilot(args.upstream.resolve(), args.waymax.resolve(), args.records and args.records.resolve(),
-                  args.run.resolve(), args.first, args.training_scenes, args.heldout_scenes, args.transitions, args.paired)
+                  args.run.resolve(), args.first, args.training_scenes, args.heldout_scenes, args.transitions, args.paired, args.planners)
         else:
             parser.error("Provide --upstream, a nonnegative offset, 4–128 training and 1–32 held-out scenes, and 64–65536 transitions")
     except KeyboardInterrupt:
