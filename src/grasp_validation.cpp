@@ -94,9 +94,8 @@ void ValidateGraspFolds(const json& report)
     }
     Require(sensors == std::set<std::string>{"photoneo", "realsense", "xyz"});
     const auto& proposals = GraspView(report, fold, "source").at("proposals");
-    for (int i = 0; i < 4; ++i) {
+    const auto validate = [&](const json& choice, int i, bool retry = false) {
       const auto method = kGraspMethods[i];
-      const auto& choice = fold.at("policies").at(method);
       const auto result = choice.at("outcome").get<std::string>();
       if (i < 2) {
         // Swapping the support and test cameras cannot change either single-view pick.
@@ -107,12 +106,14 @@ void ValidateGraspFolds(const json& report)
         const auto [it, added] = baseline.emplace(key, pick);
         Require(added || it->second == pick);
       }
-      auto& n = remaining.at(method).at(result);
-      Require(n > 0);
-      n = n.get<std::size_t>() - 1;
+      if (!retry) {
+        auto& n = remaining.at(method).at(result);
+        Require(n > 0);
+        n = n.get<std::size_t>() - 1;
+      }
       if (result == "no_selection") {
-        Require(choice.size() == 1);
-        continue;
+        Require(!retry && choice.size() == 1);
+        return;
       }
       Require(choice.at("candidate").is_number_unsigned() && choice.at("candidate") < proposals.size() &&
               choice.at("width_m").is_number() && choice.at("width_m") > 0. && choice.at("width_m") <= .1 &&
@@ -130,6 +131,21 @@ void ValidateGraspFolds(const json& report)
       };
       Require(passes("source") && (i < 2 || passes("support")));
       Require(result == evidence.at("test").at("outcome"));
+    };
+    for (int i = 0; i < 4; ++i) validate(fold.at("policies").at(kGraspMethods[i]), i);
+    if (fold.contains("arm_alternatives")) {
+      const auto& others = fold.at("arm_alternatives");
+      const auto& first = fold.at("policies").at("paired_opening");
+      Require(others.is_array() && others.size() <= 79 && (others.empty() || first.contains("candidate")));
+      std::set<std::pair<unsigned, double>> poses;
+      const auto add = [&](const json& p) {
+        Require(poses.emplace(p.at("candidate").get<unsigned>(), p.at("insertion_m").get<double>()).second);
+      };
+      if (!others.empty()) add(first);
+      for (const auto& choice : others) {
+        validate(choice, 3, true);
+        add(choice);
+      }
     }
   }
   Require(captures.size() * 12 == folds.size());

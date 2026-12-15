@@ -68,12 +68,19 @@ void DrawProjection(const json& view, const json* evidence, studio::render::Text
 }
 }
 
+const json& GraspFoldView::Pick(const json& fold) const
+{
+  if (alternative >= 0 && method == 3) return fold.at("arm_alternatives").at(alternative);
+  return fold.at("policies").at(kGraspMethods[method]);
+}
+
 void GraspFoldView::Draw(const json& report, const json& study, studio::render::Texture (*upload)(const json&, unsigned))
 {
   const auto& data = report.at("sensor_validation");
   const auto& folds = data.at("folds");
 
   ImGui::SetNextItemWidth(std::max(100.f, ImGui::GetContentRegionAvail().x - 120.f));
+  const auto previous = index;
   const auto& current = folds.at(index);
   const auto preview = "Capture " + current.at("capture").dump() +
                        (current.at("model") == "ggcnn" ? "   ·   GG-CNN" : "   ·   GG-CNN2") +
@@ -92,7 +99,13 @@ void GraspFoldView::Draw(const json& report, const json& study, studio::render::
   ImGui::SameLine();
   if (ImGui::ArrowButton("##Next sensor", ImGuiDir_Right)) index = (index + 1) % folds.size();
   const auto& fold = folds.at(index);
-  const auto& choice = fold.at("policies").at(kGraspMethods[method]);
+  if (previous != index) alternative = -1;
+  if (alternative >= 0) {
+    ImGui::TextColored({.44f,.82f,.98f,1.f}, "Arm alternative   ·   Rank %d", alternative + 2);
+    ImGui::SameLine();
+    if (ImGui::SmallButton("Original pick")) alternative = -1;
+  }
+  const auto& choice = Pick(fold);
   const bool picked = choice.contains("candidate");
   if (!picked) ImGui::TextDisabled("No grasp here. Select another capture or method.");
   const json* views[3];
@@ -119,6 +132,7 @@ void GraspFoldView::Draw(const json& report, const json& study, studio::render::
                        choice.at("candidate").get<std::size_t>() + 1, choice.at("width_m").get<double>() * 1000.,
                        choice.at("insertion_m").get<double>() * 1000.);
   if (!ImGui::TreeNode("Compare selection methods")) return;
+  if (alternative >= 0) ImGui::TextDisabled("Counts use original sensor picks, before arm checks.");
   if (!study.is_null()) ImGui::Checkbox("Totals for 21 parts", &aggregate);
   const auto& summary = (aggregate && !study.is_null() ? study : data).at("summary");
 
@@ -128,7 +142,7 @@ void GraspFoldView::Draw(const json& report, const json& study, studio::render::
     ImGui::TableHeadersRow();
     for (int i = 0; i < 4; ++i) {
       ImGui::TableNextColumn();
-      if (ImGui::Selectable(methods[i], method == i, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_NoAutoClosePopups)) method = i;
+      if (ImGui::Selectable(methods[i], method == i, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_NoAutoClosePopups)) { method = i; alternative = -1; }
       for (auto key : kGraspResults) {
         ImGui::TableNextColumn();
         ImGui::Text("%zu", summary.at(kGraspMethods[i]).at(key).get<std::size_t>());

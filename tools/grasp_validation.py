@@ -44,7 +44,7 @@ def clear(check):
     return not (check["collision"] or check["empty"])
 
 
-def select(choices, source, support, nominal, allow_wider):
+def ranked(choices, source, support, nominal, allow_wider):
     # No test view, test mask or test scores enter ranking.
     eligible = [i for i, (choice, first, second) in enumerate(zip(choices, source, support, strict=True))
                 if clear(first) and clear(second) and (allow_wider or choice["extra_m"] == 0.)]
@@ -53,7 +53,23 @@ def select(choices, source, support, nominal, allow_wider):
         return (-item["score"], item["candidate"], item["extra_m"],
                 max(source[i]["occupied_fraction"], support[i]["occupied_fraction"]),
                 abs(item["insertion_m"] - nominal), item["insertion_m"])
-    return min(eligible, key=rank, default=None)
+    return sorted(eligible, key=rank)
+
+
+def select(choices, source, support, nominal, allow_wider):
+    return next(iter(ranked(choices, source, support, nominal, allow_wider)), None)
+
+
+def approach_order(choices, source, support, nominal):
+    # A wider opening changes scene clearance, but not flange pose. Keep the
+    # first feasible width per pose in the original two-sensor ranking.
+    seen = set()
+    for index in ranked(choices, source, support, nominal, True):
+        option = choices[index]
+        key = option["candidate"], option["insertion_m"]
+        if key not in seen:
+            yield index
+            seen.add(key)
 
 
 def target_count(target, pose, width, depth, height, length):
@@ -113,16 +129,17 @@ def evaluate_source(source, views, collision, depths, nominal, max_opening, heig
         if support is source:
             continue
         first, second = metrics[source["id"]], metrics[support["id"]]
+        ordered = list(approach_order(choices, first, second, nominal))
         selected = {"source": baseline, "source_opening": select(choices, first, first, nominal, True),
                     "paired_depth": select(choices, first, second, nominal, False),
-                    "paired_opening": select(choices, first, second, nominal, True)}
+                    "paired_opening": ordered[0] if ordered else None}
         test, = (v for v in views if v is not source and v is not support)
         fold = {"source": source["id"], "support": support["id"], "test": test["id"],
-                "model": source["model"], "capture": source["capture"], "policies": {}}
-        for policy, index in selected.items():
+                "model": source["model"], "capture": source["capture"]}
+
+        def measure(index):
             if index is None:
-                fold["policies"][policy] = {"outcome": "no_selection"}
-                continue
+                return {"outcome": "no_selection"}
             choice = choices[index]
             world = source["world_from_camera"] @ choice["camera_from_grasp"]
             evidence = {}
@@ -134,9 +151,11 @@ def evaluate_source(source, views, collision, depths, nominal, max_opening, heig
                 check = metrics[view["id"]][index]
                 evidence[role] = {**check, "target_voxels": count, "outcome": outcome(check, count),
                                   "jaw_uv": project_jaws(pose, view["intrinsics"], width, depth, length)}
-            fold["policies"][policy] = {"candidate": choice["candidate"], "width_m": choice["width_m"],
+            return {"candidate": choice["candidate"], "width_m": choice["width_m"],
                 "insertion_m": choice["insertion_m"], "world_from_grasp": world.tolist(), "evidence": evidence,
                 "outcome": evidence["test"]["outcome"]}
+        fold["policies"] = {policy: measure(index) for policy, index in selected.items()}
+        fold["arm_alternatives"] = [measure(index) for index in ordered[1:]]
         folds.append(fold)
     return folds
 

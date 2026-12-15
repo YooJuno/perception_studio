@@ -304,6 +304,13 @@ void InspectPick(const json& row)
     if (!same) continue;
     comparison.method = reach.method;
     comparison.index = i;
+    comparison.alternative = row.value("alternative", -1);
+    const auto& choice = comparison.Pick(fold);
+    for (auto field : {"candidate", "insertion_m", "width_m", "outcome"})
+      if (choice.at(field) != row.at(field)) {
+        comparison.alternative = -1;
+        throw std::runtime_error("Approach differs from the saved sensor pick");
+      }
     sensor_page = true;
     show_arm = false;
     return;
@@ -325,6 +332,10 @@ void FollowCurrentPick()
       for (int j = 0; j < 3; ++j)
         same &= GraspView(report, fold, kGraspRoles[j]).at("sensor") == row.at("sensors").at(j);
       if (same) {
+        reach.use_retry = comparison.alternative >= 0 && row.contains("retry") &&
+                          row.at("retry").at("alternative") == comparison.alternative;
+        if (!reach.use_retry) comparison.alternative = -1;
+        if (reach.selected == (reach.use_retry ? &row.at("retry") : &row)) return;
         reach.index = ordinal;
         reach.filter = 2;
         reach.method = comparison.method;
@@ -359,7 +370,7 @@ void ReviewPages()
         sensor_page = true;
       } else {
         const auto& fold = report.at("sensor_validation").at("folds").at(comparison.index);
-        const auto& pick = fold.at("policies").at(kGraspMethods[comparison.method]);
+        const auto& pick = comparison.Pick(fold);
         const auto source = fold.at("source").get<std::string>();
         image_index = static_cast<int>(std::find(captures.begin(), captures.end(), source) - captures.begin());
         model_index = fold.at("model") == "ggcnn" ? 0 : 1;
@@ -519,8 +530,7 @@ bool DrawGraspReview(const fs::path& cache)
     } else {
       ReviewPages();
       if (sensor_page && report.contains("sensor_validation")) {
-        const auto& pick = report.at("sensor_validation").at("folds").at(comparison.index)
-                               .at("policies").at(kGraspMethods[comparison.method]);
+        const auto& pick = comparison.Pick(report.at("sensor_validation").at("folds").at(comparison.index));
         if (pick.contains("candidate")) {
           ImGui::Spacing();
           if (PrimaryAction(linked ? "View arm reach" : "Check arm reach")) {

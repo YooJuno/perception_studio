@@ -218,3 +218,15 @@ done
 "$cache/ur5e-ik-v1/bin/python" tools/grasp_arm_audit.py "$cache" grasp-study/report.json \
   arm-0.50/report.json arm-0.72/report.json
 ```
+
+### 접근이 막힌 경우의 대체 파지
+
+**3D Machine Vision → Grasp review → XYZ-IBD**에서 새로 계산한 결과에 적용된다. **Check arm reach → Arm setup…**에서 월드 원점 X를 0.72m로 바꾸고 **Recheck reach**로 재검사한다. 기존 보고서는 저장된 첫 후보만 재현하므로 대체 후보를 확인하려면 센서 검사를 다시 실행한다.
+
+- **Review alternatives**로 도달 가능한 다른 자세를 연다. **Show original**과 **Show alternative**로 같은 부품과 촬영의 팔 자세를 전환한다.
+- **Back to sensor views**에서 선택한 자세의 손가락 위치를 세 카메라에 겹쳐 확인한다. **Alternatives passing both**는 팔과 평가용 센서 검사를 모두 통과한 대체 후보만 보여준다.
+- **Two sensors + opening**에서만 대체 자세를 찾는다. 첫 후보의 접근이 막히면 같은 모델·촬영·입력 센서 쌍에서 정한 순서대로 검사하고 도달 가능한 첫 자세에서 멈춘다. 손가락 간격만 다른 동일 자세는 한 번만 검사한다. 세 번째 센서의 결과로 후보를 다시 고르지 않는다.
+
+[XYZ-IBD 장면 30 재검증](experiments/xyzibd-arm-alternatives.json)에서 1,008개 조건 중 두 입력 센서로 후보를 고른 경우는 570건이었다. X=0.72m에서 첫 후보에 접근할 수 없던 87건 중 61건에 다른 자세가 있었다. 8건은 팔이 도달했고, 이 중 5건은 평가용 센서에서 충돌로 판정됐다. 두 검사를 모두 통과한 경우는 258건에서 261건으로 늘었다. X=0.50m에서는 첫 후보 570건에 모두 접근할 수 있어 대체 자세를 적용하지 않았다.
+
+원본 GraspNet으로 전체 점군에서 10,278건을 다시 검사했다. 두 설치 조건에서 대체 후보까지 포함해 관절 표본 26,245개를 MuJoCo로 재생했다. 같은 물체 형상을 여러 조건으로 검사한 결과이며 실제 파지 성공률을 측정한 실험은 아니다.

@@ -101,8 +101,33 @@ void GraspReachView::Load(json data)
         (path.at("status") == "reachable") != (samples.size() == 6))
       throw std::runtime_error("Inconsistent approach samples");
   }
-  for (const auto& row : data.at("rows")) data.at("paths").at(row.at("path").get<std::size_t>());
+  std::size_t retried{}, passed{}, blocked{};
+  for (const auto& row : data.at("rows")) {
+    const auto& path = data.at("paths").at(row.at("path").get<std::size_t>());
+    if (row.at("policy") == "paired_opening" && path.at("status") == "blocked") ++blocked;
+    if (!row.contains("retry")) continue;
+    const auto& retry = row.at("retry");
+    for (auto key : {"part", "capture", "model", "sensors", "policy"})
+      if (retry.at(key) != row.at(key)) throw std::runtime_error("Alternative from a different camera trial");
+    if (!data.contains("retry_summary") || row.at("policy") != "paired_opening" ||
+        path.at("status") != "blocked" || !retry.at("alternative").is_number_unsigned() ||
+        retry.at("alternative") >= 79 || !retry.at("candidate").is_number_unsigned() ||
+        retry.at("candidate") >= 20 || !retry.at("insertion_m").is_number() || !retry.at("width_m").is_number() ||
+        !retry.at("outcome").is_string() ||
+        data.at("paths").at(retry.at("path").get<std::size_t>()).at("status") != "reachable")
+      throw std::runtime_error("Invalid alternative approach");
+    ++retried;
+    if (retry.at("outcome") == "clear") ++passed;
+  }
+  if (data.contains("retry_summary")) {
+    const auto& counts = data.at("retry_summary");
+    if (counts.at("blocked") != blocked || counts.at("reachable") != retried || counts.at("both") != passed ||
+        !counts.at("alternatives").is_number_unsigned() || counts.at("alternatives") < retried ||
+        counts.at("alternatives") > blocked)
+      throw std::runtime_error("Invalid alternative approach totals");
+  }
   fixture = data.at("fixture").get<decltype(fixture)>();
+  use_retry = false;
   selected = nullptr;
   result = std::move(data);
   index = 0;
@@ -129,6 +154,8 @@ const json* GraspReachView::Draw(bool has_source)
         ImGui::TableNextColumn();
         if (ImGui::Selectable(names[i], i == method, ImGuiSelectableFlags_SpanAllColumns | ImGuiSelectableFlags_NoAutoClosePopups)) {
           method = i;
+          if (filter >= 5 && i != 3) filter = 2;
+          use_retry = false;
           index = 0;
         }
         const auto& counts = result.at("summary").at(kGraspMethods[i]);
@@ -140,17 +167,35 @@ const json* GraspReachView::Draw(bool has_source)
       ImGui::EndTable();
     }
   }
+  const bool retries = method == 3 && result.contains("retry_summary") &&
+                       result.at("retry_summary").at("blocked") != 0;
+  if (retries) {
+    const auto& counts = result.at("retry_summary");
+    ImGui::TextWrapped("%d blocked   ·   %d alternatives reachable   ·   %d also passed the test sensor",
+        counts.at("blocked").get<int>(), counts.at("reachable").get<int>(), counts.at("both").get<int>());
+    ImGui::SetItemTooltip("Tries the next two-sensor picks in rank order. The test camera never selects a pick.");
+    if (filter < 5 && counts.at("reachable") != 0) {
+      SameLineIfFits("Review alternatives");
+      if (ImGui::SmallButton("Review alternatives")) { filter = 5; index = 0; use_retry = true; }
+    }
+  }
   ImGui::Spacing();
-  ImGui::SetNextItemWidth(208.f);
-  if (ImGui::Combo("##Reach filter", &filter, "Both passed\0Sensor clear, arm blocked\0All picks\0No end pose\0Approach blocked\0"))
+  ImGui::SetNextItemWidth(230.f);
+  const char* filters[]{"Both passed", "Sensor clear, arm blocked", "All picks", "No end pose", "Approach blocked",
+                        "Reachable alternatives", "Alternatives passing both"};
+  if (ImGui::Combo("##Reach filter", &filter, filters, retries ? 7 : 5)) {
     index = 0;
+    use_retry = filter >= 5;
+  }
   std::vector<const json*> picks;
   for (const auto& row : result.at("rows")) {
     if (row.at("policy") != kGraspMethods[method]) continue;
     const int count = result.at("paths").at(row.at("path").get<std::size_t>()).at("passed_samples").get<int>();
     const bool clear = row.at("outcome") == "clear";
     if ((filter == 0 && clear && count == 6) || (filter == 1 && clear && count < 6) || filter == 2 ||
-        (filter == 3 && !count) || (filter == 4 && count && count < 6)) picks.push_back(&row);
+        (filter == 3 && !count) || (filter == 4 && count && count < 6) ||
+        (filter == 5 && row.contains("retry")) ||
+        (filter == 6 && row.contains("retry") && row.at("retry").at("outcome") == "clear")) picks.push_back(&row);
   }
   selected = nullptr;
   if (picks.empty()) {
@@ -163,9 +208,17 @@ const json* GraspReachView::Draw(bool has_source)
   ImGui::SetNextItemWidth(std::min(235.f, ImGui::GetContentRegionAvail().x));
   int ordinal = index + 1;
   const auto format = "Pick %d of " + std::to_string(picks.size());
-  if (ImGui::SliderInt("##Pick number", &ordinal, 1, static_cast<int>(picks.size()), format.c_str(), ImGuiSliderFlags_AlwaysClamp))
+  if (ImGui::SliderInt("##Pick number", &ordinal, 1, static_cast<int>(picks.size()), format.c_str(), ImGuiSliderFlags_AlwaysClamp)) {
     index = ordinal - 1;
-  const auto& row = *picks.at(index);
+    use_retry = filter >= 5;
+  }
+  const auto& original = *picks.at(index);
+  if (original.contains("retry")) {
+    const char* change = use_retry ? "Show original" : "Show alternative";
+    SameLineIfFits(change);
+    if (ImGui::Button(change)) { use_retry = !use_retry; step = 5; }
+  }
+  const auto& row = use_retry && original.contains("retry") ? original.at("retry") : original;
   selected = &row;
   const auto& path = result.at("paths").at(row.at("path").get<std::size_t>());
   if (has_source) {
@@ -177,6 +230,14 @@ const json* GraspReachView::Draw(bool has_source)
   ImGui::TextWrapped("Part %d    Capture %d    %s    Candidate %d    /    Sensor    %s", row.at("part").get<int>(),
               row.at("capture").get<int>(), row.at("model") == "ggcnn" ? "GG-CNN" : "GG-CNN2",
               row.at("candidate").get<int>() + 1, outcome == "insufficient_target" ? "low support" : outcome.c_str());
+  if (original.contains("retry")) {
+    const auto& other = original.at("retry");
+    const auto& opposite = use_retry ? original : other;
+    ImGui::TextWrapped("%s   ·   %.0f mm insertion    /    %s   ·   Candidate %d at %.0f mm",
+        use_retry ? "Alternative" : "Original", row.at("insertion_m").get<double>() * 1000.,
+        use_retry ? "Original" : "Alternative", opposite.at("candidate").get<int>() + 1,
+        opposite.at("insertion_m").get<double>() * 1000.);
+  }
   if (count == 6) {
     SameLineIfFits("Arm can reach");
     ImGui::TextColored({.40f,.90f,.69f,1.f}, "Arm can reach");
@@ -189,7 +250,9 @@ const json* GraspReachView::Draw(bool has_source)
         key == "joint_limit" ? "Joint limit" : key == "singular" ? "Unstable pose" : "Pose error";
       reasons += (reasons.empty() ? "" : ", ") + label;
     }
-    ImGui::TextColored({1,.72f,.33f,1}, "Blocked at %d mm from target   %s", count * 10, reasons.c_str());
+    ImGui::PushStyleColor(ImGuiCol_Text, ImVec4(1,.72f,.33f,1));
+    ImGui::TextWrapped("Blocked at %d mm from target   %s", count * 10, reasons.c_str());
+    ImGui::PopStyleColor();
   }
   const float width = std::max(1.f, (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * .5f);
   if (count) step = std::clamp(step, 6 - count, 5);

@@ -83,10 +83,59 @@ def checked_pose(view, pick):
     return pose
 
 
+def check_outcome(pick):
+    evidence = pick["evidence"]["test"]
+    expected = ("collision" if evidence["collision"] else "empty" if evidence["empty"]
+                else "insufficient_target" if evidence["target_voxels"] < 3 else "clear")
+    if expected != pick["outcome"] or expected != evidence["outcome"]:
+        raise ValueError("Inconsistent held-out result")
+
+
+def retry_order(view, fold):
+    # Validate the stored order using only observations from the two input sensors.
+    first = fold["policies"]["paired_opening"]
+    alternatives = fold["arm_alternatives"]
+    if not isinstance(alternatives, list) or len(alternatives) > 79:
+        raise ValueError("Invalid number of approach alternatives")
+    if "candidate" not in first:
+        if alternatives:
+            raise ValueError("Alternatives without an original grasp")
+        return []
+    seen, previous = set(), None
+    for pick in [first, *alternatives]:
+        checked_pose(view, pick)
+        idx = pick["candidate"]
+        identity = idx, pick["insertion_m"]
+        proposal = view["proposals"][idx]
+        checks = [pick["evidence"][name] for name in ("source", "support")]
+        if any(c["collision"] or c["empty"] for c in checks):
+            raise ValueError("An approach alternative failed its input sensors")
+        rank = (-proposal["score"], idx, pick["width_m"],
+                max(c["occupied_fraction"] for c in checks), abs(pick["insertion_m"] - .03), pick["insertion_m"])
+        if identity in seen or previous is not None and rank < previous:
+            raise ValueError("Duplicate or out-of-order approach alternative")
+        seen.add(identity)
+        previous = rank
+    return alternatives
+
+
+def first_reachable(alternatives, solve):
+    for offset, pick in enumerate(alternatives):
+        path_index, path = solve(pick)
+        if path["status"] == "reachable":
+            return offset, path_index
+    return None
+
+
 def evaluate(arm, reports, base, tool):
-    from grasp_validation import POLICIES, OUTCOMES, validate_group
+    if __package__:
+        from .grasp_validation import POLICIES, validate_group
+    else:
+        from grasp_validation import POLICIES, validate_group
     rows, paths, memo = [], [], {}
     summary = {method: dict(total=0, selected=0, clear=0, endpoint=0, approach=0, both=0) for method in POLICIES}
+    retry = dict(blocked=0, alternatives=0, reachable=0, both=0, changed_proposal=0)
+    enabled = None
     for data in reports:
         if (data["type"] != "RgbdGraspReview" or data["geometry"]["approach_m"] != .05 or
                 len(data["sensor_validation"]["folds"]) != 48 or not 0 <= data["instance"] < 21):
@@ -101,6 +150,21 @@ def evaluate(arm, reports, base, tool):
             if key in seen or group[0]["capture"] != f["capture"]:
                 raise ValueError("Inconsistent sensor comparisons")
             seen.add(key)
+            if enabled is None:
+                enabled = "arm_alternatives" in f
+            if enabled != ("arm_alternatives" in f):
+                raise ValueError("Incomplete approach alternative data")
+            alternatives = retry_order(group[0], f) if enabled else []
+
+            def solve(pick):
+                world = checked_pose(group[0], pick)
+                lookup = (world.tobytes(), pick["insertion_m"])
+                if lookup not in memo:
+                    memo[lookup] = len(paths)
+                    paths.append(arm.check(base @ world, pick["insertion_m"], tool, .05))
+                idx = memo[lookup]
+                return idx, paths[idx]
+
             for method in POLICIES:
                 stat = summary[method]
                 stat["total"] += 1
@@ -108,18 +172,8 @@ def evaluate(arm, reports, base, tool):
                 outcome = p["outcome"]
                 if outcome == "no_selection" and "candidate" not in p:
                     continue
-                evidence = p["evidence"]["test"]
-                expected = ("collision" if evidence["collision"] else "empty" if evidence["empty"]
-                            else "insufficient_target" if evidence["target_voxels"] < 3 else "clear")
-                if outcome not in OUTCOMES or outcome != expected or outcome != evidence["outcome"]:
-                    raise ValueError("Inconsistent held-out result")
-                world = checked_pose(group[0], p)
-                lookup = (world.tobytes(), p["insertion_m"])
-                if lookup not in memo:
-                    memo[lookup] = len(paths)
-                    paths.append(arm.check(base @ world, p["insertion_m"], tool, .05))
-                index = memo[lookup]
-                path = paths[index]
+                check_outcome(p)
+                index, path = solve(p)
                 reachable = path["status"] == "reachable"
                 stat["selected"] += 1
                 stat["clear"] += int(outcome == "clear")
@@ -129,7 +183,25 @@ def evaluate(arm, reports, base, tool):
                 rows.append(dict(part=data["instance"], model=f["model"], capture=f["capture"], policy=method,
                                  sensors=[v["sensor"] for v in group], candidate=p["candidate"], outcome=outcome,
                                  insertion_m=p["insertion_m"], width_m=p["width_m"], path=index))
-    return dict(rows=rows, paths=paths, summary=summary)
+                if not enabled or method != "paired_opening" or reachable:
+                    continue
+                retry["blocked"] += 1
+                retry["alternatives"] += int(bool(alternatives))
+                replacement = first_reachable(alternatives, solve)
+                if replacement is None:
+                    continue
+                offset, path_index = replacement
+                alternative = alternatives[offset]
+                check_outcome(alternative)
+                retry["reachable"] += 1
+                retry["both"] += int(alternative["outcome"] == "clear")
+                retry["changed_proposal"] += int(alternative["candidate"] != p["candidate"])
+                rows[-1]["retry"] = dict(rows[-1], alternative=offset, path=path_index,
+                                         **{k: alternative[k] for k in ("candidate", "insertion_m", "width_m", "outcome")})
+    result = dict(rows=rows, paths=paths, summary=summary)
+    if enabled:
+        result["retry_summary"] = retry
+    return result
 
 
 def main():

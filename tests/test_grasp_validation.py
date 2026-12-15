@@ -6,6 +6,7 @@ from types import SimpleNamespace
 import numpy as np
 
 from tools import grasp_validation as validation
+from tools.grasp_reachability import first_reachable, retry_order
 
 
 def status(collision=False, empty=False):
@@ -59,6 +60,36 @@ class GraspValidationTests(unittest.TestCase):
         for key in ("source", "support"):
             self.assertEqual(changed["evidence"][key], initial["paired_opening"]["evidence"][key])
         self.assertEqual(len(self.views[0]["collision_detector"].scene_points), 4)
+
+    def test_alternatives_use_two_input_views_and_skip_duplicate_arm_targets(self):
+        group = self.run_folds()[0]
+        others = retry_order(self.views[0], group)
+        self.assertEqual([(p["width_m"], p["insertion_m"]) for p in others], [(.04, .01)])
+        self.assertEqual(others[0]["outcome"], "clear")
+        self.views[2]["collision_detector"].blocked = True
+        new = retry_order(self.views[0], self.run_folds()[0])
+        self.assertEqual(new[0]["outcome"], "collision")
+        for field in ("candidate", "width_m", "insertion_m", "world_from_grasp"):
+            self.assertEqual(others[0][field], new[0][field])
+        results = iter([(0, {"status": "blocked"}), (1, {"status": "reachable"})])
+        # Even a failed test sensor cannot make a later arm candidate win.
+        selected = first_reachable([others[0], new[0], others[0]], lambda _: next(results))
+        self.assertEqual(selected, (1, 1))
+        self.assertIsNone(first_reachable([], lambda _: self.fail("Unexpected arm query")))
+
+    def test_reject_corrupt_alternatives(self):
+        group = self.run_folds()[0]
+        group["arm_alternatives"].append(group["policies"]["paired_opening"])
+        with self.assertRaisesRegex(ValueError, "Duplicate"):
+            retry_order(self.views[0], group)
+        group = self.run_folds()[0]
+        group["arm_alternatives"][0]["evidence"]["support"]["collision"] = True
+        with self.assertRaisesRegex(ValueError, "input sensors"):
+            retry_order(self.views[0], group)
+        group = self.run_folds()[0]
+        group["arm_alternatives"][0]["world_from_grasp"][0][3] += .1
+        with self.assertRaisesRegex(ValueError, "geometry"):
+            retry_order(self.views[0], group)
 
     def test_unseen_target_and_no_pick_are_distinct(self):
         self.views[2]["target"] = np.asarray([[0., 0., 0.]])

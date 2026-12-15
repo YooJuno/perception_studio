@@ -1,0 +1,89 @@
+{
+  "dataset": "XYZ-IBD validation scene 30",
+  "object_ids": [
+    5
+  ],
+  "instances": 21,
+  "captures": [
+    0,
+    12,
+    25,
+    37
+  ],
+  "trials": 1008,
+  "ggcnn": "0c50aa7600e8a30d44c5c85cebd6e3394a81f30e",
+  "graspnet": "280c215129f759ed8649cb4e89fc5dfee55f4f80",
+  "menagerie": "c78175e250ba36b0c131b8886bdce64eb77bb22a",
+  "study_sha256": "e02e3cac97c462567dbde4b6289b8b03993d57bdf83619e7ff052aa5bdbf4c61",
+  "checkpoints": {
+    "ggcnn": "465ef506f1fad68cf1ce461fbda3bbe0686ab9ed221e25db8e87b803c9527514",
+    "ggcnn2": "f71e3575fe70bea6817239f9fad98264af5cfd95dd9bbe69ff4144696f34f972"
+  },
+  "alternatives": 1111,
+  "full_scene_checks": 10278,
+  "protocol": "Two sensors, variable insertion and opening. Test the next ranked distinct arm pose only if blocked. Stop at first reachable approach. Third sensor used only for scoring.",
+  "scope": "Offline sampled virtual UR5e approach. No physical grasp or lift evaluation.",
+  "results": [
+    {
+      "fixture": [
+        0.72,
+        0.0,
+        1.0,
+        0.0,
+        0.16
+      ],
+      "initial": {
+        "total": 1008,
+        "selected": 570,
+        "clear": 315,
+        "endpoint": 507,
+        "approach": 483,
+        "both": 258
+      },
+      "retry": {
+        "blocked": 87,
+        "alternatives": 61,
+        "reachable": 8,
+        "both": 3,
+        "changed_proposal": 7
+      },
+      "alternative_test_sensor": {
+        "collision": 5,
+        "clear": 3
+      },
+      "final_both": 261,
+      "replayed_samples": 12355,
+      "worst_tip_mm": 0.036909,
+      "worst_axis_deg": 2.5e-05
+    },
+    {
+      "fixture": [
+        0.5,
+        0.0,
+        1.0,
+        0.0,
+        0.16
+      ],
+      "initial": {
+        "total": 1008,
+        "selected": 570,
+        "clear": 315,
+        "endpoint": 570,
+        "approach": 570,
+        "both": 315
+      },
+      "retry": {
+        "blocked": 0,
+        "alternatives": 0,
+        "reachable": 0,
+        "both": 0,
+        "changed_proposal": 0
+      },
+      "alternative_test_sensor": {},
+      "final_both": 315,
+      "replayed_samples": 13890,
+      "worst_tip_mm": 0.00241,
+      "worst_axis_deg": 0.000108
+    }
+  ]
+}

@@ -25,7 +25,8 @@ def audit(model, source, fingerprint, report):
     rotation = np.array([[c, s, 0], [s, -c, 0], [0, 0, -1]])
     checks, worst_mm, worst_deg = 0, 0., 0.
     failed = Counter()
-    expected = {}
+    expected, alternatives = {}, {}
+    recovered = Counter()
     for part in source:
         views = {(v["id"], v["model"]): v for v in part["views"]}
         for fold in part["sensor_validation"]["folds"]:
@@ -37,8 +38,29 @@ def audit(model, source, fingerprint, report):
                 key = (part["instance"], fold["capture"], fold["model"], *(v["sensor"] for v in cameras), policy)
                 proposal = view["proposals"][pick["candidate"]]
                 expected[key] = (np.array(view["world_from_camera"]) @ proposal["camera_from_grasp"], pick)
+            for offset, pick in enumerate(fold.get("arm_alternatives", [])):
+                proposal = view["proposals"][pick["candidate"]]
+                key = (part["instance"], fold["capture"], fold["model"], *(v["sensor"] for v in cameras),
+                       "paired_opening", offset)
+                alternatives[key] = (np.array(view["world_from_camera"]) @ proposal["camera_from_grasp"], pick)
+    rows = []
     for row in report["rows"]:
-        matrix, pick = expected.pop((row["part"], row["capture"], row["model"], *row["sensors"], row["policy"]))
+        rows.append(row)
+        if "retry" in row:
+            require(report["paths"][row["path"]]["status"] == "blocked", "Retry for reachable pick")
+            other = row["retry"]
+            require(all(row[k] == other[k] for k in ("part", "capture", "model", "sensors", "policy")),
+                    "Retry belongs to a different capture")
+            require(report["paths"][other["path"]]["status"] == "reachable", "Unreachable retry")
+            recovered["reachable"] += 1
+            recovered["both"] += int(other["outcome"] == "clear")
+            rows.append(other)
+    for row in rows:
+        key = (row["part"], row["capture"], row["model"], *row["sensors"], row["policy"])
+        if "alternative" in row:
+            matrix, pick = alternatives.pop((*key, row["alternative"]))
+        else:
+            matrix, pick = expected.pop(key)
         require(all(row[k] == pick[k] for k in ("candidate", "width_m", "insertion_m", "outcome")), "Pick mismatch")
         path = report["paths"][row["path"]]
         samples = path["samples"]
@@ -67,7 +89,10 @@ def audit(model, source, fingerprint, report):
                 worst_deg = max(worst_deg, math.degrees(math.acos(np.clip(got @ want / np.linalg.norm(want), -1., 1.))))
             checks += 1
     require(not expected and worst_mm < .07 and worst_deg < .006, "Incomplete replay or excessive tip residual")
-    return dict(fixture=report["fixture"], counts=report["summary"], paired_opening_clear_blocked=dict(failed),
+    if "retry_summary" in report:
+        require(all(recovered[k] == report["retry_summary"][k] for k in ("reachable", "both")),
+                "Inconsistent approach retry totals")
+    return dict(retry=dict(recovered), fixture=report["fixture"], counts=report["summary"], paired_opening_clear_blocked=dict(failed),
                 checks=checks, worst_tip_mm=round(worst_mm, 6), worst_axis_deg=round(worst_deg, 6))
 
 

@@ -51,6 +51,9 @@ int main(int argc, char** argv)
   wrong = fixture;
   wrong["sensor_validation"]["summary"]["source"]["clear"] = 1u;
   Reject(wrong);
+  wrong = fixture;
+  wrong["sensor_validation"]["folds"][0]["arm_alternatives"] = json::array({{{"candidate", 1u}}});
+  Reject(wrong);
   if (argc == 2) {
     const auto file = std::filesystem::u8path(argv[1]);
     const auto study = ReadGraspJson(file);
@@ -61,6 +64,14 @@ int main(int argc, char** argv)
       ValidateGraspFolds(data);
       if (data.at("sensor_validation").at("summary") != part.at("summary")) throw std::runtime_error("Part summary mismatch");
       auto altered = data;
+      for (auto& fold : altered.at("sensor_validation").at("folds")) {
+        if (fold.contains("arm_alternatives") && !fold.at("arm_alternatives").empty()) {
+          fold.at("arm_alternatives").push_back(fold.at("policies").at("paired_opening"));
+          Reject(altered);
+          break;
+        }
+      }
+      altered = data;
       for (auto& fold : altered.at("sensor_validation").at("folds")) {
         auto& choice = fold.at("policies").at("source");
         if (choice.contains("candidate")) {

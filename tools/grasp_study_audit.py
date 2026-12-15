@@ -83,8 +83,7 @@ def audit(root, dataset, original):
             identities.add(key)
             source = table[fold["source"], model]
             object_ids.add(source["object_id"])
-            for policy in POLICIES:
-                choice = fold["policies"][policy]
+            for choice in [*(fold["policies"][policy] for policy in POLICIES), *fold.get("arm_alternatives", [])]:
                 if choice["outcome"] == "no_selection":
                     continue
                 candidate = source["proposals"][choice["candidate"]]
@@ -110,6 +109,7 @@ def audit(root, dataset, original):
               "parts": len(study["parts"]), "object_ids": sorted(object_ids), "folds": len(folds),
               "graspnet_revision": GRASPNET_REVISION, "ggcnn_revision": report["ggcnn_revision"],
               "checkpoint_sha256": report["checkpoint_sha256"], "geometry": report["geometry"],
+              "alternatives": sum(len(f.get("arm_alternatives", [])) for f in folds),
               "full_scene_checks": sum(map(len, batches.values())), "study_sha256": digest(root / "report.json"),
               "summary": summarize(folds), "models": {}, "changes_vs_source": {}}
     for model in ("ggcnn", "ggcnn2"):
