@@ -47,6 +47,58 @@ void Entrance(const Json &corners, ImU32 color, ImVec2 origin, float side, std::
   draw->AddText({x + 5, y + 3}, color, label.c_str());
 }
 
+struct ParkingModel {
+  const char *title;
+  const char *metric;
+  const char *boxes;
+  const char *pairs;
+  const char *help;
+  int minimum;
+};
+
+constexpr ParkingModel models[] = {
+    {"Past + current", "causal", "causal", "causal_pairs",
+     "Current image and the previous 0.65 s. Wheel and IMU samples never come from the future.", 3},
+    {"Single frame", "markings", "markings", "marking_pairs", "Paint markings in this image only.", 0},
+    {"Offline", "temporal", "temporal", "temporal_pairs",
+     "Uses earlier and later images to reconstruct slot entrances.", 5},
+    {"VPS-Net", "vps", "detected", "pairs", "Network predictions with occupancy estimates.", 0},
+};
+
+bool HasLabel(const Json &matches, int label)
+{
+  return std::any_of(matches.begin(), matches.end(), [&](const Json &pair) { return pair.at(1) == label; });
+}
+
+void CompareSingle(const Json &frames, const Json &counts, int &index, bool &playing, bool &showTruth)
+{
+  auto jump = [&](const char *name, const char *key, bool gained) {
+    ImGui::BeginDisabled(counts.at(key) == 0);
+    if (ImGui::Button(name)) {
+      for (int step = 1; step <= int(frames.size()); ++step) {
+        const int j = (index + step) % int(frames.size());
+        const auto &row = frames.at(j);
+        const auto &found = row.at(gained ? "causal_pairs" : "marking_pairs");
+        const auto &other = row.at(gained ? "marking_pairs" : "causal_pairs");
+        if (std::any_of(found.begin(), found.end(), [&](const Json &p) {
+              return !HasLabel(other, p.at(1).get<int>());
+            })) {
+          playing = false;
+          index = j;
+          showTruth = true;
+          break;
+        }
+      }
+    }
+    ImGui::EndDisabled();
+  };
+  ImGui::TextWrapped("Compared with single frame   ·   %d shared   ·   %d gained   ·   %d lost",
+                     counts.at("shared").get<int>(), counts.at("gained").get<int>(), counts.at("lost").get<int>());
+  jump("Next gain", "gained", true);
+  SameLineIfFits("Next loss");
+  jump("Next loss", "lost", false);
+}
+
 void MotionCheck(const Json &frames, const Json &stats, int &index, bool &playing)
 {
   if (!ImGui::TreeNode("Camera vs. vehicle motion"))
@@ -115,12 +167,27 @@ int SequenceStart(const Json &report)
 {
   const auto &frames = report.at("frames");
   const auto recording = report.value("recording", "data3");
-  const bool temporal = report.at("metrics").contains("temporal");
-  if ((recording != "data1" && recording != "data3") || frames.size() != (report.at("quick").get<bool>() ? 120
-                                                                          : recording == "data1" ? 1426
-                                                                                                 : 1870))
-    throw std::runtime_error("Incomplete ParkRecon3D sequence.");
-  long long previous = 0;
+  const auto &metrics = report.at("metrics");
+  if (!metrics.contains("vps") || !metrics.contains("markings"))
+    throw std::runtime_error("Missing parking baseline.");
+  const bool causal = metrics.contains("causal");
+  if (causal) {
+    const auto &summary = metrics.at("causal");
+    for (auto name : {"gained", "lost", "shared"})
+      (void)summary.at("single_frame").at(name).get<int>();
+    for (auto name : {"matched", "labels", "predictions", "excluded", "linked", "tracks", "flips",
+                      "recovered", "resets", "wheel_fallbacks"})
+      (void)summary.at(name).get<int>();
+  }
+  if (recording == "local") {
+    if (!causal || frames.size() < 2 || frames.size() > 3000)
+      throw std::runtime_error("Incomplete local recording.");
+  } else {
+    const auto expected = report.at("quick").get<bool>() ? 120u : recording == "data1" ? 1426u : 1870u;
+    if ((recording != "data1" && recording != "data3") || frames.size() != expected)
+      throw std::runtime_error("Incomplete ParkRecon3D sequence.");
+  }
+  long long previous = -1;
   int first = 0, best = 0;
   for (int i = 0; i < int(frames.size()); ++i) {
     const auto &row = frames.at(i);
@@ -141,15 +208,21 @@ int SequenceStart(const Json &report)
             throw std::runtime_error("Invalid parking sensor reading.");
       }
     }
-    for (int model = 0; model < (temporal ? 3 : 2); ++model) {
-      const auto &boxes = row.at(model == 0 ? "markings" : model == 1 ? "detected" : "temporal");
-      const auto &pairs = row.at(model == 0 ? "marking_pairs" : model == 1 ? "pairs" : "temporal_pairs");
+    if (causal) {
+      (void)row.at("causal_reset").get<bool>();
+      (void)row.at("causal_fallback").get<bool>();
+    }
+    for (const auto &model : models) {
+      if (!metrics.contains(model.metric))
+        continue;
+      const auto &boxes = row.at(model.boxes);
+      const auto &pairs = row.at(model.pairs);
       if (!boxes.is_array() || pairs.is_null() != row.at("truth").is_null() ||
           (!pairs.is_null() && !pairs.is_array()))
         throw std::runtime_error("Invalid parking annotation.");
       for (const auto &obj : boxes) {
         (void)obj.at("polygon").get<std::array<std::array<float, 2>, 4>>();
-        if (model == 2 && (!obj.at("inferred").is_boolean() || obj.at("support").get<int>() < 5))
+        if (model.minimum && (!obj.at("inferred").is_boolean() || obj.at("support").get<int>() < model.minimum))
           throw std::runtime_error("Invalid support for parking track.");
         if (obj.at("id").get<int>() < 1)
           throw std::runtime_error("Invalid parking track.");
@@ -191,28 +264,37 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   auto stamp = [&](int i) { return frames.at(i).at("timestamp_ns").get<long long>(); };
   const auto &stats = report.at("metrics");
   const bool available = stats.contains("temporal");
-  if (available) {
-    if (ImGui::RadioButton("Multi-frame", preferred == 0))
-      preferred = 0;
-    ImGui::SetItemTooltip(
-        "Offline. Combines line markings seen in at least five frames, including later frames.");
-    ImGui::SameLine();
+  int selected = preferred;
+  if (!stats.contains(models[selected].metric))
+    selected = available ? 2 : 1;
+  ImGui::SetNextItemWidth(176);
+  if (ImGui::BeginCombo("##ParkingMethod", models[selected].title)) {
+    for (int i = 0; i < int(std::size(models)); ++i) {
+      if (!stats.contains(models[i].metric))
+        continue;
+      if (ImGui::Selectable(models[i].title, selected == i))
+        selected = preferred = i;
+      ImGui::SetItemTooltip("%s", models[i].help);
+    }
+    ImGui::EndCombo();
   }
-  if (ImGui::RadioButton("Single frame", preferred == 1 || (!available && preferred == 0)))
-    preferred = 1;
-  ImGui::SetItemTooltip("T and L paint markings in this image.");
-  ImGui::SameLine();
-  if (ImGui::RadioButton("VPS-Net", preferred == 2))
-    preferred = 2;
+  const auto &method = models[selected];
+  ImGui::SetItemTooltip("%s", method.help);
   SameLineIfFits("Show misses");
   ImGui::Checkbox("Show misses", &showTruth);
-  const bool temporal = available && preferred == 0;
-  const bool lines = preferred != 2;
-  const auto &summary = stats.at(temporal ? "temporal" : lines ? "markings" : "vps");
-  const char *detections = temporal ? "temporal" : lines ? "markings" : "detected";
-  const char *pairs = temporal ? "temporal_pairs" : lines ? "marking_pairs" : "pairs";
+  const bool temporal = method.minimum > 0;
+  const bool causal = selected == 0;
+  const bool local = report.value("recording", "") == "local";
+  const bool vps = selected == 3;
+  const auto &summary = stats.at(method.metric);
+  const auto &motion = causal ? summary : stats;
+  const char *detections = method.boxes;
+  const char *pairs = method.pairs;
   SameLineIfFits("1234/5678 matched");
-  ImGui::Text("%d / %d matched", summary.at("matched").get<int>(), summary.at("labels").get<int>());
+  if (summary.at("excluded") == count)
+    ImGui::TextDisabled("No reference labels");
+  else
+    ImGui::Text("%d / %d matched", summary.at("matched").get<int>(), summary.at("labels").get<int>());
   if (ImGui::TreeNode("Sequence scores")) {
     auto scores = [](const char *label, const Json &s) {
       ImGui::TextWrapped("%s   ·   %d matched   ·   %d predictions   ·   %d labeled   ·   %d skipped", label,
@@ -236,12 +318,32 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
             ImGui::TextDisabled("n/a");
         }
       };
-      modelRow("Multi-frame", stats.at("temporal"));
-      modelRow("Single frame", stats.at("markings"));
-      modelRow("VPS-Net", stats.at("vps"));
+      for (const auto &model : models)
+        if (stats.contains(model.metric))
+          modelRow(model.title, stats.at(model.metric));
       ImGui::EndTable();
     }
+    if (causal && summary.at("excluded") != count)
+      CompareSingle(frames, summary.at("single_frame"), index, playing, showTruth);
     scores("All", summary);
+    if (local) {
+      const auto &reverse = summary.at("reverse");
+      ImGui::TextWrapped("Reverse   ·   %d frames   ·   %d scored   ·   %d / %d entrances   ·   %d extra",
+                         stats.at("reverse_frames").get<int>(), reverse.at("scored").get<int>(),
+                         reverse.at("matched").get<int>(), reverse.at("labels").get<int>(),
+                         reverse.at("predictions").get<int>() - reverse.at("matched").get<int>());
+      ImGui::SetItemTooltip("Requires reverse gear and four wheel speeds at or below -0.9 km/h.");
+      if (vps) {
+        for (const auto *key : {"all_occupancy", "reverse_occupancy"}) {
+          const auto &occ = summary.at(key);
+          if (occ.at("labeled") != 0)
+            ImGui::TextWrapped("%s   ·   %d labeled matches   ·   %d / %d correct   ·   %d false vacant",
+                               key[0] == 'a' ? "Occupancy" : "Reverse occupancy", occ.at("labeled").get<int>(),
+                               occ.at("correct").get<int>(), occ.at("classified").get<int>(),
+                               occ.at("false_vacant").get<int>());
+        }
+      }
+    }
     if (!available && summary.at("precision").is_number() && summary.at("recall").is_number())
       ImGui::Text("Precision %.1f%%   Recall %.1f%%", 100 * summary.at("precision").get<double>(),
                   100 * summary.at("recall").get<double>());
@@ -249,12 +351,13 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
       scores("After frame 120", summary.at("after_preview"));
     ImGui::TextWrapped("%d IDs   ·   %d linked   ·   %d reacquired   ·   %d registration resets",
                        summary.at("tracks").get<int>(), summary.at("linked").get<int>(),
-                       summary.at("recovered").get<int>(), stats.at("resets").get<int>());
-    if (stats.contains("wheel_fallbacks"))
+                       summary.at("recovered").get<int>(), motion.at("resets").get<int>());
+    if (motion.contains("wheel_fallbacks"))
       ImGui::TextWrapped("Wheel + IMU fallback on %d intervals. Wheel readings assumed in km/h.",
-                         stats.at("wheel_fallbacks").get<int>());
-    ImGui::TextWrapped("Both entrance points within 0.4 m. Track IDs and occupancy are predictions. Labels "
-                       "cover entrances only.");
+                         motion.at("wheel_fallbacks").get<int>());
+    if (!local)
+      ImGui::TextWrapped("Both entrance points within 0.4 m. Track IDs and occupancy are predictions. Labels "
+                         "cover entrances only.");
     ImGui::TreePop();
   }
   if (stats.contains("motion_check"))
@@ -287,11 +390,30 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   }
   if (index == count - 1)
     playing = false;
+  if (local) {
+    auto seek = [&](const char *title, auto accepts) {
+      SameLineIfFits(title);
+      if (ImGui::Button(title)) {
+        for (int i = 1; i <= count; ++i) {
+          const int j = (index + i) % count;
+          if (accepts(frames.at(j))) {
+            index = j;
+            playing = false;
+            break;
+          }
+        }
+      }
+    };
+    if (stats.at("reverse_frames") != 0)
+      seek("Next reverse", [](const Json &r) { return r.at("reverse").get<bool>(); });
+    if (vps && summary.at("all_occupancy").at("classified") != summary.at("all_occupancy").at("correct"))
+      seek("Occupancy error", [](const Json &r) { return !r.at("occupancy_errors").empty(); });
+  }
   if (summary.at("matched") != 0) {
     SameLineIfFits("Next match");
     advance("Next match", nullptr);
   }
-  if (temporal) {
+  if (temporal && summary.at("tracks") != 0) {
     SameLineIfFits("Next inferred");
     advance("Next inferred", "inferred");
   }
@@ -312,9 +434,20 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   }
   const auto &row = frames.at(index);
   const auto &matches = row.at(pairs);
-  ImGui::Text("ParkRecon3D   ·   %.1f / %.1f s", (stamp(index) - stamp(0)) * 1.e-9,
+  const char *source = !local ? "ParkRecon3D" : report.value("assumed_10hz", false) ? "Local · assumed 10 Hz"
+                                                                                     : "Local";
+  ImGui::Text("%s   ·   %.1f / %.1f s", source, (stamp(index) - stamp(0)) * 1.e-9,
               (stamp(count - 1) - stamp(0)) * 1.e-9);
+  if (local && row.at("reverse") == true) {
+    SameLineIfFits("Reverse");
+    ImGui::TextUnformatted("Reverse");
+  }
   SameLineIfFits("Wheel direction unavailable");
+  if (causal && !local) {
+    ImGui::TextDisabled("Nearest sensors");
+    ImGui::SetItemTooltip("Replay shows nearest sensor samples. Tracking only uses samples at or before this frame.");
+    SameLineIfFits("Positive wheels");
+  }
   const auto &wheel = row.at("wheel");
   if (wheel.is_null())
     ImGui::TextDisabled("No wheel sample");
@@ -333,18 +466,18 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
     ImGui::TextDisabled("No IMU sample");
   else
     ImGui::Text("Yaw rate %.2f rad/s", row.at("gyro_z").get<double>());
-  if (row.at("reset") == true) {
+  if (row.at(causal ? "causal_reset" : "reset") == true) {
     SameLineIfFits("Track reset");
     ImGui::TextDisabled("Track reset");
   }
-  if (row.value("wheel_fallback", false)) {
+  if (row.value(causal ? "causal_fallback" : "wheel_fallback", false)) {
     SameLineIfFits("Wheel + IMU");
     ImGui::TextDisabled("Wheel + IMU");
     ImGui::SetItemTooltip(
         "Image alignment was unreliable. Motion uses wheel readings and measured yaw rate.");
   }
   if (matches.is_null())
-    ImGui::TextDisabled("Incomplete annotation. Frame excluded from scores.");
+    ImGui::TextDisabled("No reference labels for this frame. Excluded from scores.");
   else
     ImGui::TextWrapped("Teal · matched    Amber · extra    %s%s+ · reacquired",
                        showTruth ? "Red · missed    " : "", temporal ? "~ · inferred    " : "");
@@ -363,21 +496,35 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   if (showTruth && !matches.is_null()) {
     int j = 0;
     for (const auto &pair : row.at("truth")) {
-      if (!matched(j++, 1))
-        Entrance(pair, red, a, side);
+      if (!matched(j, 1)) {
+        const bool lost = causal && HasLabel(row.at("marking_pairs"), j);
+        Entrance(pair, red, a, side, lost ? "Lost" : "");
+      }
+      ++j;
     }
   }
   int i = 0;
   for (const auto &obj : row.at(detections)) {
     std::string caption = "#" + std::to_string(obj.at("id").get<int>());
+    if (causal && showTruth) {
+      for (const auto &pair : matches)
+        if (pair.at(0) == i && !HasLabel(row.at("marking_pairs"), pair.at(1).get<int>()))
+          caption += " Gain";
+    }
     if (obj.value("inferred", false))
       caption = "~" + caption;
     if (!obj.at("state").is_null())
       caption += obj.at("state") == 0 ? " vacant" : " occupied";
+    const bool wrong = local && vps && std::any_of(row.at("occupancy_errors").begin(),
+                                                   row.at("occupancy_errors").end(),
+                                                   [&](const Json &id) { return id == i; });
+    if (wrong)
+      caption += " (wrong)";
     if (obj.at("recovered") == true)
       caption += " +";
     Entrance(obj.at("polygon"),
-             matches.is_null() ? IM_COL32_WHITE
+             wrong ? red
+             : matches.is_null() ? IM_COL32_WHITE
              : matched(i, 0)   ? teal
                                : amber,
              a, side, caption);

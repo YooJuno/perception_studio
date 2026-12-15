@@ -86,6 +86,11 @@ def closest(rows, stamp, tolerance_ns=50_000_000):
     return None
 
 
+def last_available(rows, stamp, tolerance_ns=50_000_000):
+    i = int(np.searchsorted(rows[:, 0], stamp, side="right")) - 1
+    return rows[i, 1:] if i >= 0 and stamp - rows[i, 0] <= tolerance_ns else None
+
+
 def reference(data):
     accepted = []
     for a, b, *_ in data["slots"]:
@@ -161,9 +166,16 @@ def analyze(home, quick, recording="data3"):
                     tmp.replace(record)
                 speeds = closest(wheel, stamp)
                 gyro = closest(imu, stamp)
+                past_wheel = last_available(wheel, stamp)
+                past_imu = last_available(imu, stamp)
                 rows.append(
                     dict(
                         timestamp_ns=stamp,
+                        causal_sensors=dict(
+                            timestamp_ns=stamp,
+                            wheel=None if past_wheel is None else past_wheel[:4].tolist(),
+                            gyro_z=None if past_imu is None else float(past_imu[2]),
+                        ),
                         detected=json.loads(record.read_text()),
                         wheel=None if speeds is None else speeds[:4].tolist(),
                         gyro_z=None if gyro is None else float(gyro[2]),
@@ -215,5 +227,13 @@ if __name__ == "__main__":
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--quick", action="store_true")
     parser.add_argument("--recording", choices=tuple(RECORDINGS), default="data3")
+    parser.add_argument("--clip", type=Path)
     args = parser.parse_args()
-    run(args.home, args.output, args.quick, args.recording)
+    if args.clip:
+        if __package__:
+            from . import parking_recording
+        else:
+            import parking_recording
+        parking_recording.run(args.home, args.clip, args.output)
+    else:
+        run(args.home, args.output, args.quick, args.recording)

@@ -7,11 +7,11 @@ from scipy.optimize import linear_sum_assignment
 if __package__:
     from . import parking_motion
     from .parking_markings import detect
-    from .parking_temporal import consensus
+    from .parking_temporal import CausalEntrances, consensus
 else:
     import parking_motion
     from parking_markings import detect
-    from parking_temporal import consensus
+    from parking_temporal import CausalEntrances, consensus
 
 
 def motion_prior(previous, current, ppm):
@@ -148,9 +148,36 @@ def link(rows, transforms, ppm):
     return result
 
 
+def compare_entrances(rows, single):
+    gained = lost = shared = 0
+    for row, base in zip(rows, single, strict=True):
+        if row["pairs"] is None:
+            continue
+        found = {j for _, j in row["pairs"]}
+        before = {j for _, j in base["pairs"]}
+        gained += len(found - before)
+        lost += len(before - found)
+        shared += len(before & found)
+    return dict(gained=gained, lost=lost, shared=shared)
+
+
+def aligned_motion(prev, image, visual, prior, ppm):
+    if prior is None:
+        return visual
+    matrix = registration(prev, image, prior)
+    if matrix is not None:
+        probes = [[100.0, 100.0], [500.0, 100.0], [100.0, 500.0], [500.0, 500.0]]
+        if np.max(np.linalg.norm(warp(probes, prior) - warp(probes, matrix), axis=1)) > 0.28 * ppm:
+            return None
+    return matrix
+
+
 def track(rows, images, ppm):
     prev = last = None
     transforms, painted, proposals = [], [], []
+    causal, past_motion = [], []
+    stream = CausalEntrances(ppm)
+    previous_sensors = None
     for i, row in enumerate(rows):
         stamp = row["timestamp_ns"]
         image = cv2.imdecode(
@@ -164,17 +191,24 @@ def track(rows, images, ppm):
         continuous = last is not None and stamp - last <= 200_000_000
         visual = registration(prev, image) if continuous else None
         row["motion_check"] = parking_motion.compare(rows[i - 1], row, visual, ppm) if i else None
-        matrix = registration(prev, image, prior) if continuous and prior is not None else visual
-        if prior is not None and matrix is not None:
-            probes = [[100.0, 100.0], [500.0, 100.0], [100.0, 500.0], [500.0, 500.0]]
-            if np.max(np.linalg.norm(warp(probes, prior) - warp(probes, matrix), axis=1)) > 0.28 * ppm:
-                matrix = None
+        matrix = aligned_motion(prev, image, visual, prior, ppm)
         row["wheel_fallback"] = prior is not None and matrix is None
         if matrix is None:
             matrix = prior
         row["reset"] = last is not None and matrix is None
         transforms.append(matrix)
         boxes = detect(image, ppm, threshold=0.64)
+        # Nearest samples used for the offline baseline may arrive after this image.
+        sensors = row.pop("causal_sensors")
+        past_prior = motion_prior(previous_sensors, sensors, ppm) if continuous else None
+        past_fit = aligned_motion(prev, image, visual, past_prior, ppm)
+        row["causal_fallback"] = past_prior is not None and past_fit is None
+        if past_fit is None:
+            past_fit = past_prior
+        row["causal_reset"] = last is not None and past_fit is None
+        past_motion.append(past_fit)
+        causal.append(dict(detected=stream.step(stamp, past_fit, boxes), timestamp_ns=stamp, truth=row["truth"]))
+        previous_sensors = sensors
         proposals.append(boxes)
         painted.append(
             dict(detected=[b for b in boxes if b["score"] > 0.79], timestamp_ns=stamp, truth=row["truth"])
@@ -203,7 +237,15 @@ def track(rows, images, ppm):
         missing_wheel=sum(r["wheel"] is None for r in rows),
         missing_gyro=sum(r["gyro_z"] is None for r in rows),
     )
-    for row, other, fused in zip(rows, painted, temporal):
+    results["causal"] = dict(
+        link(causal, past_motion, ppm),
+        single_frame=compare_entrances(causal, painted),
+        resets=sum(r["causal_reset"] for r in rows),
+        wheel_fallbacks=sum(r["causal_fallback"] for r in rows),
+    )
+    for row, other, fused, current in zip(rows, painted, temporal, causal, strict=True):
+        row["causal"] = current["detected"]
+        row["causal_pairs"] = current["pairs"]
         row["temporal"] = fused["detected"]
         row["temporal_pairs"] = fused["pairs"]
         row["markings"] = other["detected"]

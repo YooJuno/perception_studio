@@ -1,0 +1,108 @@
+{
+  "dataset": "ParkRecon3D",
+  "scope": "Directed entrance endpoints within 0.4 m each, full sequences, per-frame counts. No occupancy or gear truth.",
+  "history_ms": 650,
+  "minimum_frames": 3,
+  "maximum_projection_ms": 210,
+  "maximum_sensor_age_ms": 50,
+  "data1": {
+    "frames": 1426,
+    "causal": {
+      "labels": 5732,
+      "matched": 1480,
+      "predictions": 1931,
+      "excluded": 0,
+      "precision": 0.7664422578974625,
+      "recall": 0.25819958129797627,
+      "tracks": 188,
+      "linked": 1743,
+      "flips": 0,
+      "recovered": 20,
+      "after_preview": {
+        "labels": 5348,
+        "matched": 1424,
+        "predictions": 1806,
+        "excluded": 0,
+        "precision": 0.7884828349944629,
+        "recall": 0.26626776364996263
+      },
+      "single_frame": {
+        "gained": 406,
+        "lost": 371,
+        "shared": 1074
+      },
+      "resets": 116,
+      "wheel_fallbacks": 580
+    },
+    "single": {
+      "labels": 5732,
+      "matched": 1445,
+      "predictions": 2083,
+      "excluded": 0,
+      "precision": 0.6937109937590015,
+      "recall": 0.25209351011863224,
+      "tracks": 479,
+      "linked": 1604,
+      "flips": 0,
+      "recovered": 145,
+      "after_preview": {
+        "labels": 5348,
+        "matched": 1390,
+        "predictions": 1958,
+        "excluded": 0,
+        "precision": 0.7099080694586313,
+        "recall": 0.2599102468212416
+      }
+    }
+  },
+  "data3": {
+    "frames": 1870,
+    "causal": {
+      "labels": 6872,
+      "matched": 3169,
+      "predictions": 3405,
+      "excluded": 4,
+      "precision": 0.9306901615271659,
+      "recall": 0.4611466821885914,
+      "tracks": 311,
+      "linked": 3111,
+      "flips": 0,
+      "recovered": 25,
+      "after_preview": {
+        "labels": 6547,
+        "matched": 3016,
+        "predictions": 3213,
+        "excluded": 4,
+        "precision": 0.9386865857454093,
+        "recall": 0.4606690087062777
+      },
+      "single_frame": {
+        "gained": 719,
+        "lost": 643,
+        "shared": 2450
+      },
+      "resets": 106,
+      "wheel_fallbacks": 951
+    },
+    "single": {
+      "labels": 6872,
+      "matched": 3093,
+      "predictions": 3660,
+      "excluded": 4,
+      "precision": 0.8450819672131148,
+      "recall": 0.45008731082654246,
+      "tracks": 699,
+      "linked": 2978,
+      "flips": 0,
+      "recovered": 218,
+      "after_preview": {
+        "labels": 6547,
+        "matched": 2953,
+        "predictions": 3457,
+        "excluded": 4,
+        "precision": 0.8542088516054382,
+        "recall": 0.4510462807392699
+      }
+    }
+  }
+}

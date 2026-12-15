@@ -105,6 +105,12 @@ void FusionReportJob::StartParkingSequence(const fs::path& home, bool quick, boo
   StartReport(home, folder / (quick ? "samples" : "runs"), args, "surround_runtime.py");
 }
 
+void FusionReportJob::StartParkingClip(const fs::path& home, const fs::path& folder)
+{
+  StartReport(home, home / "parking-sequences/local/runs", {"--task", "sequence", "--clip", folder.u8string()},
+              "surround_runtime.py");
+}
+
 void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4>& geometry, bool tracking)
 {
   std::vector<std::string> args{"--geometry"};

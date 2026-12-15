@@ -16,6 +16,7 @@
 #include <fstream>
 #include <imgui.h>
 #include <memory>
+#include <lidar_viewer/file_dialog.hpp>
 #include <nlohmann/json.hpp>
 #include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
@@ -125,7 +126,9 @@ Review allFrames{"surround-semantics", "SurroundLidarseg", "scores-all"};
 LabelScores labels;
 Review garage3{"parking-sequences", "ParkingSequence"};
 Review garage1{"parking-sequences/data1", "ParkingSequence"};
-bool firstRecording{};
+Review localParking{"parking-sequences/local", "ParkingSequence"};
+Review *parkingVideo = &garage3;
+lidar_viewer::FileDialog parkingPicker;
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
 bool useVps{};
@@ -547,14 +550,26 @@ void Slots(const fs::path &home)
 void ParkingVideo(const fs::path &home)
 {
   ImGui::SetNextItemWidth(195);
-  if (ImGui::BeginCombo("##Recording", firstRecording ? "Data 1 · 147 s" : "Data 3 · 188 s")) {
-    if (ImGui::Selectable("Data 1 · 147 s", firstRecording))
-      firstRecording = true;
-    if (ImGui::Selectable("Data 3 · 188 s", !firstRecording))
-      firstRecording = false;
+  auto name = [](Review *option) {
+    return option == &garage1 ? "Data 1 · 147 s" : option == &garage3 ? "Data 3 · 188 s" : "Local recording";
+  };
+  ImGui::BeginDisabled(parkingPicker.Active());
+  if (ImGui::BeginCombo("##Recording", name(parkingVideo))) {
+    for (auto *option : {&garage1, &garage3, &localParking})
+      if (ImGui::Selectable(name(option), parkingVideo == option))
+        parkingVideo = option;
     ImGui::EndCombo();
   }
-  auto &sequence = firstRecording ? garage1 : garage3;
+  ImGui::EndDisabled();
+  auto &sequence = *parkingVideo;
+  const bool local = parkingVideo == &localParking;
+  const bool firstRecording = parkingVideo == &garage1;
+  if (auto selected = parkingPicker.Poll()) {
+    if (!selected->error.empty())
+      localParking.error = selected->error;
+    else if (!selected->path.empty())
+      localParking.job.StartParkingClip(home, selected->path);
+  }
   sequence.Latest(home);
   SameLineIfFits("Run 1,870 frames");
   if (sequence.job.Active()) {
@@ -564,7 +579,33 @@ void ParkingVideo(const fs::path &home)
       progress = sequence.job.SurroundProgress();
       updated = ImGui::GetTime() + .5;
     }
-    sequence.Start("", progress.empty() ? "Preparing ParkRecon3D…" : progress.c_str());
+    sequence.Start("", progress.empty() ? (local ? "Reading images..." : "Preparing ParkRecon3D…") : progress.c_str());
+  } else if (local) {
+    ImGui::BeginDisabled(parkingPicker.Active());
+    if (sequence.Start("Open BEV folder...", ""))
+      parkingPicker.OpenDirectory(home);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("600 × 600 JPG or PNG · 45.24 px/m. Downloads VPS-Net on first use.");
+    SameLineIfFits("Input format");
+    if (ImGui::Button("Input format"))
+      ImGui::OpenPopup("BEV input");
+    if (ImGui::BeginPopup("BEV input")) {
+      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + std::min(510.f, ImGui::GetMainViewport()->WorkSize.x - 65));
+      ImGui::TextUnformatted("2 to 3,000 JPG or PNG files. Vehicle centered facing up, 600 × 600 px, 45.24 px/m. "
+                             "Use zero-padded filenames for playback at 10 Hz.");
+      ImGui::Separator();
+      ImGui::TextUnformatted("For recorded timing, add frames.jsonl with one object per frame. "
+                             "Only image and timestamp_ns are required.");
+      constexpr auto example = R"({"image":"0001.jpg","timestamp_ns":0,"gear":"R","wheel_kmh":[-2,-2,-2,-2],"gyro_z":0.01,"slots":[[50,120,150,120,1]]})";
+      ImGui::TextUnformatted(example);
+      if (ImGui::Button("Copy example row"))
+        ImGui::SetClipboardText(example);
+      ImGui::TextUnformatted("Each slot uses two entrance points in pixels followed by 0 for vacant, 1 for occupied or null for unknown. "
+                             "Slot depth extends to the left of the directed entrance in the image. "
+                             "Omit slots for unscored frames. An empty list means no entrances.");
+      ImGui::PopTextWrapPos();
+      ImGui::EndPopup();
+    }
   } else {
     if (sequence.Start(firstRecording ? "Run 1,426 frames" : "Run 1,870 frames", ""))
       sequence.job.StartParkingSequence(home, false, firstRecording);
@@ -581,13 +622,21 @@ void ParkingVideo(const fs::path &home)
       sequence.job.StartParkingSequence(home, true, firstRecording);
     }
   }
+  if (!sequence.report.is_null() && !sequence.report.at("metrics").contains("causal") && !sequence.job.Active())
+    ImGui::TextDisabled("Run again to compare past and current frames.");
+  if (sequence.report.is_null() && local) {
+    ImGui::TextWrapped("Choose 2 to 3,000 top-down images, 600 × 600 px at 45.24 px/m. "
+                       "Center the vehicle facing up. Files play in filename order at 10 Hz.");
+    ImGui::TextWrapped("Optional frames.jsonl supplies timestamps, wheel speeds, IMU, gear and labeled entrances.");
+    return;
+  }
   if (sequence.report.is_null()) {
     ImGui::TextWrapped("ParkRecon3D · Track parking entrances from a single frame or a sequence. "
                       "First use downloads %d MB of video and sensor data plus missing VPS-Net files.",
                       firstRecording ? 385 : 480);
     return;
   }
-  SequenceView(home / sequence.folder / "images", sequence.report, sequence.index, Photo);
+  SequenceView((local ? sequence.result : home / sequence.folder) / "images", sequence.report, sequence.index, Photo);
 }
 
 void Trajectories(const Json &sample)
@@ -812,7 +861,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -841,13 +890,14 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
   };
   page("Road and obstacles", road, [&] { Road(home, tracking, frame, camera); });
   page("Parking slots", useVps ? vps : dmpr, [&] { Slots(home); });
-  page("Parking video", firstRecording ? garage1 : garage3, [&] { ParkingVideo(home); });
+  page("Parking video", *parkingVideo, [&] { ParkingVideo(home); });
   page("Vehicle motion", motion, [&] { Motion(home); });
 }
 
 void Cancel()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
+  parkingPicker.Cancel();
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
     panel->job.Cancel();
 }
 

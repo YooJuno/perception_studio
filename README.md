@@ -248,7 +248,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Tracking → CAN motion | Track nuScenes Mini | 같은 카메라·LiDAR KF에서 기록 위치, 자전거, 4륜 전환. Vehicle settings는 Vehicle motion 탭과 공유 |
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
-| Parking video | Data 1 또는 Data 3 → First 120 또는 전체 실행 | 지하주차장 영상과 휠·IMU. Single frame, Multi-frame, VPS-Net 비교. Next inferred로 보완된 구획 확인 |
+| Parking video | Data 1 또는 Data 3 → First 120 또는 전체 실행 | 지하주차장 영상과 휠·IMU. Past + current, Single frame, Offline, VPS-Net 비교. Next gain·Next loss로 검수 |
+| Parking video → Local recording | Open BEV folder... → 영상 폴더 선택 | 직접 수집한 주차 영상과 센서·정답 동기화, 후진 구획 검출 및 점유 오판 집계 |
 | Vehicle motion → Reverse tracking | Track 3 drives | 6방향 카메라와 CAN을 동기화해 후진 중 차량·보행자 ID 변경 및 누락 검수 |
 | Vehicle motion → Parking gaps | Compare KF and EKF | 주차장 궤적에서 1초·2초 관측을 가린 뒤 위치 예측 비교 |
 | Vehicle motion → CAN odometry | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
@@ -318,9 +319,29 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Data 1 전체 · 1,426프레임 · 147초 · 385 MB | 5,732 | 69.4% / 25.2% | 79.6% / 39.6% |
 | Data 3 중 121–1,870프레임 · 전체 188초 · 480 MB | 6,547 | 85.4% / 45.1% | 93.6% / 64.1% |
 
-- **Single frame**은 T자·ㄱ자 도색 방향, 폭, 평행 조건으로 검출. **Multi-frame**은 앞뒤 영상을 정합해 5개 이상 프레임에서 지지받은 입구를 추정. 현재 프레임 단독 근거가 약하면 ~ 표시. **VPS-Net**은 주차 사진과 같은 가중치 사용.
+- **Single frame**은 T자·ㄱ자 도색 방향, 폭, 평행 조건으로 검출. **Offline**은 앞뒤 영상을 정합해 5개 이상 프레임에서 지지받은 입구를 추정. 현재 프레임 단독 근거가 약하면 ~ 표시. **VPS-Net**은 주차 사진과 같은 가중치 사용.
 - [이동 보정](docs/experiments/parking-sequence.json)은 휠 속도(km/h 가정)와 IMU 각속도, 양방향 광류와 RANSAC 사용. 센서는 50 ms 이내 값만 대응. 영상 간격 200 ms 초과 또는 이동 보정 실패 시 추적 초기화. 160–500 ms 간격으로 다시 관측한 ID에 + 표시.
 - Data 3의 첫 120프레임에서 검출 조건 조정. 나머지 구간과 Data 1은 고정 설정으로 검증. Data 3의 참조점 번호 오류 4프레임은 채점 제외. 구획 ID·점유 변화는 진단용. 두 영상 모두 네 휠이 동시에 후진인 프레임은 없음.
+
+**Parking video → Past + current** · 촬영 시점까지의 입력만 쓰는 녹화 평가. 최근 0.65초 안에 3프레임 이상에서 같은 입구를 관측하면 표시. 마지막 관측에서 최대 0.21초까지 보완. 센서는 촬영 시각과 같거나 최대 50 ms 앞선 샘플만 사용. 화면의 Nearest sensors와 Camera vs. vehicle motion은 전후로 가장 가까운 센서를 표시하는 별도 진단.
+
+| [녹화 전체](docs/experiments/parking-causal.json) | 단일 프레임 정밀도 / 재현율 | Past + current 정밀도 / 재현율 | 추가 대응 | 대응 누락 |
+| --- | ---: | ---: | ---: | ---: |
+| Data 1 | 69.4% / 25.2% | 76.6% / 25.8% | 406 | 371 |
+| Data 3 | 84.5% / 45.0% | 93.1% / 46.1% | 719 | 643 |
+
+**Sequence scores → Next gain / Next loss**로 단일 프레임과 대응 여부가 달라진 입구 확인. 같은 프레임의 정답 입구를 기준으로 비교하므로 한 장에서 추가와 누락이 함께 발생할 수 있다. 구획별 고유 개수와 구분. Data 3은 위 표에 첫 120프레임도 포함. 이전 결과는 같은 녹화를 다시 실행하면 새 모드가 표시된다.
+
+**Parking video → Local recording → Open BEV folder...** · 자차 중심, 전방이 위인 600 × 600 px 합성 영상. 1 m당 약 45.24 px. JPG·PNG 2~3,000장, 파일당 최대 4 MB. 기본값은 파일명 사전순, 10 Hz. 앱에서 **Input format → Copy example row**로 입력 예시 복사.
+
+```json
+{"image":"0001.jpg","timestamp_ns":0,"gear":"R","wheel_kmh":[-2,-2,-2,-2],"gyro_z":0.01,"slots":[[50,120,150,120,1]]}
+```
+
+- 영상 폴더 안에 선택 파일 `frames.jsonl` 추가. 한 줄당 사진 한 장, 파일명과 증가하는 나노초 시각 필수. `wheel_kmh`는 부호 있는 네 바퀴 속도, `gyro_z`는 rad/s. 센서는 해당 프레임 시각까지 들어온 값을 사용.
+- `slots`는 입구의 두 픽셀 좌표와 점유 상태(0 빈자리, 1 점유, null 미상). 왼쪽에서 오른쪽으로 그은 입구라면 주차면 안쪽은 화면 위쪽. `[]`는 입구 없음, 필드 생략은 채점 제외.
+- **Next reverse**는 기어 R과 네 바퀴 각각 −0.9 km/h 이하를 모두 충족한 프레임으로 이동. **Sequence scores**에서 선택 모델의 후진 입구 채점 건수 확인. **VPS-Net → Occupancy error**로 점유 오판 이동. false vacant는 대응된 입구 중 점유 상태를 빈자리로 분류한 건수. 미검출·미분류와 분리.
+- 실제 Data 1의 50장으로 로컬 폴더 재입력과 채점 확인. 후진·점유 동시 채점은 테스트용 입력으로 검증. 두 조건의 실제 정답이 함께 있는 녹화 성능은 미측정.
 
 **Parking video → Camera vs. vehicle motion** · 휠·IMU를 입력하지 않고 연속 영상의 바닥 특징점을 정합해 종방향 속도와 회전율을 추정. **Largest speed gap**으로 휠 환산 속도와 가장 차이가 큰 프레임 이동. 양쪽 속력 모두 0.25 m/s 이상인 경우만 방향 비교. [두 녹화](docs/experiments/parking-motion.json)에서 전체 3,294구간 중 영상 정합 1,545개, 휠과 비교 가능한 구간 1,398개. 절대 속도 차이 중앙값은 두 녹화 모두 약 0.09 m/s, 95백분위는 Data 1에서 1.63 m/s, Data 3에서 0.45 m/s. 센서 간 차이이며 휠 단위는 km/h로 가정. 이전 보고서는 다시 실행하면 표시.
 
