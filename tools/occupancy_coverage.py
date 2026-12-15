@@ -132,8 +132,18 @@ def save_image(folder, name, image):
         path.replace(target)
 
 
-def evaluate(recording, labels, output, dataset):
-    boxes = alignment.reference_boxes(dataset, recording)
+def evaluate(recording, labels, output, dataset, detection_root=None):
+    if detection_root is None:
+        boxes = alignment.reference_boxes(dataset, recording)
+        source = {"source": "nuScenes reference boxes"}
+    else:
+        if __package__:
+            from . import occupancy_detected
+        else:
+            import occupancy_detected
+        boxes, details = occupancy_detected.load(dataset, recording, detection_root, MINI_VALIDATION)
+        source = {"source": "Studio detected tracks", "detector": details}
+    model = "LiDAR coverage · nuScenes Mini" if detection_root is None else "LiDAR coverage · detected tracks"
     sequence = LabelSequence(labels, recording / "frames.jsonl", MINI_VALIDATION)
     frames = {row["sample_token"]: row for row in records(recording / "frames.jsonl")}
     if [len(sequence.scenes[name]) for name in MINI_VALIDATION] != [40, 41]:
@@ -155,10 +165,10 @@ def evaluate(recording, labels, output, dataset):
             tracked = alignment.collect(points, history[-1][1], boxes.get(token, ()))
             owners.append(tracked)
             corrected = current.copy()
-            for (scan, pose), source in zip(history, owners):
-                if source is tracked:
+            for (scan, pose), origin in zip(history, owners):
+                if origin is tracked:
                     continue
-                adjusted = alignment.align(scan, pose, source, tracked)
+                adjusted = alignment.align(scan, pose, origin, tracked)
                 corrected |= hit_grid(adjusted, np.linalg.solve(entry["pose"], pose))
             truth = sequence.label(scene, token)
             resolved, introduced = alignment.changes(truth, FREE, combined, corrected)
@@ -185,10 +195,10 @@ def evaluate(recording, labels, output, dataset):
             complete = len(rows) == SAMPLES
             write_json(output / "review.json", {
                 "type": "LidarCoverageReview", "schema_version": 1,
-                "model": "LiDAR coverage · nuScenes Mini", "window": WINDOW, "samples": len(rows),
+                "model": model, "window": WINDOW, "samples": len(rows),
                 "expected_samples": SAMPLES, "status": "complete" if complete else "running",
                 "complete_split": complete, "hits": metrics(hist), "frames": rows,
-                "alignment": {"source": "nuScenes reference boxes", "hits": metrics(aligned_hist),
+                "alignment": {**source, "hits": metrics(aligned_hist),
                               "resolved": resolved_count, "introduced": introduced_count},
                 "recording_sha256": digest(recording / "frames.jsonl"),
                 "labels_sha256": digest(labels / "provenance.json"),

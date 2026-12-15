@@ -155,5 +155,53 @@
         "free_after": 12159
       }
     }
+  },
+  "detected_alignment": {
+    "source": "Studio detected tracks",
+    "scope": "CenterPoint tiny, full rate. Only observed confirmed tracks at Mini keyframes, no coasting boxes.",
+    "score": 0.35,
+    "tracks": {
+      "scene-0103": {
+        "sha256": "1d3194e117e332e5b709ec49eb68c9f64d9b10e183fae6bcfeed05d455020acf",
+        "observations": 558
+      },
+      "scene-0916": {
+        "sha256": "3909a4c41dc50f6c87bf870ea45d763b433115ebe8f722c13ad0363dfd62af2d",
+        "observations": 574
+      }
+    },
+    "occupied_hit": 668094,
+    "free_hit": 26148,
+    "resolved": 13076,
+    "introduced": 2271,
+    "occupied_hit_by_class": {
+      "others": 3412,
+      "barrier": 0,
+      "bicycle": 413,
+      "bus": 7268,
+      "car": 49403,
+      "construction_vehicle": 0,
+      "motorcycle": 2379,
+      "pedestrian": 8023,
+      "traffic_cone": 129,
+      "trailer": 0,
+      "truck": 7826,
+      "driveable_surface": 139395,
+      "other_flat": 48,
+      "sidewalk": 44252,
+      "terrain": 22559,
+      "manmade": 221294,
+      "vegetation": 161693
+    },
+    "per_scene": {
+      "scene-0103": {
+        "free_before": 16557,
+        "free_after": 11865
+      },
+      "scene-0916": {
+        "free_before": 20396,
+        "free_after": 14283
+      }
+    }
   }
 }

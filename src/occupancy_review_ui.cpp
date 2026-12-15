@@ -175,7 +175,14 @@ void Reload()
   if (has_alignment) {
     ValidateAlignment(loaded);
     const auto& comparison = loaded.at("alignment");
-    if (comparison.at("source") != "nuScenes reference boxes" || comparison.at("resolved") != resolved ||
+    const bool detected = comparison.at("source") == "Studio detected tracks";
+    if (detected) {
+      const auto& detector = comparison.at("detector");
+      if (!detector.at("model").is_string() || !detector.at("score").is_number() ||
+          detector.at("score") < 0 || detector.at("score") > 1)
+        throw std::runtime_error("Invalid detector settings");
+    }
+    if ((!detected && comparison.at("source") != "nuScenes reference boxes") || comparison.at("resolved") != resolved ||
         comparison.at("introduced") != introduced || comparison.at("hits").at("combined") != aligned_total)
       throw std::runtime_error("Invalid reference alignment comparison");
   }
@@ -266,12 +273,17 @@ void Scores()
 
 void AlignmentSummary()
 {
-  ImGui::TextWrapped("Offline comparison using nuScenes reference boxes for vehicles and pedestrians.");
-  if (ImGui::Button("Largest change")) {
+  const auto& alignment = report.at("alignment");
+  if (alignment.at("source") == "Studio detected tracks") {
+    const auto& detector = alignment.at("detector");
+    ImGui::TextWrapped("Detected tracks   ·   %s   ·   Score %.2f   ·   Measured boxes only",
+        detector.at("model").get_ref<const std::string&>().c_str(), detector.at("score").get<double>());
+  } else ImGui::TextWrapped("Offline comparison using nuScenes reference boxes for vehicles and pedestrians.");
+  const auto jump = [](bool new_only) {
     const auto& rows = report.at("frames");
-    const auto changed = [](const Json& r) {
+    const auto changed = [new_only](const Json& r) {
       const auto& a = r.at("alignment");
-      return a.at("resolved").get<std::size_t>() + a.at("introduced").get<std::size_t>();
+      return (new_only ? 0 : a.at("resolved").get<std::size_t>()) + a.at("introduced").get<std::size_t>();
     };
     const auto best = std::max_element(rows.begin(), rows.end(), [&](const auto& a, const auto& b) {
       return changed(a) < changed(b);
@@ -279,6 +291,11 @@ void AlignmentSummary()
     selected = std::distance(rows.begin(), best);
     follow = false;
     dirty = true;
+  };
+  if (ImGui::Button("Largest change")) jump(false);
+  if (alignment.at("introduced") != 0) {
+    SameLineIfFits("Most new conflicts");
+    if (ImGui::Button("Most new conflicts")) jump(true);
   }
   SameLineIfFits("Orange = free-space conflict");
   ImGui::TextColored({1.f,.50f,.37f,1.f}, "Orange = free-space conflict");
@@ -286,8 +303,9 @@ void AlignmentSummary()
   const auto scores = [](const Json& data, const char* scope) {
     const auto& before = data.at("hits");
     const auto& after = data.at("alignment").at("hits");
-    ImGui::TextWrapped("%s   ·   Free voxels hit   %zu vs %zu   ·   Occupied voxels hit   %zu vs %zu", scope,
+    ImGui::TextWrapped("%s   ·   Conflicts   %zu vs %zu   ·   Resolved %zu   ·   New %zu   ·   Occupied hits   %zu vs %zu", scope,
         before.at("combined_free").get<std::size_t>(), after.at("combined_free").get<std::size_t>(),
+        data.at("alignment").at("resolved").get<std::size_t>(), data.at("alignment").at("introduced").get<std::size_t>(),
         before.at("combined").get<std::size_t>(), after.at("combined").get<std::size_t>());
   };
   scores(report, "All frames");

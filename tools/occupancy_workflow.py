@@ -190,8 +190,9 @@ def execute(args):
         if write_recording(recording, rows) != occupancy_coverage.SAMPLES:
             raise ValueError("Expected 81 original validation keyframes.")
         write_json(output / "input.json", {"sha256": digest(recording / "frames.jsonl")})
-    if args.action == "coverage":
-        occupancy_coverage.evaluate(recording, labels, output, raw)
+    if args.action in ("coverage", "tracks"):
+        runs = args.datasets.parent / "detection-runs" if args.action == "tracks" else None
+        occupancy_coverage.evaluate(recording, labels, output, raw, runs)
     else:
         run_model(args, raw, labels, recording)
     report = read_json(output / "review.json")
@@ -220,7 +221,7 @@ def run_locked(args):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("action", choices=("coverage", "model", "prepare"))
+    parser.add_argument("action", choices=("coverage", "tracks", "model", "prepare"))
     parser.add_argument("--datasets", type=Path, required=True)
     for key in ("output", "environment", "upstream", "canbus", "checkpoint"):
         parser.add_argument("--" + key, type=Path)

@@ -382,7 +382,7 @@ XYZ-IBD scene 30, image 12의 동일한 부품(instance 2)을 Photoneo·RealSens
 
 앱의 **Tools → Driving examples → Import nuScenes folder…**에서 압축을 푼 원본 폴더를 선택한다. 릴리스와 씬을 고르면 LiDAR·카메라 세션과 공식 3D 박스·객체 트랙이 연결된다. Test는 센서 기록만 가져온다. 원본 파일은 제자리에 두고 인덱스와 라벨을 가져오기 캐시에 저장한다. 저장한 세션은 **Imported nuScenes**에서 다시 열 수 있다. 같은 릴리스와 씬을 다시 가져오면 이전 세션과 검수본을 사용한다.
 
-가져온 씬의 **Scene detection…**에서 설치된 모델과 최소 점수를 선택해 실행한다. 기본은 키프레임 검출이고, **Run tracking at the full LiDAR sweep rate**를 켜면 중간 LiDAR 스윕과 트래킹까지 처리한다. 공식 주석이 있는 씬에서는 precision·recall과 누락·오검출 프레임을 확인할 수 있다. 프레임을 선택한 뒤 **Show dataset annotations**로 같은 카메라에서 공식 주석과 예측을 전환한다. 검수본은 모델 실행별 폴더에 저장된다.
+가져온 씬의 **Scene detection…**에서 설치된 모델과 최소 점수를 선택해 실행한다. 기본은 키프레임 검출이고, **Track at full LiDAR rate**를 켜면 중간 LiDAR 스윕과 트래킹까지 처리한다. 공식 주석이 있는 씬에서는 precision·recall과 누락·오검출 프레임을 확인할 수 있다. 프레임을 선택한 뒤 **Show dataset annotations**로 같은 카메라에서 공식 주석과 예측을 전환한다. 검수본은 모델 실행별 폴더에 저장된다.
 
 macOS에서는 아래처럼 앱의 실행 파일을 지정한다. 그 외 플랫폼에서는 빌드 디렉터리의 `perception_studio` 또는 `perception_studio.exe`를 사용한다.
 
@@ -604,6 +604,10 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 **Object motion → Largest change**는 빈 공간과 충돌한 복셀의 변화가 가장 큰 프레임을 열고, 변화가 집중된 16 m 구역을 확대한다. 왼쪽은 자차 이동만 보정한 결과, 가운데는 차량·보행자의 이동까지 보정한 결과, 오른쪽은 Occ3D 라벨이다. 주황색은 빈 공간과 충돌한 곳이다. 수치는 확대 영역 밖도 포함한다.
 
 nuScenes의 정답 박스로 동일 객체를 찾아 과거 점을 현재 자세로 옮겼다. 둘 이상의 박스에 속하거나 현재 대응하는 객체가 없는 점은 그대로 유지했다. 81프레임에서 빈 공간과 충돌한 복셀은 36,953개에서 21,243개로 줄었다. 정답 박스가 필요한 오프라인 비교이며 자동 추적 정확도를 측정하지 않는다.
+
+**LiDAR coverage · saved tracks**는 앱에서 저장한 검출·추적 결과로 같은 실험을 반복한다. **Scene detection… → Track at full LiDAR rate**를 켜고 두 씬을 같은 모델과 점수 기준으로 처리해 둔다. 두 씬에 공통인 설정 중 최신 실행 쌍을 선택하고 원본 스캔 목록·캘리브레이션을 대조한다. 키프레임에서 실제 검출로 확인한 박스만 쓰고 관측이 끊겨 예측으로 이어진 박스는 건너뛴다.
+
+CenterPoint tiny(0.35)로 보정했을 때 충돌 13,076개가 사라지고 2,271개가 새로 생겼다. 합계는 36,953개에서 26,148개로 29.2% 감소했다. **Object motion → Most new conflicts**에서 새 충돌이 가장 많은 프레임을 확인한다. 새 충돌과 사라진 충돌은 같은 프레임에서도 함께 발생할 수 있다.
 
 ## 원본 Occupancy 추론과 진행 중 결과 검수
 
@@ -945,7 +949,7 @@ LiDAR 평면에서 현재 박스를 살펴보고, **Join to selected ID**로 끊
 
 ### nuScenes 트래킹 평가와 검수
 
-가져온 씬에서 **Scene detection… → Run tracking at the full LiDAR sweep rate**를 켜고 실행한 뒤 **Review tracks…**를 연다. 트래커는 연속 스윕을 처리하고 검수와 평가는 카메라 키프레임에서 진행한다. ID 변경·재관측 행에서 이전과 현재 박스로 이동한다. **Keep ID**로 같은 객체의 ID를 합치고, **Propose gaps**로 누락 프레임의 보간 박스를 제안한 뒤 승인 여부를 정한다.
+가져온 씬에서 **Scene detection… → Track at full LiDAR rate**를 켜고 실행한 뒤 **Review tracks…**를 연다. 트래커는 연속 스윕을 처리하고 검수와 평가는 카메라 키프레임에서 진행한다. ID 변경·재관측 행에서 이전과 현재 박스로 이동한다. **Keep ID**로 같은 객체의 ID를 합치고, **Propose gaps**로 누락 프레임의 보간 박스를 제안한 뒤 승인 여부를 정한다.
 
 **Coverage → Evaluate tracking coverage**에서 nuScenes 주석의 박스 안 LiDAR 점 수와 6카메라 가시성 등급별로 트랙을 비교한다. 검출에 붙은 트랙, 예측으로 유지된 트랙, 누락을 집계하고 사례 행을 눌러 프레임의 주석과 예측을 연다. LiDAR 점이 없는 주석은 기존 평가 기준대로 별도 집계한다. [nuScenes 주석 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/docs/schema_nuscenes.md#sample_annotation)
 

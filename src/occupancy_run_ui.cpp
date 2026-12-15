@@ -35,7 +35,8 @@ struct Run {
     {"Python environment…", "--environment", {}}, {"CAN bus folder…", "--canbus", {}},
     {"Weights…", "--checkpoint", {}}, {"CVT-Occ checkout…", "--upstream", {}}
   }};
-  const char* Method() const { return method ? "model" : "coverage"; }
+  bool IsModel() const { return method == 2; }
+  const char* Method() const { return IsModel() ? "model" : method == 1 ? "tracks" : "coverage"; }
 };
 Run state;
 
@@ -65,7 +66,7 @@ void ListRuns(const fs::path& root)
             state.latest = path;
             latest = number;
           }
-        } else if (state.method && number > pending && fs::is_regular_file(path / "evaluation/history.pth")) {
+        } else if (state.IsModel() && number > pending && fs::is_regular_file(path / "evaluation/history.pth")) {
           state.resume = path;
           pending = number;
         }
@@ -106,7 +107,7 @@ void Start(const fs::path& datasets, bool prepare, bool resume)
     }
   }
   args.insert(args.end(), {"--output", state.folder.u8string()});
-  if (state.method) {
+  if (state.IsModel()) {
     for (const auto& input : state.inputs)
       if (!input.path.empty()) args.insert(args.end(), {input.arg, input.path.u8string()});
     if (state.cuda) args.insert(args.end(), {"--device", "cuda:0"});
@@ -213,7 +214,7 @@ std::optional<fs::path> DrawOccupancyRun(const fs::path& datasets, bool has_repo
   ImGui::TextDisabled("nuScenes Mini   ·   2 validation scenes   ·   81 frames");
   ImGui::SetNextItemWidth(std::min(360.f, ImGui::GetContentRegionAvail().x));
   if (ImGui::Combo("##OccupancyMethod", &state.method,
-                   "LiDAR coverage · 1 vs 5 scans\0BEVFormer-Occ · 6 cameras\0")) {
+                   "LiDAR coverage · reference boxes\0LiDAR coverage · saved tracks\0BEVFormer-Occ · 6 cameras\0")) {
     state.refresh = true;
     state.error.clear();
   }
@@ -225,7 +226,7 @@ std::optional<fs::path> DrawOccupancyRun(const fs::path& datasets, bool has_repo
                                    "Download nuScenes Mini and Occ3D labels. Allow 12 GB of free space.");
     if (PrimaryAction("Prepare data")) Start(datasets, true, false);
   } else {
-    if (state.method) {
+    if (state.IsModel()) {
       ImGui::TextWrapped("CVT-Occ requires its Python 3.8 environment and the nuScenes CAN bus pose logs.");
       ChooseInput(0);
       ChooseInput(1);
@@ -235,12 +236,14 @@ std::optional<fs::path> DrawOccupancyRun(const fs::path& datasets, bool has_repo
         ChooseInput(2);
         ChooseInput(3);
       }
+    } else if (state.method == 1) {
+      ImGui::TextWrapped("Use saved tracks for scene-0103 and scene-0916. Both need Track at full LiDAR rate with the same model and score.");
     } else {
-      ImGui::TextWrapped("Compare single and accumulated LiDAR returns with camera-visible Occ3D labels.");
+      ImGui::TextWrapped("Compare 1 vs 5 scans with Occ3D and inspect motion using nuScenes reference boxes.");
     }
     const bool needCan = state.inputs[1].path.empty() && !fs::is_directory(datasets / "nuscenes-mini/raw/can_bus");
-    ImGui::BeginDisabled(state.method && (needCan || state.inputs[0].path.empty()));
-    const bool run = PrimaryAction(state.method ? "Run inference" : "Compare scans");
+    ImGui::BeginDisabled(state.IsModel() && (needCan || state.inputs[0].path.empty()));
+    const bool run = PrimaryAction(state.IsModel() ? "Run inference" : "Compare scans");
     bool resume = false;
     if (!state.resume.empty()) {
       SameLineIfFits("Resume inference");
