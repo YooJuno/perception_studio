@@ -191,7 +191,6 @@ void DrawWorkspaceSwitch(Workspace current, bool busy)
   ImGui::EndDisabled();
   if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);
   industrial::DrawWindow();
-  if (vision) DrawOccupancyReview();
   if (confirm) {
     switch_error.clear();
     ImGui::OpenPopup("Switch workspace");

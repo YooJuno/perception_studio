@@ -54,7 +54,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
   src/navsim_review_ui.cpp src/navsim_training_ui.cpp
-  src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_forecast_ui.cpp
+  src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_run_ui.cpp src/occupancy_forecast_ui.cpp
   src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include
   "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"

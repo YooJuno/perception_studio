@@ -49,6 +49,7 @@
 | ID 변경 검수와 재평가 | 평가 행에서 변경 전후 박스를 열고 겹치는 관측의 반려 및 ID 병합, 버전 저장, 같은 정답으로 재평가. Boreas 차량 #151을 #42에 병합한 수정본에서 ID 변경 26 → 25회, IDF1 73.97 → 74.01%. |
 | nuScenes 트랙 자동 라벨 검수 | 연속 788스캔의 결과에서 키프레임 기준 ID 변경 앞뒤를 연결. 같은 객체의 ID를 병합하고 누락 구간의 보간 박스를 승인. 검증용 수정에서 `scene-0103`의 IDF1은 52.94 → 53.22%, `scene-0916`은 43.47 → 44.07%. 승인 박스와 트랙 ID·관측 근거를 학습 묶음으로 내보내 재열기 확인. |
 | nuScenes 트래킹 관측과 누락 검수 | 기존 연관 알고리즘으로 81키프레임의 공식 주석을 채점. LiDAR 점 수와 6카메라 가시성 등급별로 실측 검출 996건, 예측 유지 167건, 누락 1,932건을 분리. LiDAR 0점 주석 429건은 별도 집계하고, 사례에서 원본 주석과 검출 박스로 이동. [nuScenes 가시성 정의](https://github.com/nutonomy/nuscenes-devkit/blob/master/docs/schema_nuscenes.md#visibility) |
+| LiDAR 누적 관측 비교 | 앱에서 nuScenes Mini·Occ3D 준비, 단일·최대 5개 스캔 비교, 6카메라 투영, 클래스별 관측률 검수. [검증 81프레임](experiments/occ3d-lidar-coverage.json)에서 관측률 16.75% → 35.22%, 빈 공간과 충돌한 복셀 4,441 → 36,953개. |
 | 외부 인식 결과 가져오기 | nuScenes 토큰으로 3D 검출 박스, BEV 벡터 지도, Occ3D voxel을 연결. 고정된 좌표 변환과 카메라 관측 범위의 occupancy IoU를 테스트로 검증. |
 | BEVFormer-Tiny 원본 CPU 기준선 | 2026-12-13 Ubuntu에서 공식 24 epoch 가중치와 원본 v1 소스로 `mini_val` 81프레임·6카메라를 실행. 공식 devkit mAP 26.56%·NDS 32.79%, 8스레드 forward 평균 1.85초·p95 1.90초. 앱에서 첫 프레임의 예측 박스와 실측 LiDAR를 함께 확인. 입력·모델·출력 해시와 런타임을 저장. CUDA와 전체 `val` 평가는 후속 검증. |
 | 카메라 단독 3D 검출 검토 | BEVFormer의 표준 nuScenes 결과를 앱에서 직접 열어 81프레임의 공식 주석과 비교. 동일 예측·녹화 해시를 가진 devkit 평가를 연결해 mAP·NDS 표시. 차량 누락·보행자 오검출 숫자에서 사례 이동, 공식 주석 전환, MEGVII LiDAR 결과와 나란히 비교를 실제 앱에서 확인. 640px 창 배치와 기존 LiDAR·융합 보고서 호환성을 검증. |
@@ -109,6 +110,7 @@
 ## 진행 중
 
 
+- **앱 내 BEVFormer-Occ 실행 경로**. 전용 Python 환경·CAN bus 로그 연결, 원본 버전·가중치 확인, 중간 프레임 검수 및 재개 지원. 앱에서 원본 모델을 끝까지 실행하는 검증은 남아 있다. 아래 수치는 기존 원본 실행 결과다.
 - **원본 Occupancy 모델 평가와 실시간 검수:** CVT-Occ의 BEVFormer occupancy 24 epoch 기준선 63,251,664개 파라미터를 strict load하고 실제 Mini 카메라로 200×200×16 예측 생성. 전체 Mini-val 2씬·81프레임 camera-visible nonfree mIoU 33.81%. 실제 첫 2프레임의 시간 특징 저장·재개 결과가 연속 실행과 예측·원본 confusion matrix까지 일치. 관측 voxel 10,536,444개의 confusion matrix를 독립 대조했다. [전체 결과](experiments/bevformer-occ-mini-val.json). 앱에 예측·정답·오류, 원본 6카메라, 클래스별 IoU와 새 결과 자동 갱신을 연결. 원본 구현·가중치 고정 및 데이터 재배포 출처는 [실행 안내](../README.md#원본-occupancy-추론과-진행-중-결과-검수)에 기록. CUDA·학습·최신 Occupancy 모델과의 비교는 남아 있다.
 
 KITTI 도심·주거 도로 각 120프레임에서 카메라 네 대와 LiDAR의 시각 차이를 확인. 20ms 기준 초과는 도심에서 카메라 한 건과 ego pose 27건, 주거 도로에서 0건. 카메라 학습은 도심, 궤적 평가는 주거 도로의 3초 미래가 있는 91프레임에서 수행. ADE는 등속 1.78m, 카메라 직접 예측 9.79m, 카메라 잔차 예측 2.03m.

@@ -29,10 +29,9 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 | 실행 방식 | 대상과 조건 |
 | --- | --- |
-| 앱에서 설치·실행·검수 | NAVSIM 모방학습과 저장 모델 검증, InLiER 재방문 검색, FoundationPose ONNX CPU 비교, Waymax 시뮬레이션 및 V-Max 정책 훈련. 개발 빌드의 Python과 원본 서브모듈, 각 백엔드의 빌드 도구가 필요하다. |
-| 별도 환경 준비 후 앱에서 실행 | NVIDIA FoundationPose는 원본 소스·가중치·CUDA 확장을 준비하고 앱에서 폴더를 연결한다. DriveMA-2B 원본은 Linux CUDA·vLLM 환경과 Waymo 검증 영상이 필요하다. |
+| 앱에서 설치·실행·검수 | nuScenes Mini LiDAR·Occ3D 관측 비교, NAVSIM 모방학습과 저장 모델 검증, InLiER 재방문 검색, FoundationPose ONNX CPU 비교, Waymax 시뮬레이션 및 V-Max 정책 훈련. 개발 빌드의 Python과 원본 서브모듈, 각 백엔드의 빌드 도구가 필요하다. |
+| 별도 환경 준비 후 앱에서 실행 | BEVFormer-Occ는 CVT-Occ용 Python 3.8 환경과 nuScenes CAN bus 로그가 필요하다. NVIDIA FoundationPose는 원본 소스·가중치·CUDA 확장을 준비하고 앱에서 폴더를 연결한다. DriveMA-2B 원본은 Linux CUDA·vLLM 환경과 Waymo 검증 영상이 필요하다. |
 | 외부 결과를 앱에서 평가 | Alpamayo 2 Edge 궤적, MapTR 벡터 지도, 원본 CUDA 3DGS 렌더. 각각 모델 출력·기준 데이터 또는 학습에 쓰지 않은 시점의 영상이 필요하다. |
-| 별도 스크립트로 실행 | CVT-Occ의 BEVFormer occupancy 추론. 결과는 **Occupancy review**에서 확인한다. |
 
 
 ## 공개 예제로 시작하기
@@ -592,7 +591,19 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 
 `scene`은 선택한 녹화 프레임과 정답의 시각·자세·해시가 같은 경우만 내보낸다. 카메라에서 관측된 occupied voxel을 최대 40,000개까지 희소 표시하며 free·미관측 voxel은 화면에서 생략한다. 실제 Mini 첫 검증 프레임에서는 정답 voxel 12,601개를 앱에서 확인했다. 화면에는 **Dataset labels**로 표시한다. 원본 404개 정답 NPZ와 전체 가시성 마스크는 그대로 보존한다.
 
+## LiDAR 누적과 3D 점유 비교
+
+**Vision → Tools → Occupancy and vector maps → Occupancy review…**에서 시작한다. 데이터가 없으면 **Prepare data**로 nuScenes Mini와 Occ3D 라벨을 받는다. 이전 결과는 **Last results**로 연다.
+
+- **LiDAR coverage → Compare scans**에서 현재 스캔과 최대 5개 키프레임을 비교한다. 같은 씬의 이전 4개 스캔을 현재 차량 좌표로 옮기고 씬이 바뀌면 이력을 비운다.
+- **LiDAR / labels**에서 현재 관측은 하늘색, 누적으로 추가된 관측은 초록색, 정답상 비어 있는 곳에 남은 점은 주황색이다. **Camera projection**은 촬영 시점별 자차 위치를 보정해 현재 스캔을 6개 카메라에 투영한다.
+- **Class scores**에서 선택한 프레임과 전체 결과를 비교한다. 관측률은 카메라에 보이는 점유 복셀 중 LiDAR 점이 하나 이상 들어간 비율이다. 같은 복셀의 여러 점은 한 번만 세고 미관측 영역은 제외한다.
+
+[Mini 검증 2개 씬·81프레임 결과](docs/experiments/occ3d-lidar-coverage.json)에서 관측률은 16.75%에서 35.22%로 늘었다. 빈 공간에 점이 찍힌 복셀도 4,441개에서 36,953개로 늘었다. 움직이는 물체의 과거 위치가 남을 수 있으므로 관측률만으로 모델 정확도나 가려진 형상의 복원 품질을 판단할 수 없다.
+
 ## 원본 Occupancy 추론과 진행 중 결과 검수
+
+같은 화면에서 **BEVFormer-Occ → Python environment…**로 원본 전용 환경을 고른다. **CAN bus folder…**에서 Mini의 10개 `scene-*_pose.json`이 들어 있는 `can_bus` 폴더를 선택한 뒤 **Run inference**를 누른다. 원본 코드와 가중치는 자동으로 받는다. 다운로드 한도에 걸리면 **Model files → Weights…**에서 보유한 공식 가중치를 선택한다. 원본 검증이 끝난 뒤 저장된 시간 이력이 있으면 **Resume inference**로 이어서 실행할 수 있다.
 
 `tools/cvt_occ_inference.py`는 [CVT-Occ 원본](https://github.com/Tsinghua-MARS-Lab/CVT-Occ/tree/42c1d4e49d5f170840e991db1c3d73f56791d53f)의 **BEVFormer occupancy 기준선**을 실행한다. 최신 모델을 재현했다는 의미는 아니다. 원본 config `projects/configs/cvtocc/bevformer_nuscenes.py`, ResNet101 DCNv2, 6층 encoder, 7프레임 시간 이력, 200×200×16 출력과 원본 전처리를 사용한다. [공식 24 epoch 가중치](https://drive.google.com/uc?id=1x81JjFIALkVq_U6ZVUaTkVedyH5rTrjQ)의 SHA-256은 `ee78c17c93c90e662109c002fdb145206008c482a9432cc0bf78692f9cd600ed`이며 63,251,664개 파라미터를 strict load한다.
 

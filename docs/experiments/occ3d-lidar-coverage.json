@@ -1,0 +1,122 @@
+{
+  "dataset": "nuScenes v1.0-mini / mini_val",
+  "labels": "Occ3D nuScenes, mask_camera",
+  "frames": {
+    "scene-0103": 40,
+    "scene-0916": 41
+  },
+  "window": "Current keyframe and up to four preceding keyframes from the same scene, aligned to current ego pose",
+  "grid": {
+    "shape": [
+      200,
+      200,
+      16
+    ],
+    "origin_m": [
+      -40,
+      -40,
+      -1
+    ],
+    "voxel_m": 0.4
+  },
+  "counts": {
+    "occupied": 1892692,
+    "current": 317057,
+    "combined": 666648,
+    "current_free": 4441,
+    "combined_free": 36953,
+    "visible": 10536444
+  },
+  "columns": [
+    "occupied",
+    "current",
+    "combined"
+  ],
+  "by_class": {
+    "others": [
+      5752,
+      1944,
+      3422
+    ],
+    "barrier": [
+      0,
+      0,
+      0
+    ],
+    "bicycle": [
+      939,
+      243,
+      376
+    ],
+    "bus": [
+      22866,
+      3460,
+      6671
+    ],
+    "car": [
+      109046,
+      29320,
+      48578
+    ],
+    "construction_vehicle": [
+      0,
+      0,
+      0
+    ],
+    "motorcycle": [
+      4948,
+      1296,
+      2379
+    ],
+    "pedestrian": [
+      18461,
+      5264,
+      7735
+    ],
+    "traffic_cone": [
+      176,
+      93,
+      129
+    ],
+    "trailer": [
+      0,
+      0,
+      0
+    ],
+    "truck": [
+      14003,
+      4905,
+      7765
+    ],
+    "driveable_surface": [
+      613418,
+      50700,
+      139741
+    ],
+    "other_flat": [
+      182,
+      11,
+      48
+    ],
+    "sidewalk": [
+      196909,
+      15056,
+      44278
+    ],
+    "terrain": [
+      116632,
+      9573,
+      22525
+    ],
+    "manmade": [
+      395693,
+      124470,
+      221302
+    ],
+    "vegetation": [
+      393667,
+      70722,
+      161699
+    ]
+  }
+}

@@ -69,7 +69,18 @@ def render_comparison(prediction, labels, mask):
     return cv2.cvtColor(canvas, cv2.COLOR_RGB2BGR)
 
 
-def render_cameras(frame, expected_hashes):
+def project(points, camera, width, height):
+    # T_camera_source already accounts for each camera's capture-time ego pose.
+    transform = np.asarray(camera["T_camera_source"], dtype=float)
+    xyz = points @ transform[:3, :3].T + transform[:3, 3]
+    xyz = xyz[xyz[:, 2] > .1]
+    pixels = xyz @ np.asarray(camera["K"]).T
+    xy = pixels[:, :2] / pixels[:, 2:] * np.array([width, height]) / camera["image_size"]
+    visible = np.all((xy >= 0) & (xy < [width, height]), axis=1)
+    return xy[visible].astype(int), xyz[visible, 2]
+
+
+def render_cameras(frame, expected_hashes, points=None):
     import cv2
     order = ("CAM_FRONT_LEFT", "CAM_FRONT", "CAM_FRONT_RIGHT", "CAM_BACK_LEFT", "CAM_BACK", "CAM_BACK_RIGHT")
     cameras = {camera["camera_id"]: camera for camera in frame["cameras"]}
@@ -84,7 +95,18 @@ def render_cameras(frame, expected_hashes):
             raise ValueError("Cannot decode an original input camera")
         x, y = (index % 3) * 420, (index // 3) * 270
         cv2.putText(canvas, name, (x + 10, y + 23), cv2.FONT_HERSHEY_SIMPLEX, .5, (232, 239, 246), 1, cv2.LINE_AA)
-        canvas[y + 30:y + 266, x:x + 420] = cv2.resize(image, (420, 236), interpolation=cv2.INTER_AREA)
+        tile = cv2.resize(image, (420, 236), interpolation=cv2.INTER_AREA)
+        if points is not None:
+            if list(image.shape[1::-1]) != camera["image_size"]:
+                raise ValueError("Camera resolution differs from the calibration.")
+            xy, depth = project(points, camera, 420, 236)
+            nearest = np.full(tile.shape[:2], np.inf)
+            np.minimum.at(nearest, (xy[:, 1], xy[:, 0]), depth)
+            active = np.isfinite(nearest)
+            if active.any():
+                intensity = np.clip(220 - nearest[active] * 4, 32, 220).astype(np.uint8)
+                tile[active] = cv2.applyColorMap(intensity, cv2.COLORMAP_TURBO).reshape(-1, 3)
+        canvas[y + 30:y + 266, x:x + 420] = tile
     return canvas
 
 

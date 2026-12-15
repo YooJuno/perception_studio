@@ -191,6 +191,7 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio lidar --dynamic-map-review REPORT.json\n"
                 << "       perception_studio --session-quality PATH [--max-skew-ms MS]\n"
                 << "       perception_studio --export-reviewed-scene PATH --labels DIR --scene NAME --output DIR [--frame TOKEN ...] [--track-revision FILE] [--road-labels REPORT] [--allow-empty]\n"
+                << "       perception_studio vision --occupancy | --occupancy-review DIRECTORY\n"
                 << "       perception_studio vision --navsim-training\n"
                 << "       perception_studio vision --navsim-review DIRECTORY\n"
                 << "       perception_studio vision --waymax-review REPORT.json\n"
@@ -307,6 +308,10 @@ int Run(std::vector<std::string> args)
     args.erase(args.begin() + 1, args.begin() + 3);
   }
 
+  if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--occupancy") {
+    perception::OpenOccupancySetup();
+    args.erase(args.begin() + 1);
+  }
   if (workspace == Workspace::Vision && args.size() > 1 && args[1] == "--occupancy-review") {
     if (args.size() < 3) throw std::runtime_error("--occupancy-review needs an exported review folder");
     perception::OpenOccupancyReview(std::filesystem::u8path(args[2]));

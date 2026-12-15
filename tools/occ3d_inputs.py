@@ -12,10 +12,10 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 if __package__:
-    from .nuscenes_download import install_lock
+    from .nuscenes_download import install_lock, tls_context
     from .spatial_retrieval_inputs import download, read_json, safe_asset, sha256, tables, write_json, VERSION
 else:
-    from nuscenes_download import install_lock
+    from nuscenes_download import install_lock, tls_context
     from spatial_retrieval_inputs import download, read_json, safe_asset, sha256, tables, write_json, VERSION
 
 
@@ -40,7 +40,7 @@ def fetch(args):
     args.source.mkdir(parents=True, exist_ok=True)
     def one(item):
         name, (_, checksum) = item
-        download(f"https://huggingface.co/datasets/{REPOSITORY}/resolve/{REVISION}/{name}", args.source / name, checksum)
+        download(f"https://huggingface.co/datasets/{REPOSITORY}/resolve/{REVISION}/{name}", args.source / name, checksum, ssl_context=tls_context())
         print("Verified " + name, flush=True)
     with ThreadPoolExecutor(max_workers=2) as pool:
         list(pool.map(one, FILES.items()))
@@ -155,7 +155,7 @@ def prepare(args, stage):
             "grid": {"shape": list(SHAPE), "voxel_size_m": [.4, .4, .4], "origin_m": [-40., -40., -1.],
                      "coordinates": "recorded_lidar_ego_pose", "evaluation_mask": "mask_camera"},
             "frames": {name: {key: value for key, value in row.items() if key != "annotation"} for name, row in frames.items()},
-            "artifacts": {str(path.relative_to(stage)): sha256(path) for path in stage.rglob("*") if path.is_file()}}
+            "artifacts": {path.relative_to(stage).as_posix(): sha256(path) for path in stage.rglob("*") if path.is_file()}}
 
 
 def ground_truth_scene(recording, source, sample):

@@ -9,6 +9,7 @@ from pathlib import Path, PurePosixPath
 import re
 import shutil
 import signal
+import ssl
 import tarfile
 from tempfile import TemporaryDirectory
 import time
@@ -35,6 +36,16 @@ def install_lock(path):
         yield
 
 
+def tls_context():
+    context = ssl.create_default_context()
+    try:
+        import certifi
+    except ImportError:
+        return context
+    context.load_verify_locations(cafile=certifi.where())
+    return context
+
+
 def download(path, url, *, label="nuScenes Mini", max_bytes=MAX_ARCHIVE):
     state_path = path.with_suffix(path.suffix + ".json")
     try:
@@ -49,11 +60,11 @@ def download(path, url, *, label="nuScenes Mini", max_bytes=MAX_ARCHIVE):
         headers["If-Range"] = state["validator"]
     request = Request(url, headers=headers)
     try:
-        response = urlopen(request, timeout=60)
+        response = urlopen(request, timeout=60, context=tls_context())
     except HTTPError as error:
         if error.code == 416 and offset and state.get("bytes") == offset:
             # Verify a fully written partial file after interruption before its rename.
-            with urlopen(Request(url, method="HEAD"), timeout=60) as head:
+            with urlopen(Request(url, method="HEAD"), timeout=60, context=tls_context()) as head:
                 validator = head.headers.get("ETag") or head.headers.get("Last-Modified")
                 if validator == state["validator"] and int(head.headers.get("Content-Length", 0)) == offset:
                     return offset

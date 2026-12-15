@@ -18,6 +18,7 @@
 #include "stride_review_ui.hpp"
 #include "drivema_review_ui.hpp"
 #include "occupancy_forecast_ui.hpp"
+#include "occupancy_review_ui.hpp"
 #include "track_review.hpp"
 #include "tracking_evaluation.hpp"
 #include "static_map.hpp"
@@ -846,6 +847,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     DrawWaymaxReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "waymax");
     DrawStrideReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "stride-qa");
     DrawDriveMaReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "drivema");
+    DrawOccupancyReview(datasets);
     DrawOccupancyForecast(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "occupancy-forecasts");
   }
   if (!datasets.empty()) {
