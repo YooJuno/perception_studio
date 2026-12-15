@@ -120,6 +120,28 @@ def run_session_check(executable):
         check = subprocess.run(command, capture_output=True, text=True)
         if check.returncode or "InLiER best per scan: 1" not in check.stdout or "Query in anchor coordinates: 4 0 0 m" not in check.stdout:
             raise RuntimeError(check.stderr or check.stdout or "Did not select the highest-scoring pair")
+        # Reference pairs are diagnostic and never become extra review decisions.
+        search["search"]["recording"] = str(manifest)
+        search["search"]["coverage"].update(
+            reference_missing=0, revisit_queries=1,
+            misses=dict(not_verified=1, failed_verification=0, below_threshold=0, pose_disagreement=0))
+        sample = dict(stage="not_verified", anchor=pair["anchor"], query=pair["query"],
+                      reference_transform=pair["T_anchor_lidar_from_query_lidar"], distance_m=3.,
+                      overlap=.75, heading_deg=0., anchor_cells=2, anchor_supported=1, query_cells=1,
+                      query_supported=1, crosses_gap=False, odometry_error_m=.4, odometry_error_deg=.5)
+        search["revisit_diagnostics"] = dict(schema_version=1, voxel_m=.5, support_m=.75, min_range_m=3.,
+                                             max_range_m=50., rows=[sample])
+        loop_file.write_text(json.dumps(search))
+        check = subprocess.run(command, capture_output=True, text=True)
+        if check.returncode or "Reference pairs for inspection: 1" not in check.stdout or "Loop candidates: 2" not in check.stdout:
+            raise RuntimeError(check.stderr or check.stdout or "Missing separate diagnostic pair")
+        for invalid in (dict(stage="matched"), dict(overlap=.9), dict(anchor_supported=3),
+                        dict(query={**sample["query"], "timestamp_ns": 201}), dict(crosses_gap=True)):
+            search["revisit_diagnostics"]["rows"] = [{**sample, **invalid}]
+            loop_file.write_text(json.dumps(search))
+            if not subprocess.run(command, capture_output=True).returncode:
+                raise RuntimeError(f"Accepted invalid diagnostic pair {invalid}")
+        del search["revisit_diagnostics"]
         search["search"]["coverage"]["queries_with_candidate"] = 2
         loop_file.write_text(json.dumps(search))
         if not subprocess.run(command, capture_output=True).returncode:

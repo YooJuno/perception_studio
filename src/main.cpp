@@ -399,6 +399,11 @@ int Run(std::vector<std::string> args)
               << candidates.size() << '\n';
     if (review.search) {
       const auto& run = *review.search;
+      if (!run.examples.empty()) {
+        const auto example = perception::BuildLoopOverlay(run.examples.front().pair);
+        std::cout << "Reference pairs for inspection: " << run.examples.size()
+                  << " | First pair points: " << example.anchor.points.size() << " / " << example.query.points.size() << '\n';
+      }
       std::cout << "InLiER best per scan: " << run.best_pairs.size() << '\n'
                 << "Returned with matching pose: " << run.matches << " / " << run.positives << '\n'
                 << "Candidates on non-revisit scans: " << run.alerts << " / " << run.negatives << '\n';

@@ -104,7 +104,7 @@ def verification_pairs(folder, stamps):
     return pairs
 
 
-def coverage(stamps, truth, candidates, exclusion_s, radius, verified=None):
+def coverage(stamps, truth, candidates, exclusion_s, radius, verified=None, *, diagnostics=None):
     """Count queries with any eligible earlier measured position inside the reference radius."""
     from itertools import product
     from bisect import bisect_right
@@ -172,21 +172,34 @@ def coverage(stamps, truth, candidates, exclusion_s, radius, verified=None):
         if first != stamp:
             if departed(first, stamp, current):
                 counts["revisit_queries"] += 1
-                matched = any(departed(a, stamp, current) for a in confirmed[stamp])
-                counts["consistent_queries"] += int(matched)
-                if not matched and verified is not None:
-                    # Attribute each missed query once, to the furthest stage any valid anchor reached.
+                matches = [a for a in confirmed[stamp] if a in positions and
+                           math.dist(current, positions[a]) <= radius and departed(a, stamp, current)]
+                counts["consistent_queries"] += int(bool(matches))
+                if verified is None:
+                    continue
+                # Keep one representative per revisit. Prefer the furthest processing
+                # stage reached, then the nearest eligible anchor at that stage.
+                stage, anchors = "matched", matches
+                if not matches:
                     attempts = {a: ok for a, ok in verified.get(stamp, {}).items()
                                 if a in positions and stamp - a > gap and math.dist(current, positions[a]) <= radius
                                 and departed(a, stamp, current)}
                     if emitted.get(stamp, set()).intersection(attempts):
-                        misses["pose_disagreement"] += 1
+                        stage, anchors = "pose_disagreement", emitted[stamp].intersection(attempts)
                     elif any(attempts.values()):
-                        misses["below_threshold"] += 1
+                        stage, anchors = "below_threshold", [a for a, ok in attempts.items() if ok]
                     elif attempts:
-                        misses["failed_verification"] += 1
+                        stage, anchors = "failed_verification", attempts.keys()
                     else:
-                        misses["not_verified"] += 1
+                        stage = "not_verified"
+                        if diagnostics is not None:
+                            anchors = [a for delta in offsets for a, p in grid.get(
+                                tuple(x+d for x, d in zip(key, delta)), ())
+                                if math.dist(current, p) <= radius and departed(a, stamp, current)]
+                    misses[stage] += 1
+                if diagnostics is not None:
+                    best = min(anchors, key=lambda t: (math.dist(current, positions[t]), t))
+                    diagnostics.append((best, stamp, stage))
             else:
                 counts["nearby_only"] += 1
         else:
@@ -208,6 +221,33 @@ def coverage(stamps, truth, candidates, exclusion_s, radius, verified=None):
     return counts
 
 
+def overlap_report(cli, folder, recording, scene, accepted, truth, trajectory, diagnostics):
+    """Use InLiER's original loader on the staged scans after the search is complete."""
+    status(f"Measuring surface overlap on {len(diagnostics)} reference revisits")
+    estimates, _ = read_estimate(trajectory, accepted, by_frame=False)
+    frames = {r["timestamp_ns"]: (n, r["frame"]) for n, r in
+              enumerate(records(recording / "frames.jsonl"), 1) if r["scene"] == scene}
+    indices = {s: i for i, s in enumerate(accepted)}
+    durations = [b - a for a, b in zip(accepted, accepted[1:])]
+    limit = 5 * median(durations)
+    segment = [0]
+    for dt in durations:
+        segment.append(segment[-1] + int(dt > limit))
+
+    def endpoint(stamp):
+        n, token = frames[stamp]
+        return dict(index=indices[stamp], session_frame=n, timestamp_ns=stamp, frame_id=token,
+                    truth=list(truth[stamp]), estimate=estimates[stamp].tolist())
+
+    pairs = [dict(anchor=endpoint(a), query=endpoint(q), stage=stage,
+                  crosses_gap=segment[indices[a]] != segment[indices[q]]) for a, q, stage in diagnostics]
+    inputs, scores = folder / "reference-pairs.json", folder / "overlap.json"
+    inputs.write_text(json.dumps(pairs, allow_nan=False), encoding="utf-8")
+    run_process([cli.with_name("python.exe" if os.name == "nt" else "python"), "-IB",
+                 TOOLS / "inlier_overlap.py", folder / "query", inputs, scores])
+    return json.loads(scores.read_text(encoding="utf-8"))
+
+
 def search(args, cli, recording, trajectory, output, count, accepted, truth):
     status(f"Searching for revisits with InLiER · {count} scan(s) per keyframe")
     with TemporaryDirectory(dir=output.parent) as tmp:
@@ -220,11 +260,15 @@ def search(args, cli, recording, trajectory, output, count, accepted, truth):
         verified = verification_pairs(folder / "inlier", accepted)
         closures = output / "closures.jsonl"
         shutil.copyfile(folder / "closures.jsonl", closures)
-    status("Checking candidate transforms against recorded reference poses")
-    run_process([sys.executable, "-Es", TOOLS / "loop_validation.py", closures, "--output", output / "report.json"])
-    report = json.loads((output / "report.json").read_text())
-    counts = coverage(accepted, truth, report["candidates"], args.exclusion_seconds,
-                      report["limits"]["reference_distance_m"], verified)
+        status("Checking candidate transforms against recorded reference poses")
+        run_process([sys.executable, "-Es", TOOLS / "loop_validation.py", closures, "--output", output / "report.json"])
+        report = json.loads((output / "report.json").read_text())
+        diagnostics = [] if count == args.submap_scans else None
+        counts = coverage(accepted, truth, report["candidates"], args.exclusion_seconds,
+                          report["limits"]["reference_distance_m"], verified, diagnostics=diagnostics)
+        if diagnostics:
+            report["revisit_diagnostics"] = overlap_report(cli, folder, recording, args.scene, accepted, truth,
+                                                           trajectory, diagnostics)
     ranges = windows(accepted, count, args.exclusion_seconds)
     return report, {"coverage": counts, "submap_scans": count, "search_seconds": seconds,
                     "full_windows": sum(len(r) == count for r in ranges)}

@@ -1,6 +1,7 @@
 #include "perception/loop_review.hpp"
 #include "perception/workspace.hpp"
 #include "loop_optimizer_ui.hpp"
+#include "revisit_diagnostics_ui.hpp"
 
 #include <imgui.h>
 
@@ -31,6 +32,7 @@ bool changed{};
 int selected = 1;
 int draft = 1;
 bool best_only{};
+RevisitBrowser browser;
 int list_position = 1;
 bool show_anchor = true, show_query = true, aligned = true;
 ImVec2 center, pan, review_viewport_size;
@@ -66,8 +68,10 @@ void FitOverlay(bool full = false)
 
 void StartOverlay()
 {
-  const auto& candidate = review->candidates.at(static_cast<std::size_t>(selected - 1));
   overlay.reset();
+  if (!browser.active && review->candidates.empty()) return;
+  const auto& candidate = browser.active ? browser.Current(*review->search).pair :
+                          review->candidates.at(static_cast<std::size_t>(selected - 1));
   error.clear();
   overlay_job = std::async(std::launch::async, BuildLoopOverlay, candidate);
 }
@@ -168,11 +172,43 @@ void DrawOverlay(const char* orientation)
   draw->AddText(ImVec2{origin.x + 10, origin.y + 8}, IM_COL32(177, 189, 203, 255), orientation);
   draw->PopClipRect();
 }
+
+void OverlayControls(bool alignment, bool revisits)
+{
+  if (overlay_job.valid()) ImGui::TextUnformatted("Opening scans…");
+  if (overlay) {
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(90, 222, 244, 255));
+    ImGui::Checkbox(alignment ? "Reference scan" : revisits ? "First map" : "Anchor", &show_anchor);
+    ImGui::PopStyleColor();
+    ImGui::SameLine();
+    ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 184, 103, 255));
+    ImGui::Checkbox(alignment ? "Aligned scan" : revisits ? "Revisit map" : "Query", &show_query);
+    ImGui::PopStyleColor();
+    if (!show_anchor && !show_query) {
+      if (ImGui::IsItemEdited()) show_anchor = true;
+      else show_query = true;
+    }
+    const auto* label = browser.active ? "Use reference pose" : "Aligned";
+    SameLineIfFits(label);
+    ImGui::Checkbox(label, &aligned);
+    ImGui::SetItemTooltip("Turn off to see both scans at their own sensor origins.");
+    SameLineIfFits("Fit");
+    if (ImGui::SmallButton("Fit")) FitOverlay(true);
+    if (review->search) {
+      SameLineIfFits("Nearby");
+      if (ImGui::SmallButton("Nearby")) FitOverlay();
+    }
+    DrawOverlay(browser.active ? (aligned ? "Reference poses  |  Keyframes only" : "Sensor origins  |  Keyframes only") :
+                alignment ? "Reference scan | forward up" : revisits ? "First map | forward up" :
+      "Anchor frame | forward up");
+  }
+}
 }
 
 void OpenLoopReview(const std::filesystem::path& path)
 {
   ResetLoopOptimizer();
+  browser = {};
   review.reset();
   overlay.reset();
   error.clear();
@@ -187,6 +223,7 @@ void OpenLoopReview(const std::filesystem::path& path)
 void ShowLoopReviewError(std::string message)
 {
   ResetLoopOptimizer();
+  browser = {};
   review.reset();
   overlay.reset();
   error = std::move(message);
@@ -207,7 +244,8 @@ void DrawLoopReview()
   if (!ImGui::IsPopupOpen(title)) return;
   const auto* viewport = ImGui::GetMainViewport();
   const ImVec2 available{std::max(1.f, viewport->WorkSize.x - 24.f), std::max(1.f, viewport->WorkSize.y - 24.f)};
-  const bool compact = !report_job.valid() && (!review || review->candidates.empty());
+  const bool examples = review && review->search && !review->search->examples.empty();
+  const bool compact = !report_job.valid() && !examples && (!review || review->candidates.empty());
   if (compact) {
     ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
     ImGui::SetNextWindowSize({std::min(520.f, available.x), 0.f}, ImGuiCond_Always);
@@ -228,6 +266,27 @@ void DrawLoopReview()
     const auto& stats = *review->map_closures;
     ImGui::Text("MapClosures %s · %zu scans · %zu local map%s", stats.version.c_str(), stats.scans,
                 stats.local_maps, stats.local_maps == 1 ? "" : "s");
+  }
+  if (examples) {
+    const auto& info = *review->search;
+    ImGui::BeginDisabled(busy);
+    if (ImGui::Button(browser.active ? "Back to candidates" : "Inspect revisits")) {
+      if (browser.active) browser = {};
+      else browser.Select(info, info.positives == info.matches ? 8 : 0);
+      aligned = show_anchor = show_query = true;
+      StartOverlay();
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Inspect measured scan pairs separately from loop decisions.");
+    SameLineIfFits("100 missed   100 matched");
+    ImGui::TextDisabled("%zu missed   %zu matched", info.positives - info.matches, info.matches);
+    if (browser.active) {
+      if (browser.Draw(info, overlay_job.valid())) StartOverlay();
+      OverlayControls(false, false);
+      if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+      ImGui::EndPopup();
+      return;
+    }
   }
   if (review && review->search) {
     const auto& info = *review->search;
@@ -389,31 +448,7 @@ void DrawLoopReview()
                          consistent ? "Reference agrees" : "Reference mismatch",
                          *row.reference_distance_m, *row.translation_error_m, *row.rotation_error_deg);
     }
-    if (overlay_job.valid()) ImGui::TextUnformatted("Opening scans…");
-    if (overlay) {
-      ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(90, 222, 244, 255));
-      ImGui::Checkbox(alignment ? "Reference scan" : revisits ? "First map" : "Anchor", &show_anchor);
-      ImGui::PopStyleColor();
-      ImGui::SameLine();
-      ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(255, 184, 103, 255));
-      ImGui::Checkbox(alignment ? "Aligned scan" : revisits ? "Revisit map" : "Query", &show_query);
-      ImGui::PopStyleColor();
-      if (!show_anchor && !show_query) {
-        if (ImGui::IsItemEdited()) show_anchor = true;
-        else show_query = true;
-      }
-      SameLineIfFits("Aligned");
-      ImGui::Checkbox("Aligned", &aligned);
-      ImGui::SetItemTooltip("Turn off to see both scans at their own sensor origins.");
-      SameLineIfFits("Fit");
-      if (ImGui::SmallButton("Fit")) FitOverlay(true);
-      if (review->search) {
-        SameLineIfFits("Nearby");
-        if (ImGui::SmallButton("Nearby")) FitOverlay();
-      }
-      DrawOverlay(alignment ? "Reference scan | forward up" : revisits ? "First map | forward up" :
-        "Anchor frame | forward up");
-    }
+    OverlayControls(alignment, revisits);
   }
   if (review && !review->candidates.empty() && !research) {
     auto& decision = review->decisions.at(static_cast<std::size_t>(selected - 1));

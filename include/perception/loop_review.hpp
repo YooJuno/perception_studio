@@ -30,7 +30,16 @@ struct MissedRevisits {
   std::size_t not_verified{}, failed{}, below_threshold{}, disagreement{};
 };
 
+struct RevisitExample {
+  LoopCandidate pair;
+  std::size_t anchor{}, query{};
+  std::string stage;
+  double distance{};
+  std::optional<double> heading, overlap, drift, rotation;
+};
+
 struct RevisitSearch {
+  std::vector<RevisitExample> examples;
   std::optional<MissedRevisits> misses, single_misses;
   std::size_t scans{}, accepted{}, queries{}, positives{}, matches{}, negatives{}, alerts{}, gaps{}, nearby{}, missing{};
   double exclusion_s{}, score{}, longest_interval_s{}, radius_m{}, departure_m{};

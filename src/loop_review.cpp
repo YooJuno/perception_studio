@@ -65,6 +65,78 @@ lidar_viewer::mapping::Pose ReadRelativePose(const Json& source)
   return {{translation.x(), translation.y(), translation.z()},
           {rotation.x(), rotation.y(), rotation.z(), rotation.w()}};
 }
+// Diagnostic pairs are reference-only and never enter the editable loop list.
+void ReadDiagnostics(const Json& data, const Json& run, RevisitSearch& info)
+{
+  const auto& rows = data.at("rows");
+  if (data.at("schema_version") != 1 || data.at("voxel_m") != .5 || data.at("support_m") != .75 ||
+      data.at("min_range_m") != 3. || data.at("max_range_m") != 50. ||
+      !rows.is_array() || rows.size() != info.positives || !info.misses)
+    throw std::runtime_error("Invalid revisit diagnostic scope");
+  const auto recording = ReadPreparedSession(std::filesystem::u8path(run.at("recording").get<std::string>()));
+  const auto endpoint = [&](const Json& value) -> const SessionFrame& {
+    const auto ordinal = value.at("session_frame").get<std::size_t>();
+    if (!value.at("session_frame").is_number_unsigned() || ordinal < 1 || ordinal > recording.frames.size())
+      throw std::runtime_error("Invalid diagnostic scan number");
+    const auto& frame = recording.frames.at(ordinal - 1);
+    if (frame.scene != run.at("scene") || frame.token != value.at("frame_id") ||
+        !frame.timestamp_ns || frame.timestamp_domain.empty() || !value.at("timestamp_ns").is_number_integer() ||
+        *frame.timestamp_ns != value.at("timestamp_ns"))
+      throw std::runtime_error("Revisit diagnostic does not match the recording");
+    return frame;
+  };
+  const auto bounded = [](const Json& value, double maximum) {
+    const auto n = Metric(value);
+    if (n > maximum) throw std::runtime_error("Out of range revisit metric");
+    return n;
+  };
+  const auto cells = [](const Json& value) {
+    if (!value.is_number_unsigned() || value > 10000000) throw std::runtime_error("Invalid overlap cell count");
+    return value.get<std::size_t>();
+  };
+  std::size_t previous{};
+  std::map<std::string, std::size_t> stages;
+  for (const auto& row : rows) {
+    const auto& a = endpoint(row.at("anchor"));
+    const auto& q = endpoint(row.at("query"));
+    RevisitExample example{};
+    example.anchor = row.at("anchor").at("session_frame").get<std::size_t>();
+    example.query = row.at("query").at("session_frame").get<std::size_t>();
+    if (example.query <= previous || example.anchor >= example.query || a.timestamp_domain != q.timestamp_domain ||
+        static_cast<long double>(*q.timestamp_ns) - *a.timestamp_ns <= std::round(info.exclusion_s * 1e9))
+      throw std::runtime_error("Repeated or excluded diagnostic scan");
+    previous = example.query;
+    example.stage = row.at("stage").get<std::string>();
+    ++stages[example.stage];
+    const auto pose = ReadRelativePose(row.at("reference_transform"));
+    example.distance = bounded(row.at("distance_m"), info.radius_m + 1e-6);
+    if (std::abs(std::hypot(pose.position.x, pose.position.y, pose.position.z) - example.distance) > 1e-4)
+      throw std::runtime_error("Diagnostic distance disagrees with the reference transform");
+    if (!row.at("heading_deg").is_null()) example.heading = bounded(row.at("heading_deg"), 180.);
+    const auto n = cells(row.at("anchor_cells")), m = cells(row.at("query_cells"));
+    if (n && m) {
+      const auto x = cells(row.at("anchor_supported")), y = cells(row.at("query_supported"));
+      example.overlap = bounded(row.at("overlap"), 1.);
+      if (x > n || y > m || std::abs(*example.overlap - .5 * (double(x)/n + double(y)/m)) > 1e-8)
+        throw std::runtime_error("Inconsistent revisit surface overlap");
+    } else if (!row.at("overlap").is_null()) throw std::runtime_error("No returns to compare");
+    if (!row.at("crosses_gap").get<bool>()) {
+      example.drift = Metric(row.at("odometry_error_m"));
+      example.rotation = bounded(row.at("odometry_error_deg"), 180.);
+    } else if (!info.gaps || !row.at("odometry_error_m").is_null() || !row.at("odometry_error_deg").is_null()) {
+      throw std::runtime_error("Invalid odometry error across a recording gap");
+    }
+    example.pair = {MakeLidarFrame(a), MakeLidarFrame(q), pose, std::nullopt, LoopReference::Measured,
+                    example.distance, std::nullopt, std::nullopt, std::nullopt};
+    info.examples.push_back(std::move(example));
+  }
+  const auto& m = *info.misses;
+  if (stages["matched"] != info.matches || stages["not_verified"] != m.not_verified ||
+      stages["failed_verification"] != m.failed || stages["below_threshold"] != m.below_threshold ||
+      stages["pose_disagreement"] != m.disagreement)
+    throw std::runtime_error("Revisit diagnostics disagree with the search summary");
+}
+
 std::vector<LoopCandidate> ParseCandidates(const Json& document)
 {
   if (document.value("type", "") != "LoopClosureReview" || document.value("schema_version", 0) != 1) {
@@ -300,6 +372,8 @@ LoopReviewDocument ReadLoopDecisions(const std::filesystem::path& path)
         info.matches + info.alerts > info.queries ||
         info.positives + info.negatives + info.nearby + info.missing + count(c.at("outside_window")) != info.accepted)
       throw std::runtime_error("The revisit summary does not match the scan counts");
+    if (review.original.contains("revisit_diagnostics"))
+      ReadDiagnostics(review.original.at("revisit_diagnostics"), run, info);
   }
   return review;
 }
