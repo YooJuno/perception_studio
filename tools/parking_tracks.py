@@ -5,9 +5,11 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 if __package__:
+    from . import parking_motion
     from .parking_markings import detect
     from .parking_temporal import consensus
 else:
+    import parking_motion
     from parking_markings import detect
     from parking_temporal import consensus
 
@@ -159,9 +161,10 @@ def track(rows, images, ppm):
         if last is not None and stamp <= last:
             raise ValueError("Non-increasing BEV timestamps")
         prior = motion_prior(rows[i - 1], row, ppm) if i else None
-        matrix = (
-            registration(prev, image, prior) if last is not None and stamp - last <= 200_000_000 else None
-        )
+        continuous = last is not None and stamp - last <= 200_000_000
+        visual = registration(prev, image) if continuous else None
+        row["motion_check"] = parking_motion.compare(rows[i - 1], row, visual, ppm) if i else None
+        matrix = registration(prev, image, prior) if continuous and prior is not None else visual
         if prior is not None and matrix is not None:
             probes = [[100.0, 100.0], [500.0, 100.0], [100.0, 500.0], [500.0, 500.0]]
             if np.max(np.linalg.norm(warp(probes, prior) - warp(probes, matrix), axis=1)) > 0.28 * ppm:
@@ -191,6 +194,7 @@ def track(rows, images, ppm):
             for boxes, r in zip(filtered, batch)
         )
     results = dict(
+        motion_check=parking_motion.summarize(rows),
         temporal=link(temporal, transforms, ppm),
         vps=link(rows, transforms, ppm),
         markings=link(painted, transforms, ppm),

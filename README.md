@@ -309,6 +309,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 - [이동 보정](docs/experiments/parking-sequence.json)은 휠 속도(km/h 가정)와 IMU 각속도, 양방향 광류와 RANSAC 사용. 센서는 50 ms 이내 값만 대응. 영상 간격 200 ms 초과 또는 이동 보정 실패 시 추적 초기화. 160–500 ms 간격으로 다시 관측한 ID에 + 표시.
 - Data 3의 첫 120프레임에서 검출 조건 조정. 나머지 구간과 Data 1은 고정 설정으로 검증. Data 3의 참조점 번호 오류 4프레임은 채점 제외. 구획 ID·점유 변화는 진단용. 두 영상 모두 네 휠이 동시에 후진인 프레임은 없음.
 
+**Parking video → Camera vs. vehicle motion** · 휠·IMU를 입력하지 않고 연속 영상의 바닥 특징점을 정합해 종방향 속도와 회전율을 추정. **Largest speed gap**으로 휠 환산 속도와 가장 차이가 큰 프레임 이동. 양쪽 속력 모두 0.25 m/s 이상인 경우만 방향 비교. [두 녹화](docs/experiments/parking-motion.json)에서 전체 3,294구간 중 영상 정합 1,545개, 휠과 비교 가능한 구간 1,398개. 절대 속도 차이 중앙값은 두 녹화 모두 약 0.09 m/s, 95백분위는 Data 1에서 1.63 m/s, Data 3에서 0.45 m/s. 센서 간 차이이며 휠 단위는 km/h로 가정. 이전 보고서는 다시 실행하면 표시.
+
 **주차장 관측 공백** · Vehicle motion → Parking gaps. [Dragon Lake Parking](https://zenodo.org/records/10084683) DJI 0001의 421.6초, 10,541프레임 위치 주석 약 73 MB. 5 Hz로 추린 과거 2초 위치만 KF·EKF에 주고 이후 1초·2초 위치는 채점에 사용. Hold는 마지막 위치 유지. Largest error로 두 필터 중 종점 오차가 가장 큰 구간 확인.
 
 [5,235개 구간](docs/experiments/parking-gaps.json)에서 첫 1초 변위가 양 끝 차체 방향의 반대로 각각 0.5 m를 넘으면 후진으로 분류. 차량 3대 18개 구간의 2초 뒤 평균 종점 오차는 Hold 1.277 m, KF 0.431 m, EKF 0.420 m. 구간 간격은 1초로 일부 중첩. 실제 기어 신호와 영상 검출 없이 정답 ID별 위치 예측만 비교.

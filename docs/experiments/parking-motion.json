@@ -1,0 +1,40 @@
+{
+  "dataset": "ParkRecon3D",
+  "inputs": "BEV image pairs without motion prior vs. paired mean of four wheels (km/h assumed) and gyro Z",
+  "maximum_interval_s": 0.2,
+  "minimum_direction_mps": 0.25,
+  "data1": {
+    "intervals": 1425,
+    "aligned": 731,
+    "conflicts": 0,
+    "wheel_mps": {
+      "count": 637,
+      "median": 0.09074794219027715,
+      "p95": 1.6288181777182618
+    },
+    "gyro_rad_s": {
+      "count": 696,
+      "median": 0.007742044583129118,
+      "p95": 0.05469922316865017
+    },
+    "moving": 624,
+    "reverse": 0
+  },
+  "data3": {
+    "intervals": 1869,
+    "aligned": 814,
+    "conflicts": 0,
+    "wheel_mps": {
+      "count": 761,
+      "median": 0.08635108753461207,
+      "p95": 0.4542132796687546
+    },
+    "gyro_rad_s": {
+      "count": 787,
+      "median": 0.008305692731736224,
+      "p95": 0.04505049862180554
+    },
+    "moving": 757,
+    "reverse": 0
+  }
+}

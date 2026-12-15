@@ -46,6 +46,69 @@ void Entrance(const Json &corners, ImU32 color, ImVec2 origin, float side, std::
   draw->AddRectFilled({x, y}, {x + size.x + 10, y + size.y + 6}, IM_COL32(9, 18, 27, 235), 3);
   draw->AddText({x + 5, y + 3}, color, label.c_str());
 }
+
+void MotionCheck(const Json &frames, const Json &stats, int &index, bool &playing)
+{
+  if (!ImGui::TreeNode("Camera vs. vehicle motion"))
+    return;
+  const auto &motion = stats.at("motion_check");
+  ImGui::TextWrapped("Camera alignment   %d / %d intervals   ·   Opposite directions   %d / %d moving",
+                     motion.at("aligned").get<int>(), motion.at("intervals").get<int>(),
+                     motion.at("conflicts").get<int>(), motion.at("moving").get<int>());
+  ImGui::SetItemTooltip("Image alignment uses no wheel or IMU input. Direction requires both speeds to "
+                        "reach 0.25 m/s. Wheel sign does not confirm the gear.");
+  const auto &row = frames.at(index).at("motion_check");
+  if (ImGui::BeginTable("##ParkingMotion", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    for (auto header : {"Motion", "Camera", "Sensor", "Median gap", "P95 gap"})
+      ImGui::TableSetupColumn(header);
+    ImGui::TableHeadersRow();
+    auto metric = [&](int component, const char *label, const char *key) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(label);
+      auto number = [](const Json &v) {
+        ImGui::TableNextColumn();
+        if (v.is_number()) ImGui::Text("%.3f", v.get<double>());
+        else ImGui::TextDisabled("-");
+      };
+      number(row.is_null() || row.at("visual").is_null() ? Json{} : row.at("visual").at(component));
+      number(row.is_null() ? Json{} : row.at(key));
+      number(motion.at(key).at("median"));
+      number(motion.at(key).at("p95"));
+    };
+    metric(0, "Speed (m/s)", "wheel_mps");
+    metric(1, "Yaw (rad/s)", "gyro_rad_s");
+    ImGui::EndTable();
+  }
+  ImGui::TextDisabled("Wheel speed and IMU   ·   Absolute differences across paired intervals");
+  if (motion.at("wheel_mps").at("count") != 0 && ImGui::Button("Largest speed gap")) {
+    double largest = -1;
+    for (int i = 1; i < int(frames.size()); ++i) {
+      const auto &m = frames.at(i).at("motion_check");
+      if (m.at("visual").is_null() || m.at("wheel_mps").is_null()) continue;
+      const auto gap = std::abs(m.at("visual").at(0).get<double>() - m.at("wheel_mps").get<double>());
+      if (gap > largest) {
+        largest = gap;
+        index = i;
+        playing = false;
+      }
+    }
+  }
+  if (motion.at("conflicts") != 0) {
+    SameLineIfFits("Next direction mismatch");
+    if (ImGui::Button("Next direction mismatch")) {
+      for (int i = 1; i <= int(frames.size()); ++i) {
+        const int j = (index + i) % int(frames.size());
+        if (j && frames.at(j).at("motion_check").at("conflict").get<bool>()) {
+          index = j;
+          playing = false;
+          break;
+        }
+      }
+    }
+  }
+  ImGui::TreePop();
+}
 } // namespace
 
 int SequenceStart(const Json &report)
@@ -65,6 +128,19 @@ int SequenceStart(const Json &report)
     if (stamp <= previous)
       throw std::runtime_error("Invalid AVM timestamp.");
     previous = stamp;
+    if (report.at("metrics").contains("motion_check")) {
+      const auto &check = row.at("motion_check");
+      if (i == 0 ? !check.is_null() : !check.is_object())
+        throw std::runtime_error("Invalid parking motion interval.");
+      if (i) {
+        if (!check.at("visual").is_null())
+          (void)check.at("visual").get<std::array<double, 2>>();
+        (void)check.at("conflict").get<bool>();
+        for (auto key : {"wheel_mps", "gyro_rad_s"})
+          if (!check.at(key).is_null() && !check.at(key).is_number())
+            throw std::runtime_error("Invalid parking sensor reading.");
+      }
+    }
     for (int model = 0; model < (temporal ? 3 : 2); ++model) {
       const auto &boxes = row.at(model == 0 ? "markings" : model == 1 ? "detected" : "temporal");
       const auto &pairs = row.at(model == 0 ? "marking_pairs" : model == 1 ? "pairs" : "temporal_pairs");
@@ -181,6 +257,8 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
                        "cover entrances only.");
     ImGui::TreePop();
   }
+  if (stats.contains("motion_check"))
+    MotionCheck(frames, stats, index, playing);
   auto advance = [&](const char *title, const char *key) {
     if (ImGui::Button(title)) {
       for (int i = 1; i <= count; ++i) {
@@ -243,8 +321,8 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   else {
     const auto values = wheel.get<std::array<float, 4>>();
     auto limits = std::minmax_element(values.begin(), values.end());
-    ImGui::TextUnformatted(*limits.first > 0                           ? "Forward"
-                           : *limits.second < 0                        ? "Reverse"
+    ImGui::TextUnformatted(*limits.first > 0                           ? "Positive wheels"
+                           : *limits.second < 0                        ? "Negative wheels"
                            : *limits.first == 0 && *limits.second == 0 ? "Stopped"
                                                                        : "Mixed wheel speeds");
     ImGui::SetItemTooltip("Wheel readings   %.2f   %.2f   %.2f   %.2f", values[0], values[1], values[2],
