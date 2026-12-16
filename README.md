@@ -347,6 +347,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Export sequence…**에서 시작·끝 프레임과 간격을 정하고 폴더 선택. 선택 범위의 NPZ를 순서대로 저장하고 `point-labels.jsonl`에 프레임 번호, 기록 시각, 상대 경로, 파일 해시를 기록. Scene 25의 32개 예제 프레임을 한 번에 내보낼 수 있음. [32개 프레임 내보내기 결과](docs/experiments/parkocc-surround-alignment.json)
 
+**3D labels…**에서 같은 프레임의 실제 반사점과 전체 점유 라벨 복셀을 같은 각도로 전환. 차량·벽·보행자 등 원하는 클래스만 골라 회전하거나 탑뷰에서 확인. 화면 범위는 원본 라벨 격자와 같은 LiDAR 주변 20×20m.
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

@@ -5,9 +5,9 @@ import json
 import numpy as np
 
 if __package__:
-    from .parkocc_occupancy import CLASSES, GRID, LOWER, VOXEL
+    from .parkocc_occupancy import CLASSES, GRID, LOWER, VOXEL, outside_vehicle
 else:
-    from parkocc_occupancy import CLASSES, GRID, LOWER, VOXEL
+    from parkocc_occupancy import CLASSES, GRID, LOWER, VOXEL, outside_vehicle
 
 
 UNKNOWN = 255
@@ -36,3 +36,15 @@ def write_bundle(path, xyzi, source_indices, labels, masks, projected, hidden, p
                         camera_potential_occlusion=hidden.T, metadata_utf8=np.frombuffer(encoded, dtype=np.uint8))
     return dict(file=path.name, points=len(xyzi), occupancy_labelled=int((classes != UNKNOWN).sum()),
                 camera_labelled=int((masks != 0).any(axis=0).sum()))
+
+
+def write_label_previews(folder, xyz, labels):
+    centers = LOWER + (labels[:, :3]+.5)*VOXEL
+    shown = (labels[:, 3] > 0) & outside_vehicle(centers)
+    within_grid = ((xyz >= LOWER) & (xyz < LOWER+np.asarray(GRID)*VOXEL)).all(axis=1)
+    displayed = xyz[within_grid]
+    for filename, cloud, classes in (("labelled-returns.npy", displayed, labels_at_returns(displayed, labels)),
+                                     ("occupancy-voxels.npy", centers[shown], labels[shown, 3])):
+        # The display uses the Viewer convention (+x forward, +y left, +z up).
+        points = np.c_[-cloud[:, 1], cloud[:, 0], cloud[:, 2], classes].astype("<f4")
+        np.save(folder / filename, points, allow_pickle=False)

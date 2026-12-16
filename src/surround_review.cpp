@@ -12,6 +12,7 @@
 #include "parkocc_occupancy_ui.hpp"
 #include "parkocc_camera_projection_ui.hpp"
 #include "parkocc_label_export_ui.hpp"
+#include "parkocc_label_preview_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
@@ -836,6 +837,7 @@ void ParkOccCameraPopup(const fs::path& home, const Json& recording, bool busy)
     try { DrawParkOccCameraProjection(result, cameraProjection.result); }
     catch (const std::exception& problem) { ImGui::TextWrapped("%s", problem.what()); }
     DrawParkOccLabelExport(home, recording);
+    if (result.value("label_previews", false)) DrawParkOccLabelPreview(cameraProjection.result);
   }
   ImGui::EndPopup();
 }
@@ -1351,6 +1353,7 @@ void Release()
   ReleaseRegisteredParkOccMap();
   ReleaseParkOccOccupancy();
   ReleaseParkOccCameraProjection();
+  ReleaseParkOccLabelPreview();
   textures = {};
   paths = {};
   renderer.reset();

@@ -16,14 +16,14 @@ if __package__:
     from .parking_parkocc import CAMERAS, ROOT, ParkOccSource, acquire_members, lidar_returns, ocam_transform, project
     from .parking_parkocc_support import IMAGE_BIN_PX, image_foreground_ranges
     from .parkocc_occupancy import LOWER, OBSTACLES, VOXEL, acquire_labels, outside_vehicle
-    from .parkocc_point_labels import write_bundle
+    from .parkocc_point_labels import write_bundle, write_label_previews
 else:
     from nuscenes_download import install_lock
     from parking_avm_alignment import open_source
     from parking_parkocc import CAMERAS, ROOT, ParkOccSource, acquire_members, lidar_returns, ocam_transform, project
     from parking_parkocc_support import IMAGE_BIN_PX, image_foreground_ranges
     from parkocc_occupancy import LOWER, OBSTACLES, VOXEL, acquire_labels, outside_vehicle
-    from parkocc_point_labels import write_bundle
+    from parkocc_point_labels import write_bundle, write_label_previews
 
 
 CELL_PIXELS = 4
@@ -188,6 +188,7 @@ def write_frame(recording, frame, output, previews=False):
     report = dict(frame=frame, recorded_frame=sample, timestamp_ns=source.times[frame], point_label_bundle=bundle)
     if not previews:
         return report
+    write_label_previews(output, xyz, occupancy)
     shared, disagreement = agreement(annotations)
     clear_shared, clear_disagreement = agreement(clear_annotations)
     views = []
@@ -207,7 +208,7 @@ def write_frame(recording, frame, output, previews=False):
                           different=int((disagreement[selected] & labelled).sum()),
                           mask_ids=np.bincount(evidence["labels"], minlength=len(PALETTE)).tolist(),
                           potential_occlusions=int(evidence["occluded"].sum())))
-    return report | dict(cameras=views, shared=int(shared.sum()), different=int(disagreement.sum()),
+    return report | dict(cameras=views, label_previews=True, shared=int(shared.sum()), different=int(disagreement.sum()),
                          depth_max_m=MAX_DEPTH_METERS, cell_px=CELL_PIXELS, occlusion_clearance_m=OCCLUSION_CLEARANCE_M,
                          shared_after_filter=int(clear_shared.sum()), different_after_filter=int(clear_disagreement.sum()))
 
