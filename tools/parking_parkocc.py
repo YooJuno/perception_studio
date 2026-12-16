@@ -117,11 +117,15 @@ def ocam_transform(camera):
     return OCAM_FROM_CAMERA @ np.asarray(camera["camera_from_lidar"])[:3]
 
 
-def lidar_points(path):
+def lidar_returns(path):
     raw = np.fromfile(path, dtype="<f4")
     if raw.size % 4 or not raw.size:
         raise ValueError("Invalid ParkOcc LiDAR point data")
-    xyz = raw.reshape(-1, 4)[:, :3]
+    return raw.reshape(-1, 4)
+
+
+def lidar_points(path):
+    xyz = lidar_returns(path)[:, :3]
     return xyz[np.isfinite(xyz).all(axis=1)]
 
 

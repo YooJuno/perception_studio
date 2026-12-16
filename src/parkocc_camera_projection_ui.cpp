@@ -5,7 +5,9 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <imgui.h>
+#include <lidar_viewer/file_dialog.hpp>
 #include <memory>
 #include <nlohmann/json.hpp>
 #include <opencv2/imgcodecs.hpp>
@@ -19,10 +21,29 @@ using Json = nlohmann::json;
 std::unique_ptr<studio::render::Renderer> renderer;
 studio::render::Texture image;
 fs::path shown;
+lidar_viewer::FileDialog exportPicker;
+fs::path exportSource, exported;
+std::string exportError;
 int camera{}, layer{1};
 constexpr const char* names[]{"Front", "Rear", "Left", "Right"};
 constexpr const char* modes[]{"Original image", "LiDAR returns", "Published masks", "Cross-camera differences", "Occlusion check"};
 constexpr const char* files[]{"rgb", "depth", "masks", "differences", "occlusion"};
+
+fs::path ExportPointBundle(const fs::path& source, const fs::path& destination)
+{
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto folder = destination / fs::u8path(source.stem().u8string() + "-" + std::to_string(stamp));
+  if (!fs::create_directory(folder)) throw std::runtime_error("Cannot create a new point-label export folder");
+  try {
+    const auto file = folder / source.filename();
+    fs::copy_file(source, file);
+    return file;
+  } catch (...) {
+    std::error_code cleanup;
+    fs::remove_all(folder, cleanup);
+    throw;
+  }
+}
 }
 
 void DrawParkOccCameraProjection(const Json& report, const fs::path& folder)
@@ -78,12 +99,57 @@ void DrawParkOccCameraProjection(const Json& report, const fs::path& folder)
     ImGui::TextDisabled("All cameras after filtering  ·  %d differences among %d shared returns",
                         report.at("different_after_filter").get<int>(), report.at("shared_after_filter").get<int>());
   }
+  if (report.contains("point_label_bundle")) {
+    const auto& bundle = report.at("point_label_bundle");
+    ImGui::BeginDisabled(exportPicker.Active());
+    if (ImGui::Button("Export point labels…")) {
+      exportError.clear();
+      exported.clear();
+      try {
+        const auto filename = fs::u8path(bundle.at("file").get<std::string>());
+        if (filename.filename() != filename || filename.extension() != ".npz" || !fs::is_regular_file(folder / filename))
+          throw std::runtime_error("Point-label bundle unavailable. Calculate the frame again.");
+        exportPicker.OpenDirectory(folder.parent_path());
+        exportSource = folder / filename;
+      } catch (const std::exception& problem) { exportError = problem.what(); }
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%d of %d returns match published occupancy voxels. The NPZ includes camera mask IDs and calibration.",
+                          bundle.at("occupancy_labelled").get<int>(), bundle.at("points").get<int>());
+    if (!exported.empty()) {
+      SameLineIfFits("Copy export path");
+      if (ImGui::SmallButton("Copy export path")) ImGui::SetClipboardText(exported.u8string().c_str());
+    }
+    SameLineIfFits("Copy projection report path");
+  }
   if (ImGui::SmallButton("Copy projection report path"))
     ImGui::SetClipboardText((folder / "report.json").u8string().c_str());
+  if (!exportError.empty()) ImGui::TextWrapped("%s", exportError.c_str());
+}
+
+void PollParkOccPointExport()
+{
+  try {
+    if (auto selection = exportPicker.Poll()) {
+      exportError = selection->error;
+      if (!selection->path.empty() && !exportSource.empty()) exported = ExportPointBundle(exportSource, selection->path);
+      exportSource.clear();
+    }
+  } catch (const std::exception& problem) {
+    exportError = problem.what();
+    exportSource.clear();
+  }
+}
+
+void CancelParkOccPointExport()
+{
+  exportPicker.Cancel();
+  exportSource.clear();
 }
 
 void ReleaseParkOccCameraProjection()
 {
+  CancelParkOccPointExport();
   renderer.reset();
   image = {};
   shown.clear();

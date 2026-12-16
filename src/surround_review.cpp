@@ -1291,6 +1291,7 @@ void ProfileButton(const fs::path &home, bool busy)
 void Poll()
 {
   PollAvmGridExport();
+  PollParkOccPointExport();
   for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &cameraProjection, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
@@ -1335,6 +1336,7 @@ void Cancel()
   parkingPicker.Cancel();
   avmPicker.Cancel();
   CancelAvmGridExport();
+  CancelParkOccPointExport();
   for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &cameraProjection, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }
