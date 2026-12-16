@@ -5,10 +5,26 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools.occtrack360_sequence import CAMERA_MASKS, RECORD, capture_indices, pack_frame, timestamp_stamp
+from tools.occtrack360_sequence import (
+    CAMERA_MASKS, RECORD, capture_indices, observed_world_center, pack_frame, timestamp_stamp, verified_velodyne_pose,
+)
 
 
 class OccTrack360SequenceTest(unittest.TestCase):
+    def test_track_position_uses_capture_pose_and_velodyne_offset(self):
+        pose = np.eye(4)
+        pose[:3,3] = [10.,2.,0.]
+        camera_from_velodyne = np.eye(4)
+        camera_from_velodyne[1,3] = 1.
+        with TemporaryDirectory() as work:
+            path = Path(work) / "frame.npz"
+            np.savez(path,ego2global=pose)
+            world = verified_velodyne_pose(path,197,{197:pose},camera_from_velodyne)
+            np.testing.assert_allclose(observed_world_center(np.array([(1,2,0,10,7,0)],dtype=RECORD),world),
+                                       [10.3,-22.1,-1.9])
+            with self.assertRaisesRegex(ValueError,"poses disagree"):
+                verified_velodyne_pose(path,197,{197:np.eye(4)},camera_from_velodyne)
+
     def test_compact_scan_index_uses_original_capture_number(self):
         with TemporaryDirectory() as work:
             path = Path(work) / "kitti_360_match.txt"

@@ -355,6 +355,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Camera + LiDAR…**에서 정지한 라벨 프레임의 원본 카메라와 Velodyne 스캔을 내려받아 확인. 직선 보정된 전방 영상과 좌·우 어안 영상을 전환하고, 공개 보정값으로 계산한 어안·원근 투영에 LiDAR 거리색을 겹쳐 표시. 화면에 라벨 번호와 원본 카메라 촬영 번호를 표시하며, 공개 원본에서 제공되는 센서만 표시. [KITTI-360 센서와 보정 파일](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
 
+인스턴스를 고른 뒤 **Track trail**에서 앞서 관측한 복셀 범위의 중심을 표시. 각 프레임의 중심을 공식 KITTI-360 자세로 같은 세계 좌표계에 모아 현재 LiDAR 좌표계에 다시 표현. 연속 관측 구간은 선으로 연결. [KITTI-360 좌표계와 자세 규격](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

@@ -12,6 +12,8 @@
   "occupied_voxels_across_frames": 13266798,
   "vehicle_and_pedestrian_track_ids": 21,
   "inspected_vehicle": {"instance_id": 26024, "class": "car", "first_observed_scan": 295, "last_observed_scan": 540, "observations": 50},
+  "world_trail": {"position_source":"Center of the observed voxel bounds transformed through the matched rectified camera pose and Velodyne calibration",
+                  "checked_instance_id":26024,"checked_scan":480,"observed_positions_through_scan":38},
   "checked_original_volumes": [100, 205, 575],
   "original_capture_indices": [197, 724],
   "capture_index_source": "Published kitti_360_match.txt; all 96 voxel ego2global matrices matched the aligned KITTI-360 camera pose rows",

@@ -13,9 +13,11 @@ import numpy as np
 import yaml
 
 if __package__:
+    from .kitti360_calibration import rectified_camera_from_velodyne
     from .nuscenes_download import install_lock
     from .parking_data import acquire
 else:
+    from kitti360_calibration import rectified_camera_from_velodyne
     from nuscenes_download import install_lock
     from parking_data import acquire
 
@@ -93,6 +95,21 @@ def pack_frame(path, classes):
     return packed
 
 
+def verified_velodyne_pose(path, capture, camera_poses, camera_from_velodyne):
+    with np.load(path, allow_pickle=False) as data:
+        published = data["ego2global"]
+    reference = camera_poses[capture]
+    if published.shape != (4,4) or not np.allclose(published,reference,rtol=0.,atol=1e-5):
+        raise ValueError(f"OccTrack360 and KITTI-360 poses disagree for capture {capture}")
+    return reference @ camera_from_velodyne
+
+
+def observed_world_center(voxels, pose):
+    indices = np.c_[voxels["x"],voxels["y"],voxels["z"]]
+    center = (.5*(indices.min(axis=0).astype(float)+indices.max(axis=0))+.5)*VOXEL_M+ORIGIN
+    return (pose[:3,:3] @ center+pose[:3,3]).tolist()
+
+
 def run(home, output):
     catalog = json.loads(CATALOG.read_bytes())
     folder = acquire_sequence(home, catalog)
@@ -100,6 +117,8 @@ def run(home, output):
     classes = {int(key): dict(name=name, rgb=class_data["color_map"][key][::-1])
                for key, name in class_data["labels"].items()}
     matched = capture_indices(folder / "kitti_360_match.txt",catalog["scene"])
+    camera_from_velodyne = rectified_camera_from_velodyne(folder)
+    camera_poses = {int(row[0]):row[1:].reshape(4,4) for row in np.loadtxt(folder / "cam0_to_world.txt")}
     timestamps = (folder / "timestamps.txt").read_text(encoding="utf-8").splitlines()
     captures = [matched[row["frame"]] for row in catalog["frames"]]
     stamps = [timestamp_stamp(timestamps[capture]) for capture in captures]
@@ -111,18 +130,22 @@ def run(home, output):
         stage = Path(temporary)
         for position, (row, stamp, capture) in enumerate(zip(catalog["frames"], stamps, captures, strict=True)):
             print(f"OccTrack360 frames {position+1}/{len(stamps)}", flush=True)
-            packed = pack_frame(folder / row["file"], classes)
+            input_path = folder / row["file"]
+            packed = pack_frame(input_path, classes)
+            pose = verified_velodyne_pose(input_path,capture,camera_poses,camera_from_velodyne)
             filename = f"{row['frame']:06}.voxels"
             packed.tofile(stage / filename)
             frames.append(dict(recorded_frame=row["frame"], capture_frame=capture, time_s=(stamp-stamps[0])/1e9,
-                               voxels=len(packed), file=filename, source_sha256=row["sha256"]))
-            dynamic = (packed["track_id"] > 0) & np.isin(packed["class_id"], sorted(TRACKED_CLASSES))
-            keys, counts = np.unique(np.c_[packed["track_id"][dynamic], packed["class_id"][dynamic]], axis=0, return_counts=True)
-            for (track, label), count in zip(keys, counts, strict=True):
-                entry = tracks.setdefault(int(track), {"classes": Counter(), "frames": set()})
-                entry["classes"][int(label)] += int(count)
-                entry["frames"].add(position)
-        index = [dict(id=track, class_id=entry["classes"].most_common(1)[0][0], frames=sorted(entry["frames"]))
+                               voxels=len(packed), file=filename, source_sha256=row["sha256"],
+                               world_from_velodyne=pose.reshape(-1).tolist()))
+            dynamic = packed[(packed["track_id"] > 0) & np.isin(packed["class_id"], sorted(TRACKED_CLASSES))]
+            for track in np.unique(dynamic["track_id"]):
+                observed = dynamic[dynamic["track_id"] == track]
+                entry = tracks.setdefault(int(track), {"classes": Counter(), "observations": {}})
+                entry["classes"].update(observed["class_id"].tolist())
+                entry["observations"][position] = observed_world_center(observed,pose)
+        index = [dict(id=track, class_id=entry["classes"].most_common(1)[0][0], frames=list(entry["observations"]),
+                      world_positions_m=list(entry["observations"].values()))
                  for track, entry in tracks.items()]
         index.sort(key=lambda row: (-len(row["frames"]), row["id"]))
         report = dict(type="OccTrack360", schema_version=2, scene=catalog["scene"], revision=catalog["revision"],

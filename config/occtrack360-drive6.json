@@ -21,6 +21,24 @@
       "member": "kitti_360_match.txt",
       "bytes": 3409392,
       "sha256": "3efd58003ecd5f33f10ade7a13ca2a0c45bbb118bc760f3ee65a53173b917931"
+    },
+    {
+      "file": "calib_cam_to_velo.txt",
+      "member": "calibration/calib_cam_to_velo.txt",
+      "bytes": 167,
+      "sha256": "5137daa06c0a3ad63c2727ac5da954a08ac0bc2a38c6877a0de02917c1d5537a"
+    },
+    {
+      "file": "perspective.txt",
+      "member": "calibration/perspective.txt",
+      "bytes": 1171,
+      "sha256": "b7428b22f3c00a5ca4e028d4e4de5f7204d29960e15d7a819dd04f587253ec81"
+    },
+    {
+      "file": "cam0_to_world.txt",
+      "member": "data_poses/2013_05_28_drive_0006_sync/cam0_to_world.txt",
+      "bytes": 1529664,
+      "sha256": "702a568ab8bf30ce22aedc104050ea5d41c2fcb162b45c5630e22c3d69026524"
     }
   ],
   "frames": [

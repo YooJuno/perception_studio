@@ -12,10 +12,12 @@ import yaml
 
 if __package__:
     from .camera_projection_cells import nearest_image_cells
+    from .kitti360_calibration import matrix_rows, rectified_camera_from_velodyne, transform
     from .nuscenes_download import install_lock
     from .parking_data import acquire
 else:
     from camera_projection_cells import nearest_image_cells
+    from kitti360_calibration import matrix_rows, rectified_camera_from_velodyne, transform
     from nuscenes_download import install_lock
     from parking_data import acquire
 
@@ -23,22 +25,6 @@ CATALOG = Path(__file__).resolve().parents[1] / "config/occtrack360-drive6-senso
 CAMERAS = ("front", "left", "right")
 MAX_RANGE = 45.
 CELL_PIXELS = 4
-
-
-def matrix_rows(path, keys):
-    with path.open(encoding="utf-8") as source:
-        rows = [line.strip().split(":", 1) for line in source if ":" in line]
-    return {key: np.fromstring(values, sep=" ") for key, values in rows if key in keys}
-
-
-def transform(values):
-    matrix = np.eye(4)
-    matrix[:3] = np.asarray(values).reshape(3, 4)
-    rotation = matrix[:3, :3]
-    if (not np.isfinite(matrix).all() or not np.allclose(rotation @ rotation.T,np.eye(3),atol=1e-5) or
-            not np.isclose(np.linalg.det(rotation),1.,atol=1e-5)):
-        raise ValueError("Invalid KITTI-360 rigid calibration")
-    return matrix
 
 
 def project_fisheye(xyz, intrinsics):
@@ -61,18 +47,18 @@ def project_fisheye(xyz, intrinsics):
 
 
 def project(points, camera, folder, calibration, size):
-    lidar_from_camera0 = transform(np.loadtxt(folder / "calib_cam_to_velo.txt"))
-    pose_from_lidar = transform(calibration["image_00"]) @ np.linalg.inv(lidar_from_camera0)
     if camera == "front":
-        projection = matrix_rows(folder / "perspective.txt", ("S_rect_00", "P_rect_00", "R_rect_00"))
+        projection = matrix_rows(folder / "perspective.txt", ("S_rect_00", "P_rect_00"))
         expected = tuple(projection["S_rect_00"].astype(int))
-        camera_from_lidar = np.linalg.inv(lidar_from_camera0)
-        xyz = (points @ camera_from_lidar[:3,:3].T + camera_from_lidar[:3,3]) @ projection["R_rect_00"].reshape(3,3).T
+        camera_from_lidar = rectified_camera_from_velodyne(folder)
+        xyz = points @ camera_from_lidar[:3,:3].T + camera_from_lidar[:3,3]
         pixels = np.c_[xyz,np.ones(len(xyz))] @ projection["P_rect_00"].reshape(3,4).T
         valid = pixels[:,2] > .1
         uv = pixels[:,:2]/np.where(valid,pixels[:,2],1.)[:,None]
         depth = np.linalg.norm(xyz,axis=1)
     else:
+        lidar_from_camera0 = transform(np.loadtxt(folder / "calib_cam_to_velo.txt"))
+        pose_from_lidar = transform(calibration["image_00"]) @ np.linalg.inv(lidar_from_camera0)
         camera_id = "image_02" if camera == "left" else "image_03"
         # OpenCV writes a nonstandard YAML header before ordinary mapping keys.
         text = (folder / f"{camera_id}.yaml").read_text(encoding="utf-8")
