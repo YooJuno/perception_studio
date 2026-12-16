@@ -8,7 +8,7 @@ import cv2
 import numpy as np
 
 from modules.vision.tests.surround_fixture import make_fixture, save_fixture
-from tools.parking_avm_alignment import analyze, overlap_crop, texture_matches
+from tools.parking_avm_alignment import analyze, overlap_crop, scan_sequence, texture_matches
 
 
 class AvmAlignmentTests(unittest.TestCase):
@@ -72,3 +72,26 @@ class AvmAlignmentTests(unittest.TestCase):
             updated = json.loads((root / "updated/report.json").read_bytes())
             self.assertEqual(first["input_digest"], updated["input_digest"])
             self.assertNotEqual(first["frame_source_sha256"], updated["frame_source_sha256"])
+
+    def test_sequence_stride_preserves_gaps_and_links_to_the_detail_frame(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "clip"
+            data = make_fixture(source, frames=5)
+            (source / data["frames"][2]["images"]["left"]).write_bytes(b"undecodable")
+            manifest = source / "surround.json"
+            output = root / "scan"
+            scan_sequence(manifest, output, 0, 4, 2)
+            report = json.loads((output / "report.json").read_bytes())
+            self.assertEqual([r["frame"] for r in report["frames"]], [0, 2, 4])
+            self.assertEqual(report["frames"][1]["pairs"], [None] * 4)
+            self.assertTrue(report["frames"][1]["error"])
+            self.assertNotIn("median_px", report["frames"][2]["pairs"][0])
+            self.assertEqual(report["frames"][2]["pairs"][0]["matches"], 0)
+            self.assertEqual(list(output.iterdir()), [output / "report.json"])
+            analyze(root, root / "detail", local=manifest, frame=4)
+            detail = json.loads((root / "detail/report.json").read_bytes())
+            self.assertEqual(detail["frame_source_sha256"], report["frames"][2]["frame_source_sha256"])
+            with self.assertRaisesRegex(ValueError, "changed"):
+                scan_sequence(manifest, root / "wrong", 0, 4, 2, expected="old")
+            self.assertFalse((root / "wrong").exists())

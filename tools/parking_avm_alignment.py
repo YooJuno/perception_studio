@@ -70,6 +70,27 @@ def save_png(path, image):
     path.write_bytes(encoded.tobytes())
 
 
+def pair_evidence(source, stamps, first, second):
+    pair = dict(cameras=[first, second], pixels=0, matches=[], crop=None)
+    if stamps:
+        pair["exposure_gap_ms"] = abs(stamps[first] - stamps[second]) / 1e6
+    overlap = overlap_crop(source.cameras[first], source.cameras[second], source.warped)
+    if overlap:
+        bounds, shared, a, b = overlap
+        pair.update(crop=bounds, pixels=int(np.count_nonzero(shared)), matches=texture_matches(a, b, shared))
+        if len(pair["matches"]) >= 3:
+            values = [row["separation_px"] for row in pair["matches"]]
+            pair.update(median_px=float(np.median(values)), p90_px=float(np.percentile(values, 90)))
+    return pair, overlap
+
+
+def frame_digest(source, stamps, calibration):
+    return sha256(json.dumps(
+        dict(calibration=calibration, stamps=stamps,
+             images={name: sha256(image.tobytes()).hexdigest() for name, image in source.raw.items()}),
+        sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+
+
 def analyze(home, output, local=None, frame=0):
     cv2.setNumThreads(3)
     if local is None:
@@ -92,20 +113,13 @@ def analyze(home, output, local=None, frame=0):
         save_png(stage / "surround.png", avm)
         pairs = []
         for i, (first, second) in enumerate(PAIRS):
-            pair = dict(cameras=[first, second], pixels=0, matches=[], crop=None)
-            if stamps:
-                pair["exposure_gap_ms"] = abs(stamps[first] - stamps[second]) / 1e6
-            overlap = overlap_crop(source.cameras[first], source.cameras[second], source.warped)
+            pair, overlap = pair_evidence(source, stamps, first, second)
             if overlap:
-                bounds, shared, a, b = overlap
-                pair.update(crop=bounds, pixels=int(np.count_nonzero(shared)), matches=texture_matches(a, b, shared))
+                _, shared, a, b = overlap
                 save_png(stage / f"pair-{i}-mask.png", shared.astype(np.uint8) * 255)
                 for side, image in enumerate((a, b)):
                     name = f"pair-{i}-{side}.png"
                     save_png(stage / name, np.where(shared[:, :, None], image, image // 4))
-                if len(pair["matches"]) >= 3:
-                    values = [row["separation_px"] for row in pair["matches"]]
-                    pair.update(median_px=float(np.median(values)), p90_px=float(np.percentile(values, 90)))
             pairs.append(pair)
         if manifest.read_bytes() != manifest_bytes:
             raise ValueError("The camera manifest changed during analysis. Run the frame again")
@@ -113,13 +127,58 @@ def analyze(home, output, local=None, frame=0):
             type="ParkingAvmAlignment", schema_version=1, recording="local" if local else "example",
             source=str(manifest), input_digest=sha256(manifest_bytes).hexdigest(), name=source.name,
             frame=frame, frame_count=source.count, camera_timestamps_ns=stamps, canvas=list(source.canvas),
-            frame_source_sha256=sha256(json.dumps(
-                dict(calibration=source.frame_calibration(), stamps=stamps,
-                     images={name: sha256(image.tobytes()).hexdigest() for name, image in source.raw.items()}),
-                sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
+            frame_source_sha256=frame_digest(source, stamps, source.frame_calibration()),
             image_files={name: path.relative_to(source.root).as_posix() for name, path in group.items()},
             pairs=pairs,
         )
+        (stage / "report.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
+        stage.rename(output)
+
+
+def scan_sequence(manifest, output, first, last, step, expected=None):
+    """Score a frame interval using the same warped views as the detail review."""
+    cv2.setNumThreads(3)
+    manifest = manifest.resolve(strict=True)
+    if manifest.name != "surround.json":
+        raise ValueError("Select the calibrated recording's surround.json file")
+    manifest_bytes = manifest.read_bytes()
+    digest = sha256(manifest_bytes).hexdigest()
+    if expected is not None and digest != expected:
+        raise ValueError("The camera manifest changed. Reopen it before scanning")
+    source = SurroundSource(manifest)
+    if not 0 <= first <= last < source.count or step < 1:
+        raise ValueError("Frame range is outside the recording")
+    indices = range(first, last + 1, step)
+    if len(indices) > 4096:
+        raise ValueError("Increase the frame step to scan at most 4,096 samples at a time")
+    calibration = source.frame_calibration()
+    rows = []
+    for progress, frame in enumerate(indices, 1):
+        print(f"Alignment frames {progress}/{len(indices)}", flush=True)
+        try:
+            # The pinned Vision module already decodes and warps this frame.
+            # The fused canvas and PNGs are only needed for the detail view.
+            source._prepare(frame)
+        except (ValueError, OSError, cv2.error) as error:
+            rows.append(dict(frame=frame, pairs=[None] * len(PAIRS), error=str(error)))
+            continue
+        _, stamps = source.groups[frame]
+        pairs = []
+        for first_cam, second_cam in PAIRS:
+            score, _ = pair_evidence(source, stamps, first_cam, second_cam)
+            score["matches"] = len(score["matches"])
+            del score["cameras"], score["crop"]
+            pairs.append(score)
+        rows.append(dict(frame=frame, time_s=source.time(frame), pairs=pairs,
+                         frame_source_sha256=frame_digest(source, stamps, calibration)))
+    if manifest.read_bytes() != manifest_bytes:
+        raise ValueError("The camera manifest changed during analysis. Reopen it and scan again")
+    report = dict(type="ParkingAvmTimeline", schema_version=1, source=str(manifest), input_digest=digest,
+                  first=first, last=last, step=step, pairs=PAIRS, frames=rows)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as work:
+        stage = Path(work) / "result"
+        stage.mkdir()
         (stage / "report.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
         stage.rename(output)
 
@@ -130,8 +189,15 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--source", type=Path)
     parser.add_argument("--frame", type=int, default=0)
+    parser.add_argument("--scan", type=int, nargs=3, metavar=("FIRST", "LAST", "STEP"))
+    parser.add_argument("--manifest-sha256")
     args = parser.parse_args()
-    analyze(args.home, args.output, args.source, args.frame)
+    if args.scan:
+        if args.source is None:
+            parser.error("--scan needs --source")
+        scan_sequence(args.source, args.output, *args.scan, expected=args.manifest_sha256)
+    else:
+        analyze(args.home, args.output, args.source, args.frame)
 
 
 if __name__ == "__main__":

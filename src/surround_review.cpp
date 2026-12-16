@@ -6,6 +6,7 @@
 #include "parking_sequence_ui.hpp"
 #include "parking_gaps_ui.hpp"
 #include "parking_avm_ui.hpp"
+#include "parking_avm_timeline_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
@@ -146,6 +147,7 @@ lidar_viewer::FileDialog parkingPicker;
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
 Review avm{"avm-alignment", "ParkingAvmAlignment"};
+Review avmScan{"", "ParkingAvmTimeline", ""};
 lidar_viewer::FileDialog avmPicker;
 bool useVps{};
 bool avmMode{};
@@ -592,9 +594,73 @@ void Slots(const fs::path &home)
   }
 }
 
+std::optional<AvmTimelinePick> AvmScanPopup(const fs::path &home, const fs::path &scans, const Json& report, bool busy)
+{
+  static std::array<int,3> range{};
+  static fs::path previous;
+  const int count = report.at("frame_count").get<int>();
+  if (previous != scans) {
+    previous = scans;
+    avmScan.job.Cancel();
+    avmScan.report = nullptr;
+    avmScan.scanned = false;
+    avmScan.error.clear();
+    range = {1,count,std::max(1,(count+119)/120)};
+  }
+  avmScan.Latest(scans);
+  SameLineIfFits("Sequence scan…");
+  if (ImGui::Button("Sequence scan…"))
+    ImGui::OpenPopup("Camera alignment sequence");
+  const auto viewport = ImGui::GetMainViewport()->WorkSize;
+  ImGui::SetNextWindowSize({std::min(680.f,viewport.x-28),0}, ImGuiCond_Always);
+  if (!ImGui::BeginPopup("Camera alignment sequence")) return {};
+  std::optional<AvmTimelinePick> pick;
+  try {
+    if (avmScan.job.Active()) {
+      const auto progress = avmScan.job.SurroundProgress();
+      avmScan.Start("",progress.empty() ? "Preparing sequence…" : progress.c_str());
+    } else {
+      const bool valid = range[0] >= 1 && range[1] >= range[0] && range[1] <= count && range[2] >= 1;
+      const int frames = valid ? (range[1]-range[0])/range[2]+1 : 0;
+      constexpr const char* kFields[]{"First","Last","Step"};
+      ImGui::BeginDisabled(busy);
+      for (int i = 0; i < int(range.size()); ++i) {
+        if (i) SameLineIfFits("000000 Step");
+        ImGui::SetNextItemWidth(72.f);
+        ImGui::InputInt(kFields[i],&range[i],0,0);
+      }
+      SameLineIfFits("Scan");
+      ImGui::BeginDisabled(!valid || frames > 4096);
+      const bool run = ImGui::Button("Scan");
+      ImGui::EndDisabled();
+      ImGui::EndDisabled();
+      if (run) {
+        avmScan.error.clear();
+        avmScan.job.StartParkingAvmScan(home,fs::u8path(report.at("source").get<std::string>()),scans,
+                                      {range[0]-1,range[1]-1,range[2]},report.at("input_digest").get<std::string>());
+      }
+      if (!valid) ImGui::TextDisabled("Use a valid frame range and a step of at least 1.");
+      else if (frames > 4096) ImGui::TextDisabled("Increase the step to scan at most 4,096 samples.");
+    }
+    if (!avmScan.error.empty()) ImGui::TextWrapped("%s",avmScan.error.c_str());
+    if (!avmScan.report.is_null() && avmScan.report.at("source") == report.at("source") &&
+        avmScan.report.at("input_digest") == report.at("input_digest")) {
+      ImGui::Separator();
+      pick = DrawAvmTimeline(avmScan.report,avmScan.index,busy);
+      if (pick) ImGui::CloseCurrentPopup();
+    }
+  } catch (const std::exception& error) {
+    ImGui::TextWrapped("%s",error.what());
+  }
+  ImGui::EndPopup();
+  return pick;
+}
+
 void AvmAlignment(const fs::path &home)
 {
   static fs::path previous;
+  static fs::path scanRecording;
+  static std::optional<AvmTimelinePick> requested;
   static int frame = 1;
   avm.Latest(home);
   const auto start = [&](const fs::path& source = {}, int index = 0) {
@@ -625,17 +691,39 @@ void AvmAlignment(const fs::path &home)
   }
   ImGui::TextWrapped("%s   ·   Frame %d / %d", report.at("recording") == "example" ? "Four-camera example" :
                      Str(report.at("name")), current, count);
+  const auto sourceFile = fs::u8path(report.at("source").get<std::string>());
+  const auto scanPath = home / "avm-alignment" / "timeline" /
+      ContentSha256(Json::array({report.at("source"),report.at("input_digest")}).dump());
+  if (scanRecording != scanPath) {
+    scanRecording = scanPath;
+    requested.reset();
+  }
   if (count > 1) {
     ImGui::BeginDisabled(avm.job.Active() || avmPicker.Active());
     ImGui::SetNextItemWidth(180.f);
     ImGui::SliderInt("##Alignment frame", &frame, 1, count, "Frame %d", ImGuiSliderFlags_AlwaysClamp);
     SameLineIfFits("Analyze frame");
-    if (ImGui::Button("Analyze frame")) start(fs::u8path(report.at("source").get<std::string>()), frame-1);
+    if (ImGui::Button("Analyze frame")) {
+      requested.reset();
+      start(sourceFile, frame-1);
+    }
     ImGui::EndDisabled();
+    if (auto pick = AvmScanPopup(home,scanPath,report,avm.job.Active() || avmPicker.Active())) {
+      requested = std::move(pick);
+      if (requested->frame != current-1 || requested->digest != report.value("frame_source_sha256",std::string{}))
+        start(sourceFile,requested->frame);
+    }
+  }
+  int requestedPair = -1;
+  if (!avm.job.Active() && requested && requested->frame == current-1) {
+    requestedPair = requested->pair;
+    if (requested->digest != report.value("frame_source_sha256",std::string{}))
+      avm.error = "The frame changed after the sequence scan. Run a fresh scan to compare offsets.";
+    requested.reset();
   }
   AvmAlignmentView(report, avm.result, home / "avm-alignment" / "measurements", Photo,
                    avm.job.Active() || avmPicker.Active(),
-                   [&](int index) { start(fs::u8path(report.at("source").get<std::string>()), index); });
+                   [&](int index) { requested.reset(); start(sourceFile, index); }, requestedPair);
 }
 
 void ParkingVideo(const fs::path &home)
@@ -997,7 +1085,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &avm, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
+  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -1040,7 +1128,7 @@ void Cancel()
 {
   parkingPicker.Cancel();
   avmPicker.Cancel();
-  for (auto *panel : {&dmpr, &vps, &avm, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
+  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }
 

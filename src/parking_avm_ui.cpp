@@ -158,7 +158,7 @@ void DrawPairImage(const fs::path& path, const std::array<int, 4>& crop, State& 
 }
 
 void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path& measurementRoot, AvmPhoto photo,
-                      bool busy, const std::function<void(int)>& openFrame)
+                      bool busy, const std::function<void(int)>& openFrame, int requestedPair)
 {
   static State state;
   if (state.folder != folder) {
@@ -172,6 +172,14 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path
     state.saved = std::move(saved);
     state.marks = {};
     state.match = 0;
+    state.status.clear();
+  }
+  if (requestedPair >= 0) {
+    state.pair = requestedPair;
+    state.match = 0;
+    state.manual = state.overview = false;
+    state.pending.reset();
+    state.marks = {};
     state.status.clear();
   }
   ImGui::SetNextItemWidth(180);

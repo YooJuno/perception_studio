@@ -35,6 +35,9 @@ public:
                            const std::filesystem::path& dataset = {});
   void StartParkingClip(const std::filesystem::path& home, const std::filesystem::path& folder);
   void StartParkingAvm(const std::filesystem::path& home, const std::filesystem::path& source = {}, int frame = 0);
+  void StartParkingAvmScan(const std::filesystem::path& home, const std::filesystem::path& source,
+                           const std::filesystem::path& scans, const std::array<int,3>& range,
+                           const std::string& manifest_digest);
   std::string SurroundProgress() const;
   void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry, bool tracking = false);
   void StartAxes(const std::filesystem::path& home, const std::filesystem::path& source);
