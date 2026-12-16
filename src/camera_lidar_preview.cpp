@@ -2,6 +2,7 @@
 #include "av2_detection_ui.hpp"
 #include "av2_import_ui.hpp"
 #include "camera_box_support.hpp"
+#include "camera_frame_loader.hpp"
 #include "camera_lidar_playback.hpp"
 #include "fusion_report_job.hpp"
 #include "fusion_results.hpp"
@@ -141,7 +142,8 @@ struct CameraLidarPreview {
   std::size_t frame_index{};
   std::optional<std::size_t> previous_frame, next_frame;
   std::optional<NextCameraPlaybackFrame> playback;
-  std::optional<std::vector<KittiPoint>> scan;
+  std::optional<std::uint64_t> camera_request;
+  PreviewScan scan;
   std::unique_ptr<studio::render::Renderer> renderer;
   studio::render::Texture texture;
   studio::render::Texture road_texture;
@@ -221,6 +223,12 @@ std::optional<CachedPreviewReport> cached_report;
 std::optional<CameraReturn> camera_return;
 lidar_viewer::FileDialog results_picker;
 FusionReportJob report_job;
+
+CameraFrameLoader& PreviewLoader()
+{
+  static CameraFrameLoader loader;
+  return loader;
+}
 
 void SameLineIfWidthFits(float width, float spacing = -1.f)
 {
@@ -369,6 +377,7 @@ void SetCamera(CameraLidarPreview& state, std::size_t camera)
 {
   if (state.camera == camera) return;
   state.camera = camera;
+  state.texture = {};
   state.playback.reset();
   state.load_camera = true;
   state.project_boxes = true;
@@ -401,6 +410,7 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
 
   state.frame = std::move(frame);
   state.frame_index = index;
+  state.texture = {};
   state.can_build_report = CanDetectScene(*state.session, index);
   state.previous_frame = AdjacentFrame(*state.session, index, false);
   state.next_frame = AdjacentFrame(*state.session, index, true);
@@ -436,7 +446,7 @@ void AdvanceCameraPlayback(CameraLidarPreview& state)
     return;
   }
   const auto pending = *state.playback;
-  if (ImGui::GetTime() < pending.due) return;
+  if (state.load_camera || state.camera_request || ImGui::GetTime() < pending.due) return;
   try {
     SetFrame(state,pending.index);
     state.playback = ScheduleCameraPlayback(state,pending.due);
@@ -1333,7 +1343,7 @@ std::vector<ProjectedPoint> Project(const std::vector<KittiPoint>& scan, const S
   return points;
 }
 
-void LoadCamera(CameraLidarPreview& state)
+void RequestCamera(CameraLidarPreview& state)
 {
   state.texture = {};
   state.points.clear();
@@ -1341,22 +1351,32 @@ void LoadCamera(CameraLidarPreview& state)
   state.error.clear();
   RefreshRoadFrame(state);
   const auto& camera = state.frame.cameras[state.camera];
-  const auto& geometry = *camera.geometry;
   try {
-    auto image = industrial::ReadImage(camera.image, cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
-    if (image.cols != geometry.image_size[0] || image.rows != geometry.image_size[1]) {
-      throw std::runtime_error("Camera image does not match its calibrated dimensions.");
-    }
-    const auto longest = std::max(image.cols, image.rows);
-    if (longest > 1400) {
-      const double scale = 1400. / longest;
-      cv::resize(image, image, {}, scale, scale, cv::INTER_AREA);
-    }
-    cv::Mat rgba;
-    cv::cvtColor(image, rgba, cv::COLOR_BGR2RGBA);
+    std::optional<FrameHandle> lidar;
+    if (!state.scan) lidar = MakeLidarFrame(state.frame);
+    state.camera_request = PreviewLoader().Request(camera.image,camera.geometry->image_size,std::move(lidar),state.scan);
+  } catch (const std::exception& error) {
+    if (state.camera_request) PreviewLoader().Cancel();
+    state.camera_request.reset();
+    state.playback.reset();
+    state.error = error.what();
+  }
+}
+
+void FinishCamera(CameraLidarPreview& state)
+{
+  if (!state.camera_request) return;
+  auto result = PreviewLoader().Poll(*state.camera_request);
+  if (!result) return;
+  state.camera_request.reset();
+  state.scan = std::move(result->scan);
+  state.error = std::move(result->error);
+  if (!state.error.empty()) state.playback.reset();
+  if (result->rgba.empty()) return;
+  try {
+    const auto& rgba = result->rgba;
     if (!state.renderer) state.renderer = studio::render::CreateOpenGLRenderer();
     state.texture = state.renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows);
-    if (!state.scan) state.scan = LoadFramePoints(MakeLidarFrame(state.frame)).points;
   } catch (const std::exception& problem) {
     state.playback.reset();
     state.error = problem.what();
@@ -1370,7 +1390,6 @@ bool UsePreviewIn3D(CameraLidarPreview& state)
     if (!CanPreviewCameraLidar(state.frame, camera.channel)) {
       throw std::runtime_error("This frame needs an available camera image and LiDAR scan.");
     }
-    if (std::exchange(state.load_camera, false)) LoadCamera(state);
     if (!state.error.empty()) throw std::runtime_error(state.error);
     if (!state.texture.handle || !state.scan || state.scan->empty()) {
       throw std::runtime_error("This frame needs a readable camera image and LiDAR scan with points.");
@@ -1693,6 +1712,10 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
 
 void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& crop_root)
 {
+  if (state.load_camera || state.camera_request) {
+    ImGui::TextDisabled("Loading camera frame…");
+    return;
+  }
   if (!state.show_ego_path) {
     DrawImage(state,crop_root);
     return;
@@ -1865,7 +1888,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (state.use_in_3d) {
     constexpr char use_label[] = "Use in 3D";
     SameLineIfFits(use_label);
-    ImGui::BeginDisabled(report_job.Active() || results_picker.Active());
+    ImGui::BeginDisabled(report_job.Active() || results_picker.Active() || state.load_camera || state.camera_request.has_value());
     use_in_3d = ImGui::Button(use_label);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Show this recording frame and camera in the 3D workspace.");
@@ -1881,7 +1904,8 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   }
   if (!state.transition_error.empty()) ImGui::TextWrapped("%s", state.transition_error.c_str());
 
-  if (std::exchange(state.load_camera, false)) LoadCamera(state);
+  if (std::exchange(state.load_camera, false)) RequestCamera(state);
+  FinishCamera(state);
   if (const auto* summary = DrawComparison(state, reports_root)) {
     DrawReportSummary(state, *summary);
     ImGui::EndPopup();
@@ -1943,6 +1967,7 @@ void ReleaseCameraLidarPreviewImages()
 {
   results_picker.Cancel();
   report_job.Cancel();
+  if (preview && preview->camera_request) PreviewLoader().Cancel();
   if (preview && (preview->report || !preview->road_reports.empty())) {
     cached_report = CachedPreviewReport{preview->session, std::move(preview->report), std::move(preview->results_file),
                                         std::move(preview->single_submission), preview->source,
