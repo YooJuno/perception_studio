@@ -2,6 +2,7 @@
 #include "av2_detection_ui.hpp"
 #include "av2_import_ui.hpp"
 #include "camera_box_support.hpp"
+#include "camera_lidar_playback.hpp"
 #include "fusion_report_job.hpp"
 #include "fusion_results.hpp"
 #include "industrial_image.hpp"
@@ -127,12 +128,18 @@ struct BoxActions {
   std::size_t frame{}, camera{}, points{};
 };
 
+struct NextCameraPlaybackFrame {
+  std::size_t index;
+  double due;
+};
+
 struct CameraLidarPreview {
   std::shared_ptr<const PreparedSession> session;
   std::function<void(std::size_t, std::string_view)> use_in_3d;
   SessionFrame frame;
   std::size_t frame_index{};
   std::optional<std::size_t> previous_frame, next_frame;
+  std::optional<NextCameraPlaybackFrame> playback;
   std::optional<std::vector<KittiPoint>> scan;
   std::unique_ptr<studio::render::Renderer> renderer;
   studio::render::Texture texture;
@@ -172,6 +179,7 @@ struct CameraLidarPreview {
   bool can_detect_av2 = false;
   bool pick_comparison = false;
   bool load_camera = true;
+  bool points_ready = false;
   bool show_points = true;
   bool show_boxes = true;
   bool confirming = false;
@@ -358,6 +366,7 @@ void SetCamera(CameraLidarPreview& state, std::size_t camera)
 {
   if (state.camera == camera) return;
   state.camera = camera;
+  state.playback.reset();
   state.load_camera = true;
   state.project_boxes = true;
   state.transition_error.clear();
@@ -399,6 +408,39 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
   state.load_camera = true;
   state.project_boxes = true;
   ReadPreviewFrameResults(state);
+}
+
+std::optional<NextCameraPlaybackFrame> ScheduleCameraPlayback(const CameraLidarPreview& state, double previous_due)
+{
+  const auto& channel = state.frame.cameras[state.camera].channel;
+  for (auto index = state.frame_index + 1; index < state.session->frames.size(); ++index) {
+    const auto& next = state.session->frames[index];
+    const auto interval = CameraPlaybackInterval(state.frame,next);
+    if (!interval) return {};
+    if (CanPreviewCameraLidar(next,channel)) {
+      return NextCameraPlaybackFrame{index,std::max(previous_due + *interval,ImGui::GetTime() + 1. / 120.)};
+    }
+  }
+  return {};
+}
+
+void AdvanceCameraPlayback(CameraLidarPreview& state)
+{
+  if (!state.playback) return;
+  if (state.issue || state.show_summary || state.show_bev || report_job.Active() || results_picker.Active() ||
+      ImGui::IsMouseClicked(ImGuiMouseButton_Right)) {
+    state.playback.reset();
+    return;
+  }
+  const auto pending = *state.playback;
+  if (ImGui::GetTime() < pending.due) return;
+  try {
+    SetFrame(state,pending.index);
+    state.playback = ScheduleCameraPlayback(state,pending.due);
+  } catch (const std::exception& error) {
+    state.playback.reset();
+    state.navigation_notice = error.what();
+  }
 }
 
 void ClearIssueReview(CameraLidarPreview& state)
@@ -489,6 +531,21 @@ void DrawFrameNavigation(CameraLidarPreview& state)
   ImGui::BeginDisabled(!has_next);
   const bool next = ImGui::Button(next_label);
   ImGui::EndDisabled();
+  if (!state.issue && !state.show_summary && !state.show_bev && (state.previous_frame || state.next_frame)) {
+    const auto* playback_label = state.playback ? "Pause" : "Play";
+    SameLineIfFits(playback_label);
+    ImGui::BeginDisabled(report_job.Active() || (!state.next_frame && !state.playback));
+    if (ImGui::Button(playback_label)) {
+      if (state.playback) state.playback.reset();
+      else {
+        state.preferred_camera = state.frame.cameras[state.camera].channel;
+        state.playback = ScheduleCameraPlayback(state,ImGui::GetTime());
+        if (!state.playback) state.navigation_notice = "No later frame for this camera in the current recording.";
+      }
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Play this camera at the recorded scan intervals.");
+  }
   bool jump = false;
   if (!state.issue && state.report && !GetFusionSummary(*state.report) && SelectedDetector(state.results, state.source)) {
     SameLineIfFits("Next false positive");
@@ -499,6 +556,7 @@ void DrawFrameNavigation(CameraLidarPreview& state)
   ImGui::EndDisabled();
 
   if (previous || next || jump) {
+    state.playback.reset();
     try {
       if (state.issue) {
         const auto position = state.issue->position;
@@ -1237,6 +1295,7 @@ void LoadCamera(CameraLidarPreview& state)
 {
   state.texture = {};
   state.points.clear();
+  state.points_ready = false;
   state.error.clear();
   RefreshRoadFrame(state);
   const auto& camera = state.frame.cameras[state.camera];
@@ -1256,8 +1315,8 @@ void LoadCamera(CameraLidarPreview& state)
     if (!state.renderer) state.renderer = studio::render::CreateOpenGLRenderer();
     state.texture = state.renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows);
     if (!state.scan) state.scan = LoadFramePoints(MakeLidarFrame(state.frame)).points;
-    state.points = Project(*state.scan, geometry);
   } catch (const std::exception& problem) {
+    state.playback.reset();
     state.error = problem.what();
   }
 }
@@ -1540,6 +1599,14 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   if (!state.texture.handle) return;
   const auto* road = state.show_road && state.road_frame ? &*state.road_frame : nullptr;
   if (road) DrawRoadLegend(*road);
+  if (state.show_points && !state.points_ready && state.scan) {
+    state.points_ready = true;
+    try { state.points = Project(*state.scan,*state.frame.cameras[state.camera].geometry); }
+    catch (const std::exception& error) {
+      state.playback.reset();
+      state.error = error.what();
+    }
+  }
   const auto [width, height] = state.frame.cameras[state.camera].geometry->image_size;
   double first{}, span = 1.;
   if (state.show_points && !state.points.empty()) {
@@ -1715,6 +1782,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (!ImGui::BeginPopupModal(Title)) return;
   state.viewport_size = size;
 
+  AdvanceCameraPlayback(state);
   DrawFrameNavigation(state);
   if (state.frame.cameras.size() > 1) {
     ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x, 1.f, 210.f));
