@@ -14,6 +14,8 @@
   "inspected_vehicle": {"instance_id": 26024, "class": "car", "first_observed_scan": 295, "last_observed_scan": 540, "observations": 50},
   "world_trail": {"position_source":"Center of the observed voxel bounds transformed through the matched rectified camera pose and Velodyne calibration",
                   "checked_instance_id":26024,"checked_scan":480,"observed_positions_through_scan":38},
+  "fixed_frame": {"origin_scan":100,"axes":"KITTI-360 world","lidar_path_length_m":291.777,
+                  "position_at_scan_385_m":[-91.952,145.176,18.537],"heading_at_scan_385_deg":135.520},
   "checked_original_volumes": [100, 205, 575],
   "original_capture_indices": [197, 724],
   "capture_index_source": "Published kitti_360_match.txt; all 96 voxel ego2global matrices matched the aligned KITTI-360 camera pose rows",

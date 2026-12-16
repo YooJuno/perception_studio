@@ -52,6 +52,7 @@ struct Recording {
   std::vector<Frame> frames;
   std::vector<Track> tracks;
   std::unordered_map<unsigned,Class> classes;
+  bool hasWorldPoses{};
 };
 
 struct Voxel {
@@ -63,7 +64,7 @@ struct Voxel {
 FusionReportJob job;
 std::optional<Recording> recording;
 std::string error;
-bool show{}, playing{}, onlyTrack{}, trail{true};
+bool show{}, playing{}, onlyTrack{}, trail{true}, fixedFrame{};
 int frame{}, loadedFrame{-1}, selectedTrack{-1}, visibility{};
 double playClock{}, playTime{};
 ImGuiTextFilter trackFilter;
@@ -71,7 +72,39 @@ std::vector<Voxel> voxels;
 std::size_t visibleVoxels{}, shownPositions{};
 render::Scene scene;
 render::Camera camera = initial;
+render::Camera fixedCamera;
 std::unique_ptr<render::Renderer> renderer;
+
+studio::Vec3 SensorPosition(const std::array<double,16>& pose)
+{
+  return {pose[3],pose[7],pose[11]};
+}
+
+studio::Vec3 TransformPoint(const std::array<double,16>& pose, studio::Vec3 p)
+{
+  return {pose[0]*p.x+pose[1]*p.y+pose[2]*p.z+pose[3],
+          pose[4]*p.x+pose[5]*p.y+pose[6]*p.z+pose[7],
+          pose[8]*p.x+pose[9]*p.y+pose[10]*p.z+pose[11]};
+}
+
+render::Camera FitFixedView(const Recording& input)
+{
+  const auto origin = SensorPosition(*input.frames.front().worldFromVelodyne);
+  auto lower = studio::Vec3{}, upper = studio::Vec3{};
+  for (const auto& view : input.frames) {
+    const auto& pose = *view.worldFromVelodyne;
+    for (const double x : {0.,51.2}) {
+      for (const double y : {-25.6,25.6}) {
+        const auto point = render::Sub(TransformPoint(pose,{x,y,0.}),origin);
+        lower = {std::min(lower.x,point.x),std::min(lower.y,point.y),std::min(lower.z,point.z)};
+        upper = {std::max(upper.x,point.x),std::max(upper.y,point.y),std::max(upper.z,point.z)};
+      }
+    }
+  }
+  const auto center = render::Scale(render::Add(lower,upper),.5);
+  const auto extent = std::max(upper.x-lower.x, upper.y-lower.y);
+  return {center,.55f,.65f,static_cast<float>(extent*1.05),true};
+}
 
 Recording ReadRecording(const fs::path& file)
 {
@@ -97,11 +130,17 @@ Recording ReadRecording(const fs::path& file)
         time <= previous || count > 256*256*32)
       throw std::runtime_error("Invalid frame in the OccTrack360 index");
     std::optional<std::array<double,16>> world;
-    if (item.contains("world_from_velodyne")) world = item.at("world_from_velodyne").get<std::array<double,16>>();
+    if (item.contains("world_from_velodyne")) {
+      world = item.at("world_from_velodyne").get<std::array<double,16>>();
+      if (!std::all_of(world->begin(),world->end(),[](double value) { return std::isfinite(value); }))
+        throw std::runtime_error("Invalid Velodyne pose in the OccTrack360 index");
+    }
     result.frames.push_back({path,item.at("recorded_frame").get<int>(),item.at("capture_frame").get<int>(),time,count,world});
     previous = time;
   }
   if (result.frames.empty()) throw std::runtime_error("The OccTrack360 recording has no frames");
+  result.hasWorldPoses = std::all_of(result.frames.begin(),result.frames.end(),
+                                   [](const auto& view) { return view.worldFromVelodyne.has_value(); });
   for (const auto& item : data.at("tracks")) {
     auto frames = item.at("frames").get<std::vector<int>>();
     if (frames.empty() || !std::is_sorted(frames.begin(),frames.end()) || frames.front() < 0 ||
@@ -124,9 +163,10 @@ void LoadRecording(const fs::path& file)
   recording = ReadRecording(file);
   frame = 0;
   loadedFrame = selectedTrack = -1;
-  playing = onlyTrack = false;
+  playing = onlyTrack = fixedFrame = false;
   visibility = 0;
   camera = initial;
+  if (recording->hasWorldPoses) fixedCamera = FitFixedView(*recording);
   trackFilter.Clear();
   error.clear();
 }
@@ -189,7 +229,10 @@ void AddTrail(const Recording& input, const Track& track)
   int previousFrame = -2;
   for (std::size_t index = 0; index < track.frames.size() && track.frames[index] <= frame; ++index) {
     const int observed = track.frames[index];
-    const auto point = InSensorFrame(*current.worldFromVelodyne, track.worldPositions[index]);
+    const auto& world = track.worldPositions[index];
+    const auto point = fixedFrame
+        ? render::Sub({world[0],world[1],world[2]},SensorPosition(*input.frames.front().worldFromVelodyne))
+        : InSensorFrame(*current.worldFromVelodyne,world);
     if (observed == previousFrame+1 && input.frames[observed].time-input.frames[previousFrame].time <= 1.2)
       render::Line(scene,previous,point,color);
     scene.points.push_back(render::V(point,color));
@@ -199,21 +242,46 @@ void AddTrail(const Recording& input, const Track& track)
   }
 }
 
+void AddSensorPath(const Recording& input, studio::Vec3 origin, const std::array<double,16>& pose)
+{
+  constexpr render::Color pathColor{.51f,.78f,.96f,1.f};
+  constexpr render::Color sensorColor{.23f,.86f,1.f,1.f};
+  studio::Vec3 previous{};
+  for (int index = 1; index <= frame; ++index) {
+    const auto point = render::Sub(SensorPosition(*input.frames[index].worldFromVelodyne),origin);
+    render::Line(scene,previous,point,pathColor);
+    previous = point;
+  }
+  render::Triangle(scene,TransformPoint(pose,{3.6,0.,.35}),TransformPoint(pose,{-1.4,1.65,.35}),
+                   TransformPoint(pose,{-1.4,-1.65,.35}),sensorColor);
+}
+
 void UpdateScene(const Recording& input)
 {
   static int prevTrack{-2}, prevVisibility{-1};
-  static bool prevOnly{}, prevTrail{};
+  static bool prevOnly{}, prevTrail{}, prevFixed{};
   if (loadedFrame == frame && prevTrack == selectedTrack && prevVisibility == visibility &&
-      prevOnly == onlyTrack && prevTrail == trail) return;
+      prevOnly == onlyTrack && prevTrail == trail && prevFixed == fixedFrame) return;
   if (loadedFrame != frame) ReadVoxels(input,frame);
   prevTrack = selectedTrack;
   prevVisibility = visibility;
   prevOnly = onlyTrack;
   prevTrail = trail;
+  prevFixed = fixedFrame;
   const unsigned mask = visibility > 0 ? 1U << (visibility-1) : 0;
   const auto focused = selectedTrack < 0 ? 0 : input.tracks.at(selectedTrack).id;
+  studio::Vec3 origin{};
+  std::array<double,16> pose{};
+  if (fixedFrame) {
+    origin = SensorPosition(*input.frames.front().worldFromVelodyne);
+    pose = *input.frames.at(frame).worldFromVelodyne;
+    pose[3] -= origin.x;
+    pose[7] -= origin.y;
+    pose[11] -= origin.z;
+  }
   scene.points.clear();
   scene.lines.clear();
+  scene.triangles.clear();
   scene.points.reserve(voxels.size());
   for (const auto& voxel : voxels) {
     const bool chosen = focused && voxel.track == focused;
@@ -224,12 +292,13 @@ void UpdateScene(const Recording& input)
     auto color = input.classes.at(voxel.label).color;
     if (chosen) color = {1.f,.91f,.42f,1.f};
     else if (focused) color = {.3f*color.r,.3f*color.g,.3f*color.b,1.f};
-    scene.points.push_back(render::V(position,color));
+    scene.points.push_back(render::V(fixedFrame ? TransformPoint(pose,position) : position,color));
   }
   visibleVoxels = scene.points.size();
   shownPositions = 0;
   if (trail && selectedTrack >= 0) AddTrail(input,input.tracks.at(selectedTrack));
-  render::Line(scene,{0,0,0},{3,0,0},{.96f,.36f,.32f,1});
+  if (fixedFrame) AddSensorPath(input,origin,pose);
+  else render::Line(scene,{0,0,0},{3,0,0},{.96f,.36f,.32f,1});
   ++scene.revision;
 }
 
@@ -299,16 +368,22 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
   SameLineIfFits("Drive 06 · Scan 000000");
   ImGui::Text("Drive 06 · Scan %06d · %.1f s",data.frames.at(frame).source,data.frames.at(frame).time);
   ImGui::SetItemTooltip("Original KITTI-360 capture %010d", data.frames.at(frame).capture);
+  if (data.hasWorldPoses) {
+    SameLineIfFits("Fixed frame");
+    ImGui::Checkbox("Fixed frame",&fixedFrame);
+    ImGui::SetItemTooltip("Keep the scene in KITTI-360 world coordinates and move the LiDAR pose.");
+  }
   constexpr const char* views[]{"All labelled voxels", "Camera-visible voxels", "Left fisheye frustum", "Right fisheye frustum", "Front camera frustum"};
   ImGui::SetNextItemWidth(174.f);
   ImGui::Combo("##OccTrack360 visibility",&visibility,views,IM_ARRAYSIZE(views));
   SameLineIfFits("00000000000000000000");
   SeekTrack(data);
   SameLineIfFits("Top view");
-  ImGui::Checkbox("Top view",&camera.top);
+  auto& viewCamera = fixedFrame ? fixedCamera : camera;
+  ImGui::Checkbox("Top view",&viewCamera.top);
   UpdateScene(data);
   if (!renderer) renderer = render::CreateOpenGLRenderer();
-  DrawLabelSceneViewport(*renderer,scene,camera,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.57f});
+  DrawLabelSceneViewport(*renderer,scene,viewCamera,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.57f});
   if (shownPositions) ImGui::TextDisabled("%zu voxels shown  ·  %zu observed positions",visibleVoxels,shownPositions);
   else ImGui::TextDisabled("%zu voxels shown  ·  20 cm cells",visibleVoxels);
   SameLineIfFits("Camera + LiDAR…");
@@ -337,7 +412,7 @@ void DrawOccTrack360(const fs::path& home)
   ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,{.5f,.5f});
   ImGui::SetNextWindowSize({std::min(viewport->WorkSize.x-25,940.f),0},ImGuiCond_Appearing);
   if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
-  const bool missingTrail = recording && !recording->frames.front().worldFromVelodyne;
+  const bool missingTrail = recording && !recording->hasWorldPoses;
   if (job.Active()) {
     const auto progress = job.SurroundProgress();
     ImGui::TextUnformatted(progress.empty() ? "Preparing the drive…" : progress.c_str());
