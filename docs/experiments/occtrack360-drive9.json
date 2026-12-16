@@ -1,0 +1,21 @@
+{
+  "dataset": "YouthZestLin/OccTrack360",
+  "revision": "0b0d6ad290408819694ab821fe26318494c477c7",
+  "scene": "2013_05_28_drive_0009_sync",
+  "label_split": "validation/npz_for_fisheye",
+  "label_scans": [80, 1275],
+  "original_capture_indices": [165, 1365],
+  "label_frame_count": 240,
+  "duration_s": 125.074218337,
+  "pose_path_length_m": 1251.45025262,
+  "voxel_m": 0.2,
+  "occupied_voxel_observations": 24086517,
+  "vehicle_and_pedestrian_track_ids": 151,
+  "available_sensor_assets_in_clip": {"front_camera": 103, "left_fisheye": 108, "right_fisheye": 43, "lidar": 71},
+  "frames_with_camera": 181,
+  "static_map": {"resolution_m": 0.4, "minimum_label_frames": 2, "cells": 1193034},
+  "verified_sensor_frames": [
+    {"label_scan": 905, "original_capture": 991, "lidar_points": 119793, "track": 26061, "front_label_cells": 672, "left_label_cells": 499},
+    {"label_scan": 1245, "original_capture": 1335, "lidar_points": 121014, "track": 24001, "front_label_cells": 5, "left_label_cells": 5}
+  ]
+}

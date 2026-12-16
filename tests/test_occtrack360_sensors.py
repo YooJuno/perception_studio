@@ -30,7 +30,7 @@ class OccTrack360SensorTest(unittest.TestCase):
             catalog.write_text(json.dumps({"frames":[{"frame":1,"file":label.name,
                                                       "sha256":sha256(label.read_bytes()).hexdigest()}]}))
             points = np.array([[.1,0.,0.],[.3,0.,0.],[.4,0.,0.],[-.1,0.,0.]]) + sensors.ORIGIN
-            with patch.multiple(sensors, GRID=(2,1,1), LABEL_CATALOG=catalog):
-                cells, observed = sensors.labelled_instance(root / "sensors",1,7,points)
+            with patch.object(sensors,"GRID",(2,1,1)):
+                cells, observed = sensors.labelled_instance(root / "sensors",1,7,points,catalog)
             np.testing.assert_allclose(cells, np.array([[.1,.1,.1]]) + sensors.ORIGIN)
             np.testing.assert_array_equal(observed,points[:2])

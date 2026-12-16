@@ -8,7 +8,7 @@
 
 namespace perception {
 inline void DrawLabelSceneViewport(studio::render::Renderer& renderer, const studio::render::Scene& scene,
-                                   studio::render::Camera& camera, ImVec2 area)
+                                   studio::render::Camera& camera, ImVec2 area, float maxDistance = 240.f)
 {
   if (area.x <= 0 || area.y <= 0) return;
   const auto origin = ImGui::GetCursorScreenPos();
@@ -29,7 +29,7 @@ inline void DrawLabelSceneViewport(studio::render::Renderer& renderer, const stu
     }
   }
   if (ImGui::IsItemHovered() && input.MouseWheel != 0.f)
-    camera.distance = std::clamp(camera.distance*std::pow(.9f, input.MouseWheel), 1.5f, 240.f);
+    camera.distance = std::clamp(camera.distance*std::pow(.9f, input.MouseWheel), 1.5f, maxDistance);
   if (!ImGui::IsItemVisible()) return;
   const auto texture = renderer.Draw(scene, camera, int(area.x*input.DisplayFramebufferScale.x),
                                      int(area.y*input.DisplayFramebufferScale.y));

@@ -1,6 +1,7 @@
 """Retrieve one OccTrack360 sensor group and project its LiDAR into each camera."""
 
 import argparse
+from concurrent.futures import ThreadPoolExecutor
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -15,17 +16,15 @@ if __package__:
     from .camera_projection_cells import nearest_image_cells
     from .kitti360_calibration import matrix_rows, rectified_camera_from_velodyne, transform
     from .nuscenes_download import install_lock
-    from .occtrack360_sequence import CATALOG as LABEL_CATALOG, GRID, ORIGIN, VOXEL_M
+    from .occtrack360_sequence import CAMERA_STREAMS, DRIVES, GRID, ORIGIN, VOXEL_M, catalog_path, drive_cache
     from .parking_data import acquire
 else:
     from camera_projection_cells import nearest_image_cells
     from kitti360_calibration import matrix_rows, rectified_camera_from_velodyne, transform
     from nuscenes_download import install_lock
-    from occtrack360_sequence import CATALOG as LABEL_CATALOG, GRID, ORIGIN, VOXEL_M
+    from occtrack360_sequence import CAMERA_STREAMS, DRIVES, GRID, ORIGIN, VOXEL_M, catalog_path, drive_cache
     from parking_data import acquire
 
-CATALOG = Path(__file__).resolve().parents[1] / "config/occtrack360-drive6-sensors.json"
-CAMERAS = ("front", "left", "right")
 MAX_RANGE = 45.
 CELL_PIXELS = 4
 
@@ -94,8 +93,8 @@ def render(image, pixels, depth):
     return raw, overlay
 
 
-def labelled_instance(cache, frame, track, points):
-    catalog = json.loads(LABEL_CATALOG.read_bytes())
+def labelled_instance(cache, frame, track, points, label_catalog):
+    catalog = json.loads(label_catalog.read_bytes())
     source = next(row for row in catalog["frames"] if row["frame"] == frame)
     label_path = cache.parent / source["file"]
     if sha256(label_path.read_bytes()).hexdigest() != source["sha256"]:
@@ -131,30 +130,30 @@ def render_label(image, coordinates, original_width):
     return labeled
 
 
-def run(home, output, frame, track=0):
-    catalog = json.loads(CATALOG.read_bytes())
+def run(home, output, frame, track=0, drive=6):
+    catalog = json.loads(catalog_path(drive,sensors=True).read_bytes())
     group = catalog["frames"].get(str(frame), {})
-    if not any(name in group for name in CAMERAS):
-        raise ValueError("No camera image published for this scan in drive 06")
-    cache = home / "datasets/occtrack360/drive-0006/sensors"
+    if not any(name in group for name in CAMERA_STREAMS):
+        raise ValueError(f"No camera image published for this scan in drive {drive:02}")
+    cache = drive_cache(home,drive) / "sensors"
     cache.mkdir(parents=True, exist_ok=True)
     base = f"https://huggingface.co/datasets/{catalog['dataset']}/resolve/{catalog['revision']}/"
     artifacts = {file["file"]: (base+quote(file["member"],safe="/"),None,file["bytes"],file["sha256"])
                  for file in [*catalog["calibration"],*group.values()]}
     print(f"OccTrack360 sensor frame {frame:06d}",flush=True)
-    with install_lock(cache / ".lock"):
-        downloaded = {name: acquire(cache,name,artifacts=artifacts) for name in artifacts}
+    with install_lock(cache / ".lock",wait=True), ThreadPoolExecutor(max_workers=4) as pool:
+        downloaded = dict(zip(artifacts,pool.map(lambda name: acquire(cache,name,artifacts=artifacts),artifacts),strict=True))
     calibration = matrix_rows(cache / "calib_cam_to_pose.txt", ("image_00", "image_02", "image_03"))
     points = None
     if "lidar" in group:
         raw = np.fromfile(downloaded[group["lidar"]["file"]],dtype="<f4").reshape(-1,4)
         points = raw[np.isfinite(raw[:,:3]).all(axis=1),:3]
-    voxels, observed = labelled_instance(cache,frame,track,points) if track else (None,None)
+    voxels, observed = labelled_instance(cache,frame,track,points,catalog_path(drive)) if track else (None,None)
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".occtrack360-sensors-",dir=output.parent) as work:
         stage = Path(work)
         views = []
-        for camera in CAMERAS:
+        for camera in CAMERA_STREAMS:
             if camera not in group:
                 continue
             asset = group[camera]
@@ -182,7 +181,7 @@ def run(home, output, frame, track=0):
             views.append(dict(name=camera, projected=len(pixels), selected_label_pixels=projected_label,
                               selected_return_pixels=projected_observed,
                               image_sha256=asset["sha256"]))
-        result = dict(type="OccTrack360Sensors",schema_version=2,source_frame=frame,
+        result = dict(type="OccTrack360Sensors",schema_version=2,drive=drive,source_frame=frame,
                       capture_frame=catalog["capture_indices"][str(frame)],scene=catalog["scene"],
                       revision=catalog["revision"],views=views,lidar_points=len(points) if points is not None else 0,
                       lidar_sha256=group.get("lidar",{}).get("sha256"), range_m=MAX_RANGE, track_id=track)
@@ -198,11 +197,12 @@ if __name__ == "__main__":
     parser.add_argument("home",type=Path)
     parser.add_argument("--frame",type=int,required=True)
     parser.add_argument("--track",type=int,default=0)
+    parser.add_argument("--drive",type=int,choices=DRIVES,default=6)
     parser.add_argument("--output",type=Path,required=True)
     args = parser.parse_args()
     try:
         if not 0 <= args.track <= 0xffffffff:
             raise ValueError("Invalid OccTrack360 instance ID")
-        print(run(args.home,args.output,args.frame,args.track))
+        print(run(args.home,args.output,args.frame,args.track,args.drive))
     except (OSError,ValueError,KeyError,StopIteration) as error:
         parser.exit(1,f"OccTrack360 sensor view: {error}\n")

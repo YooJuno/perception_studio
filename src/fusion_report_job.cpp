@@ -163,9 +163,9 @@ void FusionReportJob::StartParkOccOdometry(const fs::path& home, const fs::path&
   StartReport(home, runs, {"--runner", lidar_viewer::ExecutablePath().u8string()}, "parkocc_odometry.py");
 }
 
-void FusionReportJob::StartOccTrack360(const fs::path& home)
+void FusionReportJob::StartOccTrack360(const fs::path& home, const fs::path& runs, int drive)
 {
-  StartReport(home, home / "occtrack360/runs", {}, "occtrack360_sequence.py");
+  StartReport(home,runs,{"--drive",std::to_string(drive)},"occtrack360_sequence.py");
 }
 
 void FusionReportJob::StartOccTrack360StaticMap(const fs::path& source, const fs::path& runs)
@@ -173,9 +173,9 @@ void FusionReportJob::StartOccTrack360StaticMap(const fs::path& source, const fs
   StartReport(source,runs,{},"occtrack360_static_map.py");
 }
 
-void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int frame, std::uint32_t track)
+void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int drive, int frame, std::uint32_t track)
 {
-  StartReport(home, home / "occtrack360/sensor-runs", {"--frame", std::to_string(frame), "--track", std::to_string(track)},
+  StartReport(home, home / "occtrack360/sensor-runs", {"--drive",std::to_string(drive),"--frame",std::to_string(frame),"--track",std::to_string(track)},
               "occtrack360_sensors.py");
 }
 

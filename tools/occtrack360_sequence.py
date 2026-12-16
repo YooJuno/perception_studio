@@ -22,11 +22,12 @@ else:
     from parking_data import acquire
 
 ROOT = Path(__file__).resolve().parents[1]
-CATALOG = ROOT / "config/occtrack360-drive6.json"
+DRIVES = (6, 9)
 GRID = (256, 256, 32)
 ORIGIN = (0., -25.6, -2.)
 VOXEL_M = .2
 CAMERA_MASKS = ("mask_camera", "Left_infov", "Right_infov", "Perspective_infov")
+CAMERA_STREAMS = ("front", "left", "right")
 RECORD = np.dtype([("x", "u1"), ("y", "u1"), ("z", "u1"), ("class_id", "<u2"), ("track_id", "<u4"), ("flags", "u1")])
 TRACKED_CLASSES = {10, 11, 13, 15, 16, 18, 20, 30, 31, 32, *range(252, 260)}
 
@@ -52,8 +53,17 @@ def capture_indices(path, scene):
     return indices
 
 
-def acquire_sequence(home, catalog):
-    folder = home / "datasets/occtrack360/drive-0006"
+def catalog_path(drive, sensors=False):
+    suffix = "-sensors" if sensors else ""
+    return ROOT / f"config/occtrack360-drive{drive}{suffix}.json"
+
+
+def drive_cache(home, drive):
+    return home / f"datasets/occtrack360/drive-{drive:04}"
+
+
+def acquire_sequence(home, drive, catalog):
+    folder = drive_cache(home,drive)
     folder.mkdir(parents=True, exist_ok=True)
     base = f"https://huggingface.co/datasets/{catalog['dataset']}/resolve/{catalog['revision']}/"
     artifacts = {}
@@ -110,9 +120,10 @@ def observed_world_center(voxels, pose):
     return (pose[:3,:3] @ center+pose[:3,3]).tolist()
 
 
-def run(home, output):
-    catalog = json.loads(CATALOG.read_bytes())
-    folder = acquire_sequence(home, catalog)
+def run(home, output, drive=6):
+    catalog = json.loads(catalog_path(drive).read_bytes())
+    cameras = json.loads(catalog_path(drive,sensors=True).read_bytes())["frames"]
+    folder = acquire_sequence(home,drive,catalog)
     class_data = yaml.safe_load((folder / "classes.yaml").read_bytes())
     classes = {int(key): dict(name=name, rgb=class_data["color_map"][key][::-1])
                for key, name in class_data["labels"].items()}
@@ -137,6 +148,7 @@ def run(home, output):
             packed.tofile(stage / filename)
             frames.append(dict(recorded_frame=row["frame"], capture_frame=capture, time_s=(stamp-stamps[0])/1e9,
                                voxels=len(packed), file=filename, source_sha256=row["sha256"],
+                               camera_available=any(name in cameras.get(str(row["frame"]),{}) for name in CAMERA_STREAMS),
                                world_from_velodyne=pose.reshape(-1).tolist()))
             dynamic = packed[(packed["track_id"] > 0) & np.isin(packed["class_id"], sorted(TRACKED_CLASSES))]
             for track in np.unique(dynamic["track_id"]):
@@ -148,7 +160,7 @@ def run(home, output):
                       world_positions_m=list(entry["observations"].values()))
                  for track, entry in tracks.items()]
         index.sort(key=lambda row: (-len(row["frames"]), row["id"]))
-        report = dict(type="OccTrack360", schema_version=2, scene=catalog["scene"], revision=catalog["revision"],
+        report = dict(type="OccTrack360", schema_version=2, drive=drive, scene=catalog["scene"], revision=catalog["revision"],
                       origin_m=ORIGIN, voxel_m=VOXEL_M, shape=GRID, record_bytes=RECORD.itemsize,
                       clock="KITTI-360 Velodyne recording time", classes=classes, tracks=index, frames=frames)
         (stage / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
@@ -162,8 +174,9 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("home", type=Path)
     parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--drive",type=int,choices=DRIVES,default=6)
     args = parser.parse_args()
     try:
-        print(run(args.home, args.output))
+        print(run(args.home,args.output,args.drive))
     except (OSError, ValueError, KeyError, IndexError) as error:
         parser.exit(1, f"OccTrack360: {error}\n")

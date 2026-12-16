@@ -25,6 +25,17 @@ namespace render = studio::render;
 using Json = nlohmann::json;
 constexpr render::Camera initial{{20.,0.,-.3},.55f,.65f,67.f,false};
 constexpr std::size_t recordSize = 10;
+struct Drive {
+  int id;
+  const char* name;
+  const char* scene;
+  const char* cache;
+  const char* summary;
+};
+constexpr Drive drives[]{
+  {6,"Drive 06","2013_05_28_drive_0006_sync","runs","96 labelled frames  ·  Approx. 23 MB download"},
+  {9,"Drive 09","2013_05_28_drive_0009_sync","drive-0009/runs","240 labelled frames  ·  Approx. 59 MB download"}
+};
 
 struct Frame {
   fs::path file;
@@ -33,6 +44,7 @@ struct Frame {
   double time;
   std::size_t count;
   std::optional<std::array<double,16>> worldFromVelodyne;
+  bool cameraAvailable;
 };
 
 struct Track {
@@ -71,7 +83,7 @@ std::string error;
 enum class ViewMode { Lidar, Fixed, StaticMap };
 ViewMode mode = ViewMode::Lidar;
 bool show{}, playing{}, onlyTrack{}, trail{true};
-int frame{}, loadedFrame{-1}, selectedTrack{-1}, visibility{};
+int frame{}, loadedFrame{-1}, selectedTrack{-1}, visibility{}, chosenDrive{};
 double playClock{}, playTime{};
 ImGuiTextFilter trackFilter;
 std::vector<Voxel> voxels;
@@ -79,6 +91,7 @@ std::size_t visibleVoxels{}, shownPositions{}, shownMapCells{};
 render::Scene scene;
 render::Camera camera = initial;
 render::Camera fixedCamera;
+float fixedMaxDistance = 240.f;
 std::unique_ptr<render::Renderer> renderer;
 
 studio::Vec3 SensorPosition(const std::array<double,16>& pose)
@@ -112,13 +125,14 @@ render::Camera FitFixedView(const Recording& input)
   return {center,.55f,.65f,static_cast<float>(extent*1.05),true};
 }
 
-Recording ReadRecording(const fs::path& file)
+Recording ReadRecording(const fs::path& file, const Drive& drive)
 {
   if (fs::file_size(file) > 8*1024*1024) throw std::runtime_error("The OccTrack360 index is too large");
   std::ifstream input(file);
   const auto data = Json::parse(input);
   if (data.at("type") != "OccTrack360" || data.at("schema_version") != 2 || data.at("record_bytes") != recordSize)
-    throw std::runtime_error("Prepare drive 06 again to use the published capture index");
+    throw std::runtime_error("Prepare the drive again to use the published capture index");
+  if (data.at("scene") != drive.scene) throw std::runtime_error("The prepared recording belongs to a different drive");
   Recording result{file.parent_path(), data.at("voxel_m").get<float>(), data.at("origin_m").get<std::array<float,3>>()};
   if (result.voxel != .2f || result.origin != std::array<float,3>{0.f,-25.6f,-2.f})
     throw std::runtime_error("Unexpected OccTrack360 grid geometry");
@@ -141,7 +155,8 @@ Recording ReadRecording(const fs::path& file)
       if (!std::all_of(world->begin(),world->end(),[](double value) { return std::isfinite(value); }))
         throw std::runtime_error("Invalid Velodyne pose in the OccTrack360 index");
     }
-    result.frames.push_back({path,item.at("recorded_frame").get<int>(),item.at("capture_frame").get<int>(),time,count,world});
+    result.frames.push_back({path,item.at("recorded_frame").get<int>(),item.at("capture_frame").get<int>(),time,
+                             count,world,item.value("camera_available",true)});
     previous = time;
   }
   if (result.frames.empty()) throw std::runtime_error("The OccTrack360 recording has no frames");
@@ -167,7 +182,7 @@ Recording ReadRecording(const fs::path& file)
 
 void LoadRecording(const fs::path& file)
 {
-  recording = ReadRecording(file);
+  recording = ReadRecording(file,drives[chosenDrive]);
   staticMap.Reset(file);
   frame = 0;
   loadedFrame = selectedTrack = -1;
@@ -175,7 +190,10 @@ void LoadRecording(const fs::path& file)
   mode = ViewMode::Lidar;
   visibility = 0;
   camera = initial;
-  if (recording->hasWorldPoses) fixedCamera = FitFixedView(*recording);
+  if (recording->hasWorldPoses) {
+    fixedCamera = FitFixedView(*recording);
+    fixedMaxDistance = std::max(240.f,fixedCamera.distance*1.5f);
+  }
   trackFilter.Clear();
   error.clear();
 }
@@ -438,8 +456,8 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
     playing = false;
     frame = ordinal-1;
   }
-  SameLineIfFits("Drive 06 · Scan 000000");
-  ImGui::Text("Drive 06 · Scan %06d · %.1f s",data.frames.at(frame).source,data.frames.at(frame).time);
+  SameLineIfFits("Scan 000000 · 000.0 s");
+  ImGui::Text("Scan %06d · %.1f s",data.frames.at(frame).source,data.frames.at(frame).time);
   ImGui::SetItemTooltip("Original KITTI-360 capture %010d", data.frames.at(frame).capture);
   if (data.hasWorldPoses) {
     SameLineIfFits("000000000000000");
@@ -467,17 +485,30 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
   SameLineIfFits("Top view");
   auto& viewCamera = mode == ViewMode::Lidar ? camera : fixedCamera;
   ImGui::Checkbox("Top view",&viewCamera.top);
+  if (mode != ViewMode::Lidar) {
+    SameLineIfFits("Center LiDAR");
+    if (ImGui::SmallButton("Center LiDAR")) {
+      const auto current = SensorPosition(*data.frames[frame].worldFromVelodyne);
+      viewCamera.target = render::Sub(current,SensorPosition(*data.frames.front().worldFromVelodyne));
+      viewCamera.distance = std::min(viewCamera.distance,95.f);
+    }
+    ImGui::SetItemTooltip("Center the view at the LiDAR position for this scan.");
+  }
   UpdateScene(data);
   if (!renderer) renderer = render::CreateOpenGLRenderer();
-  DrawLabelSceneViewport(*renderer,scene,viewCamera,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.57f});
+  DrawLabelSceneViewport(*renderer,scene,viewCamera,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.57f},
+                         mode == ViewMode::Lidar ? 240.f : fixedMaxDistance);
   if (mode != ViewMode::Lidar && viewCamera.top && ImGui::IsItemVisible()) DrawTopViewPath(data,viewCamera);
   if (shownMapCells) ImGui::TextDisabled("%zu static cells  ·  %zu tracked voxels",shownMapCells,visibleVoxels);
   else if (shownPositions) ImGui::TextDisabled("%zu voxels shown  ·  %zu observed positions",visibleVoxels,shownPositions);
   else ImGui::TextDisabled("%zu voxels shown  ·  20 cm cells",visibleVoxels);
   SameLineIfFits("Camera + LiDAR…");
-  ImGui::BeginDisabled(playing || home.empty());
+  const auto& current = data.frames.at(frame);
+  ImGui::BeginDisabled(playing || home.empty() || !current.cameraAvailable);
   const auto track = selectedTrack < 0 ? 0U : data.tracks.at(selectedTrack).id;
-  DrawOccTrack360Sensors(home,data.frames.at(frame).source,track);
+  DrawOccTrack360Sensors(home,drives[chosenDrive].id,current.source,track);
+  if (!current.cameraAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("No camera image published for this scan");
   ImGui::EndDisabled();
   if (mode == ViewMode::StaticMap) {
     if (staticMap.Active()) ImGui::TextDisabled("Building the static map…");
@@ -486,6 +517,20 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
       if (ImGui::SmallButton("Retry static map")) OpenStaticMap(data,home);
     }
   }
+}
+
+fs::path DriveRuns(const fs::path& home)
+{
+  return home / "occtrack360" / drives[chosenDrive].cache;
+}
+
+void LoadCachedDrive(const fs::path& home)
+{
+  if (home.empty()) return;
+  try {
+    const auto file = Latest(DriveRuns(home));
+    if (!file.empty()) LoadRecording(file);
+  } catch (const std::exception& problem) { error = problem.what(); }
 }
 }
 
@@ -498,32 +543,53 @@ void DrawOccTrack360(const fs::path& home)
   constexpr auto title = "OccTrack360 occupancy tracking";
   try {
     if (const auto file = job.Poll()) LoadRecording(*file);
-    if (show && !recording && !home.empty()) {
-      const auto file = Latest(home / "occtrack360/runs");
-      if (!file.empty()) LoadRecording(file);
-    }
   } catch (const std::exception& problem) { error = problem.what(); }
-  if (std::exchange(show,false)) ImGui::OpenPopup(title);
+  if (std::exchange(show,false)) {
+    if (!recording && !job.Active()) LoadCachedDrive(home);
+    ImGui::OpenPopup(title);
+  }
   const auto viewport = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,{.5f,.5f});
   ImGui::SetNextWindowSize({std::min(viewport->WorkSize.x-25,940.f),0},ImGuiCond_Appearing);
   if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  ImGui::BeginDisabled(job.Active());
+  ImGui::SetNextItemWidth(132.f);
+  if (ImGui::BeginCombo("##OccTrack360 drive",drives[chosenDrive].name)) {
+    for (int index = 0; index < IM_ARRAYSIZE(drives); ++index) {
+      if (ImGui::Selectable(drives[index].name,index == chosenDrive) && index != chosenDrive) {
+        chosenDrive = index;
+        recording.reset();
+        staticMap.Reset();
+        playing = false;
+        error.clear();
+        LoadCachedDrive(home);
+      }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::EndDisabled();
   const bool missingTrail = recording && !recording->hasWorldPoses;
   if (job.Active()) {
+    SameLineIfFits("Preparing the drive…");
     const auto progress = job.SurroundProgress();
     ImGui::TextUnformatted(progress.empty() ? "Preparing the drive…" : progress.c_str());
     SameLineIfFits("Cancel");
     if (ImGui::Button("Cancel")) job.Cancel();
   } else if (!recording || !error.empty() || missingTrail) {
-    if (!recording) ImGui::TextDisabled("KITTI-360 drive 06  ·  96 labelled frames  ·  Approx. 23 MB download");
+    if (!recording) {
+      SameLineIfFits(drives[chosenDrive].summary);
+      ImGui::TextDisabled("%s",drives[chosenDrive].summary);
+      SameLineIfFits("Prepare drive");
+    }
     ImGui::BeginDisabled(home.empty());
-    if (ImGui::Button(missingTrail ? "Prepare track trails" : "Prepare drive 06")) {
-      try { job.StartOccTrack360(home); error.clear(); }
+    if (ImGui::Button(missingTrail ? "Prepare track trails" : "Prepare drive")) {
+      try { job.StartOccTrack360(home,DriveRuns(home),drives[chosenDrive].id); error.clear(); }
       catch (const std::exception& problem) { error = problem.what(); }
     }
     ImGui::EndDisabled();
   }
   if (recording && !job.Active()) {
+    if (error.empty() && !missingTrail) SameLineIfFits("Pause");
     try { DrawRecording(*recording,viewport,home); }
     catch (const std::exception& problem) { error = problem.what(); }
   }

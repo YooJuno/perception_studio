@@ -22,17 +22,17 @@ MAX_EXTRACTED = 20 * 1024**3
 
 
 @contextmanager
-def install_lock(path):
+def install_lock(path, *, wait=False):
     with path.open("a+b") as lock:
         if os.name == "nt":
             import msvcrt
             lock.write(b"0")
             lock.flush()
             lock.seek(0)
-            msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            msvcrt.locking(lock.fileno(), msvcrt.LK_LOCK if wait else msvcrt.LK_NBLCK, 1)
         else:
             import fcntl
-            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            fcntl.flock(lock, fcntl.LOCK_EX if wait else fcntl.LOCK_EX | fcntl.LOCK_NB)
         yield
 
 

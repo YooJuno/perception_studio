@@ -22,7 +22,7 @@ FusionReportJob job;
 Json report;
 fs::path resultFolder, shown;
 std::string error;
-int camera{}, requested{};
+int camera{}, requested{}, requestedDrive{};
 std::uint32_t requestedTrack{};
 enum class Layer { Image, Lidar, Track, TrackReturns };
 Layer layer = Layer::Lidar;
@@ -40,9 +40,15 @@ const char* CameraTitle(const std::string& name)
 void Start(const fs::path& home)
 {
   try {
-    job.StartOccTrack360Sensors(home, requested, requestedTrack);
+    job.StartOccTrack360Sensors(home,requestedDrive,requested,requestedTrack);
     error.clear();
   } catch (const std::exception& problem) { error = problem.what(); }
+}
+
+bool MatchedReport()
+{
+  return !report.is_null() && report.at("drive") == requestedDrive &&
+         report.at("source_frame") == requested && report.at("track_id") == requestedTrack;
 }
 
 void DrawImage(const fs::path& path, float viewportHeight)
@@ -105,23 +111,23 @@ void PollOccTrack360Sensors()
   } catch (const std::exception& problem) { error = problem.what(); }
 }
 
-void DrawOccTrack360Sensors(const fs::path& home, int frame, std::uint32_t track)
+void DrawOccTrack360Sensors(const fs::path& home, int drive, int frame, std::uint32_t track)
 {
   constexpr auto title = "OccTrack360 camera and LiDAR";
   if (ImGui::Button("Camera + LiDAR…")) {
     requested = frame;
     requestedTrack = track;
+    requestedDrive = drive;
     ImGui::OpenPopup(title);
-    if (!job.Active() && (report.is_null() || report.at("source_frame") != requested || report.at("track_id") != requestedTrack))
-      Start(home);
+    if (!job.Active() && !MatchedReport()) Start(home);
   }
   const auto viewport = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Always,{.5f,.5f});
   const auto width = std::min(viewport->WorkSize.x-26,940.f);
   ImGui::SetNextWindowSizeConstraints({width,0},{width,viewport->WorkSize.y-26});
   if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
-  ImGui::Text("Drive 06 · Scan %06d",requested);
-  const bool matched = !report.is_null() && report.at("source_frame") == requested && report.at("track_id") == requestedTrack;
+  ImGui::Text("Drive %02d · Scan %06d",requestedDrive,requested);
+  const bool matched = MatchedReport();
   if (matched) {
     SameLineIfFits("Camera capture 0000000000");
     ImGui::TextDisabled("Camera capture %010d", report.at("capture_frame").get<int>());
