@@ -40,6 +40,7 @@ struct SessionFrame {
   MetadataState ego_pose = MetadataState::Missing;
   MetadataState lidar_pose = MetadataState::Missing;
   std::optional<std::array<double, 16>> world_from_lidar;
+  std::optional<std::array<double, 16>> world_from_ego;
 };
 
 struct PreparedSession {

@@ -3,6 +3,7 @@
 #include "fusion_report_job.hpp"
 #include "fusion_results.hpp"
 #include "industrial_image.hpp"
+#include "occtrack360_ego_path_view.hpp"
 #include "perception/lidar_session.hpp"
 #include "road_label_results.hpp"
 #include "scene.hpp"
@@ -120,6 +121,7 @@ struct CameraLidarPreview {
   std::optional<RoadLabelFrame> road_frame;
   std::optional<FusionResults> results;
   std::optional<IssueReview> issue;
+  std::optional<std::vector<EgoPathSample>> ego_path;
   std::vector<ProjectedBox> boxes;
   std::filesystem::path results_file;
   std::filesystem::path road_file;
@@ -149,6 +151,7 @@ struct CameraLidarPreview {
   bool project_boxes = true;
   bool show_road = false;
   bool show_bev = false;
+  bool show_ego_path = false;
 };
 
 struct CachedPreviewReport {
@@ -349,6 +352,7 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
   state.navigation_notice.clear();
   state.transition_error.clear();
   state.scan.reset();
+  state.ego_path.reset();
   state.load_camera = true;
   state.project_boxes = true;
   ReadPreviewFrameResults(state);
@@ -1356,6 +1360,32 @@ void DrawImage(const CameraLidarPreview& state)
   }
   draw->PopClipRect();
 }
+
+void DrawCameraContent(CameraLidarPreview& state)
+{
+  if (!state.show_ego_path) {
+    DrawImage(state);
+    return;
+  }
+  if (!state.ego_path) state.ego_path = SampleRecordedEgoPath(*state.session,state.frame_index);
+  const auto area = ImGui::GetContentRegionAvail();
+  const auto spacing = ImGui::GetStyle().ItemSpacing;
+  const bool beside = area.x >= 640.f;
+  const float plot_width = std::min(area.x,270.f);
+  const float plot_height = std::min(250.f,area.y*(beside ? .82f : .53f));
+  const float camera_height = beside ? area.y : area.y-plot_height-2.f*ImGui::GetTextLineHeightWithSpacing()-spacing.y;
+  if (camera_height > 88.f) {
+    const float camera_width = beside ? area.x-plot_width-spacing.x : area.x;
+    if (ImGui::BeginChild("##Camera beside recorded path",{camera_width,camera_height},ImGuiChildFlags_None,
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) DrawImage(state);
+    ImGui::EndChild();
+    if (beside) ImGui::SameLine();
+  }
+  ImGui::BeginGroup();
+  if (HasCaptureEgoPose(state.frame)) DrawRecordedEgoPath(*state.ego_path,plot_width,plot_height);
+  else DrawRecordedEgoPath(*state.ego_path,plot_width,plot_height,"LiDAR +X","LiDAR +Y");
+  ImGui::EndGroup();
+}
 }
 
 bool CanPreviewCameraLidar(const SessionFrame& frame, std::string_view camera_channel)
@@ -1485,6 +1515,14 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     ImGui::Checkbox("Labels", &state.show_names);
     ImGui::SetItemTooltip("Object type and distance from the LiDAR to the 3D box center.");
   }
+  const bool has_pose = state.frame.timestamp_ns && !state.frame.timestamp_domain.empty() &&
+                        (state.frame.world_from_lidar || HasCaptureEgoPose(state.frame));
+  if ((state.show_ego_path || has_pose) && !state.show_bev && !state.show_summary) {
+    constexpr auto path_label = "Recorded path";
+    SameLineIfWidthFits(CheckboxWidth(path_label));
+    ImGui::Checkbox(path_label,&state.show_ego_path);
+    ImGui::SetItemTooltip("Show the recorded trajectory in the current vehicle or LiDAR frame.");
+  }
   bool use_in_3d = false;
   if (state.use_in_3d) {
     constexpr char use_label[] = "Use in 3D";
@@ -1530,7 +1568,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     ImGui::TextWrapped("Camera - LiDAR time %+.1f ms", static_cast<double>(delta_ms));
   }
   if (!state.error.empty() && state.error != state.transition_error) ImGui::TextWrapped("%s", state.error.c_str());
-  DrawImage(state);
+  DrawCameraContent(state);
   ImGui::EndPopup();
 }
 

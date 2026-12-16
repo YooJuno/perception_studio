@@ -53,6 +53,8 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 하단 **Open**에서 준비한 KITTI 또는 nuScenes 녹화의 `frames.jsonl`을 고르고 **Camera + LiDAR**를 누른다. 선택한 카메라 영상에 같은 프레임의 LiDAR 점이 거리별 색으로 표시된다. 카메라를 바꾸거나 점 표시를 끌 수 있으며, 기록에 시각과 공통 시간 기준이 있으면 두 센서의 촬영 시각 차이가 표시된다. 이미 준비 녹화를 연 상태에서는 상단 작업 공간 메뉴의 **Camera + LiDAR preview…**로 다시 연다.
 
+**Recorded path**에서 1초 전부터 3초 후까지 자차의 기록 궤적을 확인. 차체 자세가 있으면 현재 차량의 전방·좌측을 사용하고, LiDAR 자세만 있는 녹화는 센서 축을 표시. 영상과 궤적은 같은 스캔으로 이동하며, 기록 자세가 비는 구간은 이어 그리지 않음.
+
 **Tools → Driving examples → Argoverse 2 Sensor…**에서 교차로와 자전거가 나오는 도로 주행을 다운로드. **Camera + LiDAR**에서 7방향 영상, 듀얼 LiDAR 스캔과 공식 3D 박스를 확인. **Tracks → Review dataset tracks…**에서 같은 객체 ID를 따라 검수. AV2 원본 SDK로 시각 대응과 센서 변환을 계산하고, 촬영별 ego 자세를 적용. 두 녹화에서 313개 스캔과 2,188장 영상 확인. [Argoverse 2 Sensor 공식 데이터와 형식](https://argoverse.github.io/user-guide/datasets/sensor.html) · [원본 SDK](https://github.com/argoverse/av2-api) · [녹화별 검증 결과](docs/experiments/argoverse2-sensor-replay.json)
 
 AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과 횡단보도를 영상에 투영. 주행 가능 영역의 경계 높이는 원본 지면 래스터에서 읽음. 앞에 LiDAR 반사점이 있는 선은 흐리게 표시. **BEV mask**에서 같은 시점의 80 × 80m 주행 가능 영역을 확인하고 **Copy export path**로 투영과 격자 결과 저장 위치 복사. [AV2 지도와 지면 높이](https://argoverse.github.io/user-guide/api/hd_maps.html)
