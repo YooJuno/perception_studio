@@ -341,6 +341,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Camera projection**에서 전·후·좌·우 원본 어안 영상에 LiDAR를 거리색으로 투영. 4px 셀에서 카메라에 가장 가까운 반사점을 표시. **Published masks**에서 원본 2D 마스크 ID를 보고, **Cross-camera differences**에서 같은 반사점의 마스크 ID가 카메라 간에 달라지는 위치를 확인. 비교에 들어가는 시각은 ParkOcc의 프레임 그룹 시각. [OCam 투영과 마스크 로딩 코드](https://github.com/yty-sky/ParkOcc/blob/15f15ad3df2ce50879b1e2c72819de309c0a2da2/projects/mmdet3d_plugin/datasets/pipelines/loading.py)
 
+**Occlusion check**에서 같은 영상 위치에 라벨 차량·벽·보행자가 0.50m 이상 앞서 있는 반사점을 표시. 이 후보를 제외한 공통 반사점 수와 마스크 ID가 다른 수를 보고서에 함께 저장. [ParkOcc 프레임 448 결과](docs/experiments/parkocc-surround-alignment.json)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

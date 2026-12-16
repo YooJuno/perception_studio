@@ -13,17 +13,20 @@ if __package__:
     from .nuscenes_download import install_lock
     from .parking_avm_alignment import open_source
     from .parking_parkocc import CAMERAS, ROOT, ParkOccSource, acquire_members, lidar_points, ocam_transform, project
-    from .parkocc_occupancy import outside_vehicle
+    from .parking_parkocc_support import IMAGE_BIN_PX, image_foreground_ranges
+    from .parkocc_occupancy import LOWER, OBSTACLES, VOXEL, acquire_labels, outside_vehicle
 else:
     from nuscenes_download import install_lock
     from parking_avm_alignment import open_source
     from parking_parkocc import CAMERAS, ROOT, ParkOccSource, acquire_members, lidar_points, ocam_transform, project
-    from parkocc_occupancy import outside_vehicle
+    from parking_parkocc_support import IMAGE_BIN_PX, image_foreground_ranges
+    from parkocc_occupancy import LOWER, OBSTACLES, VOXEL, acquire_labels, outside_vehicle
 
 
 CELL_PIXELS = 4
 DISPLAY_WIDTH = 1440
 MAX_DEPTH_METERS = 18.
+OCCLUSION_CLEARANCE_M = .50
 PALETTE = np.array([(0, 0, 0), (85, 189, 236), (222, 144, 108), (103, 181, 163), (189, 99, 200),
                     (218, 182, 105), (140, 223, 118), (80, 122, 244), (168, 215, 251)], dtype=np.uint8)
 
@@ -57,6 +60,15 @@ def agreement(annotations):
     return shared, shared & (minimum != maximum)
 
 
+def potentially_occluded(evidence, camera, voxels):
+    ocam = ocam_transform(camera)
+    center = -ocam[:, :3].T @ ocam[:, 3]
+    cols, rows, valid = project(voxels, camera)
+    nearest = image_foreground_ranges(voxels, cols, rows, valid, center, camera["size"])
+    pix = evidence["xy"]//IMAGE_BIN_PX
+    return nearest[pix[:, 1], pix[:, 0]]+OCCLUSION_CLEARANCE_M < evidence["depth"]
+
+
 def render_panels(raw, mask, evidence, disagreement):
     height, width = raw.shape[:2]
     scale = DISPLAY_WIDTH/width
@@ -65,6 +77,7 @@ def render_panels(raw, mask, evidence, disagreement):
     depth_view = raw.copy()
     id_view = raw.copy()
     difference_view = raw.copy()
+    occlusion_view = raw.copy()
     mask = cv2.resize(mask, size, interpolation=cv2.INTER_NEAREST)
     labelled = mask != 0
     id_view[labelled] = (.52*id_view[labelled]+.48*PALETTE[mask[labelled]]).astype(np.uint8)
@@ -73,14 +86,17 @@ def render_panels(raw, mask, evidence, disagreement):
         encoded = np.rint(255*evidence["depth"]/MAX_DEPTH_METERS).astype(np.uint8)
         depth_colors = cv2.applyColorMap(encoded, cv2.COLORMAP_TURBO)
     differs_here = disagreement[evidence["indices"]] & (evidence["labels"] > 0)
-    for pos, color, differs in zip(np.rint(evidence["xy"]*scale).astype(np.int32), depth_colors[:, 0], differs_here, strict=True):
+    positions = np.rint(evidence["xy"]*scale).astype(np.int32)
+    for pos, color, differs, hidden in zip(positions, depth_colors[:, 0], differs_here, evidence["occluded"], strict=True):
         xy = tuple(map(int, pos))
         cv2.circle(depth_view, xy, 3, (23, 22, 22), -1, cv2.LINE_AA)
         cv2.circle(depth_view, xy, 2, tuple(map(int, color)), -1, cv2.LINE_AA)
+        cv2.circle(occlusion_view, xy, 3, (23, 22, 22), -1, cv2.LINE_AA)
+        cv2.circle(occlusion_view, xy, 2, (75, 145, 255) if hidden else (195, 209, 93), -1, cv2.LINE_AA)
         if differs:
             cv2.circle(difference_view, xy, 4, (24, 23, 23), -1, cv2.LINE_AA)
             cv2.circle(difference_view, xy, 3, (75, 145, 255), -1, cv2.LINE_AA)
-    return {"rgb": raw, "depth": depth_view, "masks": id_view, "differences": difference_view}
+    return {"rgb": raw, "depth": depth_view, "masks": id_view, "differences": difference_view, "occlusion": occlusion_view}
 
 
 def review(manifest, home, output, frame, expected_digest):
@@ -109,10 +125,14 @@ def review(manifest, home, output, frame, expected_digest):
     cache.mkdir(parents=True, exist_ok=True)
     with install_lock(cache / ".lock"):
         acquire_members(cache, catalog | {"files": [item for item in catalog["files"] if item["file"] in mask_paths.values()]})
+    occupancy = acquire_labels(home, json.loads((ROOT / "config/parkocc-occupancy25.json").read_bytes()), sample)
+    voxels = LOWER + (occupancy[:, :3]+.5)*VOXEL
+    voxels = voxels[outside_vehicle(voxels) & np.isin(occupancy[:, 3], OBSTACLES)]
     xyz = lidar_points(source.lidars[frame])
     xyz = xyz[outside_vehicle(xyz)]
     inputs = []
     annotations = np.zeros((len(CAMERAS), len(xyz)), dtype=np.uint8)
+    clear_annotations = annotations.copy()
     for index, camera_name in enumerate(CAMERAS):
         camera = source.calibration[camera_name]
         width, height = camera["size"]
@@ -122,9 +142,13 @@ def review(manifest, home, output, frame, expected_digest):
             raise ValueError(f"Incompatible image, mask or OCam dimensions for {camera_name}")
         mask = mask.reshape(height, width)
         evidence = project_camera(xyz, camera, mask)
+        hidden = potentially_occluded(evidence, camera, voxels)
+        evidence["occluded"] = hidden
         annotations[index, evidence["indices"]] = evidence["labels"]
+        clear_annotations[index, evidence["indices"][~hidden]] = evidence["labels"][~hidden]
         inputs.append((camera_name, image, mask, evidence))
     shared, disagreement = agreement(annotations)
+    clear_shared, clear_disagreement = agreement(clear_annotations)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".parkocc-camera-", dir=output.parent) as directory:
         staging = Path(directory)
@@ -140,11 +164,13 @@ def review(manifest, home, output, frame, expected_digest):
             views.append(dict(name=camera_name, projected=len(selected), mask_returns=int(labelled.sum()),
                               shared=int((shared[selected] & labelled).sum()),
                               different=int((disagreement[selected] & labelled).sum()),
-                              mask_ids=np.bincount(evidence["labels"], minlength=len(PALETTE)).tolist()))
+                              mask_ids=np.bincount(evidence["labels"], minlength=len(PALETTE)).tolist(),
+                              potential_occlusions=int(evidence["occluded"].sum())))
         report = dict(type="ParkOccCameraProjection", schema_version=1, frame=frame, recorded_frame=sample,
                       source=str(manifest.resolve()), input_digest=digest, cameras=views, timestamp_ns=source.times[frame],
                       shared=int(shared.sum()), different=int(disagreement.sum()), depth_max_m=MAX_DEPTH_METERS,
-                      cell_px=CELL_PIXELS)
+                      cell_px=CELL_PIXELS, occlusion_clearance_m=OCCLUSION_CLEARANCE_M,
+                      shared_after_filter=int(clear_shared.sum()), different_after_filter=int(clear_disagreement.sum()))
         (staging / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         if output.exists():
             raise ValueError(f"Output already exists: {output}")

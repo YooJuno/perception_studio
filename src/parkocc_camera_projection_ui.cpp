@@ -21,8 +21,8 @@ studio::render::Texture image;
 fs::path shown;
 int camera{}, layer{1};
 constexpr const char* names[]{"Front", "Rear", "Left", "Right"};
-constexpr const char* modes[]{"Original image", "LiDAR returns", "Published masks", "Cross-camera differences"};
-constexpr const char* files[]{"rgb", "depth", "masks", "differences"};
+constexpr const char* modes[]{"Original image", "LiDAR returns", "Published masks", "Cross-camera differences", "Occlusion check"};
+constexpr const char* files[]{"rgb", "depth", "masks", "differences", "occlusion"};
 }
 
 void DrawParkOccCameraProjection(const Json& report, const fs::path& folder)
@@ -31,7 +31,9 @@ void DrawParkOccCameraProjection(const Json& report, const fs::path& folder)
   ImGui::Combo("##ParkOcc camera", &camera, names, IM_ARRAYSIZE(names));
   SameLineIfFits("00000000000000000000000000");
   ImGui::SetNextItemWidth(220.f);
-  ImGui::Combo("##Camera overlay", &layer, modes, IM_ARRAYSIZE(modes));
+  const bool occlusion = report.contains("occlusion_clearance_m");
+  if (!occlusion && layer == 4) layer = 1;
+  ImGui::Combo("##Camera overlay", &layer, modes, IM_ARRAYSIZE(modes)-(occlusion ? 0 : 1));
   const auto& view = report.at("cameras").at(camera);
   const auto name = view.at("name").get<std::string>();
   const auto path = folder / (name + "-" + files[layer] + ".jpg");
@@ -69,6 +71,12 @@ void DrawParkOccCameraProjection(const Json& report, const fs::path& folder)
     ImGui::TextDisabled("%d of %d shared returns have different mask IDs in this camera",
                         view.at("different").get<int>(), view.at("shared").get<int>());
     ImGui::SetItemTooltip("Each marked return also projects into at least one other camera with a published mask ID.");
+  } else if (layer == 4) {
+    ImGui::TextColored({1.f,.57f,.29f,1.f}, "%d potentially hidden", view.at("potential_occlusions").get<int>());
+    SameLineIfFits("Threshold 0.00 m");
+    ImGui::TextDisabled("by a labelled obstacle at least %.2f m closer", report.at("occlusion_clearance_m").get<double>());
+    ImGui::TextDisabled("All cameras after filtering  ·  %d differences among %d shared returns",
+                        report.at("different_after_filter").get<int>(), report.at("shared_after_filter").get<int>());
   }
   if (ImGui::SmallButton("Copy projection report path"))
     ImGui::SetClipboardText((folder / "report.json").u8string().c_str());

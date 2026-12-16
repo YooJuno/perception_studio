@@ -45,6 +45,18 @@ def read_labels(path):
     return arr.astype(np.int32)
 
 
+def acquire_labels(home, catalog, sample):
+    name = f"occupancy-{sample:04d}.npy"
+    member = [item for item in catalog["files"] if item["file"] == name]
+    if len(member) != 1:
+        raise ValueError("No published ParkOcc voxels for this frame")
+    folder = home / "avm-alignment/examples/parkocc-25/occupancy"
+    folder.mkdir(parents=True, exist_ok=True)
+    with install_lock(folder / ".lock"):
+        acquire_members(folder, catalog | {"files": member})
+        return read_labels(folder / name)
+
+
 def outside_vehicle(points):
     x, y = points[:, :2].T
     return (abs(x) > 1.1) | (y < -2.7) | (y > 2.3)
@@ -156,12 +168,7 @@ def review(manifest, home, output, frame, expected_digest, heights, accumulate=F
     if (data["provenance"]["version"] != catalog["version"] or data["provenance"]["scene"] != catalog["scene"] or
             sample not in catalog["frame_indices"] or sha256(lidar.read_bytes()).hexdigest() != lidar_hash):
         raise ValueError("This LiDAR sweep does not match the published ParkOcc sample")
-    name = f"occupancy-{sample:04d}.npy"
-    folder = home / "avm-alignment/examples/parkocc-25/occupancy"
-    folder.mkdir(parents=True, exist_ok=True)
-    with install_lock(folder / ".lock"):
-        acquire_members(folder, catalog | {"files": [item for item in catalog["files"] if item["file"] == name]})
-        labels = read_labels(folder / name)
+    labels = acquire_labels(home, catalog, sample)
     xyz = lidar_points(lidar)
     plane, method = floor_from_lidar(xyz)
     semantic, coverage, totals, scores = compare(labels, xyz, plane, heights)

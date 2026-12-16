@@ -226,7 +226,20 @@
     "front_returns_at_nonzero_mask_ids": 2606,
     "shared_returns_at_nonzero_mask_ids": 2716,
     "shared_returns_with_different_mask_ids": 1431,
+    "occlusion_check": {
+      "nearer_annotated_obstacle_clearance_m": 0.5,
+      "potentially_hidden_by_camera": {"front": 1608, "back": 1876, "left": 2540, "right": 5684},
+      "shared_returns_after_exclusion": 473,
+      "shared_returns_with_different_mask_ids_after_exclusion": 350
+    },
     "capture_time_source": "Published frame group timestamp"
+  },
+  "camera_occlusion_0864": {
+    "potentially_hidden_by_camera": {"front": 1681, "back": 3062, "left": 1993, "right": 2959},
+    "shared_returns_with_different_mask_ids": 382,
+    "shared_returns_at_nonzero_mask_ids": 4329,
+    "shared_returns_with_different_mask_ids_after_exclusion": 143,
+    "shared_returns_after_exclusion": 2716
   },
   "semantic_occupancy_coverage": {
     "representation": "Official ParkOcc occupied voxels projected into 10 cm ground-view cells",

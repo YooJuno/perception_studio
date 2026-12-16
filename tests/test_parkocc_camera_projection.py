@@ -2,10 +2,20 @@ import unittest
 
 import numpy as np
 
-from tools.parkocc_camera_projection import agreement, frontmost
+from tools.parkocc_camera_projection import agreement, frontmost, potentially_occluded
+from tools.parking_parkocc import OCAM_FROM_CAMERA
 
 
 class ParkOccCameraProjectionTest(unittest.TestCase):
+    def test_closer_label_flags_only_returns_behind_it(self):
+        extrinsic = np.eye(4)
+        extrinsic[:3, :3] = OCAM_FROM_CAMERA.T
+        camera = dict(size=(48, 48), camera_from_lidar=extrinsic, row_col=(24, 24),
+                      affine=(1., 0., 0.), inverse_polynomial=[1.])
+        evidence = dict(xy=np.array([[24, 24], [24, 24], [2, 2]]), depth=np.array([2.2, 3.2, 3.2]))
+        actual = potentially_occluded(evidence, camera, np.array([[0., 0., -2.]]))
+        np.testing.assert_array_equal(actual, [False, True, False])
+
     def test_image_collision_keeps_only_the_nearest_return(self):
         points = np.array([[2, 3], [3, 2], [5, 3], [5, 7]])
         distances = np.array([8., 3., 5., 9.])
