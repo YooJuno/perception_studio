@@ -1,5 +1,6 @@
 #include "camera_lidar_preview.hpp"
 #include "av2_import_ui.hpp"
+#include "camera_box_support.hpp"
 #include "fusion_report_job.hpp"
 #include "fusion_results.hpp"
 #include "industrial_image.hpp"
@@ -37,11 +38,12 @@ struct ProjectedPoint {
 
 struct ProjectedBox {
   BoxProjection image;
-  std::string label;
+  ReviewBox source;
   std::optional<double> score;
   ImU32 color{};
   const char* outcome{};
   double range{};
+  std::optional<std::size_t> lidar_returns;
 };
 
 enum class ComparisonSource { Lidar, Fusion, Camera, Candidate, Dataset };
@@ -493,7 +495,7 @@ void RefreshBoxes(CameraLidarPreview& state)
   const auto add = [&](const ReviewBox& box, std::optional<double> score, ImU32 color, const char* outcome) {
     if (auto projection = ProjectReviewBox(box, view); projection && !projection->edges.empty()) {
       const auto& p = box.center;
-      state.boxes.push_back({std::move(*projection), box.label, score, color, outcome, std::hypot(p[0], p[1], p[2])});
+      state.boxes.push_back({std::move(*projection),box,score,color,outcome,std::hypot(p[0],p[1],p[2]),{}});
     }
   };
 
@@ -1167,7 +1169,8 @@ void DrawBoxNames(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVe
     const float center = origin.x + float((b[0] + b[2]) * .5) * scale;
     const float top = origin.y + float(b[1]) * scale;
     char text[96];
-    std::snprintf(text, sizeof(text), "%s  %.0f m", box.label == "pedestrian" ? "person" : box.label.c_str(), box.range);
+    std::snprintf(text,sizeof(text),"%s  %.0f m",
+                  box.source.label == "pedestrian" ? "person" : box.source.label.c_str(),box.range);
     const auto size = ImGui::CalcTextSize(text);
     const float w = size.x + 12.f, h = size.y + 6.f;
     if (w > end.x - origin.x || center < origin.x || center > end.x) continue;
@@ -1188,15 +1191,16 @@ void DrawBoxNames(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVe
   }
 }
 
-void DrawBoxes(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVec2 origin, float scale, float thickness)
+void DrawBoxes(std::vector<ProjectedBox>& boxes, const std::optional<std::vector<KittiPoint>>& scan,
+               ImDrawList& draw, ImVec2 origin, float scale, float thickness)
 {
   const auto mouse = ImGui::GetMousePos();
   const double x = (mouse.x - origin.x) / scale;
   const double y = (mouse.y - origin.y) / scale;
-  const ProjectedBox* hovered = nullptr;
+  ProjectedBox* hovered = nullptr;
   double area = std::numeric_limits<double>::infinity();
   const bool inspect = ImGui::IsItemHovered();
-  for (const auto& box : boxes) {
+  for (auto& box : boxes) {
     for (const auto& edge : box.image.edges) {
       draw.AddLine({origin.x + float(edge[0]) * scale, origin.y + float(edge[1]) * scale},
                    {origin.x + float(edge[2]) * scale, origin.y + float(edge[3]) * scale}, box.color, thickness);
@@ -1211,9 +1215,14 @@ void DrawBoxes(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVec2 
     }
   }
   if (hovered && ImGui::BeginTooltip()) {
-    ImGui::TextUnformatted(hovered->label.c_str());
+    ImGui::TextUnformatted(hovered->source.label.c_str());
     if (hovered->outcome) ImGui::TextUnformatted(hovered->outcome);
     if (hovered->score) ImGui::Text("Confidence %.3f", *hovered->score);
+    ImGui::Text("Object ID %s",hovered->source.id.c_str());
+    ImGui::Text("Box center %.1f m",hovered->range);
+    if (scan && !hovered->lidar_returns)
+      hovered->lidar_returns = CountLidarPointsInReviewBox(hovered->source,*scan);
+    if (hovered->lidar_returns) ImGui::Text("LiDAR points in box %zu",*hovered->lidar_returns);
     ImGui::EndTooltip();
   }
 }
@@ -1315,7 +1324,7 @@ void DrawRoadMask(CameraLidarPreview& state)
   draw->PopClipRect();
 }
 
-void DrawImage(const CameraLidarPreview& state)
+void DrawImage(CameraLidarPreview& state)
 {
   if (!state.texture.handle) return;
   const auto* road = state.show_road && state.road_frame ? &*state.road_frame : nullptr;
@@ -1354,7 +1363,7 @@ void DrawImage(const CameraLidarPreview& state)
     }
   }
   if (state.show_boxes) {
-    DrawBoxes(state.boxes, *draw, origin, scale, state.issue ? 2.5f : 1.5f);
+    DrawBoxes(state.boxes,state.scan,*draw,origin,scale,state.issue ? 2.5f : 1.5f);
     if (state.show_names && state.results && state.results->fusion && !state.issue)
       DrawBoxNames(state.boxes, *draw, origin, scale);
   }
