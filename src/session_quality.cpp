@@ -111,7 +111,8 @@ SessionSceneQuality AnalyzeScene(const PreparedSession& session, const SceneFram
       result.issues.push_back({index, sensor, std::move(camera), code, detail, std::nullopt, std::nullopt});
     };
 
-    if (!IsRegularFile(frame.scan)) add(QualitySensor::Lidar, {}, "missing_scan", "Scan file unavailable");
+    const bool scan_available = IsRegularFile(frame.scan);
+    if (!scan_available) add(QualitySensor::Lidar, {}, "missing_scan", "Scan file unavailable");
     if (!frame.timestamp_ns || frame.timestamp_domain.empty()) {
       add(QualitySensor::Lidar, {}, "missing_time", "Timestamp or clock missing");
     } else if (previous && previous->timestamp_ns && !previous->timestamp_domain.empty()) {
@@ -145,14 +146,16 @@ SessionSceneQuality AnalyzeScene(const PreparedSession& session, const SceneFram
         continue;
       }
       const auto& camera = *found->second;
-      if (!IsRegularFile(camera.image)) add(QualitySensor::Camera, channel, "missing_image", "Image file unavailable");
+      const bool image_available = IsRegularFile(camera.image);
+      if (!image_available) add(QualitySensor::Camera, channel, "missing_image", "Image file unavailable");
       if (camera.calibration == MetadataState::Missing) {
         add(QualitySensor::Camera, channel, "missing_calibration", "Calibration missing");
       } else if (camera.calibration == MetadataState::Invalid) {
         add(QualitySensor::Camera, channel, "invalid_calibration", "Calibration invalid");
       }
       ReportPair(frame, camera.timestamp_ns, camera.timestamp_domain, samples, max_skew_ms,
-                 {index, QualitySensor::Camera, channel, {}, {}, std::nullopt, std::nullopt}, result.issues);
+                 {index, QualitySensor::Camera, channel, {}, {}, std::nullopt, std::nullopt,
+                  scan_available && image_available && camera.geometry.has_value()}, result.issues);
     }
 
     if (frame.ego_pose == MetadataState::Missing) add(QualitySensor::Ego, {}, "missing_pose", "Ego pose missing");

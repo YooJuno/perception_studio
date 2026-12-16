@@ -11,6 +11,7 @@
 #include "industrial_image.hpp"
 #include "occtrack360_ego_path_view.hpp"
 #include "perception/lidar_session.hpp"
+#include "perception/session_quality.hpp"
 #include "road_label_results.hpp"
 #include "scene.hpp"
 #include "session_detection_ui.hpp"
@@ -205,6 +206,7 @@ struct CameraLidarPreview {
   bool show_ego_path = false;
   bool opening_track = false;
   bool exporting_frame = false;
+  bool return_to_quality = false;
 };
 
 struct CameraReturn {
@@ -214,7 +216,7 @@ struct CameraReturn {
   std::function<void(std::size_t,std::string_view)> use_in_3d;
   std::optional<IssueReview> issue;
   std::filesystem::path saved_crop;
-  bool points, boxes, names, missed, ego_path, mount_only_points;
+  bool points, boxes, names, missed, ego_path, mount_only_points, return_to_quality;
   ImageViewport image_view;
 };
 
@@ -1519,6 +1521,7 @@ void ReturnFromDatasetTrack()
   preview->show_missed = saved->missed;
   preview->show_ego_path = saved->ego_path;
   preview->mount_only_points = saved->mount_only_points;
+  preview->return_to_quality = saved->return_to_quality;
   preview->image_view = saved->image_view;
 }
 
@@ -1544,7 +1547,7 @@ void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop
       try {
         CameraReturn back{state.session,state.frame_index,state.frame.cameras[state.camera].channel,state.use_in_3d,
                           state.issue,state.saved_crop,state.show_points,state.show_boxes,state.show_names,state.show_missed,
-                          state.show_ego_path,state.mount_only_points,state.image_view};
+                          state.show_ego_path,state.mount_only_points,state.return_to_quality,state.image_view};
         OpenDatasetTrackObservation(state.session,state.dataset_tracks,selection->dataset_track,state.frame_index,
                                     ReturnFromDatasetTrack);
         camera_return = std::move(back);
@@ -1902,6 +1905,23 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
   preview = std::move(next);
 }
 
+void OpenCameraLidarTimingReview(std::shared_ptr<const PreparedSession> session, std::size_t frame_index,
+                                 std::string_view camera)
+{
+  if (!session || camera.empty() || !CanPreviewCameraLidar(session->frames.at(frame_index),camera)) {
+    throw std::runtime_error("This capture needs its calibrated camera image and LiDAR scan.");
+  }
+  OpenCameraLidarPreview(std::move(session),frame_index,camera);
+  if (preview->frame.cameras[preview->camera].channel != camera) {
+    ReleaseCameraLidarPreviewImages();
+    throw std::runtime_error("The requested camera image is unavailable.");
+  }
+  preview->show_points = true;
+  preview->show_boxes = false;
+  preview->show_road = false;
+  preview->return_to_quality = true;
+}
+
 void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
 {
   PollPreviewReport();
@@ -1982,13 +2002,15 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Show this recording frame and camera in the 3D workspace.");
   }
-  SameLineIfFits("Close");
+  const auto* close_label = state.return_to_quality ? "Back to quality" : "Close";
+  SameLineIfFits(close_label);
   ImGui::BeginDisabled(report_job.Active());
-  const bool close = ImGui::Button("Close");
+  const bool close = ImGui::Button(close_label);
   ImGui::EndDisabled();
   if (close || (use_in_3d && UsePreviewIn3D(state))) {
     ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
+    if (close && state.return_to_quality) ResumeSessionQuality();
     return;
   }
   if (!state.transition_error.empty()) ImGui::TextWrapped("%s", state.transition_error.c_str());

@@ -19,6 +19,7 @@ struct SessionQualityIssue {
   std::string_view detail;
   std::optional<double> offset_ms;
   std::optional<double> interval_ms;
+  bool camera_overlay_available{};
 };
 
 struct SessionTimingQuality {
@@ -48,6 +49,7 @@ using QualityNavigation = std::function<void(std::shared_ptr<const PreparedSessi
 bool SessionQualityBusy();
 void OpenSessionQuality(std::shared_ptr<const PreparedSession> session);
 void OpenSessionQuality(const std::filesystem::path& manifest);
+void ResumeSessionQuality();
 void ShowSessionQualityError(std::string error);
 std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& navigate);
 }
