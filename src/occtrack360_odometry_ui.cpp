@@ -3,11 +3,13 @@
 #include "content_digest.hpp"
 #include "fusion_report_job.hpp"
 #include "mapping_review_ui.hpp"
+#include "occtrack360_odometry_map_ui.hpp"
 #include "perception/workspace.hpp"
 
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <imgui.h>
 #include <iterator>
@@ -29,11 +31,14 @@ struct Result {
   std::map<std::string,double> times;
   std::map<std::string,std::string> failures;
   std::map<std::string,std::vector<Point>> paths;
+  std::map<std::string,fs::path> maps;
   double duration;
 };
 FusionReportJob job;
 std::optional<Result> result;
-std::string error, selectedPath;
+std::string error, selectedPath, mapMethod;
+enum class ResultView { Trajectories, Error, Map };
+ResultView view = ResultView::Trajectories;
 
 Result Read(const fs::path& file)
 {
@@ -55,8 +60,14 @@ Result Read(const fs::path& file)
         })) throw std::runtime_error("Invalid KITTI-360 trajectory plot for "+name);
   }
   if (!paths.count("Reference")) throw std::runtime_error("The KITTI-360 reference trajectory is missing");
+  std::map<std::string,fs::path> maps;
+  for (const auto& [name, model] : data.at("models").items()) {
+    const auto folder = fs::u8path(model.at("trajectory_csv").get<std::string>()).parent_path().filename();
+    const auto path = file.parent_path() / "maps" / folder / "map.pcd";
+    if (fs::is_regular_file(path)) maps.emplace(name,path);
+  }
   return {file,std::move(recording),std::move(review),data.at("mapping_seconds").get<std::map<std::string,double>>(),
-          data.at("failures").get<std::map<std::string,std::string>>(),std::move(paths),
+          data.at("failures").get<std::map<std::string,std::string>>(),std::move(paths),std::move(maps),
           data.at("recording_duration_s").get<double>()};
 }
 
@@ -85,20 +96,27 @@ ImU32 PathColor(const std::string& name)
   return IM_COL32(231,237,248,255);
 }
 
-void DrawChart(const Result& review)
+void DrawLegend(const Result& review, bool errors)
 {
   ImGui::SetNextItemWidth(175.f);
-  if (ImGui::BeginCombo("##Odometry paths",selectedPath.empty() ? "All trajectories" : selectedPath.c_str())) {
-    if (ImGui::Selectable("All trajectories",selectedPath.empty())) selectedPath.clear();
+  constexpr auto all = "All methods";
+  if (ImGui::BeginCombo("##Odometry paths",selectedPath.empty() ? all : selectedPath.c_str())) {
+    if (ImGui::Selectable(all,selectedPath.empty())) selectedPath.clear();
     for (const auto& [name, points] : review.paths)
       if (name != "Reference" && ImGui::Selectable(name.c_str(),selectedPath == name)) selectedPath = name;
     ImGui::EndCombo();
   }
   for (const auto& [name,points] : review.paths) {
+    if (errors && name == "Reference") continue;
     if (name != "Reference" && !selectedPath.empty() && name != selectedPath) continue;
     SameLineIfFits(name.c_str());
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(PathColor(name)),"%s",name.c_str());
   }
+}
+
+void DrawChart(const Result& review)
+{
+  DrawLegend(review,false);
   const auto& reference = review.paths.at("Reference");
   Point minimum=reference.front(), maximum=minimum;
   for (const auto& [name, points] : review.paths)
@@ -134,6 +152,93 @@ void DrawChart(const Result& review)
   draw->AddCircleFilled(project(reference.front()),4.f,PathColor("Reference"));
   draw->PopClipRect();
 }
+
+double Distance(const Point& a, const Point& b)
+{
+  return std::hypot(a[0]-b[0],a[1]-b[1],a[2]-b[2]);
+}
+
+void DrawErrors(const Result& review)
+{
+  DrawLegend(review,true);
+  const auto& reference = review.paths.at("Reference");
+  std::vector<double> distance(reference.size(),0.);
+  for (std::size_t index = 1; index < reference.size(); ++index)
+    distance[index] = distance[index-1]+Distance(reference[index],reference[index-1]);
+  double largest = .1;
+  for (const auto& [name, points] : review.paths)
+    for (std::size_t index = 0; index < points.size(); ++index)
+      largest = std::max(largest,Distance(points[index],reference[index]));
+  const ImVec2 area{ImGui::GetContentRegionAvail().x,ImGui::GetMainViewport()->WorkSize.y*.32f};
+  if (area.x < 100 || area.y < 60) return;
+  ImGui::InvisibleButton("##Odometry error by distance",area);
+  const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled(low,high,IM_COL32(16,22,31,255));
+  draw->PushClipRect(low,high,true);
+  const ImVec2 corner{low.x+59.f,high.y-29.f};
+  const float right = high.x-26.f, top = low.y+19.f;
+  const double rounded = std::ceil(largest*10.)/10.;
+  const double pathLength = std::max(distance.back(),.1);
+  for (int mark = 0; mark <= 4; ++mark) {
+    const float y = corner.y-(corner.y-top)*mark/4.f;
+    draw->AddLine({corner.x,y},{right,y},IM_COL32(55,68,83,255));
+    char label[28];
+    std::snprintf(label,sizeof(label),"%.2f m",rounded*mark/4.);
+    draw->AddText({low.x+6.f,y-7.f},IM_COL32(178,193,211,255),label);
+  }
+  draw->AddText({corner.x,corner.y+7.f},IM_COL32(178,193,211,255),"0 m");
+  char end[28];
+  std::snprintf(end,sizeof(end),"%.0f m",distance.back());
+  draw->AddText({right-ImGui::CalcTextSize(end).x,corner.y+7.f},IM_COL32(178,193,211,255),end);
+  for (const auto& [name, points] : review.paths) {
+    if (name == "Reference" || (!selectedPath.empty() && selectedPath != name)) continue;
+    std::vector<ImVec2> line;
+    line.reserve(points.size());
+    for (std::size_t index = 0; index < points.size(); ++index) {
+      const double error = Distance(points[index],reference[index]);
+      line.push_back({corner.x+static_cast<float>((right-corner.x)*distance[index]/pathLength),
+                      corner.y-static_cast<float>((corner.y-top)*error/rounded)});
+    }
+    draw->AddPolyline(line.data(),static_cast<int>(line.size()),PathColor(name),ImDrawFlags_None,1.8f);
+  }
+  draw->PopClipRect();
+  ImGui::TextDisabled("Aligned position error along the recorded path");
+}
+
+void DrawResultView(const Result& review)
+{
+  if (ImGui::RadioButton("Trajectories",view == ResultView::Trajectories)) view = ResultView::Trajectories;
+  ImGui::SameLine();
+  if (ImGui::RadioButton("Position error",view == ResultView::Error)) view = ResultView::Error;
+  if (!review.maps.empty()) {
+    ImGui::SameLine();
+    if (ImGui::RadioButton("3D map",view == ResultView::Map)) view = ResultView::Map;
+  }
+  if (view == ResultView::Error) {
+    DrawErrors(review);
+    return;
+  }
+  if (view != ResultView::Map || review.maps.empty()) {
+    DrawChart(review);
+    return;
+  }
+  if (!review.maps.count(mapMethod)) {
+    const auto best = std::min_element(review.metrics.methods.begin(),review.metrics.methods.end(),[](const auto& a, const auto& b) {
+      return a.rmse_m < b.rmse_m;
+    });
+    mapMethod = best != review.metrics.methods.end() && review.maps.count(best->name) ? best->name : review.maps.begin()->first;
+  }
+  ImGui::SetNextItemWidth(132.f);
+  if (ImGui::BeginCombo("##Mapped method",mapMethod.c_str())) {
+    for (const auto& [name,path] : review.maps)
+      if (ImGui::Selectable(name.c_str(),mapMethod == name)) mapMethod = name;
+    ImGui::EndCombo();
+  }
+  const auto track = review.file.parent_path() / "evaluation" / ("estimate-"+mapMethod+".tum");
+  try { DrawOccTrack360OdometryMap(review.maps.at(mapMethod),track,ImGui::GetMainViewport()->WorkSize.y*.37f); }
+  catch (const std::exception& problem) { ImGui::TextWrapped("%s",problem.what()); }
+}
 }
 
 void PollOccTrack360Odometry()
@@ -142,6 +247,7 @@ void PollOccTrack360Odometry()
     if (const auto file = job.Poll()) {
       result = Read(*file);
       selectedPath.clear();
+      mapMethod.clear();
     }
   } catch (const std::exception& problem) { error = problem.what(); }
 }
@@ -177,7 +283,7 @@ std::optional<OccTrack360OdometrySelection> DrawOccTrack360Odometry(const fs::pa
   }
   if (result) {
     DrawMappingMetrics(result->metrics,"KITTI-360 recorded poses",&result->times);
-    DrawChart(*result);
+    DrawResultView(*result);
     for (const auto& [method, failure] : result->failures)
       ImGui::TextWrapped("%s  %s",method.c_str(),failure.c_str());
     ImGui::BeginDisabled(busy);
@@ -207,5 +313,8 @@ void ReleaseOccTrack360Odometry()
   job.Cancel();
   result.reset();
   selectedPath.clear();
+  mapMethod.clear();
+  view = ResultView::Trajectories;
+  ReleaseOccTrack360OdometryMap();
 }
 }
