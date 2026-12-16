@@ -10,6 +10,7 @@
 #include "parking_avm_timeline_ui.hpp"
 #include "parking_registered_map_ui.hpp"
 #include "parkocc_occupancy_ui.hpp"
+#include "parkocc_camera_projection_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
@@ -82,6 +83,9 @@ struct Review {
     } else if (doc.at("type") == "ParkOccOccupancy") {
       if (!doc.at("classes").is_array() || doc.at("classes").size() != 3 || !doc.at("totals").is_object())
         throw std::runtime_error("Incomplete ParkOcc occupancy report");
+    } else if (doc.at("type") == "ParkOccCameraProjection") {
+      if (!doc.at("cameras").is_array() || doc.at("cameras").size() != 4)
+        throw std::runtime_error("Incomplete ParkOcc camera projection");
     } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
       throw std::runtime_error("No samples in this review.");
     }
@@ -156,6 +160,7 @@ Review avm{"avm-alignment", "ParkingAvmAlignment"};
 Review avmScan{"", "ParkingAvmTimeline", ""};
 Review registeredAvm{"", "ParkOccRegisteredMap", ""};
 Review occupancy{"", "ParkOccOccupancy", ""};
+Review cameraProjection{"", "ParkOccCameraProjection", ""};
 lidar_viewer::FileDialog avmPicker;
 bool useVps{};
 bool avmMode{};
@@ -796,6 +801,43 @@ void ParkOccOccupancyPopup(const fs::path& home, const Json& recording, bool bus
   ImGui::EndPopup();
 }
 
+void ParkOccCameraPopup(const fs::path& home, const Json& recording, bool busy)
+{
+  const auto& source = recording.at("source");
+  const auto& digest = recording.at("input_digest");
+  const int frame = recording.at("frame").get<int>();
+  const auto& result = cameraProjection.report;
+  const bool matched = !result.is_null() && result.at("frame") == frame && result.at("source") == source &&
+                       result.at("input_digest") == digest;
+  const auto start = [&] {
+    cameraProjection.error.clear();
+    try {
+      cameraProjection.job.StartParkOccCameraProjection(home, fs::u8path(source.get<std::string>()), frame,
+                                                        digest.get<std::string>());
+    } catch (const std::exception& problem) { cameraProjection.error = problem.what(); }
+  };
+  SameLineIfFits("Camera projection");
+  ImGui::BeginDisabled(busy);
+  if (ImGui::Button("Camera projection")) {
+    ImGui::OpenPopup("ParkOcc camera and LiDAR");
+    if (!matched && !cameraProjection.job.Active()) start();
+  }
+  ImGui::EndDisabled();
+  const auto viewport = ImGui::GetMainViewport()->WorkSize;
+  ImGui::SetNextWindowSize({std::min(920.f, viewport.x-28), 0}, ImGuiCond_Always);
+  if (!ImGui::BeginPopup("ParkOcc camera and LiDAR")) return;
+  ImGui::Text("ParkOcc · Scene 25 · Scan %d", recording.at("geometry").at("recorded_frame").get<int>());
+  if (cameraProjection.job.Active()) {
+    cameraProjection.Start("", "Preparing camera masks and projecting LiDAR…");
+  } else if (!matched && ImGui::Button("Calculate projection")) start();
+  if (!cameraProjection.error.empty()) ImGui::TextWrapped("%s", cameraProjection.error.c_str());
+  if (matched) {
+    try { DrawParkOccCameraProjection(result, cameraProjection.result); }
+    catch (const std::exception& problem) { ImGui::TextWrapped("%s", problem.what()); }
+  }
+  ImGui::EndPopup();
+}
+
 void AvmAlignment(const fs::path &home)
 {
   static fs::path previous;
@@ -872,6 +914,7 @@ void AvmAlignment(const fs::path &home)
       RegisteredAvmPopup(home / "avm-alignment" / "registered" / scanPath.filename(),report,
                          avm.job.Active() || avmPicker.Active());
       ParkOccOccupancyPopup(home, report, avm.job.Active() || avmPicker.Active());
+      ParkOccCameraPopup(home, report, avm.job.Active() || avmPicker.Active());
     }
   }
   int requestedPair = -1;
@@ -1248,7 +1291,7 @@ void ProfileButton(const fs::path &home, bool busy)
 void Poll()
 {
   PollAvmGridExport();
-  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
+  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &cameraProjection, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -1292,7 +1335,7 @@ void Cancel()
   parkingPicker.Cancel();
   avmPicker.Cancel();
   CancelAvmGridExport();
-  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
+  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &cameraProjection, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }
 
@@ -1301,6 +1344,7 @@ void Release()
   Cancel();
   ReleaseRegisteredParkOccMap();
   ReleaseParkOccOccupancy();
+  ReleaseParkOccCameraProjection();
   textures = {};
   paths = {};
   renderer.reset();

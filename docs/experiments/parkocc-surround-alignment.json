@@ -220,6 +220,14 @@
       "NDT": {"ape_rmse_m": 0.086320, "rpe_translation_rmse_m": 0.171804, "rpe_rotation_rmse_deg": 1.056627}
     }
   },
+  "camera_projection_0448": {
+    "selection": "Closest original LiDAR return per 4 pixel cell in each calibrated native image, up to 18 m from the camera",
+    "front_projected_returns": 7282,
+    "front_returns_at_nonzero_mask_ids": 2606,
+    "shared_returns_at_nonzero_mask_ids": 2716,
+    "shared_returns_with_different_mask_ids": 1431,
+    "capture_time_source": "Published frame group timestamp"
+  },
   "semantic_occupancy_coverage": {
     "representation": "Official ParkOcc occupied voxels projected into 10 cm ground-view cells",
     "horizontal_support_radius_m": 0.2,
