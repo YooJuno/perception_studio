@@ -1,5 +1,7 @@
 #include "perception/mapping_review.hpp"
+#include "content_digest.hpp"
 
+#include <lidar_viewer/platform.hpp>
 #include <lidar_viewer/training_job.hpp>
 #include <nlohmann/json.hpp>
 
@@ -8,6 +10,7 @@
 #include <cstdlib>
 #include <fstream>
 #include <iomanip>
+#include <iterator>
 #include <limits>
 #include <locale>
 #include <set>
@@ -53,6 +56,29 @@ std::filesystem::path Python()
 #endif
   return configured && *configured ? std::filesystem::path(configured) : std::filesystem::u8path(PERCEPTION_PYTHON);
 }
+
+std::string FormatDistance(double meters)
+{
+  std::ostringstream distance;
+  distance.imbue(std::locale::classic());
+  distance << std::setprecision(std::numeric_limits<double>::max_digits10) << meters;
+  return distance.str();
+}
+
+std::filesystem::path StartWorker(lidar_viewer::TrainingJob& job, std::vector<std::string> arguments,
+                                  const std::filesystem::path& runs, bool comparison)
+{
+  namespace fs = std::filesystem;
+  fs::create_directories(runs);
+  std::size_t index = 1;
+  auto run = fs::absolute(runs) / "run1";
+  while (!fs::create_directory(run)) run.replace_filename("run" + std::to_string(++index));
+  auto output = run / (comparison ? "comparison" : "evaluation");
+  arguments.insert(arguments.end(), {"--output", output.u8string()});
+  job.StartCommand(arguments, run / "worker.log");
+  if (comparison) output /= "evaluation";
+  return output / "summary.json";
+}
 }
 
 MappingReview ReadMappingReview(const std::filesystem::path& path, const PreparedSession& session)
@@ -60,12 +86,22 @@ MappingReview ReadMappingReview(const std::filesystem::path& path, const Prepare
   std::ifstream input(path);
   if (!input) throw std::runtime_error("Cannot open mapping report: " + path.u8string());
   const auto document = Json::parse(input);
+  if (const auto hash = document.find("recording_sha256"); hash != document.end()) {
+    std::ifstream original(session.manifest,std::ios::binary);
+    const std::string bytes{std::istreambuf_iterator<char>(original),{}};
+    if (!original || *hash != ContentSha256(bytes))
+      throw std::runtime_error("The recording has changed since this odometry comparison");
+  }
   const auto& count = document.at("common_frames");
   if (!count.is_number_integer() || count.get<std::int64_t>() <= 0) {
     throw std::runtime_error("Invalid common frame count in mapping report");
   }
   MappingReview review{document.at("scene").get<std::string>(), count.get<std::size_t>(), std::nullopt,
-                       OptionalCount(document, "rpe_pairs"), {}};
+                       OptionalCount(document, "rpe_pairs"), {},{},{}};
+  if (const auto times = document.find("mapping_seconds"); times != document.end())
+    for (const auto& [method,time] : times->items()) review.mapping_seconds[method] = ErrorValue(time);
+  if (const auto failures = document.find("failures"); failures != document.end())
+    review.failures = failures->get<std::map<std::string,std::string>>();
   if (const auto distance = document.find("rpe_distance_m"); distance != document.end()) {
     review.rpe_distance_m = ErrorValue(*distance);
     if (*review.rpe_distance_m == 0.) throw std::runtime_error("Invalid RPE distance in mapping report");
@@ -86,7 +122,15 @@ MappingReview ReadMappingReview(const std::filesystem::path& path, const Prepare
   for (const auto& [name, model] : models.items()) {
     MappingReviewMethod method{name, ErrorValue(model.at("ape_se3_m").at("rmse")),
       OptionalCount(model, "accepted_frames"), OptionalRmse(model, "rpe_translation_m"),
-      OptionalRmse(model, "rpe_rotation_deg"), {}};
+      OptionalRmse(model, "rpe_rotation_deg"), {},{}};
+    if (review.mapping_seconds.count(name) && model.contains("trajectory_csv") &&
+        name.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") == std::string::npos) {
+      const auto folder = std::filesystem::u8path(model.at("trajectory_csv").get<std::string>()).parent_path().filename();
+      if (folder != "." && folder != "..") {
+        const auto map = path.parent_path().parent_path() / "maps" / folder / "map.pcd";
+        if (std::filesystem::is_regular_file(map)) method.map = map;
+      }
+    }
     if (method.accepted && (*method.accepted < review.common_frames || *method.accepted > candidates.size())) {
       throw std::runtime_error("Invalid accepted frame count in mapping report");
     }
@@ -142,12 +186,9 @@ std::filesystem::path StartMappingEvaluation(lidar_viewer::TrainingJob& job, con
       })) {
     throw std::runtime_error("Select a prepared scene and an evaluation output folder");
   }
-  std::ostringstream distance;
-  distance.imbue(std::locale::classic());
-  distance << std::setprecision(std::numeric_limits<double>::max_digits10) << distance_m;
   std::vector<std::string> arguments{Python().u8string(), "-u",
     (fs::u8path(PERCEPTION_TOOLS) / "mapping_evaluation.py").u8string(), session.manifest.u8string(),
-    "--scene=" + std::string(scene), "--rpe-distance-m", distance.str()};
+    "--scene=" + std::string(scene), "--rpe-distance-m", FormatDistance(distance_m)};
   std::set<fs::path> files;
   std::set<std::string> names;
   for (const auto& trajectory : trajectories) {
@@ -166,13 +207,23 @@ std::filesystem::path StartMappingEvaluation(lidar_viewer::TrainingJob& job, con
     while (!names.insert(name).second) name = base + "-" + std::to_string(++suffix);
     arguments.push_back("--trajectory=" + name + "=" + path.u8string());
   }
-  fs::create_directories(runs);
-  std::size_t index = 1;
-  auto run = fs::absolute(runs) / "run1";
-  while (!fs::create_directory(run)) run.replace_filename("run" + std::to_string(++index));
-  const auto output = run / "evaluation";
-  arguments.insert(arguments.end(), {"--output", output.u8string()});
-  job.StartCommand(arguments, run / "worker.log");
-  return output / "summary.json";
+  return StartWorker(job,std::move(arguments),runs,false);
+}
+
+std::filesystem::path StartMappingComparison(lidar_viewer::TrainingJob& job, const PreparedSession& session,
+                                             std::string_view scene, double distance_m,
+                                             const std::vector<std::string>& methods,
+                                             const std::filesystem::path& runs)
+{
+  namespace fs = std::filesystem;
+  if (job.Running()) throw std::runtime_error("An odometry evaluation is already running");
+  if (methods.empty() || runs.empty() || !std::isfinite(distance_m) || distance_m <= 0.)
+    throw std::runtime_error("Select odometry methods and a positive RPE distance");
+  std::vector<std::string> arguments{Python().u8string(),"-u",
+    (fs::u8path(PERCEPTION_TOOLS) / "compare_prepared_odometry.py").u8string(),session.manifest.u8string(),
+    "--scene="+std::string(scene),"--rpe-distance-m",FormatDistance(distance_m),
+    "--runner",lidar_viewer::ExecutablePath().u8string(),"--runtime",(runs.parent_path() / "odometry-runtime").u8string()};
+  for (const auto& method : methods) arguments.push_back("--method="+method);
+  return StartWorker(job,std::move(arguments),runs,true);
 }
 }

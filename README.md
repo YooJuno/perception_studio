@@ -1477,6 +1477,8 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 
 ## LiDAR 오도메트리 정량 평가
 
+기준 자세가 있는 녹화를 열고 **Tools → Mapping and odometry → Evaluate trajectories… → Run odometry** 선택. ICP·GICP·NDT·KISS-ICP 중 비교할 방식과 RPE 거리를 고른 뒤 **Run comparison**. 같은 스캔에서 계산한 APE·RPE, 방식별 지도, 오차가 큰 프레임의 LiDAR·카메라 확인. 저장해 둔 CSV는 **Saved trajectories**에서 추가. 첫 사용 시 필요하면 앱이 evo 평가기를 설치. [Argoverse 2 주행 실측](docs/experiments/argoverse2-sensor-replay.json)
+
 **Tools → Mapping and odometry → ParkOcc garage odometry**에서 실내 주차장 LiDAR 스캔 128개를 내려받고 ICP·GICP·NDT를 비교. 원본 데이터의 864–991번 스캔을 약 19.16초 구간 그대로 사용하며 공개 자세는 평가에만 사용. 표에서 같은 스캔의 위치 APE, 같은 5m 구간의 이동·회전 RPE, 지도 생성·내보내기 시간을 확인. **Open LiDAR scans…**에서 원본을 열고 **Inspect largest position errors**에서 방식별 최대 오차 스캔으로 이동. [실측 결과](docs/experiments/parkocc-surround-alignment.json)
 
 **Open loop review…**에서 후보의 두 스캔을 겹쳐 보고 **Approve** 또는 **Reject**를 선택한다. **Export revision**은 원본 후보와 판정, 승인한 제약을 버전별로 저장한다. 같은 메뉴에서 저장한 `loops.json`을 열어 이어서 검토할 수 있다.

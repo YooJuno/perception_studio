@@ -39,6 +39,19 @@
           156
         ],
         "differing_bev_cells": 0
+      },
+      "odometry": {
+        "common_scans": 156,
+        "reference_path_m": 80.758,
+        "reference_pairs_at_5m": 148,
+        "translation_ape_se3_rmse_m": {
+          "KISS-ICP": 0.055681,
+          "GICP": 0.043169
+        },
+        "translation_rpe_rmse_m": {
+          "KISS-ICP": 0.028884,
+          "GICP": 0.024315
+        }
       }
     },
     {
@@ -65,7 +78,18 @@
         ],
         "differing_bev_cells": 0
       },
-      "first_frame_camera_views": 4
+      "first_frame_camera_views": 4,
+      "odometry": {
+        "common_scans": 157,
+        "reference_path_m": 111.991,
+        "reference_pairs_at_5m": 87,
+        "translation_ape_se3_rmse_m": {
+          "KISS-ICP": 0.078908
+        },
+        "translation_rpe_rmse_m": {
+          "KISS-ICP": 0.038533
+        }
+      }
     }
   ]
 }
