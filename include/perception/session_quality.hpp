@@ -43,6 +43,8 @@ struct SessionSceneQuality {
 using SessionQuality = std::map<std::string, SessionSceneQuality>;
 
 SessionQuality AnalyzeSessionQuality(const PreparedSession& session, double max_skew_ms);
+std::filesystem::path SaveSessionQualityReport(const std::filesystem::path& folder, const PreparedSession& session,
+                                               const SessionQuality& quality, double max_skew_ms);
 int PrintSessionQuality(const std::vector<std::string>& args);
 
 using QualityNavigation = std::function<void(std::shared_ptr<const PreparedSession>, std::size_t, Workspace,
@@ -52,5 +54,6 @@ void OpenSessionQuality(std::shared_ptr<const PreparedSession> session);
 void OpenSessionQuality(const std::filesystem::path& manifest);
 void ResumeSessionQuality();
 void ShowSessionQualityError(std::string error);
-std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& navigate);
+std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& navigate,
+                                            const std::filesystem::path& reports = {});
 }

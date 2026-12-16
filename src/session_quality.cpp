@@ -1,8 +1,11 @@
 #include "perception/session_quality.hpp"
 
+#include <lidar_viewer/platform.hpp>
+#include <lidar_viewer/settings_io.hpp>
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <iostream>
 #include <stdexcept>
@@ -229,6 +232,18 @@ SessionQuality AnalyzeSessionQuality(const PreparedSession& session, double max_
   SessionQuality quality;
   for (const auto& [name, indices] : scenes) quality.emplace(name, AnalyzeScene(session, indices, max_skew_ms));
   return quality;
+}
+
+std::filesystem::path SaveSessionQualityReport(const std::filesystem::path& folder, const PreparedSession& session,
+                                               const SessionQuality& quality, double max_skew_ms)
+{
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto file = folder / ("session-quality-" + std::to_string(stamp) + "-" +
+                             std::to_string(lidar_viewer::ProcessId()) + ".json");
+  const auto document = QualityJson(session,quality,max_skew_ms);
+  std::filesystem::create_directories(folder);
+  lidar_viewer::settings::AtomicWriteText(file,document.dump(2) + "\n");
+  return file;
 }
 
 int PrintSessionQuality(const std::vector<std::string>& args)

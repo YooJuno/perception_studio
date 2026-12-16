@@ -1245,6 +1245,8 @@ python tools/navsim_evaluation.py --split navhard_two_stage --group "$group" \
 
 시간차 항목의 **Overlay**에서 해당 카메라와 스캔에 점군을 겹쳐 확인. 카메라별 **Max skew** 값으로 가장 큰 시간차가 기록된 프레임을 바로 열기. **Point alignment**로 자차 움직임 보정 전후를 비교하고, **Back to quality**로 기존 검사 결과에 복귀.
 
+**Export JSON**으로 검사가 끝난 시점의 시간차 기준값, 센서별 통계, 해당 프레임을 보고서에 저장. **Copy report path**로 저장 경로 복사.
+
 같은 검사를 배치로 실행하면 JSON 보고서가 출력된다.
 
 ```sh

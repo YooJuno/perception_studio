@@ -15,12 +15,19 @@ namespace perception {
 namespace {
 struct QualityReview {
   std::shared_ptr<const PreparedSession> session;
-  SessionQuality quality;
+  std::shared_ptr<const SessionQuality> quality;
   double limit_ms;
+  std::filesystem::path saved_report;
+};
+
+struct QualityExport {
+  std::shared_ptr<const SessionQuality> quality;
+  std::filesystem::path file;
 };
 
 std::optional<QualityReview> review;
 std::future<QualityReview> checking;
+std::future<QualityExport> exporting;
 std::string selected_scene;
 std::string error;
 double limit_ms = DefaultSessionSkewMs;
@@ -33,8 +40,8 @@ void CheckQuality(std::shared_ptr<const PreparedSession> session, std::filesyste
   const double requested = limit_ms;
   checking = std::async(std::launch::async, [session = std::move(session), path = std::move(manifest), requested]() mutable {
     if (!session) session = std::make_shared<PreparedSession>(ReadPreparedSession(path));
-    auto quality = AnalyzeSessionQuality(*session, requested);
-    return QualityReview{std::move(session), std::move(quality), requested};
+    auto quality = std::make_shared<const SessionQuality>(AnalyzeSessionQuality(*session,requested));
+    return QualityReview{std::move(session),std::move(quality),requested,{}};
   });
 }
 
@@ -43,7 +50,31 @@ void PollQuality()
   if (!checking.valid() || checking.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
   try {
     review = checking.get();
-    if (review->quality.count(selected_scene) == 0) selected_scene = review->quality.begin()->first;
+    if (review->quality->count(selected_scene) == 0) selected_scene = review->quality->begin()->first;
+  } catch (const std::exception& problem) {
+    error = problem.what();
+  }
+}
+
+void ExportQuality(const std::filesystem::path& folder)
+{
+  error.clear();
+  try {
+    exporting = std::async(std::launch::async,[snapshot = *review,folder] {
+      auto file = SaveSessionQualityReport(folder,*snapshot.session,*snapshot.quality,snapshot.limit_ms);
+      return QualityExport{snapshot.quality,std::move(file)};
+    });
+  } catch (const std::exception& problem) {
+    error = problem.what();
+  }
+}
+
+void PollQualityExport()
+{
+  if (!exporting.valid() || exporting.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  try {
+    auto saved = exporting.get();
+    if (review && review->quality == saved.quality) review->saved_report = std::move(saved.file);
   } catch (const std::exception& problem) {
     error = problem.what();
   }
@@ -182,7 +213,7 @@ std::optional<Workspace> DrawIssues(const SessionSceneQuality& scene, bool busy,
 
 bool SessionQualityBusy()
 {
-  return checking.valid();
+  return checking.valid() || exporting.valid();
 }
 
 void OpenSessionQuality(std::shared_ptr<const PreparedSession> session)
@@ -213,9 +244,11 @@ void ShowSessionQualityError(std::string message)
   show_review = true;
 }
 
-std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& navigate)
+std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& navigate,
+                                            const std::filesystem::path& reports)
 {
   PollQuality();
+  PollQualityExport();
   if (std::exchange(show_review, false)) ImGui::OpenPopup("Session quality");
   const auto* viewport = ImGui::GetMainViewport();
   const auto width = std::clamp(viewport->WorkSize.x - 24.f,1.f,760.f);
@@ -230,12 +263,12 @@ std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& 
   if (review) {
     ImGui::SetNextItemWidth(ImGui::GetContentRegionAvail().x);
     if (ImGui::BeginCombo("##Quality scene", selected_scene.c_str())) {
-      for (const auto& [name, unused] : review->quality) {
+      for (const auto& [name, unused] : *review->quality) {
         if (ImGui::Selectable(name.c_str(), name == selected_scene)) selected_scene = name;
       }
       ImGui::EndCombo();
     }
-    const auto& scene = review->quality.at(selected_scene);
+    const auto& scene = review->quality->at(selected_scene);
     ImGui::Text("%zu / %zu frames with issues  |  offset limit %.2f ms",
                 scene.affected_frames, scene.frames, review->limit_ms);
     if (scene.maximum_scan_gap_ms) {
@@ -248,7 +281,7 @@ std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& 
     DrawTiming(scene,busy || checking.valid());
     if (!checking.valid()) target = DrawIssues(scene, busy, navigate);
     ImGui::SetNextItemWidth(150.f);
-    ImGui::BeginDisabled(checking.valid());
+    ImGui::BeginDisabled(SessionQualityBusy());
     ImGui::InputDouble("Time offset limit (ms)", &limit_ms, 0., 0., "%.2f");
     ImGui::SameLine();
     if (ImGui::Button("Run checks")) CheckQuality(review->session, {});
@@ -261,6 +294,19 @@ std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& 
     ImGui::PopTextWrapPos();
   }
   if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (review && !reports.empty()) {
+    ImGui::SameLine();
+    ImGui::BeginDisabled(SessionQualityBusy());
+    if (ImGui::Button("Export JSON")) ExportQuality(reports);
+    ImGui::EndDisabled();
+    if (exporting.valid()) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("Saving report…");
+    } else if (!review->saved_report.empty()) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Copy report path")) ImGui::SetClipboardText(review->saved_report.u8string().c_str());
+    }
+  }
   ImGui::EndPopup();
   return target;
 }

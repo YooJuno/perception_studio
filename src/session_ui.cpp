@@ -945,7 +945,8 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   if (const auto target = DrawTrackingEvaluation(active_session, busy, OpenSessionReviewFrame)) return target;
   DrawStaticMap(active_session, busy || loading.valid(), LoadSessionForDialog);
   DrawDynamicMapReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "dynamic-map-benchmark");
-  if (const auto target = DrawSessionQuality(busy, OpenQualityFrame)) return target;
+  const auto quality_reports = datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "quality-reports";
+  if (const auto target = DrawSessionQuality(busy,OpenQualityFrame,quality_reports)) return target;
   if (std::exchange(show_dialog, false)) ImGui::OpenPopup("Prepared session");
   if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
 
