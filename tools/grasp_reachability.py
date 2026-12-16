@@ -211,6 +211,7 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--fixture", nargs=5, type=float, default=[.5, 0., 1., 0., .16],
                         metavar=("X", "Y", "Z", "YAW_DEG", "TOOL_M"))
+    parser.add_argument("--carry-part", type=Path, metavar="XYZIBD")
     parser.add_argument("--equipment", nargs=6, action="append", type=float, metavar=("X", "Y", "Z", "SX", "SY", "SZ"))
     parser.add_argument("--worker", action="store_true", help=argparse.SUPPRESS)
     args = parser.parse_args()
@@ -224,6 +225,8 @@ def main():
     model = pinned_checkout(args.cache / "menagerie", REPO, REV, ("universal_robots_ur5e",))
     from grasp_workcell import layout
     cell = layout(args.equipment, args.fixture[-1])
+    if args.carry_part and not cell:
+        raise ValueError("Add an equipment box for the carried part check")
     arm = Arm(model / "universal_robots_ur5e/ur5e.xml", cell)
     result = evaluate(arm, parts(args.input, data), base, args.fixture[-1])
     result.update(type="GraspReachability", schema_version=1, source_sha256=digest, fixture=args.fixture,
@@ -235,6 +238,10 @@ def main():
         from grasp_sweep import PROTOCOL
         result["workcell"] = cell
         result["equipment_sweep"] = PROTOCOL
+    if args.carry_part:
+        from grasp_payload import check_payload
+        print("Checking carried CAD geometry...", flush=True)
+        check_payload(result, args.carry_part, parts(args.input, data), base, arm.m, cell)
     raw = json.dumps(result, separators=(",", ":"), allow_nan=False)
     if len(raw) > 16_000_000:
         raise ValueError("Report too large, run a single part")
