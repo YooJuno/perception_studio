@@ -12,8 +12,13 @@ struct CameraImageLabel {
   std::array<double,4> box;
 };
 
+struct CameraImageLabelView {
+  bool approved;
+  std::vector<CameraImageLabel> boxes;
+};
+
 using CameraImageLabelKey = std::tuple<std::string,std::string,std::string>;
-using CameraImageLabels = std::map<CameraImageLabelKey,std::vector<CameraImageLabel>>;
+using CameraImageLabels = std::map<CameraImageLabelKey,CameraImageLabelView>;
 
 CameraImageLabels ReadCameraImageLabels(const std::filesystem::path& file, const PreparedSession& session);
 }

@@ -1760,18 +1760,19 @@ void DrawRoadMask(CameraLidarPreview& state)
   draw->PopClipRect();
 }
 
-void DrawImageLabelBoxes(CameraLidarPreview& state, const std::vector<CameraImageLabel>& labels,
+void DrawImageLabelBoxes(CameraLidarPreview& state, const CameraImageLabelView& view,
                          ImDrawList& draw, ImVec2 origin,float scale)
 {
   const auto mouse = ImGui::GetMousePos();
   const bool inspect = ImGui::IsItemHovered();
   double smallest = std::numeric_limits<double>::infinity();
   const CameraImageLabel* hovered = nullptr;
-  for (const auto& label : labels) {
+  const auto color = view.approved ? IM_COL32(99,235,168,245) : IM_COL32(78,221,246,245);
+  for (const auto& label : view.boxes) {
     const auto& box = label.box;
     const ImVec2 first{origin.x + float(box[0])*scale,origin.y + float(box[1])*scale};
     const ImVec2 last{origin.x + float(box[2])*scale,origin.y + float(box[3])*scale};
-    draw.AddRect(first,last,IM_COL32(78,221,246,245),0.f,0,1.5f);
+    draw.AddRect(first,last,color,0.f,0,1.5f);
     if (inspect && mouse.x >= first.x && mouse.x <= last.x && mouse.y >= first.y && mouse.y <= last.y) {
       const double area = (box[2] - box[0]) * (box[3] - box[1]);
       if (area < smallest) {
@@ -1839,14 +1840,15 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   }
   const auto [width, height] = camera.geometry->image_size;
   const ImVec2 source_size{float(width),float(height)};
-  const std::vector<CameraImageLabel>* image_labels = nullptr;
+  const CameraImageLabelView* image_labels = nullptr;
   if (state.show_image_labels) {
     if (!state.image_labels_error.empty()) {
       ImGui::TextWrapped("%s",state.image_labels_error.c_str());
     } else if (state.image_labels) {
       const auto found = state.image_labels->find({state.frame.scene,state.frame.token,camera.channel});
       if (found != state.image_labels->end()) image_labels = &found->second;
-      ImGui::TextDisabled("Projected 2D labels  %zu",image_labels ? image_labels->size() : std::size_t{0});
+      ImGui::TextDisabled("%s  %zu",image_labels && image_labels->approved ? "Approved 2D labels" : "Projected 2D labels",
+                          image_labels ? image_labels->boxes.size() : std::size_t{0});
     } else {
       ImGui::TextDisabled("Loading projected 2D labels…");
     }
@@ -2065,7 +2067,14 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
   next.preferred_camera.assign(preferred_camera);
   std::error_code status;
   const auto image_labels = next.session->manifest.parent_path() / "projected-labels.jsonl";
-  if (std::filesystem::is_regular_file(image_labels,status)) next.image_labels_file = image_labels;
+  const auto bundle = next.session->manifest.parent_path() / "bundle.json";
+  if (std::filesystem::is_regular_file(image_labels,status)) {
+    next.image_labels_file = image_labels;
+  } else if (std::filesystem::is_regular_file(bundle,status) &&
+             std::filesystem::is_regular_file(SessionLabelDirectory(next.session->frames.at(frame_index),
+               next.session->manifest.parent_path() / "labels") / "cameras.json",status)) {
+    next.image_labels_file = bundle;
+  }
   if (next.session->frames.at(frame_index).dataset == "argoverse2" ||
       std::filesystem::is_regular_file(next.session->manifest.parent_path() / "bundle.json", status))
     next.bundled_labels = LocalSessionLabels(*next.session);

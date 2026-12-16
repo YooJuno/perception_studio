@@ -29,6 +29,10 @@ void CheckView(const Json& row, const SessionFrame& frame, const SessionCamera& 
       !SameCaptureTime(row,"camera_timestamp_ns","camera_timestamp_domain",camera.timestamp_ns,camera.timestamp_domain)) {
     throw std::runtime_error("Projected labels do not belong to this camera capture.");
   }
+  if ((row.contains("intrinsics_row_major") && row.at("intrinsics_row_major") != camera.geometry->intrinsics) ||
+      (row.contains("camera_from_lidar_row_major") && row.at("camera_from_lidar_row_major") != camera.geometry->camera_from_lidar)) {
+    throw std::runtime_error("Camera calibration changed since these labels were projected.");
+  }
 }
 
 std::vector<CameraImageLabel> ReadBoxes(const Json& boxes, const std::array<int,2>& size)
@@ -53,12 +57,57 @@ std::vector<CameraImageLabel> ReadBoxes(const Json& boxes, const std::array<int,
   }
   return result;
 }
+
+void AddView(CameraImageLabels& labels, const Json& row, const SessionFrame& frame,
+             const std::filesystem::path& root)
+{
+  const auto channel = row.at("camera").get<std::string>();
+  const auto camera = std::find_if(frame.cameras.begin(),frame.cameras.end(),[&](const auto& entry) {
+    return entry.channel == channel;
+  });
+  if (camera == frame.cameras.end()) throw std::runtime_error("Projected label camera is absent from this frame.");
+  CheckView(row,frame,*camera,root);
+  const auto status = row.value("review_state","unreviewed");
+  if (status != "unreviewed" && status != "accepted") throw std::runtime_error("Invalid projected label review state.");
+  CameraImageLabelView view{status == "accepted",ReadBoxes(row.at("boxes"),camera->geometry->image_size)};
+  if (!labels.emplace(CameraImageLabelKey{frame.scene,frame.token,channel},std::move(view)).second) {
+    throw std::runtime_error("Repeated camera label view.");
+  }
+}
+
+CameraImageLabels ReadReviewedBundleLabels(std::istream& stream, const PreparedSession& session)
+{
+  const auto bundle = Json::parse(stream);
+  if (bundle.at("type") != "ReviewedSceneBundle" || bundle.at("schema_version") != 1) {
+    throw std::runtime_error("Unsupported reviewed scene bundle.");
+  }
+  const auto root = session.manifest.parent_path();
+  CameraImageLabels labels;
+  for (const auto& frame : session.frames) {
+    const auto file = SessionLabelDirectory(frame,root / "labels") / "cameras.json";
+    std::ifstream source(file);
+    if (!source) throw std::runtime_error("Cannot open the reviewed camera labels for frame " + frame.token);
+    const auto views = Json::parse(source);
+    if (!views.is_array()) throw std::runtime_error("Reviewed camera labels must be a list.");
+    for (auto view : views) {
+      view["camera"] = view.at("camera_id");
+      view["camera_timestamp_ns"] = view.at("image_timestamp_ns");
+      view["camera_timestamp_domain"] = view.at("image_timestamp_domain");
+      view["lidar_timestamp_ns"] = frame.timestamp_ns ? Json(*frame.timestamp_ns) : Json(nullptr);
+      view["lidar_timestamp_domain"] = frame.timestamp_domain;
+      view["review_state"] = "accepted";
+      AddView(labels,view,frame,root);
+    }
+  }
+  return labels;
+}
 }
 
 CameraImageLabels ReadCameraImageLabels(const std::filesystem::path& file, const PreparedSession& session)
 {
   std::ifstream stream(file);
   if (!stream) throw std::runtime_error("Cannot open projected image labels.");
+  if (file.filename() == "bundle.json") return ReadReviewedBundleLabels(stream,session);
   FrameIndex frames;
   for (const auto& frame : session.frames) frames.emplace(std::make_pair(frame.scene,frame.token),&frame);
   CameraImageLabels labels;
@@ -74,16 +123,9 @@ CameraImageLabels ReadCameraImageLabels(const std::filesystem::path& file, const
       }
       const auto scene = row.at("scene").get<std::string>();
       const auto token = row.at("frame").get<std::string>();
-      const auto channel = row.at("camera").get<std::string>();
       const auto frame = frames.find({scene,token});
       if (frame == frames.end()) throw std::runtime_error("Projected labels refer to a frame outside this recording.");
-      const auto& cameras = frame->second->cameras;
-      const auto camera = std::find_if(cameras.begin(),cameras.end(),[&](const auto& entry) { return entry.channel == channel; });
-      if (camera == cameras.end()) throw std::runtime_error("Projected label camera is absent from this frame.");
-      CheckView(row,*frame->second,*camera,session.manifest.parent_path());
-      if (!labels.emplace(CameraImageLabelKey{scene,token,channel},ReadBoxes(row.at("boxes"),camera->geometry->image_size)).second) {
-        throw std::runtime_error("Repeated camera label view.");
-      }
+      AddView(labels,row,*frame->second,session.manifest.parent_path());
     } catch (const std::exception& error) {
       throw std::runtime_error("Projected image labels line " + std::to_string(line_number) + ": " + error.what());
     }

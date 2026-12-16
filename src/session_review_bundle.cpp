@@ -168,8 +168,30 @@ void CopySensorFile(const fs::path& source, const fs::path& output)
   fs::copy_file(source, output);
 }
 
+void WriteProjectedLabels(std::ostream& output, const Json& review, const Json& scene,
+                          const fs::path& annotation, const fs::path& receipt)
+{
+  const auto lidar_time = review.at("timestamp_ns").get<std::int64_t>();
+  for (const auto& camera : review.at("cameras")) {
+    auto boxes = camera.at("boxes");
+    for (auto& box : boxes) {
+      box.erase("edges_xyxy");
+      box["source_3d"] = scene.at("source");
+    }
+    output << Json{{"type","CameraImageLabelProjection"}, {"schema_version",1}, {"review_state","accepted"},
+      {"coverage","reviewed_candidates"}, {"scene",review.at("scene")}, {"frame",review.at("frame")},
+      {"camera",camera.at("camera_id")}, {"image",camera.at("image")}, {"image_size",camera.at("image_size")},
+      {"intrinsics_row_major",camera.at("intrinsics_row_major")},
+      {"camera_from_lidar_row_major",camera.at("camera_from_lidar_row_major")},
+      {"lidar_timestamp_ns",lidar_time}, {"lidar_timestamp_domain",review.at("timestamp_domain")},
+      {"camera_timestamp_ns",camera.at("image_timestamp_ns")}, {"camera_timestamp_domain",camera.at("image_timestamp_domain")},
+      {"camera_minus_lidar_ns",camera.at("image_timestamp_ns").get<std::int64_t>() - lidar_time},
+      {"source_labels",Relative(annotation)}, {"source_review",Relative(receipt)}, {"boxes",std::move(boxes)}}.dump() << '\n';
+  }
+}
+
 Json ExportFrame(const PreparedSession& session, const fs::path& root, Json record, const LabelReview& review,
-                 bool with_road_labels)
+                 bool with_road_labels, std::ostream& projected_labels)
 {
   const auto& frame = review.frame;
   RequireSameLabelFrame({{"scene_id", record.at("frame")}, {"timestamp_ns", record.at("timestamp_ns")},
@@ -247,6 +269,7 @@ Json ExportFrame(const PreparedSession& session, const fs::path& root, Json reco
   WriteJson(root / annotation, snapshot);
   WriteJson(root / camera_labels, views.at("cameras"));
   WriteJson(root / receipt, review.revision->document);
+  WriteProjectedLabels(projected_labels,views,snapshot,annotation,receipt);
   record["review"] = {{"revision", review.revision->version}, {"coverage", "reviewed_candidates"},
       {"camera_label_type", "projected_lidar_boxes"},
       {"boxes_3d", Relative(annotation)}, {"camera_labels", Relative(camera_labels)}, {"receipt", Relative(receipt)}};
@@ -304,6 +327,9 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
   if (!source) throw std::runtime_error("Could not reopen the original session manifest.");
   std::ofstream manifest(bundle.Path() / "frames.jsonl", std::ios::binary);
   manifest.exceptions(std::ios::failbit | std::ios::badbit);
+  constexpr char projection_filename[] = "projected-labels.jsonl";
+  std::ofstream projected_labels(bundle.Path() / projection_filename,std::ios::binary);
+  projected_labels.exceptions(std::ios::failbit | std::ios::badbit);
   std::size_t index = 0, written = 0, boxes = 0, cameras = 0;
   std::string line;
   while (written < selected.size() && std::getline(source, line)) {
@@ -316,17 +342,19 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
       throw std::runtime_error("A selected review changed. Reopen the frame selection and export again.");
     }
     CheckModel(review, run);
-    manifest << ExportFrame(session, bundle.Path(), Json::parse(line), review, roads != nullptr).dump() << '\n';
+    manifest << ExportFrame(session,bundle.Path(),Json::parse(line),review,roads != nullptr,projected_labels).dump() << '\n';
     boxes += found->second.accepted;
     cameras += review.cameras.size();
     ++written;
   }
   if (written != selected.size()) throw std::runtime_error("The source recording no longer contains the selected frames.");
   manifest.close();
+  projected_labels.close();
   Json info{{"type", "ReviewedSceneBundle"}, {"schema_version", 1},
       {"dataset", "nuscenes"}, {"scene", scene}, {"coverage", "reviewed_candidates"}, {"frames", written},
       {"approved_boxes", boxes}, {"camera_images", cameras}, {"source_recording", session.manifest.u8string()},
-      {"source_run", fs::absolute(labels).parent_path().u8string()}, {"detector", "detector-run.json"}};
+      {"source_run", fs::absolute(labels).parent_path().u8string()}, {"detector", "detector-run.json"},
+      {"projected_labels", projection_filename}};
   if (tracks) {
     info["track_revision"] = "track-revision.json";
     WriteJson(bundle.Path() / "track-revision.json", tracks->document);

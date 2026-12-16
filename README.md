@@ -690,6 +690,8 @@ KITTI 투영에 `--compensate-ego-motion`을 추가하면 OXTS pose로 LiDAR와 
 
 nuScenes **Scene detection… → Export reviewed frames…**에서 저장한 검수본 중 승인 박스가 있는 프레임을 선택하고 저장할 폴더를 고른다. 새 묶음에 LiDAR 원본, 카메라 영상과 보정, 승인한 3D 박스와 2D 투영, 모델 실행 정보와 판정 이력이 담긴다. 묶음의 `frames.jsonl`을 **Open prepared recording…**으로 다시 열 수 있다. 카메라 라벨은 LiDAR 박스의 기하 투영이며, 미검수 영역의 객체 유무와 가림은 미확정 상태로 둔다.
 
+승인 라벨 묶음의 **2D labels**는 승인한 박스만 표시. 새 묶음의 `projected-labels.jsonl`에 카메라 보정값과 검수본 경로를 저장하며, 기존 묶음은 프레임별 `cameras.json`에서 읽음.
+
 검수 창의 **Attach road labels…**에서 같은 녹화로 생성한 도로 라벨 `report.json`을 고른다. 선택한 프레임의 BEV 마스크·도로 벡터·카메라 투영만 묶음에 추가된다. 프레임 시각과 카메라 보정이 일치해야 한다. 옮긴 묶음을 **Camera + LiDAR**로 열면 승인 박스와 도로 라벨을 함께 볼 수 있다. 도로 라벨의 출처는 공식 지도 투영으로 기록된다.
 
 ```python
