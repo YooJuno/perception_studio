@@ -57,6 +57,9 @@ std::string FusionReportJob::SurroundProgress() const
   const auto files = log.rfind("ParkOcc files ");
   if (files != std::string::npos)
     return "ParkOcc files " + log.substr(files+14,log.find_first_not_of("0123456789/",files+14)-files-14);
+  const auto registered = log.rfind("Registered frames ");
+  if (registered != std::string::npos)
+    return "Registering " + log.substr(registered+18,log.find_first_not_of("0123456789/",registered+18)-registered-18);
   auto pos = log.rfind("Linking ");
   if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
   pos = log.rfind("Camera files ");
@@ -146,6 +149,17 @@ void FusionReportJob::StartParkingAvm(const fs::path& home, const fs::path& sour
 void FusionReportJob::StartParkOccAvm(const fs::path& home)
 {
   StartReport(home, home / "avm-alignment" / "runs", {"--parkocc"}, "parking_avm_alignment.py");
+}
+
+void FusionReportJob::StartParkOccRegisteredMap(const fs::path& manifest, const fs::path& runs,
+                                                const std::array<int,3>& range, std::optional<float> center,
+                                                float half_width, const std::array<float,2>& heights, int votes)
+{
+  std::vector<std::string> args{"--range",std::to_string(range[0]),std::to_string(range[1]),std::to_string(range[2]),
+                                "--half-width",std::to_string(half_width),"--height",std::to_string(heights[0]),
+                                std::to_string(heights[1]),"--votes",std::to_string(votes)};
+  if (center) args.insert(args.end(),{"--center",std::to_string(*center)});
+  StartReport(manifest,runs,args,"parkocc_registered_map.py");
 }
 
 void FusionReportJob::StartParkingAvmScan(const fs::path& home, const fs::path& source, const fs::path& scans,

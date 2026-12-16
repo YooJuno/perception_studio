@@ -161,5 +161,48 @@
       -10.0,
       0.0
     ]
+  },
+  "registered_layers": {
+    "observed": [
+      {
+        "elevation_center_m": 0.0,
+        "half_band_m": 0.8,
+        "frame_count_with_evidence": 6,
+        "resolution_m": 0.2,
+        "cells": {
+          "floor": 2394,
+          "obstacle": 1654,
+          "unknown": 23387,
+          "conflicting": 48
+        },
+        "map_size": [
+          155,
+          177
+        ]
+      },
+      {
+        "elevation_center_m": -7.831,
+        "half_band_m": 0.8,
+        "frame_count_with_evidence": 25,
+        "resolution_m": 0.2,
+        "cells": {
+          "floor": 9988,
+          "obstacle": 4088,
+          "unknown": 48729,
+          "conflicting": 723
+        },
+        "map_size": [
+          237,
+          265
+        ]
+      }
+    ],
+    "min_obstacle_observations": 2,
+    "pose_validation": {
+      "criterion": "Median of adjacent-sweep match fractions within 0.25 m, on sampled non-ground returns",
+      "unregistered": 0.156,
+      "using_recorded_poses": 0.672,
+      "using_inverse_poses": 0.0
+    }
   }
 }

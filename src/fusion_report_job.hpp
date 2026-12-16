@@ -36,6 +36,9 @@ public:
   void StartParkingClip(const std::filesystem::path& home, const std::filesystem::path& folder);
   void StartParkingAvm(const std::filesystem::path& home, const std::filesystem::path& source = {}, int frame = 0);
   void StartParkOccAvm(const std::filesystem::path& home);
+  void StartParkOccRegisteredMap(const std::filesystem::path& manifest, const std::filesystem::path& runs,
+                                 const std::array<int,3>& range, std::optional<float> center, float half_width,
+                                 const std::array<float,2>& heights, int votes);
   void StartParkingAvmScan(const std::filesystem::path& home, const std::filesystem::path& source,
                            const std::filesystem::path& scans, const std::array<int,3>& range,
                            const std::string& manifest_digest);

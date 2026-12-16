@@ -8,6 +8,7 @@
 #include "parking_avm_ui.hpp"
 #include "parking_avm_grid_ui.hpp"
 #include "parking_avm_timeline_ui.hpp"
+#include "parking_registered_map_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
@@ -149,6 +150,7 @@ Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
 Review avm{"avm-alignment", "ParkingAvmAlignment"};
 Review avmScan{"", "ParkingAvmTimeline", ""};
+Review registeredAvm{"", "ParkOccRegisteredMap", ""};
 lidar_viewer::FileDialog avmPicker;
 bool useVps{};
 bool avmMode{};
@@ -657,6 +659,82 @@ std::optional<AvmTimelinePick> AvmScanPopup(const fs::path &home, const fs::path
   return pick;
 }
 
+void RegisteredAvmPopup(const fs::path& runs, const Json& recording, bool busy)
+{
+  static fs::path previous;
+  static int first = 1, last = 1, votes = 2;
+  static float center{}, halfWidth = .8f;
+  static bool currentElevation = true;
+  static std::array<float,2> heights{.2f,1.65f};
+  const int count = recording.at("frame_count").get<int>();
+  if (previous != runs) {
+    previous = runs;
+    first = 1;
+    last = count;
+    votes = std::min(count,2);
+    registeredAvm.job.Cancel();
+    registeredAvm.report = nullptr;
+    registeredAvm.scanned = false;
+    registeredAvm.error.clear();
+  }
+  registeredAvm.Latest(runs);
+  SameLineIfFits("Map from poses");
+  if (ImGui::Button("Map from poses")) ImGui::OpenPopup("Registered LiDAR map");
+  const auto viewport = ImGui::GetMainViewport()->WorkSize;
+  ImGui::SetNextWindowSize({std::min(700.f,viewport.x-28),0},ImGuiCond_Always);
+  if (!ImGui::BeginPopup("Registered LiDAR map")) return;
+  try {
+    if (registeredAvm.job.Active()) {
+      const auto progress = registeredAvm.job.SurroundProgress();
+      registeredAvm.Start("",progress.empty() ? "Preparing LiDAR frames…" : progress.c_str());
+    } else {
+      ImGui::BeginDisabled(busy);
+      ImGui::SetNextItemWidth(65.f);
+      ImGui::InputInt("First",&first,0,0);
+      SameLineIfFits("0000 Last");
+      ImGui::SetNextItemWidth(65.f);
+      ImGui::InputInt("Last",&last,0,0);
+      SameLineIfFits("00 Obstacle observations");
+      ImGui::SetNextItemWidth(54.f);
+      ImGui::InputInt("Obstacle observations",&votes,0,0);
+      ImGui::Checkbox("Use current frame elevation",&currentElevation);
+      if (!currentElevation) {
+        SameLineIfFits("000 Elevation center (m)");
+        ImGui::SetNextItemWidth(77.f);
+        ImGui::InputFloat("Center from first floor (m)",&center,0.f,0.f,"%.2f");
+      }
+      ImGui::SetNextItemWidth(77.f);
+      ImGui::DragFloat("Elevation +/- m",&halfWidth,.05f,.1f,5.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+      SameLineIfFits("000 000 Obstacle height (m)");
+      ImGui::SetNextItemWidth(std::min(190.f,ImGui::GetContentRegionAvail().x*.56f));
+      ImGui::DragFloatRange2("Obstacle height (m)",&heights[0],&heights[1],.01f,0.f,4.f,"%.2f","%.2f",
+                             ImGuiSliderFlags_AlwaysClamp);
+      const bool valid = first > 0 && last >= first && last <= count && votes > 0 && votes <= last-first+1;
+      ImGui::BeginDisabled(!valid);
+      const bool run = ImGui::Button("Build map");
+      ImGui::EndDisabled();
+      ImGui::EndDisabled();
+      if (run) {
+        registeredAvm.error.clear();
+        registeredAvm.job.StartParkOccRegisteredMap(fs::u8path(recording.at("source").get<std::string>()),runs,
+              {first-1,last-1,recording.at("frame").get<int>()},
+              currentElevation ? std::nullopt : std::optional<float>{center},halfWidth,heights,votes);
+      }
+      if (!valid) ImGui::TextDisabled("Check the frame range and obstacle observation count.");
+    }
+    if (!registeredAvm.error.empty()) ImGui::TextWrapped("%s",registeredAvm.error.c_str());
+    const auto& map = registeredAvm.report;
+    if (!map.is_null() && map.at("source") == recording.at("source") &&
+        map.at("input_digest") == recording.at("input_digest")) {
+      ImGui::Separator();
+      DrawRegisteredParkOccMap(map,registeredAvm.result);
+    }
+  } catch (const std::exception& error) {
+    ImGui::TextWrapped("%s",error.what());
+  }
+  ImGui::EndPopup();
+}
+
 void AvmAlignment(const fs::path &home)
 {
   static fs::path previous;
@@ -729,6 +807,9 @@ void AvmAlignment(const fs::path &home)
           (requested->groundOnly && !report.at("pairs").at(requested->pair).contains("ground")))
         start(sourceFile,requested->frame);
     }
+    if (report.contains("geometry"))
+      RegisteredAvmPopup(home / "avm-alignment" / "registered" / scanPath.filename(),report,
+                         avm.job.Active() || avmPicker.Active());
   }
   int requestedPair = -1;
   std::optional<bool> requestedGroundOnly;
@@ -1104,7 +1185,7 @@ void ProfileButton(const fs::path &home, bool busy)
 void Poll()
 {
   PollAvmGridExport();
-  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
+  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -1148,13 +1229,14 @@ void Cancel()
   parkingPicker.Cancel();
   avmPicker.Cancel();
   CancelAvmGridExport();
-  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
+  for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }
 
 void Release()
 {
   Cancel();
+  ReleaseRegisteredParkOccMap();
   textures = {};
   paths = {};
   renderer.reset();

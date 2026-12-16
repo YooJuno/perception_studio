@@ -331,6 +331,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **LiDAR map**은 현재 ParkOcc 프레임을 20 cm 격자로 표시. **Obstacle height**에서 바닥 기준 최소·최대 높이를 조절. 흰색은 바닥 반사점이 있는 셀, 검은색은 지정 높이의 장애물 반사점이 있는 셀, 회색은 미확인 셀. **Export map**은 로컬 좌표(+x 전방, +y 왼쪽)의 PGM·YAML과 측정 범위를 저장. [Nav2 지도 파일 형식](https://github.com/ros-navigation/navigation2/blob/main/nav2_map_server/README.md)
 
+**Map from poses**는 ParkOcc에 포함된 자세로 여러 LiDAR 스캔을 같은 좌표계에 누적. 바닥 높이 기준으로 지정한 층 범위의 점만 포함하고, 여러 프레임에서 관측된 장애물을 지도에 표시. 현재 프레임의 바닥 높이를 자동으로 쓰거나 시작 지점 바닥 대비 높이를 직접 선택. 앱에서 녹화 경로를 겹쳐 검수하고 **Copy map folder**로 PGM·YAML과 생성 조건을 복사할 수 있음. [시작 지점과 지하 구간 비교](docs/experiments/parkocc-surround-alignment.json)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |
