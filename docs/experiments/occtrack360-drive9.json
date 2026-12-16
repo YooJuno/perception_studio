@@ -26,6 +26,10 @@
                          "adjacent_support_scans": [900, 910]},
   "image_label_export_scan_905": {"original_capture": 991, "labelled_pixels": {"front": 207, "left": 7717},
                                   "occluded_pixels": {"front": 11, "left": 12}},
+  "training_sample_scan_905": {"sample_interval_s":0.25,"valid_past_poses":4,"valid_future_poses":9,
+                               "unavailable_offsets_s":[0.25,0.5,0.75],
+                               "position_at_3s_in_anchor_lidar_m":[9.627,0.275,0.069],
+                               "exported_original_velodyne_file":true},
   "verified_sensor_frames": [
     {"label_scan": 905, "original_capture": 991, "lidar_points": 119793, "track": 26061, "front_label_cells": 672, "left_label_cells": 499},
     {"label_scan": 1245, "original_capture": 1335, "lidar_points": 121014, "track": 24001, "front_label_cells": 5, "left_label_cells": 5}

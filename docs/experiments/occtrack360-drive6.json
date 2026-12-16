@@ -34,5 +34,8 @@
                                          "projected_raw_returns_in_track": {"front":352,"left":200,"right":0}},
   "image_label_export_scan_385": {"original_capture_frame":482,"labelled_pixels":{"front":765,"left":5195,"right":5407},
                                    "occluded_pixels":{"front":119,"left":109,"right":960}},
+  "training_sample_scan_385": {"sample_interval_s":0.25,"valid_past_poses":4,"valid_future_poses":12,
+                               "position_at_3s_in_anchor_lidar_m":[7.074,4.116,0.326],
+                               "exported_original_velodyne_file":true},
   "sensor_projection_scan_100": {"available_views":["left","right"],"lidar_points":0}
 }

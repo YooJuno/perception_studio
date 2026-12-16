@@ -49,9 +49,9 @@ void PollOccTrack360ImageExport()
 
 void DrawOccTrack360ImageExport(const fs::path& home, int drive, int frame)
 {
-  SameLineIfFits("Save camera labels…");
+  SameLineIfFits("Save training sample…");
   ImGui::BeginDisabled(job.Active() || picker.Active());
-  if (ImGui::SmallButton("Save camera labels…")) {
+  if (ImGui::SmallButton("Save training sample…")) {
     try {
       picker.OpenDirectory(home);
       pending = ExportRequest{home,drive,frame};
@@ -64,10 +64,20 @@ void DrawOccTrack360ImageExport(const fs::path& home, int drive, int frame)
     if (ImGui::SmallButton("Cancel export")) job.Cancel();
   }
   if (!result.is_null() && result.at("drive") == drive && result.at("recorded_frame") == frame) {
-    ImGui::TextDisabled("Saved %zu camera views  ·  %zu projected labels",
-                        result.at("views").size(),result.at("labelled_pixels").get<std::size_t>());
-    SameLineIfFits("Copy camera label folder");
-    if (ImGui::SmallButton("Copy camera label folder"))
+    ImGui::TextDisabled("Saved %zu camera views  ·  %zu labelled pixels%s",
+                        result.at("views").size(),result.at("labelled_pixels").get<std::size_t>(),
+                        result.at("lidar_file").is_string() ? "  ·  original LiDAR" : "");
+    const auto& motion = result.at("ego_motion");
+    if (motion.contains("file")) {
+      SameLineIfFits("Recorded future poses 12/12");
+      ImGui::TextDisabled("Recorded future poses %d/12",motion.at("valid_future_samples").get<int>());
+    } else {
+      SameLineIfFits("Recorded poses unavailable");
+      ImGui::TextDisabled("Recorded poses unavailable");
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s",motion.at("unavailable_reason").get_ref<const std::string&>().c_str());
+    }
+    SameLineIfFits("Copy sample folder");
+    if (ImGui::SmallButton("Copy sample folder"))
       ImGui::SetClipboardText(result.at("export_path").get_ref<const std::string&>().c_str());
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
