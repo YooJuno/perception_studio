@@ -139,6 +139,11 @@ struct BoxCameraSelection {
   std::string box_id;
 };
 
+struct CameraExportRange {
+  std::uint64_t first{}, last{}, first_available{}, last_available{};
+  bool all_cameras = true;
+};
+
 struct CameraLidarPreview {
   std::shared_ptr<const PreparedSession> session;
   std::function<void(std::size_t, std::string_view)> use_in_3d;
@@ -155,6 +160,7 @@ struct CameraLidarPreview {
   ImageViewport image_view;
   std::vector<ProjectedPoint> points;
   std::optional<PointProjectionShift> point_shift;
+  CameraExportRange export_range;
   std::shared_ptr<const FusionReport> report;
   std::vector<LoadedRoadReport> road_reports;
   std::optional<RoadLabelFrame> road_frame;
@@ -945,7 +951,8 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
       SameLineIfFits("Stop");
       if (ImGui::Button("Stop")) report_job.Cancel();
     } else if (state.exporting_frame) {
-      ImGui::TextDisabled("Saving current camera and LiDAR capture…");
+      const auto progress = report_job.SurroundProgress();
+      ImGui::TextDisabled("%s",progress.empty() ? "Saving camera and LiDAR captures…" : progress.c_str());
       SameLineIfFits("Stop");
       if (ImGui::Button("Stop")) report_job.Cancel();
     } else if (state.road_job_scene.empty()) ImGui::TextDisabled("Preparing report...");
@@ -1815,33 +1822,74 @@ void DrawPointAlignment(CameraLidarPreview& state, const SessionCamera& camera)
 void DrawCameraFrameExport(CameraLidarPreview& state, const std::filesystem::path& reports_root)
 {
   if (reports_root.empty() || !state.texture.handle || !state.scan || state.scan->empty()) return;
-  const auto start = [&](bool all_cameras) {
+  const auto& frames = state.session->frames;
+  const auto same_scene = [&](std::size_t index) {
+    return frames[index].scene == state.frame.scene && frames[index].dataset == state.frame.dataset;
+  };
+  const auto start = [&](bool all_cameras, const SessionFrame& first, const std::string& last = {}) {
     try {
-      const auto comparison = state.results ? state.results_file : std::filesystem::path{};
-      report_job.StartCameraFrameExport(state.session->manifest,reports_root,state.frame.scene,state.frame.token,
-        state.frame.cameras[state.camera].channel,comparison,all_cameras);
+      const bool has_comparison = last.empty() ? state.results.has_value() : bool(state.report);
+      const auto comparison = has_comparison ? state.results_file : std::filesystem::path{};
+      report_job.StartCameraFrameExport(state.session->manifest,reports_root,first.scene,first.token,
+        state.frame.cameras[state.camera].channel,comparison,all_cameras,last);
       state.exporting_frame = true;
       state.results_error.clear();
-    } catch (const std::exception& error) { state.results_error = error.what(); }
+      return true;
+    } catch (const std::exception& error) {
+      state.results_error = error.what();
+      return false;
+    }
   };
+  const auto index = state.frame_index;
+  const bool multiple_frames = (index > 0 && same_scene(index - 1)) ||
+                               (index + 1 < frames.size() && same_scene(index + 1));
   constexpr char label[] = "Export frame";
   SameLineIfFits(label);
   ImGui::BeginDisabled(report_job.Active() || results_picker.Active());
   if (ImGui::SmallButton(label)) {
     state.playback.reset();
-    if (state.frame.cameras.size() > 1) ImGui::OpenPopup("##FrameExport");
-    else start(false);
+    if (state.frame.cameras.size() > 1 || multiple_frames) ImGui::OpenPopup("##FrameExport");
+    else start(false,state.frame);
   }
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Save the source images, LiDAR scan, calibration and available 3D labels for this frame.");
+  ImGui::SetItemTooltip("Save source images, LiDAR scans, calibration and available 3D labels.");
+  bool choose_range = false;
   if (ImGui::BeginPopup("##FrameExport")) {
-    if (ImGui::MenuItem("Current camera")) start(false);
-    const auto all = "All " + std::to_string(state.frame.cameras.size()) + " cameras";
-    if (ImGui::MenuItem(all.c_str())) start(true);
+    if (ImGui::MenuItem("Current camera")) start(false,state.frame);
+    if (state.frame.cameras.size() > 1) {
+      const auto all = "All " + std::to_string(state.frame.cameras.size()) + " cameras";
+      if (ImGui::MenuItem(all.c_str())) start(true,state.frame);
+    }
+    choose_range = multiple_frames && ImGui::MenuItem("Frame range…");
+    ImGui::EndPopup();
+  }
+  if (choose_range) {
+    auto first = index, last = index;
+    while (first > 0 && same_scene(first - 1)) --first;
+    while (last + 1 < frames.size() && same_scene(last + 1)) ++last;
+    state.export_range = {index + 1,index + std::min<std::size_t>(19,last - index) + 1,first + 1,last + 1,true};
+    ImGui::OpenPopup("##ClipExport");
+  }
+  if (ImGui::BeginPopup("##ClipExport")) {
+    auto& range = state.export_range;
+    ImGui::Text("Available frames %llu to %llu",static_cast<unsigned long long>(range.first_available),
+                static_cast<unsigned long long>(range.last_available));
+    ImGui::SetNextItemWidth(100.f);
+    ImGui::InputScalar("First frame",ImGuiDataType_U64,&range.first);
+    ImGui::SetNextItemWidth(100.f);
+    ImGui::InputScalar("Last frame",ImGuiDataType_U64,&range.last);
+    if (ImGui::RadioButton("All available cameras",range.all_cameras)) range.all_cameras = true;
+    if (ImGui::RadioButton("Current camera",!range.all_cameras)) range.all_cameras = false;
+    const bool valid = range.first >= range.first_available && range.last <= range.last_available && range.first <= range.last;
+    ImGui::BeginDisabled(!valid || report_job.Active());
+    if (ImGui::Button("Export clip") && start(range.all_cameras,frames[range.first - 1],frames[range.last - 1].token)) {
+      ImGui::CloseCurrentPopup();
+    }
+    ImGui::EndDisabled();
     ImGui::EndPopup();
   }
   if (!state.saved_frame.empty()) {
-    constexpr char path_label[] = "Copy frame export path";
+    constexpr char path_label[] = "Copy capture path";
     SameLineIfFits(path_label);
     if (ImGui::SmallButton(path_label)) ImGui::SetClipboardText(state.saved_frame.u8string().c_str());
   }

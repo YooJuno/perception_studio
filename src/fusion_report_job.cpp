@@ -65,6 +65,12 @@ std::string FusionReportJob::SurroundProgress() const
   const auto bundles = log.rfind("Point-label frames ");
   if (bundles != std::string::npos)
     return "Exporting " + log.substr(bundles+19, log.find_first_not_of("0123456789/",bundles+19)-bundles-19);
+  const std::string_view captures = "Camera-LiDAR frames ";
+  const auto capture = log.rfind(captures);
+  if (capture != std::string::npos) {
+    const auto start = capture + captures.size();
+    return "Exporting frames " + log.substr(start,log.find_first_not_of("0123456789/",start)-start);
+  }
   const auto tracks = log.rfind("OccTrack360 ");
   if (tracks != std::string::npos)
     return log.substr(tracks, log.find_first_of("\r\n", tracks)-tracks);
@@ -364,12 +370,15 @@ void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs
 
 void FusionReportJob::StartCameraFrameExport(const fs::path& manifest, const fs::path& reports_root,
                                              const std::string& scene, const std::string& frame,
-                                             const std::string& camera, const fs::path& comparison, bool all_cameras)
+                                             const std::string& camera, const fs::path& comparison, bool all_cameras,
+                                             const std::string& last_frame)
 {
   std::vector<std::string> options{"--scene",scene,"--frame",frame,"--camera",camera};
   if (!comparison.empty()) options.insert(options.end(),{"--comparison",comparison.u8string()});
   if (all_cameras) options.emplace_back("--all-cameras");
-  StartReport(manifest,reports_root / "frame-exports",options,"camera_lidar_frame_export.py");
+  if (!last_frame.empty()) options.insert(options.end(),{"--last-frame",last_frame});
+  StartReport(manifest,reports_root / (last_frame.empty() ? "frame-exports" : "clip-exports"),options,
+              "camera_lidar_frame_export.py");
 }
 
 void FusionReportJob::StartSensorFeedback(const fs::path& manifest, const fs::path& reports_root,
