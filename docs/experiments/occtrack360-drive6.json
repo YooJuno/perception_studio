@@ -32,5 +32,7 @@
   "selected_track_projection_scan_385": {"original_capture_frame":482,"instance_id":26024,"raw_lidar_points":119894,
                                          "label_cells": {"front":1793,"left":1265,"right":0},
                                          "projected_raw_returns_in_track": {"front":352,"left":200,"right":0}},
+  "image_label_export_scan_385": {"original_capture_frame":482,"labelled_pixels":{"front":765,"left":5195,"right":5407},
+                                   "occluded_pixels":{"front":119,"left":109,"right":960}},
   "sensor_projection_scan_100": {"available_views":["left","right"],"lidar_points":0}
 }

@@ -190,6 +190,13 @@ void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int drive, i
               "occtrack360_sensors.py");
 }
 
+void FusionReportJob::StartOccTrack360ImageExport(const fs::path& home, const fs::path& destination, int drive, int frame)
+{
+  StartReport(home,home / "occtrack360/image-export-runs",
+              {"--destination",destination.u8string(),"--drive",std::to_string(drive),"--frame",std::to_string(frame)},
+              "occtrack360_image_labels.py");
+}
+
 void FusionReportJob::StartOccTrack360PointExport(const fs::path& home, const fs::path& source, const fs::path& destination,
                                                  const std::array<int,3>& range, bool adjacent)
 {

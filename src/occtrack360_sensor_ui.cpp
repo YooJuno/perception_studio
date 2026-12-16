@@ -2,6 +2,7 @@
 
 #include "fusion_report_job.hpp"
 #include "image_viewport.hpp"
+#include "occtrack360_image_export_ui.hpp"
 #include "industrial_image.hpp"
 #include "perception/workspace.hpp"
 #include "scene.hpp"
@@ -114,6 +115,7 @@ void DrawImage(const fs::path& path, float viewportHeight, const std::optional<s
 
 void PollOccTrack360Sensors()
 {
+  PollOccTrack360ImageExport();
   try {
     if (const auto file = job.Poll()) {
       std::ifstream input(*file);
@@ -264,6 +266,7 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
         SameLineIfFits("Reset view");
         if (ImGui::SmallButton("Reset view")) cameraView.Reset();
       }
+      DrawOccTrack360ImageExport(home,requestedDrive,requested);
     } catch (const std::exception& problem) { ImGui::TextWrapped("%s",problem.what()); }
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
@@ -277,6 +280,7 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
 void ReleaseOccTrack360Sensors()
 {
   job.Cancel();
+  ReleaseOccTrack360ImageExport();
   pendingLoad = false;
   image = {};
   shown.clear();

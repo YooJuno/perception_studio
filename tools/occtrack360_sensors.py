@@ -48,7 +48,7 @@ def project_fisheye(xyz, intrinsics):
     return np.c_[u,v], distance, valid
 
 
-def project(points, camera, folder, calibration, size):
+def project_samples(points, camera, folder, calibration, size):
     if camera == "front":
         projection = matrix_rows(folder / "perspective.txt", ("S_rect_00", "P_rect_00"))
         expected = tuple(projection["S_rect_00"].astype(int))
@@ -73,7 +73,11 @@ def project(points, camera, folder, calibration, size):
         raise ValueError(f"The {camera} image size does not match its published calibration")
     extent = np.asarray(size)
     within = valid & (depth <= MAX_RANGE) & ((uv >= 0) & (uv < extent)).all(axis=1)
-    uv, depth = uv[within].astype(np.int32), depth[within]
+    return uv[within].astype(np.int32), depth[within], np.flatnonzero(within)
+
+
+def project(points, camera, folder, calibration, size):
+    uv, depth, _ = project_samples(points,camera,folder,calibration,size)
     selected = nearest_image_cells(uv,depth,size[0],CELL_PIXELS)
     return uv[selected], depth[selected]
 
@@ -93,12 +97,17 @@ def render(image, pixels, depth):
     return raw, overlay
 
 
-def labelled_instance(cache, frame, track, points, label_catalog):
+def label_volume(cache, frame, label_catalog):
     catalog = json.loads(label_catalog.read_bytes())
     source = next(row for row in catalog["frames"] if row["frame"] == frame)
     label_path = cache.parent / source["file"]
-    if sha256(label_path.read_bytes()).hexdigest() != source["sha256"]:
+    if not label_path.is_file() or sha256(label_path.read_bytes()).hexdigest() != source["sha256"]:
         raise ValueError("Prepare the OccTrack360 recording again to load the matching labels")
+    return label_path, source["sha256"]
+
+
+def labelled_instance(cache, frame, track, points, label_catalog):
+    label_path, _ = label_volume(cache,frame,label_catalog)
     with np.load(label_path,allow_pickle=False) as data:
         instances = data["instances"]
         semantics = data["semantics"]
@@ -137,7 +146,7 @@ def normalized_bounds(pixels, width, height):
     return np.r_[pixels.min(axis=0)/extent,(pixels.max(axis=0)+1)/extent].tolist()
 
 
-def run(home, output, frame, track=0, drive=6):
+def acquire_group(home, drive, frame):
     catalog = json.loads(catalog_path(drive,sensors=True).read_bytes())
     group = catalog["frames"].get(str(frame), {})
     if not any(name in group for name in CAMERA_STREAMS):
@@ -150,11 +159,20 @@ def run(home, output, frame, track=0, drive=6):
     print(f"OccTrack360 sensor frame {frame:06d}",flush=True)
     with install_lock(cache / ".lock",wait=True), ThreadPoolExecutor(max_workers=4) as pool:
         downloaded = dict(zip(artifacts,pool.map(lambda name: acquire(cache,name,artifacts=artifacts),artifacts),strict=True))
+    return catalog, group, cache, downloaded
+
+
+def read_lidar(group, downloaded):
+    if "lidar" not in group:
+        return None
+    raw = np.fromfile(downloaded[group["lidar"]["file"]],dtype="<f4").reshape(-1,4)
+    return raw[np.isfinite(raw[:,:3]).all(axis=1),:3]
+
+
+def run(home, output, frame, track=0, drive=6):
+    catalog,group,cache,downloaded = acquire_group(home,drive,frame)
     calibration = matrix_rows(cache / "calib_cam_to_pose.txt", ("image_00", "image_02", "image_03"))
-    points = None
-    if "lidar" in group:
-        raw = np.fromfile(downloaded[group["lidar"]["file"]],dtype="<f4").reshape(-1,4)
-        points = raw[np.isfinite(raw[:,:3]).all(axis=1),:3]
+    points = read_lidar(group,downloaded)
     voxels, observed = labelled_instance(cache,frame,track,points,catalog_path(drive)) if track else (None,None)
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".occtrack360-sensors-",dir=output.parent) as work:
