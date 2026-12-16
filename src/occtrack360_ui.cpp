@@ -1,4 +1,5 @@
 #include "occtrack360_ui.hpp"
+#include "occtrack360_ground_map_ui.hpp"
 #include "occtrack360_sensor_ui.hpp"
 #include "occtrack360_static_map.hpp"
 
@@ -469,7 +470,6 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
       ImGui::BeginDisabled(home.empty());
       if (ImGui::Selectable(modes[2],mode == ViewMode::StaticMap)) {
         mode = ViewMode::StaticMap;
-        OpenStaticMap(data,home);
       }
       ImGui::EndDisabled();
       ImGui::EndCombo();
@@ -480,6 +480,8 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
     ImGui::SetNextItemWidth(174.f);
     ImGui::Combo("##OccTrack360 visibility",&visibility,views,IM_ARRAYSIZE(views));
     SameLineIfFits("00000000000000000000");
+  } else if (!staticMap.Active() && staticMap.Background().empty() && staticMap.Error().empty()) {
+    OpenStaticMap(data,home);
   }
   SeekTrack(data);
   SameLineIfFits("Top view");
@@ -516,6 +518,7 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
       ImGui::TextWrapped("%s",staticMap.Error().c_str());
       if (ImGui::SmallButton("Retry static map")) OpenStaticMap(data,home);
     }
+    if (!staticMap.Report().empty()) DrawOccTrack360GroundMap(home,staticMap.Report());
   }
 }
 
@@ -606,6 +609,7 @@ void ReleaseOccTrack360()
   job.Cancel();
   staticMap.Reset();
   ReleaseOccTrack360Sensors();
+  ReleaseOccTrack360GroundMap();
   renderer.reset();
   voxels.clear();
   scene = {};

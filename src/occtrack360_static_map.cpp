@@ -28,6 +28,7 @@ void OccTrack360StaticMap::Reset(const fs::path& source)
 {
   job_.Cancel();
   source_ = source;
+  report_.clear();
   background_.clear();
   error_.clear();
 }
@@ -73,6 +74,7 @@ void OccTrack360StaticMap::Load(const fs::path& file)
     vertices.push_back(render::V({point.x,point.y,point.z},BackgroundColor(static_cast<int>(point.intensity))));
   }
   background_ = std::move(vertices);
+  report_ = file;
   error_.clear();
 }
 }

@@ -173,6 +173,12 @@ void FusionReportJob::StartOccTrack360StaticMap(const fs::path& source, const fs
   StartReport(source,runs,{},"occtrack360_static_map.py");
 }
 
+void FusionReportJob::StartOccTrack360GroundMap(const fs::path& source, const fs::path& runs,
+                                               const std::array<float,2>& height)
+{
+  StartReport(source,runs,{"--height",std::to_string(height[0]),std::to_string(height[1])},"occtrack360_ground_map.py");
+}
+
 void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int drive, int frame, std::uint32_t track)
 {
   StartReport(home, home / "occtrack360/sensor-runs", {"--drive",std::to_string(drive),"--frame",std::to_string(frame),"--track",std::to_string(track)},
