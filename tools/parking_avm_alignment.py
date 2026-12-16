@@ -14,6 +14,10 @@ VISION = Path(__file__).resolve().parents[1] / "modules" / "vision" / "python"
 sys.path.insert(0, str(VISION))
 from fetch_examples import fetch_dataset
 from studio_surround import SurroundSource
+if __package__:
+    from .parking_parkocc import ParkOccSource, sample_manifest
+else:
+    from parking_parkocc import ParkOccSource, sample_manifest
 
 PAIRS = (("front", "left"), ("front", "right"), ("back", "left"), ("back", "right"))
 
@@ -84,16 +88,26 @@ def pair_evidence(source, stamps, first, second):
     return pair, overlap
 
 
-def frame_digest(source, stamps, calibration):
-    return sha256(json.dumps(
-        dict(calibration=calibration, stamps=stamps,
-             images={name: sha256(image.tobytes()).hexdigest() for name, image in source.raw.items()}),
-        sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
+def frame_digest(source, stamps, calibration, geometry=None):
+    evidence = dict(calibration=calibration, stamps=stamps,
+                    images={name: sha256(image.tobytes()).hexdigest() for name, image in source.raw.items()})
+    if geometry is not None:
+        evidence["geometry"] = geometry
+    return sha256(json.dumps(evidence, sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest()
 
 
-def analyze(home, output, local=None, frame=0):
+def open_source(manifest, contents):
+    data = json.loads(contents)
+    if data.get("kind") == "parkocc_avm":
+        return ParkOccSource(manifest, data)
+    return SurroundSource(manifest)
+
+
+def analyze(home, output, local=None, frame=0, parkocc=False):
     cv2.setNumThreads(3)
-    if local is None:
+    if parkocc:
+        manifest = sample_manifest(home)
+    elif local is None:
         example = fetch_dataset("surround_avm_example", home / "avm-alignment" / "examples",
                                 max_bytes=10_000_000,
                                 progress=lambda row: print(row.get("message") or row["phase"], flush=True))
@@ -103,7 +117,7 @@ def analyze(home, output, local=None, frame=0):
         if manifest.name != "surround.json" or not manifest.is_file():
             raise ValueError("Select the calibrated recording's surround.json file")
     manifest_bytes = manifest.read_bytes()
-    source = SurroundSource(manifest)
+    source = open_source(manifest, manifest_bytes)
     avm, _ = source.frame(frame)
     group, stamps = source.groups[frame]
     output.parent.mkdir(parents=True, exist_ok=True)
@@ -123,14 +137,17 @@ def analyze(home, output, local=None, frame=0):
             pairs.append(pair)
         if manifest.read_bytes() != manifest_bytes:
             raise ValueError("The camera manifest changed during analysis. Run the frame again")
+        geometry = source.frame_geometry(frame) if isinstance(source, ParkOccSource) else None
         report = dict(
-            type="ParkingAvmAlignment", schema_version=1, recording="local" if local else "example",
+            type="ParkingAvmAlignment", schema_version=1, recording="local" if local or parkocc else "example",
             source=str(manifest), input_digest=sha256(manifest_bytes).hexdigest(), name=source.name,
             frame=frame, frame_count=source.count, camera_timestamps_ns=stamps, canvas=list(source.canvas),
-            frame_source_sha256=frame_digest(source, stamps, source.frame_calibration()),
+            frame_source_sha256=frame_digest(source, stamps, source.frame_calibration(), geometry),
             image_files={name: path.relative_to(source.root).as_posix() for name, path in group.items()},
             pairs=pairs,
         )
+        if geometry is not None:
+            report["geometry"] = geometry
         (stage / "report.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
         stage.rename(output)
 
@@ -145,7 +162,7 @@ def scan_sequence(manifest, output, first, last, step, expected=None):
     digest = sha256(manifest_bytes).hexdigest()
     if expected is not None and digest != expected:
         raise ValueError("The camera manifest changed. Reopen it before scanning")
-    source = SurroundSource(manifest)
+    source = open_source(manifest, manifest_bytes)
     if not 0 <= first <= last < source.count or step < 1:
         raise ValueError("Frame range is outside the recording")
     indices = range(first, last + 1, step)
@@ -169,8 +186,12 @@ def scan_sequence(manifest, output, first, last, step, expected=None):
             score["matches"] = len(score["matches"])
             del score["cameras"], score["crop"]
             pairs.append(score)
-        rows.append(dict(frame=frame, time_s=source.time(frame), pairs=pairs,
-                         frame_source_sha256=frame_digest(source, stamps, calibration)))
+        geometry = source.frame_geometry(frame) if isinstance(source, ParkOccSource) else None
+        row = dict(frame=frame, time_s=source.time(frame), pairs=pairs,
+                   frame_source_sha256=frame_digest(source, stamps, calibration, geometry))
+        if geometry is not None:
+            row["recorded_frame"] = geometry["recorded_frame"]
+        rows.append(row)
     if manifest.read_bytes() != manifest_bytes:
         raise ValueError("The camera manifest changed during analysis. Reopen it and scan again")
     report = dict(type="ParkingAvmTimeline", schema_version=1, source=str(manifest), input_digest=digest,
@@ -189,6 +210,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--source", type=Path)
     parser.add_argument("--frame", type=int, default=0)
+    parser.add_argument("--parkocc", action="store_true")
     parser.add_argument("--scan", type=int, nargs=3, metavar=("FIRST", "LAST", "STEP"))
     parser.add_argument("--manifest-sha256")
     args = parser.parse_args()
@@ -197,7 +219,7 @@ def main():
             parser.error("--scan needs --source")
         scan_sequence(args.source, args.output, *args.scan, expected=args.manifest_sha256)
     else:
-        analyze(args.home, args.output, args.source, args.frame)
+        analyze(args.home, args.output, args.source, args.frame, parkocc=args.parkocc)
 
 
 if __name__ == "__main__":

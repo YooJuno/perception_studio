@@ -1,0 +1,85 @@
+{
+  "dataset": "ParkOcc v6, scene 25",
+  "archive": "https://www.kaggle.com/datasets/sheepsky/parkocc",
+  "camera_model": "Original OCamCalib polynomials and ParkOcc LiDAR-to-camera matrices",
+  "source_code": "https://github.com/yty-sky/ParkOcc/blob/15f15ad3df2ce50879b1e2c72819de309c0a2da2/projects/mmdet3d_plugin/adaptiveocc/modules/encoder.py",
+  "protocol": "Project onto each group\u2019s LiDAR ground estimate in a 20 m by 20 m grid. Score mutual SIFT candidates in the overlap, emitting pixel summaries with at least three matches. Group timestamps come from the published headstamp field; individual camera exposure times are unavailable.",
+  "bytes": 95145272,
+  "frames_scanned": 32,
+  "decode_failures": 0,
+  "original_frame_indices": [
+    0,
+    32,
+    64,
+    96,
+    128,
+    160,
+    192,
+    224,
+    256,
+    288,
+    320,
+    352,
+    384,
+    416,
+    448,
+    480,
+    512,
+    544,
+    576,
+    608,
+    640,
+    672,
+    704,
+    736,
+    768,
+    800,
+    832,
+    864,
+    896,
+    928,
+    960,
+    992
+  ],
+  "duration_s": 156.316,
+  "meters_per_pixel": 0.04,
+  "first_floor_z_m": -1.945,
+  "pair_results": [
+    {
+      "cameras": [
+        "front",
+        "left"
+      ],
+      "frame_count_with_at_least_three_matches": 23,
+      "match_candidates": 185,
+      "median_of_frame_medians_px": 5.565
+    },
+    {
+      "cameras": [
+        "front",
+        "right"
+      ],
+      "frame_count_with_at_least_three_matches": 15,
+      "match_candidates": 98,
+      "median_of_frame_medians_px": 4.605
+    },
+    {
+      "cameras": [
+        "back",
+        "left"
+      ],
+      "frame_count_with_at_least_three_matches": 10,
+      "match_candidates": 76,
+      "median_of_frame_medians_px": 11.788
+    },
+    {
+      "cameras": [
+        "back",
+        "right"
+      ],
+      "frame_count_with_at_least_three_matches": 9,
+      "match_candidates": 60,
+      "median_of_frame_medians_px": 10.39
+    }
+  ]
+}

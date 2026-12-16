@@ -35,6 +35,7 @@ public:
                            const std::filesystem::path& dataset = {});
   void StartParkingClip(const std::filesystem::path& home, const std::filesystem::path& folder);
   void StartParkingAvm(const std::filesystem::path& home, const std::filesystem::path& source = {}, int frame = 0);
+  void StartParkOccAvm(const std::filesystem::path& home);
   void StartParkingAvmScan(const std::filesystem::path& home, const std::filesystem::path& source,
                            const std::filesystem::path& scans, const std::array<int,3>& range,
                            const std::string& manifest_digest);

@@ -118,6 +118,10 @@ std::optional<AvmTimelinePick> DrawAvmTimeline(const Json& scan, int& selected, 
                        row.at("frame").get<int>()+1,entry.at("matches").get<int>(),
                        entry.at("median_px").get<double>(),entry.at("p90_px").get<double>());
   else ImGui::TextWrapped("Frame %d   ·   %d matches",row.at("frame").get<int>()+1,entry.value("matches",0));
+  if (row.contains("recorded_frame")) {
+    SameLineIfFits("Dataset frame 0000");
+    ImGui::TextDisabled("Dataset frame %d",row.at("recorded_frame").get<int>());
+  }
   if (entry.contains("exposure_gap_ms")) {
     SameLineIfFits("Exposure gap 100.0 ms");
     ImGui::TextDisabled("Exposure gap %.2f ms",entry.at("exposure_gap_ms").get<double>());

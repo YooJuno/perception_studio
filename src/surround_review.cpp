@@ -673,10 +673,18 @@ void AvmAlignment(const fs::path &home)
     else if (!result->path.empty()) start(result->path);
   }
   if (avm.job.Active()) {
-    avm.Start("", "Preparing camera overlaps…");
+    const auto progress = avm.job.SurroundProgress();
+    avm.Start("", progress.empty() ? "Preparing camera overlaps…" : progress.c_str());
   } else {
     ImGui::BeginDisabled(avmPicker.Active());
     if (ImGui::Button("Example · four fisheyes")) start();
+    SameLineIfFits("ParkOcc sample");
+    if (ImGui::Button("ParkOcc sample")) {
+      avm.error.clear();
+      try { avm.job.StartParkOccAvm(home); }
+      catch (const std::exception& error) { avm.error = error.what(); }
+    }
+    ImGui::SetItemTooltip("32 ParkOcc camera groups with original calibration and LiDAR.");
     SameLineIfFits("Open surround.json…");
     if (ImGui::Button("Open surround.json…")) avmPicker.OpenFile(home);
     ImGui::EndDisabled();
@@ -691,6 +699,12 @@ void AvmAlignment(const fs::path &home)
   }
   ImGui::TextWrapped("%s   ·   Frame %d / %d", report.at("recording") == "example" ? "Four-camera example" :
                      Str(report.at("name")), current, count);
+  if (report.contains("geometry")) {
+    const auto& geometry = report.at("geometry");
+    ImGui::TextDisabled("Dataset frame %d   ·   %.0f cm/px   ·   %s at %+.2f m",
+                        geometry.at("recorded_frame").get<int>(),100*geometry.at("meters_per_pixel").get<double>(),
+                        Str(geometry.at("ground_source")),geometry.at("ground_plane").at(2).get<double>());
+  }
   const auto sourceFile = fs::u8path(report.at("source").get<std::string>());
   const auto scanPath = home / "avm-alignment" / "timeline" /
       ContentSha256(Json::array({report.at("source"),report.at("input_digest")}).dump());

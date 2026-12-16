@@ -54,6 +54,9 @@ std::string FusionReportJob::SurroundProgress() const
   auto scan = log.rfind("Alignment frames ");
   if (scan != std::string::npos)
     return "Scanning " + log.substr(scan+17,log.find_first_not_of("0123456789/",scan+17)-scan-17);
+  const auto files = log.rfind("ParkOcc files ");
+  if (files != std::string::npos)
+    return "ParkOcc files " + log.substr(files+14,log.find_first_not_of("0123456789/",files+14)-files-14);
   auto pos = log.rfind("Linking ");
   if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
   pos = log.rfind("Camera files ");
@@ -138,6 +141,11 @@ void FusionReportJob::StartParkingAvm(const fs::path& home, const fs::path& sour
   std::vector<std::string> options{"--frame", std::to_string(frame)};
   if (!source.empty()) options.insert(options.end(), {"--source", source.u8string()});
   StartReport(home, home / "avm-alignment" / "runs", options, "parking_avm_alignment.py");
+}
+
+void FusionReportJob::StartParkOccAvm(const fs::path& home)
+{
+  StartReport(home, home / "avm-alignment" / "runs", {"--parkocc"}, "parking_avm_alignment.py");
 }
 
 void FusionReportJob::StartParkingAvmScan(const fs::path& home, const fs::path& source, const fs::path& scans,
