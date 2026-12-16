@@ -64,6 +64,9 @@ std::string FusionReportJob::SurroundProgress() const
   const auto bundles = log.rfind("Point-label frames ");
   if (bundles != std::string::npos)
     return "Exporting " + log.substr(bundles+19, log.find_first_not_of("0123456789/",bundles+19)-bundles-19);
+  const auto tracks = log.rfind("OccTrack360 ");
+  if (tracks != std::string::npos)
+    return log.substr(tracks, log.find_first_of("\r\n", tracks)-tracks);
   auto pos = log.rfind("Linking ");
   if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
   pos = log.rfind("Camera files ");
@@ -158,6 +161,11 @@ void FusionReportJob::StartParkOccAvm(const fs::path& home)
 void FusionReportJob::StartParkOccOdometry(const fs::path& home, const fs::path& runs)
 {
   StartReport(home, runs, {"--runner", lidar_viewer::ExecutablePath().u8string()}, "parkocc_odometry.py");
+}
+
+void FusionReportJob::StartOccTrack360(const fs::path& home)
+{
+  StartReport(home, home / "occtrack360/runs", {}, "occtrack360_sequence.py");
 }
 
 void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const fs::path& manifest,

@@ -349,6 +349,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **3D labels…**에서 같은 프레임의 실제 반사점과 전체 점유 라벨 복셀을 같은 각도로 전환. 차량·벽·보행자 등 원하는 클래스만 골라 회전하거나 탑뷰에서 확인. 화면 범위는 원본 라벨 격자와 같은 LiDAR 주변 20×20m.
 
+### OccTrack360 도로 주행 라벨
+
+**Tools → OccTrack360 occupancy tracking… → Prepare drive 06**에서 KITTI-360 검증 주행의 96개 프레임을 다운로드. 기록된 Velodyne 시각으로 약 49.65초 구간을 재생. 원본 20cm 의미·인스턴스 복셀과 카메라 마스크를 사용하며, 전방·좌측 어안·우측 어안 시야와 검증용 가시 영역을 선택할 수 있음. 인스턴스 ID로 고르고 **Next observation**에서 같은 ID가 관측된 다음 프레임으로 이동. [OccTrack360 데이터와 KITTI-360 이용 조건](https://huggingface.co/datasets/YouthZestLin/OccTrack360) · [공식 연구 코드](https://github.com/YouthZest-Lin/OccTrack360) · [Drive 06 실측 결과](docs/experiments/occtrack360-drive6.json)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

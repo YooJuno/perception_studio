@@ -4,6 +4,7 @@
 #include "camera_lidar_preview.hpp"
 #include "navsim_review_ui.hpp"
 #include "surround_tracking_ui.hpp"
+#include "occtrack360_ui.hpp"
 #include "waymax_review_ui.hpp"
 #include "stride_review_ui.hpp"
 #include "drivema_review_ui.hpp"
@@ -127,6 +128,7 @@ void ReleaseWorkspaceImages()
   CancelPreparedVisionFrameRequest();
   ReleaseNavsimReviewImages();
   ReleaseSurroundTracking();
+  ReleaseOccTrack360();
   ReleaseStrideReviewImages();
   ReleaseOccupancyReviewImages();
   ReleaseOccupancyForecastImages();

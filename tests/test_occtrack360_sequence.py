@@ -1,0 +1,32 @@
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from tools.occtrack360_sequence import CAMERA_MASKS, RECORD, pack_frame, timestamp_stamp
+
+
+class OccTrack360SequenceTest(unittest.TestCase):
+    def test_voxel_encoding_preserves_one_shared_id_and_four_masks(self):
+        shape = (2, 3, 2)
+        labels = np.zeros(shape, dtype=np.int32)
+        labels[1, 2, 0] = 10
+        instances = np.zeros_like(labels)
+        instances[1, 2, 0] = 26024
+        masks = {key: np.zeros(shape, dtype=bool) for key in CAMERA_MASKS}
+        masks[CAMERA_MASKS[0]][1, 2, 0] = True
+        masks[CAMERA_MASKS[2]][1, 2, 0] = True
+        with TemporaryDirectory() as work:
+            path = Path(work) / "frame.npz"
+            np.savez(path, semantics=labels, instances=instances, **masks)
+            with patch("tools.occtrack360_sequence.GRID", shape):
+                packed = pack_frame(path, {10: "car"})
+        self.assertEqual(RECORD.itemsize, 10)
+        self.assertEqual(packed.tolist(), [(1, 2, 0, 10, 26024, 5)])
+
+    def test_preserves_all_nine_digits_of_scan_time(self):
+        before = timestamp_stamp("2013-05-28 10:37:26.690439865")
+        after = timestamp_stamp("2013-05-28 10:37:27.001234567")
+        self.assertEqual(after-before, 310794702)

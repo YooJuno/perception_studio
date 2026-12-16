@@ -1,5 +1,6 @@
 #include "parkocc_label_preview_ui.hpp"
 
+#include "label_scene_viewport.hpp"
 #include "perception/workspace.hpp"
 #include "scene.hpp"
 
@@ -51,34 +52,6 @@ void PrepareScene(const fs::path& file)
   filtered = selected;
 }
 
-void DrawViewport(ImVec2 area)
-{
-  if (area.x <= 0 || area.y <= 0) return;
-  const auto origin = ImGui::GetCursorScreenPos();
-  ImGui::InvisibleButton("##ParkOcc label scene",area,ImGuiButtonFlags_MouseButtonLeft |
-                         ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
-  ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-  const auto& input = ImGui::GetIO();
-  if (ImGui::IsItemActive()) {
-    const bool left = ImGui::IsMouseDragging(ImGuiMouseButton_Left,0.f);
-    const bool pan = ImGui::IsMouseDragging(ImGuiMouseButton_Right,0.f) ||
-                     ImGui::IsMouseDragging(ImGuiMouseButton_Middle,0.f) || (left && (camera.top || input.KeyShift));
-    if (pan) {
-      render::PanCamera(camera,input.MouseDelta.x,input.MouseDelta.y,area.y);
-      ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-    } else if (left) {
-      camera.yaw -= input.MouseDelta.x*.006f;
-      camera.pitch = std::clamp(camera.pitch+input.MouseDelta.y*.006f,.08f,1.5f);
-    }
-  }
-  if (ImGui::IsItemHovered() && input.MouseWheel != 0.f)
-    camera.distance = std::clamp(camera.distance*std::pow(.9f,input.MouseWheel),1.5f,140.f);
-  if (!ImGui::IsItemVisible()) return;
-  if (!renderer) renderer = render::CreateOpenGLRenderer();
-  const auto texture = renderer->Draw(scene,camera,int(area.x*input.DisplayFramebufferScale.x),
-                                     int(area.y*input.DisplayFramebufferScale.y));
-  ImGui::GetWindowDrawList()->AddImage(ImTextureID(texture.handle),origin,{origin.x+area.x,origin.y+area.y},{0,1},{1,0});
-}
 }
 
 void DrawParkOccLabelPreview(const fs::path& folder)
@@ -107,7 +80,8 @@ void DrawParkOccLabelPreview(const fs::path& folder)
   if (ImGui::SmallButton("Reset view")) camera = initial;
   try {
     PrepareScene(folder / (voxels ? "occupancy-voxels.npy" : "labelled-returns.npy"));
-    DrawViewport({ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.58f});
+    if (!renderer) renderer = render::CreateOpenGLRenderer();
+    DrawLabelSceneViewport(*renderer, scene, camera, {ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.58f});
     if (!selected) {
       for (int index = 1; index < (voxels ? 6 : 7); ++index) {
         if (index > 1) SameLineIfFits(classes[index]);
