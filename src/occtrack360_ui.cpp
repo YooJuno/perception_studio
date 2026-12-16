@@ -1,5 +1,6 @@
 #include "occtrack360_ui.hpp"
 #include "occtrack360_ground_map_ui.hpp"
+#include "occtrack360_point_export_ui.hpp"
 #include "occtrack360_sensor_ui.hpp"
 #include "occtrack360_static_map.hpp"
 
@@ -68,6 +69,7 @@ struct Recording {
   std::vector<Track> tracks;
   std::unordered_map<unsigned,Class> classes;
   std::unordered_set<std::uint32_t> trackIds;
+  std::vector<int> rawFrames;
   bool hasWorldPoses{};
 };
 
@@ -137,6 +139,10 @@ Recording ReadRecording(const fs::path& file, const Drive& drive)
   Recording result{file.parent_path(), data.at("voxel_m").get<float>(), data.at("origin_m").get<std::array<float,3>>()};
   if (result.voxel != .2f || result.origin != std::array<float,3>{0.f,-25.6f,-2.f})
     throw std::runtime_error("Unexpected OccTrack360 grid geometry");
+  const auto catalogName = "occtrack360-drive"+std::to_string(drive.id)+"-sensors.json";
+  std::ifstream catalogStream(fs::u8path(PERCEPTION_TOOLS).parent_path() / "config" / catalogName);
+  auto catalog = Json::object();
+  if (catalogStream) catalog = Json::parse(catalogStream).at("frames");
   for (const auto& [key, label] : data.at("classes").items()) {
     const auto color = label.at("rgb").get<std::array<unsigned char,3>>();
     result.classes.emplace(std::stoul(key), Class{label.at("name").get<std::string>(),
@@ -156,8 +162,11 @@ Recording ReadRecording(const fs::path& file, const Drive& drive)
       if (!std::all_of(world->begin(),world->end(),[](double value) { return std::isfinite(value); }))
         throw std::runtime_error("Invalid Velodyne pose in the OccTrack360 index");
     }
-    result.frames.push_back({path,item.at("recorded_frame").get<int>(),item.at("capture_frame").get<int>(),time,
+    const int scan = item.at("recorded_frame").get<int>();
+    const auto assets = catalog.find(std::to_string(scan));
+    result.frames.push_back({path,scan,item.at("capture_frame").get<int>(),time,
                              count,world,item.value("camera_available",true)});
+    if (assets != catalog.end() && assets->contains("lidar")) result.rawFrames.push_back(static_cast<int>(result.frames.size()));
     previous = time;
   }
   if (result.frames.empty()) throw std::runtime_error("The OccTrack360 recording has no frames");
@@ -512,6 +521,7 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
   if (!current.cameraAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("No camera image published for this scan");
   ImGui::EndDisabled();
+  DrawOccTrack360PointExport(home,data.folder / "report.json",frame+1,static_cast<int>(data.frames.size()),data.rawFrames);
   if (mode == ViewMode::StaticMap) {
     if (staticMap.Active()) ImGui::TextDisabled("Building the static map…");
     else if (!staticMap.Error().empty()) {
@@ -542,6 +552,7 @@ void OpenOccTrack360() { show = true; }
 void DrawOccTrack360(const fs::path& home)
 {
   PollOccTrack360Sensors();
+  PollOccTrack360PointExport();
   staticMap.Poll();
   constexpr auto title = "OccTrack360 occupancy tracking";
   try {
@@ -609,6 +620,7 @@ void ReleaseOccTrack360()
   job.Cancel();
   staticMap.Reset();
   ReleaseOccTrack360Sensors();
+  ReleaseOccTrack360PointExport();
   ReleaseOccTrack360GroundMap();
   renderer.reset();
   voxels.clear();

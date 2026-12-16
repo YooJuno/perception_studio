@@ -43,6 +43,8 @@ public:
   void StartOccTrack360GroundMap(const std::filesystem::path& source, const std::filesystem::path& runs,
                                  const std::array<float,2>& height);
   void StartOccTrack360Sensors(const std::filesystem::path& home, int drive, int frame, std::uint32_t track);
+  void StartOccTrack360PointExport(const std::filesystem::path& home, const std::filesystem::path& source,
+                                   const std::filesystem::path& destination, const std::array<int,3>& range);
   void StartParkOccCameraProjection(const std::filesystem::path& home, const std::filesystem::path& manifest,
                                    int frame, const std::string& digest);
   void StartParkOccLabelExport(const std::filesystem::path& home, const std::filesystem::path& manifest,

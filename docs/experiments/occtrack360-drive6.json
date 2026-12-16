@@ -20,6 +20,8 @@
                  "road_cells":78608,"building_cells":188495,"vegetation_cells":218619,"tracked_voxels_at_scan_385":6008},
   "ground_map": {"size":[422,484],"obstacle_height_m":[0.2,1.65],"road_height_span_m":[-1.0,24.2],
                  "free_cells":9208,"occupied_cells":29522,"unknown_cells":165518,"ambiguous_ground_columns":7485},
+  "point_label_export": {"requested_frame_ordinals":[40,58],"exported_scans":16,"unpublished_scans":[360,365,375],
+                         "points":1847214,"points_matched_to_published_labels":321519},
   "checked_original_volumes": [100, 205, 575],
   "original_capture_indices": [197, 724],
   "capture_index_source": "Published kitti_360_match.txt; all 96 voxel ego2global matrices matched the aligned KITTI-360 camera pose rows",

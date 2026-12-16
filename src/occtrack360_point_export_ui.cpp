@@ -1,0 +1,134 @@
+#include "occtrack360_point_export_ui.hpp"
+
+#include "fusion_report_job.hpp"
+#include "perception/workspace.hpp"
+
+#include <algorithm>
+#include <array>
+#include <fstream>
+#include <imgui.h>
+#include <lidar_viewer/file_dialog.hpp>
+#include <nlohmann/json.hpp>
+#include <optional>
+#include <stdexcept>
+#include <utility>
+
+namespace perception {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+struct ExportRequest {
+  fs::path home,source;
+  std::array<int,3> range;
+};
+FusionReportJob job;
+lidar_viewer::FileDialog picker;
+std::optional<ExportRequest> pending;
+std::array<int,3> range{1,1,1};
+Json result;
+std::string error;
+int suggestedFrame{};
+}
+
+void PollOccTrack360PointExport()
+{
+  try {
+    if (const auto picked = picker.Poll()) {
+      const auto request = std::exchange(pending,std::nullopt);
+      if (!picked->error.empty()) throw std::runtime_error(picked->error);
+      if (request && !picked->path.empty()) {
+        job.StartOccTrack360PointExport(request->home,request->source,picked->path,request->range);
+        result = nullptr;
+        error.clear();
+      }
+    }
+    if (const auto report = job.Poll()) {
+      std::ifstream stream(*report);
+      auto parsed = Json::parse(stream);
+      if (parsed.at("type") != "OccTrack360PointLabels" || parsed.at("schema_version") != 1)
+        throw std::runtime_error("Invalid OccTrack360 export report");
+      result = std::move(parsed);
+    }
+  } catch (const std::exception& problem) { error = problem.what(); }
+}
+
+void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, int frame, int frameCount,
+                               const std::vector<int>& rawFrames)
+{
+  constexpr auto title = "Export OccTrack360 point labels";
+  SameLineIfFits("Export labels…");
+  ImGui::BeginDisabled(home.empty() || rawFrames.empty());
+  if (ImGui::Button("Export labels…")) {
+    if (!job.Active()) {
+      auto nearest = std::lower_bound(rawFrames.begin(),rawFrames.end(),frame);
+      if (nearest != rawFrames.begin() && (nearest == rawFrames.end() || frame-*(nearest-1) < *nearest-frame)) --nearest;
+      const int available = *nearest;
+      range = {available,available,1};
+      suggestedFrame = available == frame ? 0 : available;
+    }
+    ImGui::OpenPopup(title);
+  }
+  ImGui::EndDisabled();
+  const auto viewport = ImGui::GetMainViewport();
+  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Always,{.5f,.5f});
+  const float width = std::min(viewport->WorkSize.x-26,510.f);
+  ImGui::SetNextWindowSizeConstraints({width,0.f},{width,viewport->WorkSize.y-26});
+  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (job.Active()) {
+    const auto status = job.SurroundProgress();
+    ImGui::TextUnformatted(status.empty() ? "Preparing the recordings…" : status.c_str());
+    SameLineIfFits("Cancel export");
+    if (ImGui::Button("Cancel export")) job.Cancel();
+  } else {
+    ImGui::BeginDisabled(picker.Active());
+    if (suggestedFrame && range[0] == suggestedFrame && range[1] == suggestedFrame)
+      ImGui::TextDisabled("Frame %d has raw LiDAR closest to the current selection.",suggestedFrame);
+    constexpr const char* labels[]{"First frame","Last frame","Step"};
+    for (std::size_t index = 0; index < range.size(); ++index) {
+      if (index) SameLineIfFits("000000000000000");
+      ImGui::SetNextItemWidth(65.f);
+      ImGui::InputInt(labels[index],&range[index],0,0);
+    }
+    const bool valid = range[0] >= 1 && range[1] >= range[0] && range[1] <= frameCount && range[2] >= 1;
+    const auto available = valid ? std::count_if(rawFrames.begin(),rawFrames.end(),[](int candidate) {
+      return candidate >= range[0] && candidate <= range[1] && (candidate-range[0])%range[2] == 0;
+    }) : 0;
+    const int requested = valid ? (range[1]-range[0])/range[2]+1 : 0;
+    if (valid) ImGui::TextDisabled("%td / %d selected frames have raw LiDAR",available,requested);
+    else ImGui::TextDisabled("Use frame numbers from 1 to %d",frameCount);
+    ImGui::BeginDisabled(available == 0);
+    if (ImGui::Button("Choose folder and export…")) {
+      try {
+        picker.OpenDirectory(home);
+        pending = ExportRequest{home,source,range};
+        error.clear();
+      } catch (const std::exception& problem) { error = problem.what(); }
+    }
+    ImGui::EndDisabled();
+    ImGui::EndDisabled();
+  }
+  std::error_code comparison;
+  if (!result.is_null() && fs::equivalent(fs::u8path(result.at("source_recording").get<std::string>()),source,comparison)) {
+    ImGui::Text("Exported frames %zu  ·  Labelled returns %zu",result.at("frames").size(),result.at("labelled_count").get<std::size_t>());
+    ImGui::TextWrapped("%s",result.at("export_path").get_ref<const std::string&>().c_str());
+    if (ImGui::SmallButton("Copy dataset folder"))
+      ImGui::SetClipboardText(result.at("export_path").get_ref<const std::string&>().c_str());
+  }
+  if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
+  if (ImGui::Button("Close")) {
+    picker.Cancel();
+    pending.reset();
+    ImGui::CloseCurrentPopup();
+  }
+  ImGui::EndPopup();
+}
+
+void ReleaseOccTrack360PointExport()
+{
+  picker.Cancel();
+  pending.reset();
+  job.Cancel();
+  result = nullptr;
+  suggestedFrame = 0;
+}
+}
