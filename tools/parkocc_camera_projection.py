@@ -11,6 +11,7 @@ import cv2
 import numpy as np
 
 if __package__:
+    from .camera_projection_cells import nearest_image_cells
     from .nuscenes_download import install_lock
     from .parking_avm_alignment import open_source
     from .parking_parkocc import CAMERAS, ROOT, ParkOccSource, acquire_members, lidar_returns, ocam_transform, project
@@ -18,6 +19,7 @@ if __package__:
     from .parkocc_occupancy import LOWER, OBSTACLES, VOXEL, acquire_labels, outside_vehicle
     from .parkocc_point_labels import write_bundle, write_label_previews
 else:
+    from camera_projection_cells import nearest_image_cells
     from nuscenes_download import install_lock
     from parking_avm_alignment import open_source
     from parking_parkocc import CAMERAS, ROOT, ParkOccSource, acquire_members, lidar_returns, ocam_transform, project
@@ -44,14 +46,6 @@ class Recording:
     occupancy_catalog: dict
 
 
-def frontmost(xy, distance, width):
-    stride = (width+CELL_PIXELS-1)//CELL_PIXELS
-    bins = (xy[:, 1]//CELL_PIXELS)*stride+xy[:, 0]//CELL_PIXELS
-    order = np.lexsort((distance, bins))
-    positions = np.unique(bins[order], return_index=True)[1]
-    return order[positions]
-
-
 def project_camera(xyz, camera, mask):
     width, height = camera["size"]
     col, row, visible = project(xyz, camera)
@@ -59,7 +53,7 @@ def project_camera(xyz, camera, mask):
     distances = np.linalg.norm(xyz @ ocam[:, :3].T + ocam[:, 3], axis=1)
     kept = np.flatnonzero(visible & (distances > .15) & (distances <= MAX_DEPTH_METERS))
     xy = np.floor(np.c_[col[kept], row[kept]]+.5).astype(np.int32)
-    indices = frontmost(xy, distances[kept], width)
+    indices = nearest_image_cells(xy, distances[kept], width, CELL_PIXELS)
     xy, kept = xy[indices], kept[indices]
     label_ids = mask[xy[:, 1], xy[:, 0]]
     return dict(indices=kept, xy=xy, depth=distances[kept], labels=label_ids)

@@ -35,6 +35,21 @@ def timestamp_stamp(value):
     return int(seconds.total_seconds()) * 1_000_000_000 + int(fraction.ljust(9, "0"))
 
 
+def capture_indices(path, scene):
+    indices = {}
+    with path.open(encoding="utf-8") as source:
+        for line in source:
+            fields = line.split()
+            if len(fields) != 3 or fields[0] != scene:
+                continue
+            _, original, renamed = fields
+            frame = int(Path(renamed).stem)
+            if frame in indices:
+                raise ValueError(f"Duplicate OccTrack360 capture mapping for scan {frame}")
+            indices[frame] = int(Path(original).stem)
+    return indices
+
+
 def acquire_sequence(home, catalog):
     folder = home / "datasets/occtrack360/drive-0006"
     folder.mkdir(parents=True, exist_ok=True)
@@ -84,20 +99,22 @@ def run(home, output):
     class_data = yaml.safe_load((folder / "classes.yaml").read_bytes())
     classes = {int(key): dict(name=name, rgb=class_data["color_map"][key][::-1])
                for key, name in class_data["labels"].items()}
+    matched = capture_indices(folder / "kitti_360_match.txt",catalog["scene"])
     timestamps = (folder / "timestamps.txt").read_text(encoding="utf-8").splitlines()
-    stamps = [timestamp_stamp(timestamps[row["frame"]]) for row in catalog["frames"]]
+    captures = [matched[row["frame"]] for row in catalog["frames"]]
+    stamps = [timestamp_stamp(timestamps[capture]) for capture in captures]
     if sorted(set(stamps)) != stamps:
         raise ValueError("The published OccTrack360 scan times must increase")
     output.parent.mkdir(parents=True, exist_ok=True)
     tracks, frames = {}, []
     with TemporaryDirectory(prefix=".occtrack360-", dir=output.parent) as temporary:
         stage = Path(temporary)
-        for position, (row, stamp) in enumerate(zip(catalog["frames"], stamps, strict=True)):
+        for position, (row, stamp, capture) in enumerate(zip(catalog["frames"], stamps, captures, strict=True)):
             print(f"OccTrack360 frames {position+1}/{len(stamps)}", flush=True)
             packed = pack_frame(folder / row["file"], classes)
             filename = f"{row['frame']:06}.voxels"
             packed.tofile(stage / filename)
-            frames.append(dict(recorded_frame=row["frame"], time_s=(stamp-stamps[0])/1e9,
+            frames.append(dict(recorded_frame=row["frame"], capture_frame=capture, time_s=(stamp-stamps[0])/1e9,
                                voxels=len(packed), file=filename, source_sha256=row["sha256"]))
             dynamic = (packed["track_id"] > 0) & np.isin(packed["class_id"], sorted(TRACKED_CLASSES))
             keys, counts = np.unique(np.c_[packed["track_id"][dynamic], packed["class_id"][dynamic]], axis=0, return_counts=True)
@@ -108,7 +125,7 @@ def run(home, output):
         index = [dict(id=track, class_id=entry["classes"].most_common(1)[0][0], frames=sorted(entry["frames"]))
                  for track, entry in tracks.items()]
         index.sort(key=lambda row: (-len(row["frames"]), row["id"]))
-        report = dict(type="OccTrack360", schema_version=1, scene=catalog["scene"], revision=catalog["revision"],
+        report = dict(type="OccTrack360", schema_version=2, scene=catalog["scene"], revision=catalog["revision"],
                       origin_m=ORIGIN, voxel_m=VOXEL_M, shape=GRID, record_bytes=RECORD.itemsize,
                       clock="KITTI-360 Velodyne recording time", classes=classes, tracks=index, frames=frames)
         (stage / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")

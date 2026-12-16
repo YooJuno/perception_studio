@@ -5,10 +5,16 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools.occtrack360_sequence import CAMERA_MASKS, RECORD, pack_frame, timestamp_stamp
+from tools.occtrack360_sequence import CAMERA_MASKS, RECORD, capture_indices, pack_frame, timestamp_stamp
 
 
 class OccTrack360SequenceTest(unittest.TestCase):
+    def test_compact_scan_index_uses_original_capture_number(self):
+        with TemporaryDirectory() as work:
+            path = Path(work) / "kitti_360_match.txt"
+            path.write_text("drive_6 0000000197.png 000100.png\ndrive_9 0000000250.png 000100.png\n")
+            self.assertEqual(capture_indices(path,"drive_6"),{100:197})
+
     def test_voxel_encoding_preserves_one_shared_id_and_four_masks(self):
         shape = (2, 3, 2)
         labels = np.zeros(shape, dtype=np.int32)

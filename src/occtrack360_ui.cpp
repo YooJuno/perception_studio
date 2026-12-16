@@ -1,4 +1,5 @@
 #include "occtrack360_ui.hpp"
+#include "occtrack360_sensor_ui.hpp"
 
 #include "fusion_report_job.hpp"
 #include "label_scene_viewport.hpp"
@@ -26,6 +27,7 @@ constexpr std::size_t recordSize = 10;
 struct Frame {
   fs::path file;
   int source;
+  int capture;
   double time;
   std::size_t count;
 };
@@ -73,8 +75,8 @@ Recording ReadRecording(const fs::path& file)
   if (fs::file_size(file) > 8*1024*1024) throw std::runtime_error("The OccTrack360 index is too large");
   std::ifstream input(file);
   const auto data = Json::parse(input);
-  if (data.at("type") != "OccTrack360" || data.at("schema_version") != 1 || data.at("record_bytes") != recordSize)
-    throw std::runtime_error("Unsupported OccTrack360 index");
+  if (data.at("type") != "OccTrack360" || data.at("schema_version") != 2 || data.at("record_bytes") != recordSize)
+    throw std::runtime_error("Prepare drive 06 again to use the published capture index");
   Recording result{file.parent_path(), data.at("voxel_m").get<float>(), data.at("origin_m").get<std::array<float,3>>()};
   if (result.voxel != .2f || result.origin != std::array<float,3>{0.f,-25.6f,-2.f})
     throw std::runtime_error("Unexpected OccTrack360 grid geometry");
@@ -91,7 +93,7 @@ Recording ReadRecording(const fs::path& file)
     if (path.filename() != path || path.extension() != ".voxels" || !std::isfinite(time) || time < 0 ||
         time <= previous || count > 256*256*32)
       throw std::runtime_error("Invalid frame in the OccTrack360 index");
-    result.frames.push_back({path,item.at("recorded_frame").get<int>(),time,count});
+    result.frames.push_back({path,item.at("recorded_frame").get<int>(),item.at("capture_frame").get<int>(),time,count});
     previous = time;
   }
   if (result.frames.empty()) throw std::runtime_error("The OccTrack360 recording has no frames");
@@ -225,7 +227,7 @@ void SeekTrack(const Recording& data)
   ImGui::TextDisabled("%zu observed frames",times.size());
 }
 
-void DrawRecording(const Recording& data, ImGuiViewport* viewport)
+void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::path& home)
 {
   if (ImGui::Button(playing ? "Pause" : "Play")) {
     playing = !playing;
@@ -250,6 +252,7 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport)
   }
   SameLineIfFits("Drive 06 · Scan 000000");
   ImGui::Text("Drive 06 · Scan %06d · %.1f s",data.frames.at(frame).source,data.frames.at(frame).time);
+  ImGui::SetItemTooltip("Original KITTI-360 capture %010d", data.frames.at(frame).capture);
   constexpr const char* views[]{"All labelled voxels", "Camera-visible voxels", "Left fisheye frustum", "Right fisheye frustum", "Front camera frustum"};
   ImGui::SetNextItemWidth(174.f);
   ImGui::Combo("##OccTrack360 visibility",&visibility,views,IM_ARRAYSIZE(views));
@@ -261,6 +264,10 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport)
   if (!renderer) renderer = render::CreateOpenGLRenderer();
   DrawLabelSceneViewport(*renderer,scene,camera,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.57f});
   ImGui::TextDisabled("%zu voxels shown  ·  20 cm cells",scene.points.size());
+  SameLineIfFits("Camera + LiDAR…");
+  ImGui::BeginDisabled(playing || home.empty());
+  DrawOccTrack360Sensors(home,data.frames.at(frame).source);
+  ImGui::EndDisabled();
 }
 }
 
@@ -268,6 +275,7 @@ void OpenOccTrack360() { show = true; }
 
 void DrawOccTrack360(const fs::path& home)
 {
+  PollOccTrack360Sensors();
   constexpr auto title = "OccTrack360 occupancy tracking";
   try {
     if (const auto file = job.Poll()) LoadRecording(*file);
@@ -296,7 +304,7 @@ void DrawOccTrack360(const fs::path& home)
     ImGui::EndDisabled();
   }
   if (recording && !job.Active()) {
-    try { DrawRecording(*recording,viewport); }
+    try { DrawRecording(*recording,viewport,home); }
     catch (const std::exception& problem) { error = problem.what(); }
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
@@ -310,6 +318,7 @@ void DrawOccTrack360(const fs::path& home)
 void ReleaseOccTrack360()
 {
   job.Cancel();
+  ReleaseOccTrack360Sensors();
   renderer.reset();
   voxels.clear();
   scene = {};

@@ -351,7 +351,9 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 ### OccTrack360 도로 주행 라벨
 
-**Tools → OccTrack360 occupancy tracking… → Prepare drive 06**에서 KITTI-360 검증 주행의 96개 프레임을 다운로드. 기록된 Velodyne 시각으로 약 49.65초 구간을 재생. 원본 20cm 의미·인스턴스 복셀과 카메라 마스크를 사용하며, 전방·좌측 어안·우측 어안 시야와 검증용 가시 영역을 선택할 수 있음. 인스턴스 ID로 고르고 **Next observation**에서 같은 ID가 관측된 다음 프레임으로 이동. [OccTrack360 데이터와 KITTI-360 이용 조건](https://huggingface.co/datasets/YouthZestLin/OccTrack360) · [공식 연구 코드](https://github.com/YouthZest-Lin/OccTrack360) · [Drive 06 실측 결과](docs/experiments/occtrack360-drive6.json)
+**Tools → OccTrack360 occupancy tracking… → Prepare drive 06**에서 KITTI-360 검증 주행의 96개 프레임을 다운로드. 공식 프레임 대응표와 Velodyne 기록 시각을 사용해 약 55.08초 구간을 재생. 원본 20cm 의미·인스턴스 복셀과 카메라 마스크를 사용하며, 전방·좌측 어안·우측 어안 시야와 검증용 가시 영역을 선택할 수 있음. 인스턴스 ID로 고르고 **Next observation**에서 같은 ID가 관측된 다음 프레임으로 이동. [OccTrack360 데이터와 KITTI-360 이용 조건](https://huggingface.co/datasets/YouthZestLin/OccTrack360) · [공식 연구 코드](https://github.com/YouthZest-Lin/OccTrack360) · [Drive 06 실측 결과](docs/experiments/occtrack360-drive6.json)
+
+**Camera + LiDAR…**에서 정지한 라벨 프레임의 원본 카메라와 Velodyne 스캔을 내려받아 확인. 직선 보정된 전방 영상과 좌·우 어안 영상을 전환하고, 공개 보정값으로 계산한 어안·원근 투영에 LiDAR 거리색을 겹쳐 표시. 화면에 라벨 번호와 원본 카메라 촬영 번호를 표시하며, 공개 원본에서 제공되는 센서만 표시. [KITTI-360 센서와 보정 파일](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
 
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 

@@ -1,0 +1,1973 @@
+{
+  "dataset": "YouthZestLin/OccTrack360",
+  "revision": "0b0d6ad290408819694ab821fe26318494c477c7",
+  "scene": "2013_05_28_drive_0006_sync",
+  "calibration": [
+    {
+      "file": "calib_cam_to_velo.txt",
+      "member": "calibration/calib_cam_to_velo.txt",
+      "bytes": 167,
+      "sha256": "5137daa06c0a3ad63c2727ac5da954a08ac0bc2a38c6877a0de02917c1d5537a"
+    },
+    {
+      "file": "calib_cam_to_pose.txt",
+      "member": "calibration/calib_cam_to_pose.txt",
+      "bytes": 687,
+      "sha256": "54e6673be14d2cc451ddeb4fdbebae114a440b353a3c095cdc5ba8d83e205e66"
+    },
+    {
+      "file": "image_02.yaml",
+      "member": "calibration/image_02.yaml",
+      "bytes": 428,
+      "sha256": "d0cea483a5a5132568a80a9b9c89b9e3e5611460e134216672c2c2d33303d369"
+    },
+    {
+      "file": "image_03.yaml",
+      "member": "calibration/image_03.yaml",
+      "bytes": 429,
+      "sha256": "ca476185341eb7fa480b716e119e50ffc12b83a0208e25a6b53feb48feef3753"
+    },
+    {
+      "file": "perspective.txt",
+      "member": "calibration/perspective.txt",
+      "bytes": 1171,
+      "sha256": "b7428b22f3c00a5ca4e028d4e4de5f7204d29960e15d7a819dd04f587253ec81"
+    }
+  ],
+  "frames": {
+    "100": {
+      "left": {
+        "file": "left-0000000197.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000197.png",
+        "bytes": 2632277,
+        "sha256": "a2ce8e0a9c3ad69269d530155fcc44472f52af4f4dd873e9d0acd8a0fd6d077e"
+      },
+      "right": {
+        "file": "right-0000000197.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000197.png",
+        "bytes": 2390698,
+        "sha256": "c44aad195fc20ba02d468496bf075088dde4a28f021759ff3a9eca4fdb7c8123"
+      }
+    },
+    "105": {
+      "left": {
+        "file": "left-0000000202.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000202.png",
+        "bytes": 2644677,
+        "sha256": "a792c4b51a8a7b99dbe1e18dbd04701382f9bd51b7f9f56a29092c572d1be5dd"
+      },
+      "right": {
+        "file": "right-0000000202.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000202.png",
+        "bytes": 2332065,
+        "sha256": "138f2d8e6f6d6300c7b4e47edc05a90e2d1a4ce475171c8062dc31c44f17d182"
+      }
+    },
+    "110": {
+      "front": {
+        "file": "front-000110.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000110.png",
+        "bytes": 709217,
+        "sha256": "0e8723a58943a06022b6bfe94b83c782d3cbe3d290325d9a952ff422aee78ce8"
+      },
+      "left": {
+        "file": "left-0000000207.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000207.png",
+        "bytes": 2537505,
+        "sha256": "e1901a74c3cff3c964cf37d200e847959511451d35263fe152bd745740397c8f"
+      }
+    },
+    "115": {
+      "left": {
+        "file": "left-0000000212.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000212.png",
+        "bytes": 2516081,
+        "sha256": "49223bc6f96bd8aff5d7696e8400423b6570489b10ab4aa45b06105708e39778"
+      },
+      "right": {
+        "file": "right-0000000212.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000212.png",
+        "bytes": 2298550,
+        "sha256": "39cbc5c77b804b0f824b793138f7fc81902d01330e3fe914c4a3b32d6b8af67f"
+      }
+    },
+    "120": {
+      "front": {
+        "file": "front-000120.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000120.png",
+        "bytes": 898798,
+        "sha256": "3126e9ae50c26cfa1c2eb79498c13a94b2e119d2503cf586eec06db6a1c6b979"
+      },
+      "left": {
+        "file": "left-0000000217.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000217.png",
+        "bytes": 2301949,
+        "sha256": "123f6fcc1957932138dfc85952795910445c9a021a6fe572e2b0afdc67998cfe"
+      },
+      "right": {
+        "file": "right-0000000217.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000217.png",
+        "bytes": 2560823,
+        "sha256": "9057008fde16282f6a2e08a6b61eb99a7a7a74381ef3d7dfe2f30c903d3df42c"
+      }
+    },
+    "125": {
+      "front": {
+        "file": "front-000125.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000125.png",
+        "bytes": 950387,
+        "sha256": "4c008f1fa42f574428a39c01f1afd4a2218195fad936449b5f627b876fc65b09"
+      },
+      "left": {
+        "file": "left-0000000222.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000222.png",
+        "bytes": 2375655,
+        "sha256": "20f9474baa3fa69f0f84e04ef6682dbd3813202f5f34107627aa5d18af3b933b"
+      },
+      "right": {
+        "file": "right-0000000222.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000222.png",
+        "bytes": 2944027,
+        "sha256": "3f123ee270fb3c2636cd78a41b9f3de416a590e0ce9f063bd9784e6b7e10edc0"
+      }
+    },
+    "130": {
+      "lidar": {
+        "file": "lidar-000130.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000130.bin",
+        "bytes": 1814784,
+        "sha256": "128bf03b694e30a67e2d3d861a21773c7b6b2d39b7ec72d24e1967b9b4708971"
+      },
+      "left": {
+        "file": "left-0000000227.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000227.png",
+        "bytes": 2444627,
+        "sha256": "11767d09a6735a23905caab7ac8008a1372f575d0c5b423beacf9242f71a7a9a"
+      },
+      "right": {
+        "file": "right-0000000227.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000227.png",
+        "bytes": 2547917,
+        "sha256": "7bca6b303eb3ef6889b4a4045507d6168d917ed8347a718ec05a93427f94e531"
+      }
+    },
+    "135": {
+      "lidar": {
+        "file": "lidar-000135.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000135.bin",
+        "bytes": 1748912,
+        "sha256": "588d93650e99c9d848be94d39242e884a8a4759eae0d8b19026a981861bc2224"
+      },
+      "left": {
+        "file": "left-0000000232.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000232.png",
+        "bytes": 2528635,
+        "sha256": "af09d28b17ea027a6f39892a93a67862085578539aabfa041451f225f0ff9017"
+      },
+      "right": {
+        "file": "right-0000000232.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000232.png",
+        "bytes": 2246289,
+        "sha256": "86648f6742742ff0b2ee405dd5ca30178996ec0267550c8ed8fe811e1598c98b"
+      }
+    },
+    "140": {
+      "front": {
+        "file": "front-000140.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000140.png",
+        "bytes": 1031751,
+        "sha256": "d141278ab2b92e8af2b61690fa826c4cabeb591af65a2fb249f30bd79496ab40"
+      },
+      "left": {
+        "file": "left-0000000237.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000237.png",
+        "bytes": 2630402,
+        "sha256": "1f5b85cf98c41a0cbcc158a7b51869c4c192e764ced7cedad37de821cd7b827e"
+      },
+      "right": {
+        "file": "right-0000000237.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000237.png",
+        "bytes": 2365518,
+        "sha256": "72a91dac1978d3963e9fe716e91a1dfabe807199fc7769b99b931e2f61f6d060"
+      }
+    },
+    "145": {
+      "left": {
+        "file": "left-0000000242.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000242.png",
+        "bytes": 2723131,
+        "sha256": "b1d5d212ec927599e6173f37334b7756a8c000b3c0880eed6f323d977b49d54d"
+      },
+      "right": {
+        "file": "right-0000000242.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000242.png",
+        "bytes": 2381688,
+        "sha256": "3b83dba582c9ebfe4807651ffacb42ceadec2d1833f6229c533075da3dbb9174"
+      }
+    },
+    "150": {
+      "front": {
+        "file": "front-000150.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000150.png",
+        "bytes": 1020657,
+        "sha256": "43b76da674d3da8a93e91ccfb6699d90021376a9cca18adaf413a6407a4e9fa1"
+      },
+      "left": {
+        "file": "left-0000000247.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000247.png",
+        "bytes": 2805738,
+        "sha256": "7bb3026a4209e32f1b61624cb8116f88de55f67614b67b9a3d1c58f275a22bce"
+      },
+      "right": {
+        "file": "right-0000000247.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000247.png",
+        "bytes": 2395776,
+        "sha256": "67277db5366d1eaa1a1876435334661934129af5dcf8e2dbbc1073f337323d56"
+      }
+    },
+    "155": {
+      "front": {
+        "file": "front-000155.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000155.png",
+        "bytes": 988773,
+        "sha256": "c895492d7ab07dd221d281366e789cc57e94af179d7875ffc7713e7132cd5b7a"
+      },
+      "left": {
+        "file": "left-0000000252.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000252.png",
+        "bytes": 2910806,
+        "sha256": "c01e9d09ad038d2a4b2cdd65e4b7094ab99ad97fd204b7eeef401b4cc1806832"
+      },
+      "right": {
+        "file": "right-0000000252.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000252.png",
+        "bytes": 2348540,
+        "sha256": "38fd1cc3352507637044bad1f877a7e9cd091357bd0922a00d1e78af72908f42"
+      }
+    },
+    "160": {
+      "left": {
+        "file": "left-0000000257.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000257.png",
+        "bytes": 2986352,
+        "sha256": "05c4e85e8f9b6db1a3e44bf2845d05845e7a2ebf3f80fbdd6181152e916d102e"
+      },
+      "right": {
+        "file": "right-0000000257.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000257.png",
+        "bytes": 2278479,
+        "sha256": "230604f406b02a04f17b49ce819c52d953458967be93056f52aa5b4cb55a693c"
+      }
+    },
+    "165": {
+      "front": {
+        "file": "front-000165.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000165.png",
+        "bytes": 977520,
+        "sha256": "b12ac09b1139732f384a883105a32dd92a41a50a3e0136d7a4d37957d0c69aab"
+      },
+      "left": {
+        "file": "left-0000000262.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000262.png",
+        "bytes": 2794716,
+        "sha256": "2e53e56d30097c6b4fba715fadaa69da5461039752e8449b22abbe8da8a2200f"
+      },
+      "right": {
+        "file": "right-0000000262.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000262.png",
+        "bytes": 2306112,
+        "sha256": "52d3a795b55183d5a43b0d7c36561b8ec7aef73908a7358abdcc9adfe987e22e"
+      }
+    },
+    "170": {
+      "front": {
+        "file": "front-000170.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000170.png",
+        "bytes": 957956,
+        "sha256": "d49d837bd19be2fcd5f842002d8486c7b107106ec0ed4528cec26e63c2014572"
+      },
+      "left": {
+        "file": "left-0000000267.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000267.png",
+        "bytes": 2709657,
+        "sha256": "d5d92f6555e9c817668222913d7cb93853cc35552b9a7484e3bd074b9bbeb468"
+      },
+      "right": {
+        "file": "right-0000000267.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000267.png",
+        "bytes": 2277001,
+        "sha256": "6367cda23a5d06738f194547e0294310bbc69e10a4088926378c1d48f1be1852"
+      }
+    },
+    "175": {
+      "left": {
+        "file": "left-0000000272.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000272.png",
+        "bytes": 2698612,
+        "sha256": "054d096dee1544112d7b70f2c9d25423cded55a621afbd93d4e5db327ecd8f10"
+      },
+      "right": {
+        "file": "right-0000000272.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000272.png",
+        "bytes": 2433720,
+        "sha256": "10a97318c90668aca2c16b3e9c486f38fa2afece4dd14bec71c7dc50200cbbd5"
+      }
+    },
+    "180": {
+      "front": {
+        "file": "front-000180.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000180.png",
+        "bytes": 848998,
+        "sha256": "0090cb6671bfb64747a15a3dacb0dda0744e42386af295d2b878944b916c3314"
+      },
+      "lidar": {
+        "file": "lidar-000180.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000180.bin",
+        "bytes": 1868752,
+        "sha256": "2ed084217c3210224d68e4e4c0d26ac43089419393651db95f176ed888997716"
+      },
+      "left": {
+        "file": "left-0000000277.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000277.png",
+        "bytes": 2679302,
+        "sha256": "1674d364755da4100473fa161540c28cc57ba9fe99acd117a4e5d371f3541ced"
+      }
+    },
+    "185": {
+      "lidar": {
+        "file": "lidar-000185.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000185.bin",
+        "bytes": 1773072,
+        "sha256": "cf694deb604df6684679a197df9843f60de77f312c94ab7d69273a99ca3b9a4a"
+      },
+      "left": {
+        "file": "left-0000000282.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000282.png",
+        "bytes": 2609790,
+        "sha256": "342d9d9fb3f4cf897d1ddb6676bfcd87ce2a5d62fb42b28e857de89ddd4acd29"
+      },
+      "right": {
+        "file": "right-0000000282.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000282.png",
+        "bytes": 2377455,
+        "sha256": "07586ba6e029408f2f63d170535477568930874eec14777a6b2754b2310a2da3"
+      }
+    },
+    "190": {
+      "front": {
+        "file": "front-000190.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000190.png",
+        "bytes": 853149,
+        "sha256": "a91fcee0e4c8a13cf246c09989514613b7c51b939a5d80b4ccd1398a78ce7417"
+      },
+      "left": {
+        "file": "left-0000000287.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000287.png",
+        "bytes": 2604264,
+        "sha256": "cfa125f7e93fafb25db3381ebb59b858aa71c5cea7f013be61069a1432e1b0ce"
+      }
+    },
+    "195": {
+      "left": {
+        "file": "left-0000000292.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000292.png",
+        "bytes": 2596320,
+        "sha256": "3d4567af861feefbc9fa8998110a669d4a2575f977e643432a5051653521cf8f"
+      },
+      "right": {
+        "file": "right-0000000292.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000292.png",
+        "bytes": 2608407,
+        "sha256": "6173638e8c1473bb03e51c6bd82044684357686186de06795d0372a6b2b1dd9f"
+      }
+    },
+    "200": {
+      "left": {
+        "file": "left-0000000297.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000297.png",
+        "bytes": 2553202,
+        "sha256": "f8ca28c4d0c3f86b591980a99bd1da228ae1a4a51a2b92f2b7404e6513dcebd1"
+      }
+    },
+    "205": {
+      "left": {
+        "file": "left-0000000302.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000302.png",
+        "bytes": 2573721,
+        "sha256": "d3446f271780da3ef24b34abadd864aab5468c97ff34b487946de888004bef9b"
+      },
+      "right": {
+        "file": "right-0000000302.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000302.png",
+        "bytes": 2816989,
+        "sha256": "dea46c8d63648a11c253c9772db05e4a73545d26233cec9ebe936b87ec4ed561"
+      }
+    },
+    "210": {
+      "front": {
+        "file": "front-000210.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000210.png",
+        "bytes": 811778,
+        "sha256": "34f37f315f384bf38b804fa99889463693662b6039addabe5b67c8e2dfdf9625"
+      },
+      "left": {
+        "file": "left-0000000307.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000307.png",
+        "bytes": 2569788,
+        "sha256": "b8a378777193ae4344f7776d091a516b802a7b5f44e02687efc3a480e2fda8f6"
+      },
+      "right": {
+        "file": "right-0000000307.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000307.png",
+        "bytes": 2610922,
+        "sha256": "69789d47a0f7200ca9cbb0401c7e9112f64d9a1f309e8fefd77a5717a8526fd0"
+      }
+    },
+    "215": {
+      "left": {
+        "file": "left-0000000312.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000312.png",
+        "bytes": 2538751,
+        "sha256": "f86b8453d5cd192cb5e30e6b2bc93e3dab00570824c8a4dc5142131caad0a73a"
+      },
+      "right": {
+        "file": "right-0000000312.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000312.png",
+        "bytes": 2388718,
+        "sha256": "ddc0d09bf587472d465f30ded407ea92bed0b4c137cd5b146b847063a489a762"
+      }
+    },
+    "220": {
+      "front": {
+        "file": "front-000220.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000220.png",
+        "bytes": 926450,
+        "sha256": "e47ca1047656dd59881efa1ad7a754132287f5e5152c13390a3fe10506caecaf"
+      },
+      "lidar": {
+        "file": "lidar-000220.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000220.bin",
+        "bytes": 1865408,
+        "sha256": "98e02805daa6547235809c5b8d8909f1f6c5e97b82c4993834ac489331632e64"
+      },
+      "left": {
+        "file": "left-0000000317.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000317.png",
+        "bytes": 2564663,
+        "sha256": "2da667fccd8de884d91b094ebbcb440633f296b07ca4e11e11d93314c3fa82c7"
+      },
+      "right": {
+        "file": "right-0000000317.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000317.png",
+        "bytes": 2137743,
+        "sha256": "6047e62b3f0462ef8134b0d1cebb331b774f39154eee01a2465ba154665c5fa9"
+      }
+    },
+    "225": {
+      "front": {
+        "file": "front-000225.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000225.png",
+        "bytes": 1022587,
+        "sha256": "805bbbd31e1ce056fb8ff9b9ec9ef6eb7b9c0d9e0db6374510bef804ae7e4d42"
+      },
+      "lidar": {
+        "file": "lidar-000225.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000225.bin",
+        "bytes": 1907920,
+        "sha256": "9e9586525d875676d4368a323f9b186166ea5ee903a97d5bf2e159d8a919308a"
+      },
+      "left": {
+        "file": "left-0000000322.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000322.png",
+        "bytes": 2600105,
+        "sha256": "fb302892700c5fb6bb415b2c127bd1065b0f11da5fd2c7b8b2791431f5292ac1"
+      }
+    },
+    "230": {
+      "lidar": {
+        "file": "lidar-000230.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000230.bin",
+        "bytes": 1953472,
+        "sha256": "9987d78c4ff3b4b440ff096fd109391015c24751468aa73bed9500e89fe588aa"
+      },
+      "left": {
+        "file": "left-0000000327.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000327.png",
+        "bytes": 2640111,
+        "sha256": "774aff575bc7c429cd593e52b092fa34322231235e04b3a1983ba04284cce5d6"
+      },
+      "right": {
+        "file": "right-0000000327.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000327.png",
+        "bytes": 2476345,
+        "sha256": "7ab5c7c7409a4d6dabf9e6b7a21d7ce253293d3c9aaedba4994e9c64068641a3"
+      }
+    },
+    "235": {
+      "front": {
+        "file": "front-000235.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000235.png",
+        "bytes": 976425,
+        "sha256": "8bbdba86248839929a5b90e036988cf38aa8935c1fa0e5ebcdc9b0414d6e86b2"
+      },
+      "lidar": {
+        "file": "lidar-000235.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000235.bin",
+        "bytes": 1974672,
+        "sha256": "744e0f8febf312a0da2bd11ee8e85617a9bec86b848f7a898af4d7338c4d271d"
+      },
+      "left": {
+        "file": "left-0000000332.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000332.png",
+        "bytes": 2635557,
+        "sha256": "bdf67f1e85b08285291ff0b756afe1adec5e2671ad34d9edd6af5397c504d3e5"
+      }
+    },
+    "240": {
+      "lidar": {
+        "file": "lidar-000240.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000240.bin",
+        "bytes": 1970688,
+        "sha256": "06f78857ef11c54149ba7af0f9a9b6e09cfe458abb31e863a79771bd50c144de"
+      },
+      "left": {
+        "file": "left-0000000337.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000337.png",
+        "bytes": 2645974,
+        "sha256": "e34621ea409e447630a2a701b09a2e26b80506724f6ca97cd0f6d9b0afe5cb84"
+      },
+      "right": {
+        "file": "right-0000000337.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000337.png",
+        "bytes": 2467554,
+        "sha256": "ee4b3972969c1d4a061c791cc55735ad021d2f7a4853165445f2d222b47b385c"
+      }
+    },
+    "245": {
+      "lidar": {
+        "file": "lidar-000245.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000245.bin",
+        "bytes": 1955840,
+        "sha256": "8b8f285e06d9fb285b13f0e3d1797b68dc7361b4a9788e8f8a09ae9142ce0c41"
+      },
+      "left": {
+        "file": "left-0000000342.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000342.png",
+        "bytes": 2685742,
+        "sha256": "b0a37f099f59eefef45de01cc48ab6b8312d9d9e5bcea1a3e3aa52efeb46a127"
+      }
+    },
+    "250": {
+      "lidar": {
+        "file": "lidar-000250.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000250.bin",
+        "bytes": 1942432,
+        "sha256": "38b992f80ee7e935e50770dea0c1b52f835869b1e51a119d3d2c342a12375960"
+      },
+      "left": {
+        "file": "left-0000000347.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000347.png",
+        "bytes": 2721011,
+        "sha256": "28a6c9a72430f2dcbb26407048c8caefcdb80bf76f414bc6ce4dda8e02359a5b"
+      },
+      "right": {
+        "file": "right-0000000347.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000347.png",
+        "bytes": 2540006,
+        "sha256": "3a7206ae78039b990500b03e59326bb72be5effcf4f955be8c5c6b4faf65280a"
+      }
+    },
+    "255": {
+      "front": {
+        "file": "front-000255.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000255.png",
+        "bytes": 940812,
+        "sha256": "1e47b50b0b828440f1606938b8767cc48f127d13e46d249c98bb139eda349d7b"
+      },
+      "lidar": {
+        "file": "lidar-000255.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000255.bin",
+        "bytes": 1922528,
+        "sha256": "6128deb0c9f5f14a915c791ea1b3a5814f51854b85570a73a3e3ff6c86660ecb"
+      },
+      "left": {
+        "file": "left-0000000352.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000352.png",
+        "bytes": 2776810,
+        "sha256": "ac39b804dcdb4ddb9241a5385aa1f18a31e1726e3bf0a3fea376c66a7bdec3e0"
+      },
+      "right": {
+        "file": "right-0000000352.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000352.png",
+        "bytes": 2541893,
+        "sha256": "593669bc416df65a2065b4da827f7938a3c31a6723ca797ad4080c151244e5de"
+      }
+    },
+    "260": {
+      "lidar": {
+        "file": "lidar-000260.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000260.bin",
+        "bytes": 1914464,
+        "sha256": "62fc09ae5d891f016c49c39177c1625e2686e7d2d8ebf2de0bd1bb836e203f5a"
+      },
+      "left": {
+        "file": "left-0000000357.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000357.png",
+        "bytes": 2824534,
+        "sha256": "206670a81526a3d199401853ac34b22d749278b11934e90599c6e5c687e5cd88"
+      },
+      "right": {
+        "file": "right-0000000357.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000357.png",
+        "bytes": 2492246,
+        "sha256": "ca5770ed055997e808447b29c9da1680257333d286b94f88c69c6f04823c1789"
+      }
+    },
+    "265": {
+      "lidar": {
+        "file": "lidar-000265.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000265.bin",
+        "bytes": 1901216,
+        "sha256": "c3cbb495180637b8a5eb9572196e1124298fae243445b42c1d357d0d56a8fa19"
+      },
+      "left": {
+        "file": "left-0000000362.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000362.png",
+        "bytes": 2805677,
+        "sha256": "8b05e3154039bab63fce2d2a67b70c1b5859ba2ca26fadf9a5d25919237ff4c3"
+      },
+      "right": {
+        "file": "right-0000000362.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000362.png",
+        "bytes": 2486195,
+        "sha256": "1a50b5d2cca95accccb595d86f86f24f4c50e1c4c516a48e7761930a470aa3e3"
+      }
+    },
+    "270": {
+      "lidar": {
+        "file": "lidar-000270.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000270.bin",
+        "bytes": 1873120,
+        "sha256": "cce03d73a7fe89c3dd50abb62d0519ef87d62ccbb71435b8431af3dc11925634"
+      },
+      "left": {
+        "file": "left-0000000367.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000367.png",
+        "bytes": 2770892,
+        "sha256": "746f5f6ebaa39107e02020b50e24c173c6e606a9ba0f3c4ebc96305c0a5b941e"
+      },
+      "right": {
+        "file": "right-0000000367.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000367.png",
+        "bytes": 2479135,
+        "sha256": "112bf3d6abd742c343d02f20e5735f2432a51c2ade5e34fe7fabaea9cf40f2a4"
+      }
+    },
+    "275": {
+      "lidar": {
+        "file": "lidar-000275.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000275.bin",
+        "bytes": 1828976,
+        "sha256": "7238a062ec2fbfda7506bca6f0d570c9f9286043c0b4f3a10546f69b8d5df4a2"
+      },
+      "left": {
+        "file": "left-0000000372.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000372.png",
+        "bytes": 2662612,
+        "sha256": "b9bea294a6870f2ec540b63b89157db09914d25e9bada42b5d4c2ccbb909c069"
+      },
+      "right": {
+        "file": "right-0000000372.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000372.png",
+        "bytes": 2460717,
+        "sha256": "d217e57198506cb53364d65e2c415a02dd27072a59fe16fdde9635e9fbd9ae94"
+      }
+    },
+    "280": {
+      "front": {
+        "file": "front-000280.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000280.png",
+        "bytes": 830861,
+        "sha256": "dab033ed458e9d2e9784a4cb555919e0dda1bfe924a78a3c275de8c97a865ce2"
+      },
+      "lidar": {
+        "file": "lidar-000280.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000280.bin",
+        "bytes": 1820448,
+        "sha256": "7256f66ffd6f18675748d9c94efd2ed68ebf96d127be8b760e5c1652720c01e1"
+      },
+      "left": {
+        "file": "left-0000000377.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000377.png",
+        "bytes": 2599248,
+        "sha256": "e73ad8d8285db049217db9eada32d7b9516ed6e76c79ca3a6fc64bf90982c623"
+      },
+      "right": {
+        "file": "right-0000000377.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000377.png",
+        "bytes": 2448311,
+        "sha256": "86eb50cbef7810a8dd858674e682a3e8d00c953677b0fbe516c9ece62603f02e"
+      }
+    },
+    "285": {
+      "lidar": {
+        "file": "lidar-000285.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000285.bin",
+        "bytes": 1827440,
+        "sha256": "366f5563eba5612608770c56e30d101e5cfc84b3a75fce8f7b1ff62e10467cb8"
+      },
+      "left": {
+        "file": "left-0000000382.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000382.png",
+        "bytes": 2542584,
+        "sha256": "92c0267142c642421cea8823cc96b2b5b2544daa1e8944bd93b19023007041b6"
+      }
+    },
+    "290": {
+      "lidar": {
+        "file": "lidar-000290.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000290.bin",
+        "bytes": 1798864,
+        "sha256": "c4b5a3241968dfe4df180771091638d7a3fa1e789238aa169dc9189df3569810"
+      },
+      "left": {
+        "file": "left-0000000387.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000387.png",
+        "bytes": 2548451,
+        "sha256": "536dd45834f6f122d317a892245803e4451bf02e480779c35cba9f9686e91c8a"
+      }
+    },
+    "295": {
+      "front": {
+        "file": "front-000295.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000295.png",
+        "bytes": 891748,
+        "sha256": "3175bfc7bc1688ae73f5abb6f940f4f2dc58619abb11fd08965767b4caa6ee14"
+      },
+      "lidar": {
+        "file": "lidar-000295.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000295.bin",
+        "bytes": 1744064,
+        "sha256": "216746a3a133b7e8bfc5a1e0bd34d8cff66d992fc1bd8cf8f5f3a99ce17faf0f"
+      },
+      "left": {
+        "file": "left-0000000392.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000392.png",
+        "bytes": 2571938,
+        "sha256": "63d221998b8d40fa807db8f004826f24225c8ee489091a2a5d79a97050960384"
+      },
+      "right": {
+        "file": "right-0000000392.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000392.png",
+        "bytes": 2453127,
+        "sha256": "0e6fd78eeb07ffcb168df2085954144445a33ab4377d6643b88692db5093f440"
+      }
+    },
+    "300": {
+      "lidar": {
+        "file": "lidar-000300.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000300.bin",
+        "bytes": 1708400,
+        "sha256": "93cd60e4c19adbdcd7425d3d0acc5e02e7faa2529b4ca7bfef2c574ff405b9eb"
+      },
+      "left": {
+        "file": "left-0000000397.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000397.png",
+        "bytes": 2568889,
+        "sha256": "481af0d658cf28cd38d1619f544fac73047b66cc347d6023cfb604ee4a1fbd09"
+      },
+      "right": {
+        "file": "right-0000000397.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000397.png",
+        "bytes": 2391879,
+        "sha256": "4a5acf9661354d6625a358bd6d672433ef1d4d4fd5ef31eb0ac1024c451864ac"
+      }
+    },
+    "305": {
+      "lidar": {
+        "file": "lidar-000305.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000305.bin",
+        "bytes": 1769600,
+        "sha256": "3a0ef807f94a80adcd498228da29b2e11bfede6a91e9005184692b6b5ab94c96"
+      },
+      "left": {
+        "file": "left-0000000402.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000402.png",
+        "bytes": 2583515,
+        "sha256": "b8a4d101e647ef70fc5fa10869c9992fe033e7addd32dafa367164d73c296980"
+      },
+      "right": {
+        "file": "right-0000000402.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000402.png",
+        "bytes": 2460817,
+        "sha256": "7f8e46bfbd71c63d29ecffc4b9ae438571841dea2c7d9c6c333ba5d72da5e77c"
+      }
+    },
+    "310": {
+      "lidar": {
+        "file": "lidar-000310.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000310.bin",
+        "bytes": 1826816,
+        "sha256": "41e1b904e444731c27d439da1f6fff428a79786ba39c9ab447d3a8cff8d0aed6"
+      },
+      "left": {
+        "file": "left-0000000407.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000407.png",
+        "bytes": 2590691,
+        "sha256": "9210a5b3273e2e25e42bd24e23606d31566936ed76de9a3c71c29213fb8e722c"
+      },
+      "right": {
+        "file": "right-0000000407.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000407.png",
+        "bytes": 2489747,
+        "sha256": "db88f2990cf1594f377956851718466ab719ba3b05a15413b20e6b0da2ea4640"
+      }
+    },
+    "315": {
+      "front": {
+        "file": "front-000315.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000315.png",
+        "bytes": 812503,
+        "sha256": "1f23ebb0caadee499b395bfc82d64b946a67da2f18463b0c12b8e52d56ac6857"
+      },
+      "lidar": {
+        "file": "lidar-000315.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000315.bin",
+        "bytes": 1858080,
+        "sha256": "b815da08422589d856dfaa9cc33216f46224a42cb22721841adba4cae1e0c8da"
+      },
+      "left": {
+        "file": "left-0000000412.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000412.png",
+        "bytes": 2594632,
+        "sha256": "4aa129597b6aec6abe55a96073c71872b6eed2d3fa430acbe99c70e17139954c"
+      }
+    },
+    "320": {
+      "lidar": {
+        "file": "lidar-000320.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000320.bin",
+        "bytes": 1877248,
+        "sha256": "58346b99e370dd2c10f5518ccf14248275ea1ed9331bee6a3c8fa84fcf3e23b1"
+      },
+      "left": {
+        "file": "left-0000000417.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000417.png",
+        "bytes": 2556738,
+        "sha256": "141d019267a9d70567ec0d075f128d585c9a8255b2938e58063290a3ec5d8afc"
+      },
+      "right": {
+        "file": "right-0000000417.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000417.png",
+        "bytes": 2534716,
+        "sha256": "e327f65db53af912d2e4a85bdd876cc2db9106b896cd831d54ea4f105656dc7c"
+      }
+    },
+    "325": {
+      "lidar": {
+        "file": "lidar-000325.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000325.bin",
+        "bytes": 1898992,
+        "sha256": "9ba9e44e88f67c83f91c3398157f06ca645e73380f620ed61c5970f8d320844a"
+      },
+      "left": {
+        "file": "left-0000000422.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000422.png",
+        "bytes": 2545220,
+        "sha256": "4d8d184e264513161c91bef41c972c878decaab7fd2612c39890f803cca4e804"
+      },
+      "right": {
+        "file": "right-0000000422.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000422.png",
+        "bytes": 2628215,
+        "sha256": "f1e3607e8faefafd6059e33c37bbec1af5310bafc47fb3bbfa5ca181e95ecf7a"
+      }
+    },
+    "330": {
+      "lidar": {
+        "file": "lidar-000330.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000330.bin",
+        "bytes": 1901136,
+        "sha256": "a8e1d977791092ddcb88df63cda7fbc106a83dd5358023c800a27bb3c83c4de9"
+      },
+      "left": {
+        "file": "left-0000000427.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000427.png",
+        "bytes": 2532296,
+        "sha256": "e084921765fd528545e55ab685e876c7fa116cb7e669faed2b0347831ed20136"
+      },
+      "right": {
+        "file": "right-0000000427.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000427.png",
+        "bytes": 2679134,
+        "sha256": "83b8018c6aeb87c1100381d925b6438b77983f9c66b05e2451bf4b4172b82b6a"
+      }
+    },
+    "335": {
+      "front": {
+        "file": "front-000335.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000335.png",
+        "bytes": 862505,
+        "sha256": "87805cbab7bcb7063ecf3ac0f766e3fd273cae5eba6fc3a859252ba1be3747bd"
+      },
+      "lidar": {
+        "file": "lidar-000335.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000335.bin",
+        "bytes": 1902128,
+        "sha256": "a05a71b143a5b7c672ba6af90dcdd12c5065146e327595e24c6c741d45251c5a"
+      },
+      "left": {
+        "file": "left-0000000432.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000432.png",
+        "bytes": 2502985,
+        "sha256": "87c5faae80ded194fb36761b2b2547eb1aec8846323af9ca2d0c9352a8ffb550"
+      },
+      "right": {
+        "file": "right-0000000432.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000432.png",
+        "bytes": 2699191,
+        "sha256": "f0abe79a97b4b466e816cc4609cf924f4652d1d5190562ca5445d4fbd6cde9ce"
+      }
+    },
+    "340": {
+      "lidar": {
+        "file": "lidar-000340.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000340.bin",
+        "bytes": 1881552,
+        "sha256": "ab5c5111e2872d995514cb9ff668f2427569fca3f13bc65243eb1f747be793b3"
+      },
+      "left": {
+        "file": "left-0000000437.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000437.png",
+        "bytes": 2497787,
+        "sha256": "08dd60b76795f2a97135c2c6ead6efabe23620fac90d54611f034af949995dc4"
+      }
+    },
+    "345": {
+      "front": {
+        "file": "front-000345.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000345.png",
+        "bytes": 847386,
+        "sha256": "81ade35697389157043f87d83894fe89ea175f4f0896e3715ae8423bc4b8ddba"
+      },
+      "lidar": {
+        "file": "lidar-000345.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000345.bin",
+        "bytes": 1832784,
+        "sha256": "f31ae4b2fa243a3053ebd1f2b4d19da8cef8db55208473fde1722dccfd86d3c0"
+      },
+      "left": {
+        "file": "left-0000000442.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000442.png",
+        "bytes": 2521489,
+        "sha256": "ec0c8f60f5b735ba98809b1875f5591adc24dcfafc91620d67a3e6c572e91bcc"
+      }
+    },
+    "350": {
+      "lidar": {
+        "file": "lidar-000350.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000350.bin",
+        "bytes": 1789120,
+        "sha256": "c76f1bb20f454ffd8d6603a673bce87d0722d54d728d7738b95a993b837778e2"
+      },
+      "left": {
+        "file": "left-0000000447.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000447.png",
+        "bytes": 2514084,
+        "sha256": "df423ff956946bd3b0333bfdada0a2584b1b24a238836f9dacbf7c350c1d0bd7"
+      },
+      "right": {
+        "file": "right-0000000447.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000447.png",
+        "bytes": 2708404,
+        "sha256": "ea331dfe588af98a687f13c18b492d1e77b88639399442e33e30a50c78e19ab2"
+      }
+    },
+    "355": {
+      "lidar": {
+        "file": "lidar-000355.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000355.bin",
+        "bytes": 1795728,
+        "sha256": "2a29f167bd8b6a120e81fc0c2c62e12f59bfc2a8662a5f3ec8a1e9bd79894ff1"
+      },
+      "left": {
+        "file": "left-0000000452.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000452.png",
+        "bytes": 2519133,
+        "sha256": "54d07e86ea57122819ef2759bee3c86326a78f3f80ea800978209b180962b4a9"
+      },
+      "right": {
+        "file": "right-0000000452.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000452.png",
+        "bytes": 2665461,
+        "sha256": "299abce9345459a7739b1e26b23425f03d53a75a8f396e722731f55a591b7d02"
+      }
+    },
+    "360": {
+      "front": {
+        "file": "front-000360.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000360.png",
+        "bytes": 897408,
+        "sha256": "44276686e7ac1c474e624ad928f093dc24465a32bfbd57f55a7ae15b757c07fd"
+      },
+      "left": {
+        "file": "left-0000000457.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000457.png",
+        "bytes": 2528759,
+        "sha256": "a7d87cb3102e1fed3c7ff5015d760ae91c4ab20c63b458d8c5ecf371ec794caa"
+      }
+    },
+    "365": {
+      "left": {
+        "file": "left-0000000462.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000462.png",
+        "bytes": 2533709,
+        "sha256": "cc769df0a010b7f26dbb080ae9af3b5dd2eec01ecc78957624cbb663f0ccdc0f"
+      }
+    },
+    "370": {
+      "lidar": {
+        "file": "lidar-000370.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000370.bin",
+        "bytes": 1932896,
+        "sha256": "4c8031ceb4a633d03fdf417dcc18c8ef78f4765f01943a7e9505aecb5c02dd8a"
+      },
+      "left": {
+        "file": "left-0000000467.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000467.png",
+        "bytes": 2566854,
+        "sha256": "4d1a3bf6dda046cd3033dc21bc2825a6096b1a22ec6b5b73c2a54fd76d2e4a0f"
+      },
+      "right": {
+        "file": "right-0000000467.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000467.png",
+        "bytes": 2622866,
+        "sha256": "624fd92b6883d9a6fad9d6500f300faa89806f7128411935c87d065411f26616"
+      }
+    },
+    "375": {
+      "front": {
+        "file": "front-000375.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000375.png",
+        "bytes": 833925,
+        "sha256": "de7506505487b0a05c9daa0cd8061ed0c63fb24d61b00f44e775c0e337c001d8"
+      },
+      "left": {
+        "file": "left-0000000472.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000472.png",
+        "bytes": 2592395,
+        "sha256": "c1fbc84ae5bc14857ce4f7aa496777194cc449017dbe26cfea84dc0b7e6ad980"
+      },
+      "right": {
+        "file": "right-0000000472.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000472.png",
+        "bytes": 2635190,
+        "sha256": "16dca05f125063cd3d83e01be4a987136b11f2f3e9ecd3fe825f8eb54f607f6a"
+      }
+    },
+    "380": {
+      "front": {
+        "file": "front-000380.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000380.png",
+        "bytes": 843089,
+        "sha256": "e9243da56747d1834846ae1c7ce087109c368aa25e463ee2ffdb70fa24c74343"
+      },
+      "lidar": {
+        "file": "lidar-000380.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000380.bin",
+        "bytes": 1918576,
+        "sha256": "3f95d21e05f69120629416c2fcf6afcd0fc01889ab87c1b59c9e3a6a90614c74"
+      },
+      "left": {
+        "file": "left-0000000477.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000477.png",
+        "bytes": 2606685,
+        "sha256": "0e80ecec8a025ae04738b09ab7cd11d4daf77de610789f2bf34a5d1c66a7e15b"
+      },
+      "right": {
+        "file": "right-0000000477.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000477.png",
+        "bytes": 2566715,
+        "sha256": "52a2c68fda55d6df07a714ba234233377edd1848fdb1d3786ef68f73cb772c10"
+      }
+    },
+    "385": {
+      "front": {
+        "file": "front-000385.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000385.png",
+        "bytes": 837702,
+        "sha256": "eb3382f7a7f9b0ab83a6bd5389c96d71dd2805fdc8fc54609ca51557523f6297"
+      },
+      "lidar": {
+        "file": "lidar-000385.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000385.bin",
+        "bytes": 1918304,
+        "sha256": "0eb0ef8050fd5b6630c1fe9497649d3799ce60ef36f0319c4c338288bb3dd49a"
+      },
+      "left": {
+        "file": "left-0000000482.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000482.png",
+        "bytes": 2597177,
+        "sha256": "5933209dc0362b62cb85de00732e131cfb9ae5c2ddcf8bfe5a774ccd1d03db6e"
+      },
+      "right": {
+        "file": "right-0000000482.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000482.png",
+        "bytes": 2483824,
+        "sha256": "1c83a2ae69f37add0044b32aad28108eb9c81073fe09a748b6a6baca9f50fac9"
+      }
+    },
+    "390": {
+      "lidar": {
+        "file": "lidar-000390.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000390.bin",
+        "bytes": 1904240,
+        "sha256": "1a3759aec6987459553b3529be80acaad4fd0e412272c4b86a8edea043a9182a"
+      },
+      "left": {
+        "file": "left-0000000487.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000487.png",
+        "bytes": 2570354,
+        "sha256": "13b9763f70cc27192acbd81f9b4a3e2b712802d7097146cba34be3d06f8deaac"
+      },
+      "right": {
+        "file": "right-0000000487.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000487.png",
+        "bytes": 2470917,
+        "sha256": "a17b86c1d2759e75af0034cb9627b279673c65e4522cb48f139a6b27fb4a1c01"
+      }
+    },
+    "395": {
+      "lidar": {
+        "file": "lidar-000395.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000395.bin",
+        "bytes": 1917920,
+        "sha256": "98134d2fd89dbd4daf8bc1acee1adfc04abc88ed12f9ad27a10b7116af92fb55"
+      },
+      "left": {
+        "file": "left-0000000492.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000492.png",
+        "bytes": 2588106,
+        "sha256": "51b6cbcf123ca1e05bbd2c205be1df2552132148d2ba4c3fd061b62137f5ca67"
+      },
+      "right": {
+        "file": "right-0000000492.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000492.png",
+        "bytes": 2513051,
+        "sha256": "d23ef8d231729967027de2eccae2d258d44972305de4596ea4006b05ed9959de"
+      }
+    },
+    "400": {
+      "lidar": {
+        "file": "lidar-000400.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000400.bin",
+        "bytes": 1934368,
+        "sha256": "7a4959deb8637d248927f92611455faa732eb1058f0af8c21837d4a5d12b1173"
+      },
+      "left": {
+        "file": "left-0000000497.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000497.png",
+        "bytes": 2542952,
+        "sha256": "0edb1f6383987274c24db4fb714e092012b67d0915f988827c151a88a293fe67"
+      },
+      "right": {
+        "file": "right-0000000497.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000497.png",
+        "bytes": 2581676,
+        "sha256": "7894844da1b77eef8d0dccbfebd5213bc7a1606804fea450926f6d63514543e2"
+      }
+    },
+    "405": {
+      "front": {
+        "file": "front-000405.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000405.png",
+        "bytes": 875603,
+        "sha256": "5c2797c042f6fe80111b4412463ffa8108fe5157ff3cb0e1b352f7808d07a61f"
+      },
+      "lidar": {
+        "file": "lidar-000405.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000405.bin",
+        "bytes": 1945888,
+        "sha256": "4f06d300632c29f45dfeb0431d01d45fbeb083d07ad5ebb46f1b1d9c9ece7fbd"
+      },
+      "left": {
+        "file": "left-0000000502.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000502.png",
+        "bytes": 2498817,
+        "sha256": "df44231dd20571da2167742ff2259a3221bd5a3e89fc30b017b31323c6f2b502"
+      },
+      "right": {
+        "file": "right-0000000502.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000502.png",
+        "bytes": 2617485,
+        "sha256": "e49de83d5f94c96897413977c59cea516adaec2715f33583327d4bd5bd4c7f89"
+      }
+    },
+    "410": {
+      "front": {
+        "file": "front-000410.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000410.png",
+        "bytes": 842870,
+        "sha256": "48075938f83e3435bb826fb764636762b120ad1eb98f2f353b3ed0bc2bfc76c6"
+      },
+      "lidar": {
+        "file": "lidar-000410.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000410.bin",
+        "bytes": 1951200,
+        "sha256": "f2bdb32487cba46535ce3adf8dfc31777b75473a809061209df985b43ae3240b"
+      },
+      "left": {
+        "file": "left-0000000507.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000507.png",
+        "bytes": 2435146,
+        "sha256": "893bc9487131cd817e971c1b780faca1286a4919832867831ab562a18b860679"
+      },
+      "right": {
+        "file": "right-0000000507.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000507.png",
+        "bytes": 2618871,
+        "sha256": "199bd3e8abc28c99e04db6aa157e50c4879117f44a242f11f1d7087fe644e6c2"
+      }
+    },
+    "415": {
+      "lidar": {
+        "file": "lidar-000415.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000415.bin",
+        "bytes": 1969552,
+        "sha256": "e89ee128f1d2285651d2fc1fbd16478de59121e1ad5c7d38dee65f59aebdb54e"
+      },
+      "left": {
+        "file": "left-0000000512.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000512.png",
+        "bytes": 2420462,
+        "sha256": "15bbcaed9fe253bdd3d3d182d61d74d73a238d5e0fcee62af121cbc8dc82386e"
+      },
+      "right": {
+        "file": "right-0000000512.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000512.png",
+        "bytes": 2615570,
+        "sha256": "80bf888f97881d3936c7860a7cb3e1b770449fe0831107e058b7cceb086c5fdf"
+      }
+    },
+    "420": {
+      "lidar": {
+        "file": "lidar-000420.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000420.bin",
+        "bytes": 1967760,
+        "sha256": "58bf227b5f0c6a496139129849e309ca77cfa39ef44fb88a819a3ac43d211589"
+      },
+      "left": {
+        "file": "left-0000000517.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000517.png",
+        "bytes": 2417583,
+        "sha256": "ef2bf6605f19066bd54c1bfbd6f1c8aae9acf4bac3d03c195e279a109e40f300"
+      }
+    },
+    "425": {
+      "front": {
+        "file": "front-000425.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000425.png",
+        "bytes": 887443,
+        "sha256": "d056bd2204194376c601464900f1028bb61e2b11ed3854fa3ba4f62eb7bc169a"
+      },
+      "lidar": {
+        "file": "lidar-000425.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000425.bin",
+        "bytes": 1968368,
+        "sha256": "184abbe53a9de630e3999e0dd0cafebbf9900e138a6d52b3dace9c9be5f47d9d"
+      },
+      "left": {
+        "file": "left-0000000522.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000522.png",
+        "bytes": 2371931,
+        "sha256": "947ca8a70ba4bb5fe2320e527d9391ff919376c636d081a7a184c165c60dbc63"
+      },
+      "right": {
+        "file": "right-0000000522.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000522.png",
+        "bytes": 2557353,
+        "sha256": "1320b8568e714fe60ec87e312976d7963951cface8b6b9a3e8b099374b95e352"
+      }
+    },
+    "430": {
+      "lidar": {
+        "file": "lidar-000430.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000430.bin",
+        "bytes": 1963152,
+        "sha256": "3d96f344d6742ac7234eb9d0c7caa4c3dd5b0dc9c9a1dd2b03716a46fae97156"
+      },
+      "left": {
+        "file": "left-0000000545.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000545.png",
+        "bytes": 2309335,
+        "sha256": "e2f8bd9dd654a5ade61759b8eed57f90ee1b1d28337fa077ee3a6b3b944370bc"
+      },
+      "right": {
+        "file": "right-0000000545.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000545.png",
+        "bytes": 2517511,
+        "sha256": "62e22c2743ea9cdd0938cd2df1e36ee7a5747e38a5255d72e4be36b2530be559"
+      }
+    },
+    "435": {
+      "front": {
+        "file": "front-000435.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000435.png",
+        "bytes": 852331,
+        "sha256": "463ddfa6b5bd16da601d7ba3274cef9d48f95319023247351ef3d0623d005125"
+      },
+      "lidar": {
+        "file": "lidar-000435.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000435.bin",
+        "bytes": 1969424,
+        "sha256": "689ea76b51ce2920289f89d2f5c3f1977f7f138805ff7eb62f1ce83cf6430ae2"
+      },
+      "left": {
+        "file": "left-0000000554.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000554.png",
+        "bytes": 2303477,
+        "sha256": "2e0103e60bf9fc0ed92be4ad0249f14e2bdfbc47bcfbc11e3b7ed5c4a147aede"
+      },
+      "right": {
+        "file": "right-0000000554.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000554.png",
+        "bytes": 2560911,
+        "sha256": "71e89b4083b605d6dbda66dde0f4b0d75d5a213e2b71a782fefb1f9a8cbe5f3c"
+      }
+    },
+    "440": {
+      "lidar": {
+        "file": "lidar-000440.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000440.bin",
+        "bytes": 1977200,
+        "sha256": "9cb04d77e4028c106705b8f74a2386d67acade3888cee59791a0734f30b7ffa9"
+      },
+      "left": {
+        "file": "left-0000000559.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000559.png",
+        "bytes": 2377303,
+        "sha256": "c2bb4f05cde415bb2601b351ec3785b4241332dad7c6f251c020fe1c3a77a056"
+      },
+      "right": {
+        "file": "right-0000000559.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000559.png",
+        "bytes": 2588548,
+        "sha256": "66525c8d357342a37d1151aa26eed6880ea74024c02eaf88022069605f966dc1"
+      }
+    },
+    "445": {
+      "lidar": {
+        "file": "lidar-000445.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000445.bin",
+        "bytes": 1975168,
+        "sha256": "11d064ffe955f4dd95c5ba7f83d54d09db1d4d1018abca97ac42e74066f89474"
+      },
+      "left": {
+        "file": "left-0000000564.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000564.png",
+        "bytes": 2404708,
+        "sha256": "7b47a36efee267c18b5d5271c11758f698b254410f8a12ebe5ee0d1e32cb492e"
+      }
+    },
+    "450": {
+      "lidar": {
+        "file": "lidar-000450.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000450.bin",
+        "bytes": 1959024,
+        "sha256": "9fa7aef51d8488cb84855e0afb7b774b75560c1a4b8044027797f285d8a30470"
+      },
+      "left": {
+        "file": "left-0000000573.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000573.png",
+        "bytes": 2456798,
+        "sha256": "2c2313213a3323ece5d78e53c3c0773bff6523bf402b6e4a8d3e618740112e9f"
+      },
+      "right": {
+        "file": "right-0000000573.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000573.png",
+        "bytes": 2634439,
+        "sha256": "26510751b464424e6c1c2d0835024eedcfbdfb753e7f5a294782de4b601139a7"
+      }
+    },
+    "455": {
+      "front": {
+        "file": "front-000455.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000455.png",
+        "bytes": 829791,
+        "sha256": "82c7d640119facf1dc2660fa845110a335ee6786842fb08077902fd049f923f0"
+      },
+      "lidar": {
+        "file": "lidar-000455.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000455.bin",
+        "bytes": 1953024,
+        "sha256": "3802bd6a6757bfcc43263b93d6ccad0bab4c3e737bf3fbf19883144d4f73911f"
+      },
+      "left": {
+        "file": "left-0000000583.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000583.png",
+        "bytes": 2514419,
+        "sha256": "2fbecccecdf7c693a24728587e2365b2153c4ff9a0932527410d818d44b7fa33"
+      },
+      "right": {
+        "file": "right-0000000583.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000583.png",
+        "bytes": 2649854,
+        "sha256": "d1972c4273a37e6189f54383c6be61b1625419fa464400fc99a93cea0dcea00f"
+      }
+    },
+    "460": {
+      "lidar": {
+        "file": "lidar-000460.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000460.bin",
+        "bytes": 1943168,
+        "sha256": "5d2becefc8002d0e81f2782a6df76bf78413fca3783803dfb2f35b148a850e8e"
+      },
+      "left": {
+        "file": "left-0000000607.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000607.png",
+        "bytes": 2519258,
+        "sha256": "2c6a5f4d0c66f3afd8b45b9207f00af4ce2cf7f8e048ef47fb20aef77e5ef9e9"
+      }
+    },
+    "465": {
+      "lidar": {
+        "file": "lidar-000465.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000465.bin",
+        "bytes": 1938592,
+        "sha256": "a58021b5de1e71dc8bab5fa67d43e482e05cf023e25bd3a5ae445b7d8b5399a5"
+      },
+      "left": {
+        "file": "left-0000000614.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000614.png",
+        "bytes": 2520818,
+        "sha256": "93810d917aebb48c020c1687a0da64c06af652c8642e20fdf1d3920d1872124b"
+      },
+      "right": {
+        "file": "right-0000000614.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000614.png",
+        "bytes": 2580638,
+        "sha256": "accc3606e24239b0d2472dbd2cff150a2833e64662d8aef165f9804241ff2f42"
+      }
+    },
+    "470": {
+      "front": {
+        "file": "front-000470.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000470.png",
+        "bytes": 892379,
+        "sha256": "c826eddffdaaa7895eb1652065ed37deab80a29dc68ce48a108c18aa388505c0"
+      },
+      "lidar": {
+        "file": "lidar-000470.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000470.bin",
+        "bytes": 1931104,
+        "sha256": "9b0e28d92a4c89fed8b1f19215c187c1a0b93cdaf05549be728a21f4526a8c34"
+      },
+      "left": {
+        "file": "left-0000000619.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000619.png",
+        "bytes": 2534999,
+        "sha256": "be893ec95558d6b2c605f7160606307b3cb328b378b1a852a6cfc14645c28fa7"
+      }
+    },
+    "475": {
+      "lidar": {
+        "file": "lidar-000475.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000475.bin",
+        "bytes": 1941136,
+        "sha256": "661a3e62b0a34e86d1fb7cdf546ce5f5c3b4f5688822fbacf3dff3b843c7f200"
+      },
+      "left": {
+        "file": "left-0000000624.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000624.png",
+        "bytes": 2532956,
+        "sha256": "f75f5517850de82b18582e9b274faadb3ee7615cb382a8d0c22bc2d0fa9b06bb"
+      }
+    },
+    "480": {
+      "lidar": {
+        "file": "lidar-000480.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000480.bin",
+        "bytes": 1924224,
+        "sha256": "c76670a6fef8b9ab9e1f87ef63c83792ef65c53b4384d8cf62c1038c336e844d"
+      },
+      "left": {
+        "file": "left-0000000629.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000629.png",
+        "bytes": 2517239,
+        "sha256": "9a2ca1f26897c48632fae3e6832b94e771b47974343370c4de2b2ba7bf6aef11"
+      },
+      "right": {
+        "file": "right-0000000629.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000629.png",
+        "bytes": 2616148,
+        "sha256": "acf59c4caa076786ff918e0871e6d5f4dc6d182b053c391de66b9b2132f9d3c4"
+      }
+    },
+    "485": {
+      "lidar": {
+        "file": "lidar-000485.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000485.bin",
+        "bytes": 1936736,
+        "sha256": "d9965fab5160d635677b018083211206c315c6dfba8a444c6d8a1a589e524c61"
+      },
+      "left": {
+        "file": "left-0000000634.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000634.png",
+        "bytes": 2544418,
+        "sha256": "66f9f6dd93bd02d9455b35c4552c07fe77df5d1dbf0af442b9bc7b1a0609db17"
+      }
+    },
+    "490": {
+      "lidar": {
+        "file": "lidar-000490.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000490.bin",
+        "bytes": 1944720,
+        "sha256": "11a680465d3872b293cc9401b040d8f4d6fcecdc7e09acb1f563389eb3df2a42"
+      },
+      "left": {
+        "file": "left-0000000639.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000639.png",
+        "bytes": 2621572,
+        "sha256": "2ea83392b5a3c7199d88eb1bd925bb4af44ff42e7bc10c46804af9c6fc385cac"
+      },
+      "right": {
+        "file": "right-0000000639.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000639.png",
+        "bytes": 2573148,
+        "sha256": "8ea0be6db7b36e79062ece6c0ca9d1bb3414ddb45358648dae1d4a4e88a4f4c6"
+      }
+    },
+    "495": {
+      "lidar": {
+        "file": "lidar-000495.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000495.bin",
+        "bytes": 1923408,
+        "sha256": "7bec58930aeb93bec1deee81482529377f66ee36631d139ea0f13c88609829f3"
+      },
+      "left": {
+        "file": "left-0000000644.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000644.png",
+        "bytes": 2657470,
+        "sha256": "e04b9db4ef5046c242b661f6523b844b8a80675fc441c3ded21927f0aba6cd72"
+      }
+    },
+    "500": {
+      "lidar": {
+        "file": "lidar-000500.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000500.bin",
+        "bytes": 1885328,
+        "sha256": "22e2a3e52bbfbf3016d6d6885fa65d58eac701cf0efcdcf3bc30ea43809643ee"
+      },
+      "left": {
+        "file": "left-0000000649.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000649.png",
+        "bytes": 2679810,
+        "sha256": "28bb708a04d848a022d6ad245540ba924426506698b3f6fa9235276ff875177e"
+      },
+      "right": {
+        "file": "right-0000000649.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000649.png",
+        "bytes": 2573284,
+        "sha256": "50cb3df652e1c89766ed3fd03e376ab91a8c51b3ef59c469babea358e43535c8"
+      }
+    },
+    "505": {
+      "lidar": {
+        "file": "lidar-000505.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000505.bin",
+        "bytes": 1766976,
+        "sha256": "6c213dda0aa355ec2c15ff6f20e9fd9dc0d7a2fd5b7357c641845ac960fe2b36"
+      },
+      "left": {
+        "file": "left-0000000654.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000654.png",
+        "bytes": 2703294,
+        "sha256": "2805eaa3edbbb2abffff15db0896677a10751fb9919d05567d58e9d3bd8c245e"
+      },
+      "right": {
+        "file": "right-0000000654.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000654.png",
+        "bytes": 2568741,
+        "sha256": "50e8605fe2fa8d3809eb039312096085f8cb22c7e088a637b43550c32c6d20a6"
+      }
+    },
+    "510": {
+      "lidar": {
+        "file": "lidar-000510.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000510.bin",
+        "bytes": 1782960,
+        "sha256": "1a2b2370c86c76c42c3133effc78c0ab8c89c95a9517783e3a7753bbf4f17be5"
+      },
+      "left": {
+        "file": "left-0000000659.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000659.png",
+        "bytes": 2697344,
+        "sha256": "9613df51d7ddd04a33ef24e56afd4c5603b461aa12fc812a8ac6f64aa1e260e6"
+      },
+      "right": {
+        "file": "right-0000000659.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000659.png",
+        "bytes": 2579751,
+        "sha256": "a2493420ab46f8b8b5ea27ef0ca496c87ac9bcd55c93474bc6ba66c71a6f1d2b"
+      }
+    },
+    "515": {
+      "lidar": {
+        "file": "lidar-000515.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000515.bin",
+        "bytes": 1879328,
+        "sha256": "4044219bf52ad212fecddecda7b43824ea45fab0c273f19a3dcd1667164b85e2"
+      },
+      "left": {
+        "file": "left-0000000664.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000664.png",
+        "bytes": 2680377,
+        "sha256": "899fa02a5b30047fd25fe28ca203f9ffd70d292d63b159b11bb303f6b15e639c"
+      },
+      "right": {
+        "file": "right-0000000664.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000664.png",
+        "bytes": 2550473,
+        "sha256": "c3d17e3bb0bb28e0fa968c109c16844cc2ab210491021d5ce95767d48b062245"
+      }
+    },
+    "520": {
+      "front": {
+        "file": "front-000520.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000520.png",
+        "bytes": 849526,
+        "sha256": "1ce8a55bd25c6e631737ca43195bad44b194746a5c1e326c61a0287b381089d0"
+      },
+      "lidar": {
+        "file": "lidar-000520.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000520.bin",
+        "bytes": 1907888,
+        "sha256": "46fdc4d1111e17260f84ff64c04d16cf405663af4b44ceba10d080d016faf5ed"
+      },
+      "left": {
+        "file": "left-0000000669.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000669.png",
+        "bytes": 2621051,
+        "sha256": "fd16e86eea2c57236688c9d096fc3d2329c3b38f7fa086c439e56216629c4190"
+      },
+      "right": {
+        "file": "right-0000000669.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000669.png",
+        "bytes": 2547245,
+        "sha256": "226847893c1d1900780ab05a9bcf9086b0e414b8989a0e8494ac6ded217af715"
+      }
+    },
+    "525": {
+      "front": {
+        "file": "front-000525.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000525.png",
+        "bytes": 838128,
+        "sha256": "582e3e8b75c58fcddf3e30003a89abd7ba2d81804078253eb053b89305b19ccc"
+      },
+      "left": {
+        "file": "left-0000000674.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000674.png",
+        "bytes": 2581686,
+        "sha256": "d546568160f1496b22d330a299fe3aba3f266729cb15652a241dabe3b28dd0e3"
+      }
+    },
+    "530": {
+      "front": {
+        "file": "front-000530.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000530.png",
+        "bytes": 811098,
+        "sha256": "8ca623c38bbe196bd1321ba6ab9ebbe033e5d2abab19d265e0ac7818a342a256"
+      },
+      "left": {
+        "file": "left-0000000679.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000679.png",
+        "bytes": 2501832,
+        "sha256": "9558814ad80412b427e8119c8f583c3c352caaa029d080afde54f813badb14fd"
+      },
+      "right": {
+        "file": "right-0000000679.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000679.png",
+        "bytes": 2642420,
+        "sha256": "7f0f4e21369001fae48c07dbd1d82eff0cb43631def13a0025f11a95502ba6ca"
+      }
+    },
+    "535": {
+      "left": {
+        "file": "left-0000000684.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000684.png",
+        "bytes": 2475714,
+        "sha256": "70e9680f4ab34aa67af95e0a35de90ada28bb37370febb7ef39bbf7c028742a5"
+      },
+      "right": {
+        "file": "right-0000000684.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000684.png",
+        "bytes": 2639983,
+        "sha256": "0e148a6972ee9ed4984dcce069681da3332a8557fafa7d2fcabce6173e4747c5"
+      }
+    },
+    "540": {
+      "front": {
+        "file": "front-000540.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000540.png",
+        "bytes": 848651,
+        "sha256": "4c14cb6dcb0a6af8644a6651ad1f70fdd1fca7c3fa6da084fda7d92809a4437a"
+      },
+      "left": {
+        "file": "left-0000000689.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000689.png",
+        "bytes": 2408625,
+        "sha256": "ade8a526e9062ea7053e3deac838c922244acc1ca358d7fe53d03d12698f2107"
+      },
+      "right": {
+        "file": "right-0000000689.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000689.png",
+        "bytes": 2631596,
+        "sha256": "84e27a53b8b1df588422c6463a150a6d58b74d46cbaf6172c0320bf39632b3df"
+      }
+    },
+    "545": {
+      "lidar": {
+        "file": "lidar-000545.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000545.bin",
+        "bytes": 1765424,
+        "sha256": "f0d218219324deb7ea947044fb515c0c6aec2cc756509eb91e88ad1c9fdffbf8"
+      },
+      "left": {
+        "file": "left-0000000694.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000694.png",
+        "bytes": 2466554,
+        "sha256": "828a5278731181bb8d1b95ea25d827e8aee7a57e1c81c43caa840e711669bc0a"
+      }
+    },
+    "550": {
+      "front": {
+        "file": "front-000550.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000550.png",
+        "bytes": 827767,
+        "sha256": "ea0e973f4bbe9e875d2952256a62be1b17fe63a313b2b2cfb0026a897049ca44"
+      },
+      "lidar": {
+        "file": "lidar-000550.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000550.bin",
+        "bytes": 1805440,
+        "sha256": "a7353705afd608fddfa8c40fb81078c132bada359d18e772a0c4928c1f2b9775"
+      },
+      "left": {
+        "file": "left-0000000699.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000699.png",
+        "bytes": 2480553,
+        "sha256": "68e133d6fd9c0271d42b1fa7da01c7ffa404d9ae9f213226990cde184a199ea1"
+      },
+      "right": {
+        "file": "right-0000000699.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000699.png",
+        "bytes": 2601033,
+        "sha256": "ddfdb99d8c37c8c37b54b8976c2ffb75b29d59f5b370ece549ff8a3ae77ac6d7"
+      }
+    },
+    "555": {
+      "front": {
+        "file": "front-000555.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000555.png",
+        "bytes": 931109,
+        "sha256": "e24226b1e116e8fddf8549c0917c610fa242f8839f3e08c8198625a9bb961f86"
+      },
+      "lidar": {
+        "file": "lidar-000555.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000555.bin",
+        "bytes": 1798448,
+        "sha256": "dadd109baa23d076cda1ec88bf50d8a48cde651715b97462ea3252d584fad665"
+      },
+      "left": {
+        "file": "left-0000000704.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000704.png",
+        "bytes": 2462508,
+        "sha256": "9f85c464db17309d70172e315967d08ccbacc40df61334efd7756e03e23fc248"
+      },
+      "right": {
+        "file": "right-0000000704.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000704.png",
+        "bytes": 2619455,
+        "sha256": "2f28279a9ff10cb88dd33abae19ad77a20f757aa2c7fcda5f941cbde54f0edc1"
+      }
+    },
+    "560": {
+      "lidar": {
+        "file": "lidar-000560.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000560.bin",
+        "bytes": 1842624,
+        "sha256": "6a213a80f289dd15a6d83cb32742dd8c13c974b4ad8c609043c1eaa1dfc0f383"
+      },
+      "left": {
+        "file": "left-0000000709.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000709.png",
+        "bytes": 2483096,
+        "sha256": "4ca99b5113a8321ed4816454110c6303ccda4e0331fab370394b6845aafd5997"
+      }
+    },
+    "565": {
+      "front": {
+        "file": "front-000565.png",
+        "member": "data_2d_raw/2013_05_28_drive_0006_sync/image_00/data_rect/000565.png",
+        "bytes": 999437,
+        "sha256": "c009eef25d45bcc35572f4b5c753f16dd4752c537159dacb13b44bf31f6a2245"
+      },
+      "lidar": {
+        "file": "lidar-000565.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000565.bin",
+        "bytes": 1886096,
+        "sha256": "066967c62c210b7860e32a7839ec77d43eaffcf2a7b7d3a574f5dead28436a1b"
+      },
+      "left": {
+        "file": "left-0000000714.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000714.png",
+        "bytes": 2505166,
+        "sha256": "0555a5f847505ae522876c744cb3d001d895f29d8e40d70ca9d301f1150aa7ba"
+      },
+      "right": {
+        "file": "right-0000000714.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000714.png",
+        "bytes": 2838046,
+        "sha256": "950325a41ade9ec6e0e226efd5f4582c4499439da16fa8a6efff1f2f2d4bf19c"
+      }
+    },
+    "570": {
+      "lidar": {
+        "file": "lidar-000570.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000570.bin",
+        "bytes": 1901824,
+        "sha256": "43ebd8c1f8e3f91f81e91a6eb25d1f6b8e9ccd16a5edc214f7db763df10f95c3"
+      },
+      "left": {
+        "file": "left-0000000719.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000719.png",
+        "bytes": 2518877,
+        "sha256": "3c23e4bcd21e950969a46644a8d1e09232cb121fca6033beadac26311d39370e"
+      },
+      "right": {
+        "file": "right-0000000719.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000719.png",
+        "bytes": 2906654,
+        "sha256": "0412b80e86d513dfddcf00bd6e8e61365caa9c057622f34f125db9cd22b12e4d"
+      }
+    },
+    "575": {
+      "lidar": {
+        "file": "lidar-000575.bin",
+        "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000575.bin",
+        "bytes": 1922320,
+        "sha256": "1669ff28e354bd52a0d94d1e3c0e552a925d477bbc2269912d3688c42f350898"
+      },
+      "left": {
+        "file": "left-0000000724.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_02/data_rgb/0000000724.png",
+        "bytes": 2552184,
+        "sha256": "e59595b2efa9e796999c092d86c356c12d68812e6c4bc10a84ecba49fe8e2630"
+      },
+      "right": {
+        "file": "right-0000000724.png",
+        "member": "fisheye/2013_05_28_drive_0006_sync/image_03/data_rgb/0000000724.png",
+        "bytes": 2817113,
+        "sha256": "d9b3c11ce9c5659784f8269cef1471e7d115656c9a3befc07d6e5c45f45fe793"
+      }
+    }
+  },
+  "capture_indices": {
+    "100": 197,
+    "105": 202,
+    "110": 207,
+    "115": 212,
+    "120": 217,
+    "125": 222,
+    "130": 227,
+    "135": 232,
+    "140": 237,
+    "145": 242,
+    "150": 247,
+    "155": 252,
+    "160": 257,
+    "165": 262,
+    "170": 267,
+    "175": 272,
+    "180": 277,
+    "185": 282,
+    "190": 287,
+    "195": 292,
+    "200": 297,
+    "205": 302,
+    "210": 307,
+    "215": 312,
+    "220": 317,
+    "225": 322,
+    "230": 327,
+    "235": 332,
+    "240": 337,
+    "245": 342,
+    "250": 347,
+    "255": 352,
+    "260": 357,
+    "265": 362,
+    "270": 367,
+    "275": 372,
+    "280": 377,
+    "285": 382,
+    "290": 387,
+    "295": 392,
+    "300": 397,
+    "305": 402,
+    "310": 407,
+    "315": 412,
+    "320": 417,
+    "325": 422,
+    "330": 427,
+    "335": 432,
+    "340": 437,
+    "345": 442,
+    "350": 447,
+    "355": 452,
+    "360": 457,
+    "365": 462,
+    "370": 467,
+    "375": 472,
+    "380": 477,
+    "385": 482,
+    "390": 487,
+    "395": 492,
+    "400": 497,
+    "405": 502,
+    "410": 507,
+    "415": 512,
+    "420": 517,
+    "425": 522,
+    "430": 545,
+    "435": 554,
+    "440": 559,
+    "445": 564,
+    "450": 573,
+    "455": 583,
+    "460": 607,
+    "465": 614,
+    "470": 619,
+    "475": 624,
+    "480": 629,
+    "485": 634,
+    "490": 639,
+    "495": 644,
+    "500": 649,
+    "505": 654,
+    "510": 659,
+    "515": 664,
+    "520": 669,
+    "525": 674,
+    "530": 679,
+    "535": 684,
+    "540": 689,
+    "545": 694,
+    "550": 699,
+    "555": 704,
+    "560": 709,
+    "565": 714,
+    "570": 719,
+    "575": 724
+  }
+}

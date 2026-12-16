@@ -61,7 +61,8 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/parkocc_camera_projection_ui.cpp src/parkocc_label_export_ui.cpp src/parkocc_label_preview_ui.cpp
   src/reverse_tracking_ui.cpp src/reverse_maneuver_ui.cpp
   src/navsim_review_ui.cpp src/feedback_review.cpp src/navsim_training_ui.cpp
-  src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_run_ui.cpp src/occupancy_forecast_ui.cpp src/occtrack360_ui.cpp
+  src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_run_ui.cpp src/occupancy_forecast_ui.cpp
+  src/occtrack360_ui.cpp src/occtrack360_sensor_ui.cpp
   src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include
   "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"
