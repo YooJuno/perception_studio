@@ -74,6 +74,13 @@ def save_png(path, image):
     path.write_bytes(encoded.tobytes())
 
 
+def offset_summary(matches):
+    if len(matches) < 3:
+        return {}
+    values = [row["separation_px"] for row in matches]
+    return dict(median_px=float(np.median(values)), p90_px=float(np.percentile(values, 90)))
+
+
 def pair_evidence(source, stamps, first, second):
     pair = dict(cameras=[first, second], pixels=0, matches=[], crop=None)
     if stamps:
@@ -82,9 +89,19 @@ def pair_evidence(source, stamps, first, second):
     if overlap:
         bounds, shared, a, b = overlap
         pair.update(crop=bounds, pixels=int(np.count_nonzero(shared)), matches=texture_matches(a, b, shared))
-        if len(pair["matches"]) >= 3:
-            values = [row["separation_px"] for row in pair["matches"]]
-            pair.update(median_px=float(np.median(values)), p90_px=float(np.percentile(values, 90)))
+        pair.update(offset_summary(pair["matches"]))
+    if isinstance(source, ParkOccSource):
+        count = dict(supported=0, no_floor_return=0, foreground_return=0)
+        for match in pair["matches"]:
+            a,b = (np.asarray(match[key])+bounds[:2] for key in ("first","second"))
+            status = (source.support_at(first,a),source.support_at(second,b))
+            reason = ("foreground_return" if "foreground_return" in status else
+                      "no_floor_return" if "no_floor_return" in status else "supported")
+            match["ground_status"] = reason
+            count[reason] += 1
+        supported = [row for row in pair["matches"] if row["ground_status"] == "supported"]
+        pair["ground"] = dict(matches=count["supported"],no_floor_return=count["no_floor_return"],
+                              foreground_return=count["foreground_return"],**offset_summary(supported))
     return pair, overlap
 
 

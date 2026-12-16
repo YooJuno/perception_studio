@@ -81,5 +81,65 @@
       "match_candidates": 60,
       "median_of_frame_medians_px": 10.39
     }
-  ]
+  ],
+  "lidar_supported_matches": {
+    "radius_m": 0.3,
+    "height_band_m": 0.12,
+    "foreground_margin_m": 0.35,
+    "results": [
+      {
+        "cameras": [
+          "front",
+          "left"
+        ],
+        "total": 185,
+        "supported": 89,
+        "unobserved": 91,
+        "foreground": 5,
+        "p90_frames": 15,
+        "paired_all_p90_px": 11.251,
+        "paired_supported_p90_px": 7.311
+      },
+      {
+        "cameras": [
+          "front",
+          "right"
+        ],
+        "total": 98,
+        "supported": 48,
+        "unobserved": 45,
+        "foreground": 5,
+        "p90_frames": 6,
+        "paired_all_p90_px": 15.341,
+        "paired_supported_p90_px": 13.887
+      },
+      {
+        "cameras": [
+          "back",
+          "left"
+        ],
+        "total": 76,
+        "supported": 13,
+        "unobserved": 62,
+        "foreground": 1,
+        "p90_frames": 1,
+        "paired_all_p90_px": 20.343,
+        "paired_supported_p90_px": 25.776
+      },
+      {
+        "cameras": [
+          "back",
+          "right"
+        ],
+        "total": 60,
+        "supported": 9,
+        "unobserved": 51,
+        "foreground": 0,
+        "p90_frames": 1,
+        "paired_all_p90_px": 19.784,
+        "paired_supported_p90_px": 20.377
+      }
+    ],
+    "scope": "Automatic texture candidates. Restrict both projections to nearby observed LiDAR floor and reject nearer elevated returns; candidate subsets differ."
+  }
 }

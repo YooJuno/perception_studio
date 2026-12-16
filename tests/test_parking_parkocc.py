@@ -1,11 +1,13 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 
 import numpy as np
 
 from tools import parking_avm_alignment
-from tools.parking_parkocc import floor_from_lidar, project, read_camera
+from tools.parking_parkocc import floor_from_lidar, lidar_points, project, read_camera
+from tools.parking_parkocc_support import GroundSupport, image_foreground_ranges
 
 
 class ParkOccGroundTests(unittest.TestCase):
@@ -29,7 +31,7 @@ class ParkOccGroundTests(unittest.TestCase):
         with TemporaryDirectory() as tmp:
             path = Path(tmp)/"pc.bin"
             np.vstack((floor,obstacles)).astype("<f4").tofile(path)
-            plane, source = floor_from_lidar(path)
+            plane, source = floor_from_lidar(lidar_points(path))
         self.assertEqual(source,"LiDAR plane")
         np.testing.assert_allclose(plane,[-.018,.010,-1.92],atol=.015)
 
@@ -45,3 +47,18 @@ class ParkOccGroundTests(unittest.TestCase):
             np.savetxt(matrix, np.zeros((4,4)), delimiter=",")
             with self.assertRaisesRegex(ValueError,"camera geometry"):
                 read_camera(model,matrix)
+
+    def test_ground_support_requires_floor_returns_and_rejects_foreground(self):
+        lidar = np.array([[2.45,-2.95,-1.9], [1.5,-2.0,-1.0], [1.7,-2.2,-.9]])
+        support = GroundSupport(lidar, np.array([0.,0.,-1.9]), (100,100), .1)
+        camera = SimpleNamespace(map_x=np.full((100,100),22), map_y=np.full((100,100),18),
+                                 valid=np.ones((100,100),dtype=bool))
+        center = np.array([0.,0.,0.])
+        point = (25,20)
+        no_foreground = np.full((10,10),np.inf)
+        self.assertEqual(support.status(point,camera,center,no_foreground),"supported")
+        self.assertEqual(support.status((10,70),camera,center,no_foreground),"no_floor_return")
+        foreground = image_foreground_ranges(support.foreground, np.array([22.,23.]), np.array([18.,19.]),
+                                              np.array([True,True]), center, (60,60))
+        self.assertAlmostEqual(foreground[3,3],np.linalg.norm(support.foreground[0]),places=6)
+        self.assertEqual(support.status(point,camera,center,foreground),"foreground_return")

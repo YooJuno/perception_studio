@@ -13,10 +13,12 @@ import yaml
 if __package__:
     from .nuscenes_download import install_lock
     from .parking_data import acquire
+    from .parking_parkocc_support import GroundSupport, image_foreground_ranges
     from .surround_near_field import ground_plane
 else:
     from nuscenes_download import install_lock
     from parking_data import acquire
+    from parking_parkocc_support import GroundSupport, image_foreground_ranges
     from surround_near_field import ground_plane
 
 from studio_surround import GroundCamera, SurroundSource, local_file
@@ -111,12 +113,15 @@ def ocam_transform(camera):
     return OCAM_FROM_CAMERA @ np.asarray(camera["camera_from_lidar"])[:3]
 
 
-def floor_from_lidar(path):
+def lidar_points(path):
     raw = np.fromfile(path, dtype="<f4")
     if raw.size % 4 or not raw.size:
         raise ValueError("Invalid ParkOcc LiDAR point data")
     xyz = raw.reshape(-1, 4)[:, :3]
-    xyz = xyz[np.isfinite(xyz).all(axis=1)]
+    return xyz[np.isfinite(xyz).all(axis=1)]
+
+
+def floor_from_lidar(xyz):
     x, y, z = xyz.T
     near = (abs(x) < 10) & (abs(y) < 10) & ((abs(x) > 1.1) | (y < -2.7) | (y > 2.3))
     candidate = near & (z > -2.65) & (z < -.85)
@@ -195,7 +200,10 @@ class ParkOccSource:
             raise ValueError("ParkOcc frame outside source")
         if index == self.cached_index:
             return
-        self.plane, self.ground_source = floor_from_lidar(self.lidars[index])
+        xyz = lidar_points(self.lidars[index])
+        self.plane, self.ground_source = floor_from_lidar(xyz)
+        self.support = GroundSupport(xyz,self.plane,self.canvas,METERS_PER_PIXEL)
+        self.camera_ranges = {}
         points = np.c_[self.xy, self.xy @ self.plane[:2] + self.plane[2]]
         images = {name: cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
                   for name,path in self.groups[index][0].items()}
@@ -204,6 +212,17 @@ class ParkOccSource:
         self.warped = {name: cam.warp(images[name]) for name,cam in self.cameras.items()}
         self.raw = images
         self.cached_index = index
+
+    def support_at(self, name, canvas_pixel):
+        if name not in self.camera_ranges:
+            camera = self.calibration[name]
+            transform = np.asarray(camera["camera_from_lidar"])
+            center = -transform[:3, :3].T @ transform[:3, 3]
+            points = self.support.foreground
+            col,row,visible = project(points,camera)
+            self.camera_ranges[name] = (center,image_foreground_ranges(points,col,row,visible,center,camera["size"]))
+        center,ranges = self.camera_ranges[name]
+        return self.support.status(canvas_pixel,self.cameras[name],center,ranges)
 
     def frame(self, index):
         self._prepare(index)

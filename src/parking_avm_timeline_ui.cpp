@@ -79,6 +79,7 @@ void Plot(const std::vector<float>& values, float ceiling, const Json& rows, int
 std::optional<AvmTimelinePick> DrawAvmTimeline(const Json& scan, int& selected, bool busy)
 {
   static int pair{}, metric{};
+  static bool groundOnly{true};
   const auto& rows = scan.at("frames");
   if (rows.empty()) return {};
   ImGui::Text("%zu sampled frames   ·   %d to %d   ·   Step %d",rows.size(),scan.at("first").get<int>()+1,
@@ -89,13 +90,24 @@ std::optional<AvmTimelinePick> DrawAvmTimeline(const Json& scan, int& selected, 
   ImGui::SetNextItemWidth(140);
   ImGui::Combo("##Scan value", &metric, kMetrics, int(std::size(kMetrics)));
   ImGui::SetItemTooltip("Offsets summarize automatic texture matches in the shared ground projection.");
+  const bool hasGround = std::any_of(rows.begin(),rows.end(),[&](const Json& row) {
+    return row.at("pairs").at(pair).contains("ground");
+  });
+  if (hasGround) {
+    SameLineIfFits("LiDAR-supported matches");
+    ImGui::Checkbox("LiDAR-supported matches", &groundOnly);
+  }
+  const auto scores = [&](const Json& row) -> const Json& {
+    const auto& pairData = row.at("pairs").at(pair);
+    return hasGround && groundOnly && metric != 2 && pairData.contains("ground") ? pairData.at("ground") : pairData;
+  };
   selected = std::clamp(selected,0,int(rows.size())-1);
   int worst = -1, usable = 0;
   float ceiling = 1.f;
   std::vector<float> values;
   values.reserve(rows.size());
   for (const auto& row : rows) {
-    const auto& entry = row.at("pairs").at(pair);
+    const auto& entry = scores(row);
     const float value = entry.contains(kKeys[metric]) ? entry.at(kKeys[metric]).get<float>()
                                                      : std::numeric_limits<float>::quiet_NaN();
     if (std::isfinite(value)) {
@@ -110,7 +122,7 @@ std::optional<AvmTimelinePick> DrawAvmTimeline(const Json& scan, int& selected, 
   Plot(values,ceiling,rows,selected,metric);
   ImGui::TextDisabled("%d of %zu samples have a value. Gray ticks mark gaps.", usable,rows.size());
   const auto& row = rows.at(selected);
-  const auto& entry = row.at("pairs").at(pair);
+  const auto& entry = scores(row);
   if (row.contains("error"))
     ImGui::TextWrapped("Frame %d · %s", row.at("frame").get<int>()+1, row.at("error").get_ref<const std::string&>().c_str());
   else if (entry.contains("p90_px"))
@@ -122,9 +134,10 @@ std::optional<AvmTimelinePick> DrawAvmTimeline(const Json& scan, int& selected, 
     SameLineIfFits("Dataset frame 0000");
     ImGui::TextDisabled("Dataset frame %d",row.at("recorded_frame").get<int>());
   }
-  if (entry.contains("exposure_gap_ms")) {
+  const auto& pairData = row.at("pairs").at(pair);
+  if (pairData.contains("exposure_gap_ms")) {
     SameLineIfFits("Exposure gap 100.0 ms");
-    ImGui::TextDisabled("Exposure gap %.2f ms",entry.at("exposure_gap_ms").get<double>());
+    ImGui::TextDisabled("Exposure gap %.2f ms",pairData.at("exposure_gap_ms").get<double>());
   }
   ImGui::BeginDisabled(busy || row.contains("error"));
   const bool showSelected = ImGui::Button("Open selected frame");
@@ -136,6 +149,7 @@ std::optional<AvmTimelinePick> DrawAvmTimeline(const Json& scan, int& selected, 
   ImGui::EndDisabled();
   if (!showSelected && !showWorst) return {};
   const auto& item = rows.at(showWorst ? worst : selected);
-  return AvmTimelinePick{item.at("frame").get<int>(),pair,item.at("frame_source_sha256").get<std::string>()};
+  return AvmTimelinePick{item.at("frame").get<int>(),pair,item.at("frame_source_sha256").get<std::string>(),
+                         hasGround ? std::optional<bool>(groundOnly) : std::nullopt};
 }
 }

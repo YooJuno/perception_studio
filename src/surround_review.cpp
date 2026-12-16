@@ -724,20 +724,23 @@ void AvmAlignment(const fs::path &home)
     ImGui::EndDisabled();
     if (auto pick = AvmScanPopup(home,scanPath,report,avm.job.Active() || avmPicker.Active())) {
       requested = std::move(pick);
-      if (requested->frame != current-1 || requested->digest != report.value("frame_source_sha256",std::string{}))
+      if (requested->frame != current-1 || requested->digest != report.value("frame_source_sha256",std::string{}) ||
+          (requested->groundOnly && !report.at("pairs").at(requested->pair).contains("ground")))
         start(sourceFile,requested->frame);
     }
   }
   int requestedPair = -1;
+  std::optional<bool> requestedGroundOnly;
   if (!avm.job.Active() && requested && requested->frame == current-1) {
     requestedPair = requested->pair;
+    requestedGroundOnly = requested->groundOnly;
     if (requested->digest != report.value("frame_source_sha256",std::string{}))
       avm.error = "The frame changed after the sequence scan. Run a fresh scan to compare offsets.";
     requested.reset();
   }
   AvmAlignmentView(report, avm.result, home / "avm-alignment" / "measurements", Photo,
                    avm.job.Active() || avmPicker.Active(),
-                   [&](int index) { requested.reset(); start(sourceFile, index); }, requestedPair);
+                   [&](int index) { requested.reset(); start(sourceFile, index); }, requestedPair, requestedGroundOnly);
 }
 
 void ParkingVideo(const fs::path &home)

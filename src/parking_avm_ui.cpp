@@ -26,7 +26,7 @@ struct State {
   fs::path folder, maskPath, storage;
   cv::Mat mask;
   int pair{}, match{};
-  bool overview{}, manual{};
+  bool overview{}, manual{}, groundOnly{true};
   std::array<std::optional<Point>, 2> marks;
   std::vector<AvmMeasurement> saved;
   std::optional<AvmMeasurement> pending;
@@ -158,7 +158,8 @@ void DrawPairImage(const fs::path& path, const std::array<int, 4>& crop, State& 
 }
 
 void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path& measurementRoot, AvmPhoto photo,
-                      bool busy, const std::function<void(int)>& openFrame, int requestedPair)
+                      bool busy, const std::function<void(int)>& openFrame, int requestedPair,
+                      std::optional<bool> requestedGroundOnly)
 {
   static State state;
   if (state.folder != folder) {
@@ -181,6 +182,7 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path
     state.pending.reset();
     state.marks = {};
     state.status.clear();
+    if (requestedGroundOnly) state.groundOnly = *requestedGroundOnly;
   }
   ImGui::SetNextItemWidth(180);
   if (ImGui::Combo("##Camera pair", &state.pair, kPairs, int(std::size(kPairs)))) {
@@ -212,12 +214,24 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path
   }
   const auto crop = pair.at("crop").get<std::array<int, 4>>();
   const auto stem = "pair-" + std::to_string(state.pair);
-  const auto& matches = pair.at("matches");
-  if (pair.contains("median_px")) {
-    ImGui::TextWrapped("%d candidate matches   ·   Median %.1f px   ·   P90 %.1f px", int(matches.size()),
-                       pair.at("median_px").get<double>(), pair.at("p90_px").get<double>());
+  const bool hasGround = pair.contains("ground");
+  if (hasGround) {
+    if (ImGui::Checkbox("LiDAR-supported matches", &state.groundOnly)) state.match = 0;
+    ImGui::SetItemTooltip("Both points need nearby floor returns and no closer elevated return at either camera pixel.");
+  }
+  const bool groundOnly = hasGround && state.groundOnly;
+  const auto& scope = groundOnly ? pair.at("ground") : pair;
+  const auto& allMatches = pair.at("matches");
+  std::vector<const Json*> matches;
+  for (const auto& match : allMatches)
+    if (!groundOnly || match.value("ground_status",std::string{}) == "supported") matches.push_back(&match);
+  const auto count = std::to_string(matches.size()) +
+      (groundOnly ? "/" + std::to_string(allMatches.size()) + " ground-supported" : " candidate matches");
+  if (scope.contains("median_px")) {
+    ImGui::TextWrapped("%s   ·   Median %.1f px   ·   P90 %.1f px",count.c_str(),
+                       scope.at("median_px").get<double>(),scope.at("p90_px").get<double>());
   } else {
-    ImGui::TextDisabled("%d candidate matches   ·   Too few for a summary", int(matches.size()));
+    ImGui::TextDisabled("%s   ·   Too few for a summary",count.c_str());
   }
   if (pair.contains("exposure_gap_ms"))
     ImGui::TextDisabled("Exposure gap %.2f ms", pair.at("exposure_gap_ms").get<double>());
@@ -280,10 +294,17 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path
     const auto format = "Match %d / " + std::to_string(matches.size());
     ImGui::SliderInt("##Feature match", &candidate, 1, int(matches.size()), format.c_str(), ImGuiSliderFlags_AlwaysClamp);
     state.match = candidate-1;
-    const auto& match = matches.at(state.match);
+    const auto& match = *matches.at(state.match);
     points = {match.at("first").get<Point>(),match.at("second").get<Point>()};
     SameLineIfFits("Offset 00.0 px");
     ImGui::Text("Offset %.1f px",match.at("separation_px").get<double>());
+    if (hasGround && !groundOnly) {
+      const auto status = match.at("ground_status").get<std::string>();
+      if (status != "supported") {
+        SameLineIfFits("Closer LiDAR return");
+        ImGui::TextDisabled("%s",status == "foreground_return" ? "Closer LiDAR return" : "No nearby floor return");
+      }
+    }
   }
   ImGui::TextDisabled("Cyan · this view   Amber · other view   Dimmed · outside overlap");
   const auto area = ImGui::GetContentRegionAvail(), position = ImGui::GetCursorPos();

@@ -327,6 +327,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **ParkOcc sample** · Scene 25의 약 156초에서 32개 시점을 추린 예제. 앱에서 네 카메라 영상·원본 보정·LiDAR를 약 95 MB 내려받아 해시 검증. 각 시점의 LiDAR로 바닥을 추정하고, 원본 OCamCalib 모델로 4 cm/px의 탑뷰에 투영. 녹화에는 프레임 시각이 있으며 개별 카메라의 노출 시각은 제공되지 않음. [ParkOcc 32프레임 측정](docs/experiments/parkocc-surround-alignment.json)
 
+**LiDAR-supported matches**는 대응점 양쪽 근처에 바닥 반사점이 있는 후보만 표시. 같은 영상 위치에 더 가까운 높은 반사점이 있으면 제외. 한 프레임 검사와 구간 그래프에서 필터를 전환해 후보 수와 오프셋 분포 비교. ParkOcc의 앞·좌 카메라 후보 185개 중 89개에 바닥 근거가 확인됨. [카메라 쌍별 집계](docs/experiments/parkocc-surround-alignment.json)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

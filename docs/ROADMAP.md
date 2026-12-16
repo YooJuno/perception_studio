@@ -17,6 +17,7 @@
 | 구현·측정 | 어안 카메라 탑뷰의 겹침 정합 검수 | [실제 4카메라 예제](experiments/parking-avm-alignment.json)에서 자동 대응점과 수동 지정점의 픽셀 차이 검수. 로컬 녹화에서 다음 프레임으로 연속 측정, 저장한 프레임 재검수와 CSV 복사 지원 |
 | 구현·측정 | 어안 카메라 정합 구간 검사 | 카메라 쌍별 오프셋·촬영 시차·대응점 그래프. 보정 예제에 영상 이동을 더한 24프레임에서 공백 표시와 최대값 프레임 이동 확인 |
 | 구현·측정 | ParkOcc 카메라·LiDAR 탑뷰 | [Scene 25 약 156초](experiments/parkocc-surround-alignment.json)의 32개 시점을 앱에서 준비. 원본 OCam 보정과 LiDAR 바닥 평면으로 합성하고 겹침 구간 검수 |
+| 구현·측정 | LiDAR 근거가 있는 겹침 대응점 | [ParkOcc 32프레임](experiments/parkocc-surround-alignment.json)에서 바닥 반사점 근접 여부와 앞을 가리는 반사점 검사. 전체 후보와 비교하고 근거가 부족한 프레임은 그래프에서 공백으로 표시 |
 | 구현·측정 | SegFormer 분할과 LiDAR 점유 격자 | [6개 카메라의 도로 관측과 장애물](experiments/surround-semantics.json), [404프레임의 lidarseg 대응](experiments/surround-lidarseg-all.json). 클래스별 누락·과검출 검수 |
 | 구현·측정 | 차량 앞뒤 근거리 반사점과 도로 높이 검수 | [404프레임](experiments/stradvision-near-field.json)에서 범퍼 기준 높이와 주변 도로 평면 기준 비교. 뒤쪽 추가 1,354 → 248개, 누락 130 → 141개. |
 | 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. |
