@@ -3,6 +3,7 @@
 #include "av2_import_ui.hpp"
 #include "camera_box_support.hpp"
 #include "camera_frame_loader.hpp"
+#include "camera_image_labels.hpp"
 #include "camera_lidar_playback.hpp"
 #include "camera_point_projection.hpp"
 #include "fusion_report_job.hpp"
@@ -25,9 +26,11 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdint>
 #include <cstdio>
+#include <future>
 #include <iterator>
 #include <limits>
 #include <memory>
@@ -161,6 +164,7 @@ struct CameraLidarPreview {
   std::vector<ProjectedPoint> points;
   std::optional<PointProjectionShift> point_shift;
   CameraExportRange export_range;
+  std::optional<CameraImageLabels> image_labels;
   std::shared_ptr<const FusionReport> report;
   std::vector<LoadedRoadReport> road_reports;
   std::optional<RoadLabelFrame> road_frame;
@@ -173,6 +177,7 @@ struct CameraLidarPreview {
   std::optional<BoxActions> box_actions;
   std::filesystem::path saved_crop;
   std::filesystem::path saved_frame;
+  std::filesystem::path image_labels_file;
   std::filesystem::path dataset_tracks;
   std::filesystem::path results_file;
   std::filesystem::path road_file;
@@ -180,6 +185,7 @@ struct CameraLidarPreview {
   std::filesystem::path single_submission, pending_single_submission;
   std::string error;
   std::string boxes_error;
+  std::string image_labels_error;
   std::string results_error;
   std::string road_error;
   std::string crop_error;
@@ -203,6 +209,7 @@ struct CameraLidarPreview {
   bool show_points = true;
   bool mount_only_points = false;
   bool show_boxes = true;
+  bool show_image_labels = false;
   bool confirming = false;
   bool show_names = true;
   bool show_missed = true;
@@ -242,6 +249,38 @@ std::optional<CameraReturn> camera_return;
 lidar_viewer::FileDialog results_picker;
 FusionReportJob report_job;
 
+struct PendingImageLabels {
+  std::shared_ptr<const PreparedSession> session;
+  std::future<CameraImageLabels> labels;
+};
+
+std::optional<PendingImageLabels> pending_image_labels;
+
+void PollImageLabels()
+{
+  if (!pending_image_labels ||
+      pending_image_labels->labels.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  auto pending = std::exchange(pending_image_labels,{});
+  try {
+    auto labels = pending->labels.get();
+    if (preview && preview->session == pending->session) preview->image_labels = std::move(labels);
+  } catch (const std::exception& error) {
+    if (preview && preview->session == pending->session) preview->image_labels_error = error.what();
+  }
+}
+
+void StartImageLabels(CameraLidarPreview& state)
+{
+  if (!state.show_image_labels || state.image_labels_file.empty() || state.image_labels ||
+      !state.image_labels_error.empty() || pending_image_labels) return;
+  try {
+    pending_image_labels.emplace(PendingImageLabels{state.session,
+      std::async(std::launch::async,[session=state.session,file=state.image_labels_file] {
+        return ReadCameraImageLabels(file,*session);
+      })});
+  } catch (const std::exception& error) { state.image_labels_error = error.what(); }
+}
+
 CameraFrameLoader& PreviewLoader()
 {
   static CameraFrameLoader loader;
@@ -262,6 +301,8 @@ float CheckboxWidth(const char* label)
 
 void DrawPreviewLayers(CameraLidarPreview& state)
 {
+  const bool has_image_labels = !state.image_labels_file.empty();
+  if (state.show_image_labels) state.show_boxes = false;
   if (!state.report) {
     constexpr char label[] = "LiDAR points";
     SameLineIfWidthFits(CheckboxWidth(label));
@@ -269,7 +310,19 @@ void DrawPreviewLayers(CameraLidarPreview& state)
     if (!state.bundled_labels.empty()) {
       const auto* boxes_label = state.frame.dataset == "argoverse2" ? "Dataset boxes" : "Approved boxes";
       SameLineIfWidthFits(CheckboxWidth(boxes_label));
-      if (ImGui::Checkbox(boxes_label, &state.show_boxes)) state.project_boxes = true;
+      if (ImGui::Checkbox(boxes_label, &state.show_boxes)) {
+        state.project_boxes = true;
+        if (state.show_boxes) state.show_image_labels = false;
+      }
+    }
+    if (has_image_labels) {
+      SameLineIfWidthFits(CheckboxWidth("2D labels"));
+      if (ImGui::Checkbox("2D labels",&state.show_image_labels) && state.show_image_labels) {
+        state.show_boxes = false;
+        state.show_bev = false;
+        state.show_road = false;
+      }
+      ImGui::SetItemTooltip("Show saved camera projections of the dataset's 3D labels.");
     }
     return;
   }
@@ -278,27 +331,37 @@ void DrawPreviewLayers(CameraLidarPreview& state)
     const char* label;
     bool points;
     bool boxes;
+    bool image_labels;
   };
   static constexpr char points_and_boxes_label[] = "Points + boxes";
   constexpr LayerChoice layers[]{
-    {"Image only", false, false},
-    {"LiDAR points", true, false},
-    {"3D boxes", false, true},
-    {points_and_boxes_label, true, true},
+    {"Image only", false, false, false},
+    {"LiDAR points", true, false, false},
+    {"3D boxes", false, true, false},
+    {points_and_boxes_label, true, true, false},
+    {"2D labels", false, false, true},
+    {"Points + 2D labels", true, false, true},
   };
   const auto active = std::find_if(std::begin(layers), std::end(layers), [&](const auto& layer) {
-    return layer.points == state.show_points && layer.boxes == state.show_boxes;
+    return layer.points == state.show_points && layer.boxes == state.show_boxes && layer.image_labels == state.show_image_labels;
   });
-  const float width = ImGui::CalcTextSize(points_and_boxes_label).x + ImGui::GetFrameHeight() +
+  const float width = ImGui::CalcTextSize(has_image_labels ? "Points + 2D labels" : points_and_boxes_label).x + ImGui::GetFrameHeight() +
                       2.f * ImGui::GetStyle().FramePadding.x;
   SameLineIfWidthFits(width);
   ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x, 1.f, width));
   if (ImGui::BeginCombo("##CameraLidarLayers", active->label)) {
     for (const auto& layer : layers) {
+      if (layer.image_labels && !has_image_labels) continue;
       if (ImGui::Selectable(layer.label, &layer == active)) {
         state.show_points = layer.points;
         if (state.show_boxes != layer.boxes) state.project_boxes = true;
         state.show_boxes = layer.boxes;
+        state.show_image_labels = layer.image_labels;
+        if (state.show_image_labels) {
+          state.show_bev = false;
+          state.show_road = false;
+          state.show_summary = false;
+        }
       }
     }
     ImGui::EndCombo();
@@ -962,6 +1025,10 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
       SameLineIfFits("Stop");
       if (ImGui::Button("Stop")) report_job.Cancel();
     }
+  }
+  if (state.show_image_labels) {
+    if (!state.results_error.empty()) ImGui::TextWrapped("%s",state.results_error.c_str());
+    return nullptr;
   }
   ImGui::BeginDisabled(results_picker.Active() || report_job.Active());
   if (ImGui::Button("Open results...")) {
@@ -1690,6 +1757,32 @@ void DrawRoadMask(CameraLidarPreview& state)
   draw->PopClipRect();
 }
 
+void DrawImageLabelBoxes(const std::vector<CameraImageLabel>& labels, ImDrawList& draw, ImVec2 origin,float scale)
+{
+  const auto mouse = ImGui::GetMousePos();
+  const bool inspect = ImGui::IsItemHovered();
+  double smallest = std::numeric_limits<double>::infinity();
+  const CameraImageLabel* hovered = nullptr;
+  for (const auto& label : labels) {
+    const auto& box = label.box;
+    const ImVec2 first{origin.x + float(box[0])*scale,origin.y + float(box[1])*scale};
+    const ImVec2 last{origin.x + float(box[2])*scale,origin.y + float(box[3])*scale};
+    draw.AddRect(first,last,IM_COL32(78,221,246,245),0.f,0,1.5f);
+    if (inspect && mouse.x >= first.x && mouse.x <= last.x && mouse.y >= first.y && mouse.y <= last.y) {
+      const double area = (box[2] - box[0]) * (box[3] - box[1]);
+      if (area < smallest) {
+        smallest = area;
+        hovered = &label;
+      }
+    }
+  }
+  if (hovered && ImGui::BeginTooltip()) {
+    ImGui::TextUnformatted(hovered->class_name.c_str());
+    ImGui::Text("Object ID %s",hovered->id.c_str());
+    ImGui::EndTooltip();
+  }
+}
+
 void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root)
 {
   if (!state.texture.handle) return;
@@ -1709,6 +1802,18 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   }
   const auto [width, height] = camera.geometry->image_size;
   const ImVec2 source_size{float(width),float(height)};
+  const std::vector<CameraImageLabel>* image_labels = nullptr;
+  if (state.show_image_labels) {
+    if (!state.image_labels_error.empty()) {
+      ImGui::TextWrapped("%s",state.image_labels_error.c_str());
+    } else if (state.image_labels) {
+      const auto found = state.image_labels->find({state.frame.scene,state.frame.token,camera.channel});
+      if (found != state.image_labels->end()) image_labels = &found->second;
+      ImGui::TextDisabled("Projected 2D labels  %zu",image_labels ? image_labels->size() : std::size_t{0});
+    } else {
+      ImGui::TextDisabled("Loading projected 2D labels…");
+    }
+  }
   double first{}, span = 1.;
   if (state.show_points && !state.points.empty()) {
     const auto [near, far] = std::minmax_element(state.points.begin(), state.points.end(),
@@ -1728,7 +1833,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   const auto view = state.image_view.Draw(state.texture,size,ImGuiButtonFlags_MouseButtonLeft,source_size);
   if (!view) return;
   RequestCameraDetail(state,camera);
-  if (!state.show_points && !state.show_boxes && !road) return;
+  if (!state.show_points && !state.show_boxes && !image_labels && !road) return;
 
   const auto [origin,scale] = *view;
   const auto clip_min = ImGui::GetItemRectMin(), clip_max = ImGui::GetItemRectMax();
@@ -1750,6 +1855,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
     if (state.show_names && state.results && state.results->fusion && !state.issue)
       DrawBoxNames(state.boxes, *draw, origin, scale);
   }
+  if (image_labels) DrawImageLabelBoxes(*image_labels,*draw,origin,scale);
   draw->PopClipRect();
   DrawBoxActions(state,crop_root,size,source_size);
 }
@@ -1920,6 +2026,8 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
   next.use_in_3d = std::move(use_in_3d);
   next.preferred_camera.assign(preferred_camera);
   std::error_code status;
+  const auto image_labels = next.session->manifest.parent_path() / "projected-labels.jsonl";
+  if (std::filesystem::is_regular_file(image_labels,status)) next.image_labels_file = image_labels;
   if (next.session->frames.at(frame_index).dataset == "argoverse2" ||
       std::filesystem::is_regular_file(next.session->manifest.parent_path() / "bundle.json", status))
     next.bundled_labels = LocalSessionLabels(*next.session);
@@ -1993,6 +2101,7 @@ void OpenCameraLidarTimingReview(std::shared_ptr<const PreparedSession> session,
 void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
 {
   PollPreviewReport();
+  PollImageLabels();
   if (!preview) {
     if (cached_report && cached_report->session.expired()) cached_report.reset();
     return;
@@ -2048,6 +2157,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
                       state.preferred_camera.c_str());
   }
   DrawPreviewLayers(state);
+  StartImageLabels(state);
   if (fusion_view && state.show_boxes && !state.issue) {
     SameLineIfWidthFits(CheckboxWidth("Labels"));
     ImGui::Checkbox("Labels", &state.show_names);

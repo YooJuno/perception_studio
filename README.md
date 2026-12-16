@@ -82,6 +82,8 @@ AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과
 
 3D 주석이 있으면 왜곡 보정 영상별 투영 상자를 `projected-labels.jsonl`에 저장. 원본 3D 주석 경로, 객체 ID와 클래스, 영상 픽셀 좌표의 2D 박스, LiDAR·카메라 촬영 시각을 기록하고 검수 상태는 `unreviewed`로 표시.
 
+폴더의 `frames.jsonl`을 다시 열고 표시 옵션에서 **2D labels**를 고르면 저장된 박스를 영상 위에서 검수. 박스에 마우스를 올리면 원본 3D 주석의 클래스와 객체 ID를 표시.
+
 AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모델의 3D 박스를 YOLOX-s의 2D 검출과 비교. 한 카메라에서라도 같은 범주의 박스가 IoU 0.30 이상으로 겹치면 기존 3D 위치와 점수를 유지. 확인된 3D 박스에 마우스를 올리면 그 카메라의 2D 박스와 신뢰도·IoU를 표시. 결과표에서 오검출과 추가 미검출을 함께 확인. 최근 검수 결과는 **Tools → Driving examples → Argoverse 2 · Camera + LiDAR detection**에서 다시 열기. [YOLOX 원본 구현](https://github.com/Megvii-BaseDetection/YOLOX)
 
 **Tools → Tracks → Static map and objects…**에서 공식 트랙을 불러와 **Create filtered recording**. 차량·보행자의 세계 좌표 이동을 확인해 해당 박스 내부의 점을 제거. 같은 156개 주행 자세로 만든 **Original / Filtered** 지도를 전환하고, **Open filtered session**으로 필터링한 스캔을 다시 열 수 있음.
