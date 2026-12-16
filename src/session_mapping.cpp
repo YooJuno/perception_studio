@@ -28,8 +28,9 @@ mapping::Method MappingMethod(const std::string& name)
   for (const auto method : mapping::kMethods) {
     if (name == mapping::MethodName(method)) return method;
   }
+  if (name == mapping::MethodName(mapping::Method::KissIcp)) return mapping::Method::KissIcp;
   if (name == mapping::MethodName(mapping::Method::RkoLio)) return mapping::Method::RkoLio;
-  throw std::runtime_error("Choose one of the prepared-session methods: ICP, GICP, NDT, RKO-LIO");
+  throw std::runtime_error("Choose one of the prepared-session methods: ICP, GICP, NDT, KISS-ICP, RKO-LIO");
 }
 
 InputFormat ScanFormat(const SessionFrame& frame)

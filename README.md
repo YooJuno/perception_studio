@@ -367,6 +367,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Fill static labels from adjacent scans**를 켜면 바로 앞뒤 프레임을 공식 자세로 정합해, 두 프레임에서 같은 정적 클래스가 확인되는 미라벨 점을 채움. 차량·보행자 주변은 보완 대상에서 제외. NPZ의 `semantic_evidence`에서 미라벨(0), 현재 프레임 원본 라벨(1), 앞뒤 프레임으로 보완한 라벨(2)을 구분.
 
+**Drive 06 → Fixed frame → Compare odometry…**에서 원본 Velodyne 스캔 141개를 받아 ICP·GICP·NDT·KISS-ICP를 실행. 14.63초, 약 93m 구간에서 네 방법에 공통으로 들어온 스캔의 APE와 5m 간격 RPE를 공식 KITTI-360 자세에 대조. 결과 창에서 정렬한 궤적을 비교하고, 오차가 큰 스캔을 LiDAR 뷰어에서 열 수 있음. [KITTI-360 자세 규격](https://www.cvlibs.net/datasets/kitti-360/documentation.php) · [KISS-ICP 원본](https://github.com/PRBonn/kiss-icp) · [Drive 06 도로 주행 실측](docs/experiments/occtrack360-drive6-odometry.json)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

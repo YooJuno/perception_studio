@@ -4,25 +4,24 @@ import argparse
 from hashlib import sha256
 import json
 from pathlib import Path
-from subprocess import run
 from tempfile import TemporaryDirectory
-from time import monotonic
 
 import numpy as np
 
 if __package__:
-    from .mapping_evaluation import evaluate, evo_commands
+    from .mapping_evaluation import evo_commands
     from .nuscenes_download import install_lock
     from .parking_parkocc import ROOT, REPOSITORY, acquire_members
     from .parkocc_registered_map import recorded_poses
+    from .recorded_odometry import compare_prepared
 else:
-    from mapping_evaluation import evaluate, evo_commands
+    from mapping_evaluation import evo_commands
     from nuscenes_download import install_lock
     from parking_parkocc import ROOT, REPOSITORY, acquire_members
     from parkocc_registered_map import recorded_poses
+    from recorded_odometry import compare_prepared
 
 
-METHODS = ("ICP", "GICP", "NDT")
 CATALOG = ROOT / "config" / "parkocc-odometry25.json"
 
 
@@ -61,30 +60,10 @@ def compare(home, output, runner):
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".parkocc-", dir=output.parent) as directory:
         staging = Path(directory)
-        maps = staging / "maps"
-        trajectories, seconds, failures = {}, {}, {}
-        for number, method in enumerate(METHODS, 1):
-            print(f"ParkOcc odometry {number}/{len(METHODS)} {method}", flush=True)
-            start = monotonic()
-            result = run([runner, "lidar", "--map-session", manifest, "--output", maps,
-                          "--method", method], capture_output=True, text=True)
-            seconds[method] = monotonic() - start
-            paths = list(maps.glob(f"Mapping-{method}-*/trajectory.csv"))
-            if result.returncode != 0 or len(paths) != 1:
-                failures[method] = result.stderr.strip() or f"{method} did not export a trajectory"
-            else:
-                trajectories[method] = paths[0]
-        if not trajectories:
-            raise ValueError("No ParkOcc trajectory was exported. " + " | ".join(failures.values()))
-        print("ParkOcc odometry scoring", flush=True)
-        summary = evaluate(manifest, staging / "evaluation", [f"{method}={path}" for method, path in trajectories.items()])
-        report = json.loads(summary.read_bytes())
-        for method, model in report["models"].items():
-            model["trajectory_csv"] = str(output / trajectories[method].relative_to(staging))
-        summary.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
+        report = compare_prepared(manifest,staging,output,runner,"ParkOcc odometry")
         report.update(type="ParkOccOdometry", schema_version=1, manifest=str(manifest.resolve()),
-                      manifest_sha256=digest, recording_duration_s=duration, mapping_seconds=seconds,
-                      failures=failures, first=catalog["frame_indices"][0], last=catalog["frame_indices"][-1],
+                      manifest_sha256=digest, recording_duration_s=duration,
+                      first=catalog["frame_indices"][0], last=catalog["frame_indices"][-1],
                       dataset_version=catalog["version"], source=REPOSITORY)
         (staging / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         if output.exists():

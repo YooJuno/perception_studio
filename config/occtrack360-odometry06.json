@@ -1,0 +1,1168 @@
+{
+  "dataset": "YouthZestLin/OccTrack360",
+  "revision": "0b0d6ad290408819694ab821fe26318494c477c7",
+  "scene": "2013_05_28_drive_0006_sync",
+  "drive": 6,
+  "static_metadata": [
+    {
+      "file": "timestamps.txt",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/timestamps.txt",
+      "bytes": 290970,
+      "sha256": "1385f26c08f56861a8f6f366afa333da65246e1e06118c672ee07093d755ea75"
+    },
+    {
+      "file": "kitti_360_match.txt",
+      "member": "kitti_360_match.txt",
+      "bytes": 3409392,
+      "sha256": "3efd58003ecd5f33f10ade7a13ca2a0c45bbb118bc760f3ee65a53173b917931"
+    },
+    {
+      "file": "calib_cam_to_velo.txt",
+      "member": "calibration/calib_cam_to_velo.txt",
+      "bytes": 167,
+      "sha256": "5137daa06c0a3ad63c2727ac5da954a08ac0bc2a38c6877a0de02917c1d5537a"
+    },
+    {
+      "file": "perspective.txt",
+      "member": "calibration/perspective.txt",
+      "bytes": 1171,
+      "sha256": "b7428b22f3c00a5ca4e028d4e4de5f7204d29960e15d7a819dd04f587253ec81"
+    },
+    {
+      "file": "cam0_to_world.txt",
+      "member": "data_poses/2013_05_28_drive_0006_sync/cam0_to_world.txt",
+      "bytes": 1529664,
+      "sha256": "702a568ab8bf30ce22aedc104050ea5d41c2fcb162b45c5630e22c3d69026524"
+    }
+  ],
+  "scans": [
+    {
+      "frame": 217,
+      "capture": 314,
+      "file": "lidar-000217.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000217.bin",
+      "bytes": 1843328,
+      "sha256": "171bd5332fcc6b62e326a3a9a8831d85723bdf125e68c4d35c279605d55ac837"
+    },
+    {
+      "frame": 218,
+      "capture": 315,
+      "file": "lidar-000218.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000218.bin",
+      "bytes": 1851264,
+      "sha256": "954e14dede63258b205e5750b9edcf5ded59d8bca31ac30f20548ee73480e591"
+    },
+    {
+      "frame": 219,
+      "capture": 316,
+      "file": "lidar-000219.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000219.bin",
+      "bytes": 1856768,
+      "sha256": "5ed0a489ed9d2af571900994b8cc514375b894fc720e3bc27ba6e942a4b6d55b"
+    },
+    {
+      "frame": 220,
+      "capture": 317,
+      "file": "lidar-000220.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000220.bin",
+      "bytes": 1865408,
+      "sha256": "98e02805daa6547235809c5b8d8909f1f6c5e97b82c4993834ac489331632e64"
+    },
+    {
+      "frame": 221,
+      "capture": 318,
+      "file": "lidar-000221.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000221.bin",
+      "bytes": 1868160,
+      "sha256": "f2f294c1ab33237738971ae4274346879421e4e774f03fc90cf42a5c84871752"
+    },
+    {
+      "frame": 222,
+      "capture": 319,
+      "file": "lidar-000222.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000222.bin",
+      "bytes": 1874464,
+      "sha256": "1586883347168af0833ae1078d5935f207b2611795a3c8ab7697bc7af4fdeb07"
+    },
+    {
+      "frame": 223,
+      "capture": 320,
+      "file": "lidar-000223.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000223.bin",
+      "bytes": 1876304,
+      "sha256": "75014a1e280d1d2f4607ba1b1b32bcd312a9d756f56df80170893ddf96ee0b78"
+    },
+    {
+      "frame": 224,
+      "capture": 321,
+      "file": "lidar-000224.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000224.bin",
+      "bytes": 1888512,
+      "sha256": "f0f574d5301b9756e558d63e47cf8c0e5dab96345673b3c98bf482c463bb8831"
+    },
+    {
+      "frame": 225,
+      "capture": 322,
+      "file": "lidar-000225.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000225.bin",
+      "bytes": 1907920,
+      "sha256": "9e9586525d875676d4368a323f9b186166ea5ee903a97d5bf2e159d8a919308a"
+    },
+    {
+      "frame": 226,
+      "capture": 323,
+      "file": "lidar-000226.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000226.bin",
+      "bytes": 1926512,
+      "sha256": "b858f808d48f0f8c444bbd1ccf0015c64b81b51d671ce68fa2d1e1b939050527"
+    },
+    {
+      "frame": 227,
+      "capture": 324,
+      "file": "lidar-000227.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000227.bin",
+      "bytes": 1940656,
+      "sha256": "97cd35b6660f54bcef682068930b773275d6adbac11741b7ddfdf2fd38e2587c"
+    },
+    {
+      "frame": 228,
+      "capture": 325,
+      "file": "lidar-000228.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000228.bin",
+      "bytes": 1944688,
+      "sha256": "7cf880da9d20f9711eba6bdb1e2e5210e68f7be456f77a287720fcbb7b541f3e"
+    },
+    {
+      "frame": 229,
+      "capture": 326,
+      "file": "lidar-000229.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000229.bin",
+      "bytes": 1946816,
+      "sha256": "5fe79d69c419ec3d8623a38df3e32eb1a4ab65e0a8075d3bf8dabd4c9f37067d"
+    },
+    {
+      "frame": 230,
+      "capture": 327,
+      "file": "lidar-000230.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000230.bin",
+      "bytes": 1953472,
+      "sha256": "9987d78c4ff3b4b440ff096fd109391015c24751468aa73bed9500e89fe588aa"
+    },
+    {
+      "frame": 231,
+      "capture": 328,
+      "file": "lidar-000231.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000231.bin",
+      "bytes": 1962128,
+      "sha256": "b8840febb8cf49d9f119506e4bc593f3c9464c578d4eea7b4a4d37ed171b8ec5"
+    },
+    {
+      "frame": 232,
+      "capture": 329,
+      "file": "lidar-000232.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000232.bin",
+      "bytes": 1970576,
+      "sha256": "138ead464c0e5f05aabfbd201f07a5606a565da3a4c64fc483185f4b8c0bf472"
+    },
+    {
+      "frame": 233,
+      "capture": 330,
+      "file": "lidar-000233.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000233.bin",
+      "bytes": 1972416,
+      "sha256": "fb40b98286a7afe3fa2a267a33a6b19a0962d4cefaf9ff60e36cc38681011c19"
+    },
+    {
+      "frame": 234,
+      "capture": 331,
+      "file": "lidar-000234.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000234.bin",
+      "bytes": 1971856,
+      "sha256": "c52345cd377d634e768e312b98d1593883cd6b8d97db38a95b1d503a0692d9bc"
+    },
+    {
+      "frame": 235,
+      "capture": 332,
+      "file": "lidar-000235.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000235.bin",
+      "bytes": 1974672,
+      "sha256": "744e0f8febf312a0da2bd11ee8e85617a9bec86b848f7a898af4d7338c4d271d"
+    },
+    {
+      "frame": 236,
+      "capture": 333,
+      "file": "lidar-000236.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000236.bin",
+      "bytes": 1975888,
+      "sha256": "ed353afca3f9eaa97c28f146f4450ec9fd1f7d4173b9dac5e79567d6bbfe1895"
+    },
+    {
+      "frame": 237,
+      "capture": 334,
+      "file": "lidar-000237.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000237.bin",
+      "bytes": 1977136,
+      "sha256": "16845ae38192e99682e0ed53ac06bf3c0409e3dd13b1cecc03a1b8e5e8bb7827"
+    },
+    {
+      "frame": 238,
+      "capture": 335,
+      "file": "lidar-000238.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000238.bin",
+      "bytes": 1980272,
+      "sha256": "6a768451c6f42cc77b6f41c7ff35eb5400d9743c6c8f154b57c69afd50638209"
+    },
+    {
+      "frame": 239,
+      "capture": 336,
+      "file": "lidar-000239.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000239.bin",
+      "bytes": 1977408,
+      "sha256": "9d3fc6eb63cb08f3492af4bc2bfa312277f9e0ca80e0e6977cb14933dc68f7cf"
+    },
+    {
+      "frame": 240,
+      "capture": 337,
+      "file": "lidar-000240.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000240.bin",
+      "bytes": 1970688,
+      "sha256": "06f78857ef11c54149ba7af0f9a9b6e09cfe458abb31e863a79771bd50c144de"
+    },
+    {
+      "frame": 241,
+      "capture": 338,
+      "file": "lidar-000241.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000241.bin",
+      "bytes": 1967408,
+      "sha256": "41c3a49df644d20653cded728d62ec7c7331232e036ab6cb09aedcb9c402c14a"
+    },
+    {
+      "frame": 242,
+      "capture": 339,
+      "file": "lidar-000242.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000242.bin",
+      "bytes": 1964176,
+      "sha256": "b14c2f66a56367f8e319d341c2b5589021029056b2a214776790882dc4f87078"
+    },
+    {
+      "frame": 243,
+      "capture": 340,
+      "file": "lidar-000243.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000243.bin",
+      "bytes": 1961888,
+      "sha256": "946fbbc03c5a96363eb109be7b2bc3590b9329ea070b65a3f3cd9e5740f6a7c3"
+    },
+    {
+      "frame": 244,
+      "capture": 341,
+      "file": "lidar-000244.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000244.bin",
+      "bytes": 1954592,
+      "sha256": "d09571b9eaf64b92fdc0185ee0d1b8970f2008d0bcaf3337b637895da506e878"
+    },
+    {
+      "frame": 245,
+      "capture": 342,
+      "file": "lidar-000245.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000245.bin",
+      "bytes": 1955840,
+      "sha256": "8b8f285e06d9fb285b13f0e3d1797b68dc7361b4a9788e8f8a09ae9142ce0c41"
+    },
+    {
+      "frame": 246,
+      "capture": 343,
+      "file": "lidar-000246.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000246.bin",
+      "bytes": 1954000,
+      "sha256": "eff035b64659ffb1f9a58ae274607b321764ea7466dbfc62c48b24757c7ccfd5"
+    },
+    {
+      "frame": 247,
+      "capture": 344,
+      "file": "lidar-000247.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000247.bin",
+      "bytes": 1954048,
+      "sha256": "b1fec34abca8b080cb9bc2a304ce003b5494204c3b8753a87c810010da84a3e0"
+    },
+    {
+      "frame": 248,
+      "capture": 345,
+      "file": "lidar-000248.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000248.bin",
+      "bytes": 1956656,
+      "sha256": "446023d60ad5140780b5c3618787c3c8c4c63d2e999721ee767af7799a2d3e88"
+    },
+    {
+      "frame": 249,
+      "capture": 346,
+      "file": "lidar-000249.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000249.bin",
+      "bytes": 1951072,
+      "sha256": "ce913b11ee2d0585be0eea2360b26919c71305d4d4d4c711a6be88b4ed4c492c"
+    },
+    {
+      "frame": 250,
+      "capture": 347,
+      "file": "lidar-000250.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000250.bin",
+      "bytes": 1942432,
+      "sha256": "38b992f80ee7e935e50770dea0c1b52f835869b1e51a119d3d2c342a12375960"
+    },
+    {
+      "frame": 251,
+      "capture": 348,
+      "file": "lidar-000251.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000251.bin",
+      "bytes": 1933792,
+      "sha256": "54e0a404dc10388cc7f709b6e04d168ed3a8e27119682c9c4fd72ea5f03848f7"
+    },
+    {
+      "frame": 252,
+      "capture": 349,
+      "file": "lidar-000252.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000252.bin",
+      "bytes": 1929872,
+      "sha256": "5b2a8b6dcc3583e00235ad8541a0f5e370ffa4c33348d2305c95e91044118692"
+    },
+    {
+      "frame": 253,
+      "capture": 350,
+      "file": "lidar-000253.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000253.bin",
+      "bytes": 1929952,
+      "sha256": "0aebf8bfa9491b1e06e1b080eee4d4ac843780d1cc8fc883e0a11236ee106388"
+    },
+    {
+      "frame": 254,
+      "capture": 351,
+      "file": "lidar-000254.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000254.bin",
+      "bytes": 1928544,
+      "sha256": "843e3ec2cea0c41975c3baa4e142e81e53402531c2c5685c2e21d437eb1c2600"
+    },
+    {
+      "frame": 255,
+      "capture": 352,
+      "file": "lidar-000255.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000255.bin",
+      "bytes": 1922528,
+      "sha256": "6128deb0c9f5f14a915c791ea1b3a5814f51854b85570a73a3e3ff6c86660ecb"
+    },
+    {
+      "frame": 256,
+      "capture": 353,
+      "file": "lidar-000256.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000256.bin",
+      "bytes": 1919648,
+      "sha256": "4fe82b7c701c2f1edd7d89b9da4b60af90906d581656a5b25aafac1476f9aafd"
+    },
+    {
+      "frame": 257,
+      "capture": 354,
+      "file": "lidar-000257.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000257.bin",
+      "bytes": 1913328,
+      "sha256": "7a4c1f896131095dda55852895b25647a480fa47ccc9e9e0dc23b72e56a82fb9"
+    },
+    {
+      "frame": 258,
+      "capture": 355,
+      "file": "lidar-000258.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000258.bin",
+      "bytes": 1912592,
+      "sha256": "bfac01c8c6df69218e75a357829c6032d1a70203f3185d6ecb25841fe532ebf9"
+    },
+    {
+      "frame": 259,
+      "capture": 356,
+      "file": "lidar-000259.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000259.bin",
+      "bytes": 1913888,
+      "sha256": "ed615d2cb021d988df255ab296b1af363d8ad002d36ae8b6f206e9e19fe2009b"
+    },
+    {
+      "frame": 260,
+      "capture": 357,
+      "file": "lidar-000260.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000260.bin",
+      "bytes": 1914464,
+      "sha256": "62fc09ae5d891f016c49c39177c1625e2686e7d2d8ebf2de0bd1bb836e203f5a"
+    },
+    {
+      "frame": 261,
+      "capture": 358,
+      "file": "lidar-000261.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000261.bin",
+      "bytes": 1913536,
+      "sha256": "fd1558cc52b346030b23ec8b851251ea6fc524689d8388b8c40191b6afd2143c"
+    },
+    {
+      "frame": 262,
+      "capture": 359,
+      "file": "lidar-000262.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000262.bin",
+      "bytes": 1914352,
+      "sha256": "f5e3e4f6c77ffb65f8729643af5f7f0fd29cd33db8d479ea4e40c811a5965b1c"
+    },
+    {
+      "frame": 263,
+      "capture": 360,
+      "file": "lidar-000263.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000263.bin",
+      "bytes": 1915040,
+      "sha256": "d8b05733beacbf63f5b9329d7c41a46d98b426cc0b89bd1b7fed7e77d5c42cc0"
+    },
+    {
+      "frame": 264,
+      "capture": 361,
+      "file": "lidar-000264.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000264.bin",
+      "bytes": 1912704,
+      "sha256": "25364a64aa6d79e80a8ded6bb6b98300108d3b1b0e0e93145de8294672af05af"
+    },
+    {
+      "frame": 265,
+      "capture": 362,
+      "file": "lidar-000265.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000265.bin",
+      "bytes": 1901216,
+      "sha256": "c3cbb495180637b8a5eb9572196e1124298fae243445b42c1d357d0d56a8fa19"
+    },
+    {
+      "frame": 266,
+      "capture": 363,
+      "file": "lidar-000266.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000266.bin",
+      "bytes": 1895744,
+      "sha256": "432569d78e9d6eace4a3512dd9fcecc84c4a6c8a96234100539088e2328bed73"
+    },
+    {
+      "frame": 267,
+      "capture": 364,
+      "file": "lidar-000267.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000267.bin",
+      "bytes": 1894064,
+      "sha256": "38751d07b0d32a94165968a1269b7b74ad8a57e27c4deb226ebad758ea984a28"
+    },
+    {
+      "frame": 268,
+      "capture": 365,
+      "file": "lidar-000268.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000268.bin",
+      "bytes": 1887296,
+      "sha256": "c5901e338a851da6181337e20c99774fb015561825e8757b42af44d7b17713dd"
+    },
+    {
+      "frame": 269,
+      "capture": 366,
+      "file": "lidar-000269.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000269.bin",
+      "bytes": 1885200,
+      "sha256": "9dc1cc9cf10c3bb3fd2efaa0916664f43a50170adf68f7c1c8e0fc3fe508fda5"
+    },
+    {
+      "frame": 270,
+      "capture": 367,
+      "file": "lidar-000270.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000270.bin",
+      "bytes": 1873120,
+      "sha256": "cce03d73a7fe89c3dd50abb62d0519ef87d62ccbb71435b8431af3dc11925634"
+    },
+    {
+      "frame": 271,
+      "capture": 368,
+      "file": "lidar-000271.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000271.bin",
+      "bytes": 1868064,
+      "sha256": "42c9f420b7db724c9dd5519f27f0d19f22122576912dfe611a70f96024bd168c"
+    },
+    {
+      "frame": 272,
+      "capture": 369,
+      "file": "lidar-000272.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000272.bin",
+      "bytes": 1854544,
+      "sha256": "29f8b5ccdf7813135d2e635049bd838df0fb0ffbe2cb36a2b6939f21a540c459"
+    },
+    {
+      "frame": 273,
+      "capture": 370,
+      "file": "lidar-000273.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000273.bin",
+      "bytes": 1843872,
+      "sha256": "c9f4efd07c16929c7c5e974f798dbdb0bd84b30b21a5f7f0775549ab5b555611"
+    },
+    {
+      "frame": 274,
+      "capture": 371,
+      "file": "lidar-000274.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000274.bin",
+      "bytes": 1834592,
+      "sha256": "2b7a9afec4c7bcd1af5e6c623a555125a2307b9bd07c73e078ba16256ac17b06"
+    },
+    {
+      "frame": 275,
+      "capture": 372,
+      "file": "lidar-000275.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000275.bin",
+      "bytes": 1828976,
+      "sha256": "7238a062ec2fbfda7506bca6f0d570c9f9286043c0b4f3a10546f69b8d5df4a2"
+    },
+    {
+      "frame": 276,
+      "capture": 373,
+      "file": "lidar-000276.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000276.bin",
+      "bytes": 1835712,
+      "sha256": "fb4a97e1ee66e6340135dad059f9bd5f9bb7165b497c5ce24d2fb39108b5788c"
+    },
+    {
+      "frame": 277,
+      "capture": 374,
+      "file": "lidar-000277.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000277.bin",
+      "bytes": 1836400,
+      "sha256": "b992ebb6674cc824c0058cc7b99e525a94ed79fc8a13bfb4d9037e4403247ce4"
+    },
+    {
+      "frame": 278,
+      "capture": 375,
+      "file": "lidar-000278.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000278.bin",
+      "bytes": 1839120,
+      "sha256": "0aeb5e5bcbd2ea9334e209df80386974deeaea9bf0a9d1b94de23f8d414e306b"
+    },
+    {
+      "frame": 279,
+      "capture": 376,
+      "file": "lidar-000279.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000279.bin",
+      "bytes": 1830608,
+      "sha256": "e50e12cdc118a1c0830500e538ef7727f1ca84a524c39e589a39252df1487053"
+    },
+    {
+      "frame": 280,
+      "capture": 377,
+      "file": "lidar-000280.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000280.bin",
+      "bytes": 1820448,
+      "sha256": "7256f66ffd6f18675748d9c94efd2ed68ebf96d127be8b760e5c1652720c01e1"
+    },
+    {
+      "frame": 281,
+      "capture": 378,
+      "file": "lidar-000281.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000281.bin",
+      "bytes": 1819136,
+      "sha256": "d8fb01990e107109671bcc6f649f5dec3f8ac8c6f91300e19385ad5853e87fc4"
+    },
+    {
+      "frame": 282,
+      "capture": 379,
+      "file": "lidar-000282.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000282.bin",
+      "bytes": 1826608,
+      "sha256": "1b8943f32346f67acad370d04ef42251cc4b1e45bbbe02da00d2010517a32e91"
+    },
+    {
+      "frame": 283,
+      "capture": 380,
+      "file": "lidar-000283.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000283.bin",
+      "bytes": 1830208,
+      "sha256": "f069a9f3a7b8612d78e4c9e3700169ee36ce8648f864d91450c354d29458fea0"
+    },
+    {
+      "frame": 284,
+      "capture": 381,
+      "file": "lidar-000284.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000284.bin",
+      "bytes": 1828320,
+      "sha256": "d48f53acad5f7e8cc2c77c89a98a8195170baea21a9f61741414a87180a6e00c"
+    },
+    {
+      "frame": 285,
+      "capture": 382,
+      "file": "lidar-000285.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000285.bin",
+      "bytes": 1827440,
+      "sha256": "366f5563eba5612608770c56e30d101e5cfc84b3a75fce8f7b1ff62e10467cb8"
+    },
+    {
+      "frame": 286,
+      "capture": 383,
+      "file": "lidar-000286.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000286.bin",
+      "bytes": 1824992,
+      "sha256": "dcbc9a10741b758d00dd20b0bc906a2a14679d8e48d568a834e8d82e3e678df5"
+    },
+    {
+      "frame": 287,
+      "capture": 384,
+      "file": "lidar-000287.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000287.bin",
+      "bytes": 1818480,
+      "sha256": "9538c012750f23378a7d431f245304210146724967651a9ebdc595e39d0644eb"
+    },
+    {
+      "frame": 288,
+      "capture": 385,
+      "file": "lidar-000288.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000288.bin",
+      "bytes": 1810560,
+      "sha256": "0de05ade6ce23a7a8173f3d6a23b7b1e92f901f58bde015988ae9bf1c91a9c10"
+    },
+    {
+      "frame": 289,
+      "capture": 386,
+      "file": "lidar-000289.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000289.bin",
+      "bytes": 1805024,
+      "sha256": "6e6b352973fecf0fdd7250dfd0a92c2686ebd93812168be835760ffeeee1847a"
+    },
+    {
+      "frame": 290,
+      "capture": 387,
+      "file": "lidar-000290.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000290.bin",
+      "bytes": 1798864,
+      "sha256": "c4b5a3241968dfe4df180771091638d7a3fa1e789238aa169dc9189df3569810"
+    },
+    {
+      "frame": 291,
+      "capture": 388,
+      "file": "lidar-000291.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000291.bin",
+      "bytes": 1789472,
+      "sha256": "9ff2cdd5d2c886f77342cb5b2694c3b392a95dea99c077c533f030fd862ea3db"
+    },
+    {
+      "frame": 292,
+      "capture": 389,
+      "file": "lidar-000292.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000292.bin",
+      "bytes": 1782240,
+      "sha256": "77b7b30109f2fba333d84908a5f1f226043e9f75d2632c38b798fda7c275d1e0"
+    },
+    {
+      "frame": 293,
+      "capture": 390,
+      "file": "lidar-000293.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000293.bin",
+      "bytes": 1773424,
+      "sha256": "d74cabf4773ef77747bd099257dc86024de64bb9770187bd2982d0679e570525"
+    },
+    {
+      "frame": 294,
+      "capture": 391,
+      "file": "lidar-000294.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000294.bin",
+      "bytes": 1758464,
+      "sha256": "039b1b5c488cb093ec9e085807eaeaf229ecc6f0d0bee29969ff305555763e8c"
+    },
+    {
+      "frame": 295,
+      "capture": 392,
+      "file": "lidar-000295.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000295.bin",
+      "bytes": 1744064,
+      "sha256": "216746a3a133b7e8bfc5a1e0bd34d8cff66d992fc1bd8cf8f5f3a99ce17faf0f"
+    },
+    {
+      "frame": 296,
+      "capture": 393,
+      "file": "lidar-000296.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000296.bin",
+      "bytes": 1739344,
+      "sha256": "f49962deada4e3447861f47947bf37d5dabbd878de9e67a40467c356a19bd0df"
+    },
+    {
+      "frame": 297,
+      "capture": 394,
+      "file": "lidar-000297.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000297.bin",
+      "bytes": 1734688,
+      "sha256": "81d25976ba9a3746c4da32512981c582955344be3c9db23fc35955ff47e9dc12"
+    },
+    {
+      "frame": 298,
+      "capture": 395,
+      "file": "lidar-000298.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000298.bin",
+      "bytes": 1725520,
+      "sha256": "c5c9744a5d46578b1bb76e3f58c896aa099efc2678a00ba7d56397ffe20c3a8f"
+    },
+    {
+      "frame": 299,
+      "capture": 396,
+      "file": "lidar-000299.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000299.bin",
+      "bytes": 1716240,
+      "sha256": "becf16fe9f42b5cc95cb5c0521015bac69888c0ece11d08fd398aeb5a2cde639"
+    },
+    {
+      "frame": 300,
+      "capture": 397,
+      "file": "lidar-000300.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000300.bin",
+      "bytes": 1708400,
+      "sha256": "93cd60e4c19adbdcd7425d3d0acc5e02e7faa2529b4ca7bfef2c574ff405b9eb"
+    },
+    {
+      "frame": 301,
+      "capture": 398,
+      "file": "lidar-000301.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000301.bin",
+      "bytes": 1701680,
+      "sha256": "2409d113e981958442bbd65368345d5548573b39895a665ce0ce06605c7de35d"
+    },
+    {
+      "frame": 302,
+      "capture": 399,
+      "file": "lidar-000302.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000302.bin",
+      "bytes": 1720416,
+      "sha256": "55b984a32ddc72f750d86bde5dd8904e2a6cca617cae97b122601ce5258660c6"
+    },
+    {
+      "frame": 303,
+      "capture": 400,
+      "file": "lidar-000303.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000303.bin",
+      "bytes": 1745360,
+      "sha256": "cd0e401ff8e6d85299819af100fe62f73659b10e55cff855963f1ccf97da96c1"
+    },
+    {
+      "frame": 304,
+      "capture": 401,
+      "file": "lidar-000304.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000304.bin",
+      "bytes": 1762304,
+      "sha256": "d438af27a46d350e58ce4102b7070231f42a535ebe7fb4aeff98904f9fda93bc"
+    },
+    {
+      "frame": 305,
+      "capture": 402,
+      "file": "lidar-000305.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000305.bin",
+      "bytes": 1769600,
+      "sha256": "3a0ef807f94a80adcd498228da29b2e11bfede6a91e9005184692b6b5ab94c96"
+    },
+    {
+      "frame": 306,
+      "capture": 403,
+      "file": "lidar-000306.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000306.bin",
+      "bytes": 1776048,
+      "sha256": "34acf983b35a994919ba07f8a23b764540275254cd7d6e2dec0fc142039139ca"
+    },
+    {
+      "frame": 307,
+      "capture": 404,
+      "file": "lidar-000307.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000307.bin",
+      "bytes": 1786352,
+      "sha256": "3ba030eaf79b4f6f485aa5e3b77903f63deb815d94ec81c4c0606ce41b9506b1"
+    },
+    {
+      "frame": 308,
+      "capture": 405,
+      "file": "lidar-000308.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000308.bin",
+      "bytes": 1802768,
+      "sha256": "5e0b13e0a6fa373ecefbc589829385108d247a63731f874c5c8da18ef4d82851"
+    },
+    {
+      "frame": 309,
+      "capture": 406,
+      "file": "lidar-000309.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000309.bin",
+      "bytes": 1812976,
+      "sha256": "b013a3f650b167f7bedb22d428f13d44ae3f854cc00b67801bf7ac1ec3333294"
+    },
+    {
+      "frame": 310,
+      "capture": 407,
+      "file": "lidar-000310.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000310.bin",
+      "bytes": 1826816,
+      "sha256": "41e1b904e444731c27d439da1f6fff428a79786ba39c9ab447d3a8cff8d0aed6"
+    },
+    {
+      "frame": 311,
+      "capture": 408,
+      "file": "lidar-000311.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000311.bin",
+      "bytes": 1836240,
+      "sha256": "390192789db342314b93ba593fb95cd551810883ae9dcc7dbe682e672669cbef"
+    },
+    {
+      "frame": 312,
+      "capture": 409,
+      "file": "lidar-000312.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000312.bin",
+      "bytes": 1841904,
+      "sha256": "44706ca0883d712743bd9a6b06cbc33dfc601b1b43da2de50135e7ca894886d0"
+    },
+    {
+      "frame": 313,
+      "capture": 410,
+      "file": "lidar-000313.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000313.bin",
+      "bytes": 1847504,
+      "sha256": "96925702720b529d50c2816d097ebd3493fb925c7d1a11bd6d56b1bd8aa7169f"
+    },
+    {
+      "frame": 314,
+      "capture": 411,
+      "file": "lidar-000314.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000314.bin",
+      "bytes": 1849888,
+      "sha256": "ceb0342125a5a228fb88ef10d81fa7167408f11a8b1d5265b8b441b6bb52f7fa"
+    },
+    {
+      "frame": 315,
+      "capture": 412,
+      "file": "lidar-000315.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000315.bin",
+      "bytes": 1858080,
+      "sha256": "b815da08422589d856dfaa9cc33216f46224a42cb22721841adba4cae1e0c8da"
+    },
+    {
+      "frame": 316,
+      "capture": 413,
+      "file": "lidar-000316.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000316.bin",
+      "bytes": 1869072,
+      "sha256": "961c8467fef9c378d4837741a84be97ed82e7c556b5e709a5decf1779a4f0cce"
+    },
+    {
+      "frame": 317,
+      "capture": 414,
+      "file": "lidar-000317.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000317.bin",
+      "bytes": 1870384,
+      "sha256": "b290774731d75c5806255318576fb5f94fcb93f0d0953deea119adc04493730f"
+    },
+    {
+      "frame": 318,
+      "capture": 415,
+      "file": "lidar-000318.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000318.bin",
+      "bytes": 1875536,
+      "sha256": "fcba2e438f8a97ae552373146b6c69bdb8524073f2ec250c1ce00a6c0d963a4b"
+    },
+    {
+      "frame": 319,
+      "capture": 416,
+      "file": "lidar-000319.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000319.bin",
+      "bytes": 1877280,
+      "sha256": "103b52e2ac125e0223e347504cd4f28eab022dd236c0290ea0b6c931c5c45756"
+    },
+    {
+      "frame": 320,
+      "capture": 417,
+      "file": "lidar-000320.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000320.bin",
+      "bytes": 1877248,
+      "sha256": "58346b99e370dd2c10f5518ccf14248275ea1ed9331bee6a3c8fa84fcf3e23b1"
+    },
+    {
+      "frame": 321,
+      "capture": 418,
+      "file": "lidar-000321.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000321.bin",
+      "bytes": 1881536,
+      "sha256": "ee1707a1d0598dbf45af5156acfddf601df03589961975526e51aa513846e13e"
+    },
+    {
+      "frame": 322,
+      "capture": 419,
+      "file": "lidar-000322.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000322.bin",
+      "bytes": 1888144,
+      "sha256": "34a81e183e35d67fa2f028c4345ddfa8fead835a41d7c143903a5e1c6fcd2bc7"
+    },
+    {
+      "frame": 323,
+      "capture": 420,
+      "file": "lidar-000323.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000323.bin",
+      "bytes": 1894352,
+      "sha256": "dc1c296655e92151af9f5f5fef03436f541d8aa65f0328f708cf5fc16a0068d5"
+    },
+    {
+      "frame": 324,
+      "capture": 421,
+      "file": "lidar-000324.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000324.bin",
+      "bytes": 1897472,
+      "sha256": "5832d3f96e9052eda3b9186d232068dc2b5d0443e604a5fccc3e1d5660b38fdc"
+    },
+    {
+      "frame": 325,
+      "capture": 422,
+      "file": "lidar-000325.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000325.bin",
+      "bytes": 1898992,
+      "sha256": "9ba9e44e88f67c83f91c3398157f06ca645e73380f620ed61c5970f8d320844a"
+    },
+    {
+      "frame": 326,
+      "capture": 423,
+      "file": "lidar-000326.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000326.bin",
+      "bytes": 1902384,
+      "sha256": "7a09a41915b58b7c7fbc3694d32e367e758bee7efb28d44002df8bf76b587d43"
+    },
+    {
+      "frame": 327,
+      "capture": 424,
+      "file": "lidar-000327.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000327.bin",
+      "bytes": 1903728,
+      "sha256": "a5b71cc53267860718e9f3f2c8e8bb98b5dac0456cb1bbf73c83436374ca3472"
+    },
+    {
+      "frame": 328,
+      "capture": 425,
+      "file": "lidar-000328.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000328.bin",
+      "bytes": 1904304,
+      "sha256": "a0a963e5b8bc6d8631cf7c0692789995c80c73a7094b8cbdd34f5f751cfe6b2c"
+    },
+    {
+      "frame": 329,
+      "capture": 426,
+      "file": "lidar-000329.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000329.bin",
+      "bytes": 1900896,
+      "sha256": "a3a6c98601c961f2be7675b1cad8a6ba458393dcc9d0d071e8ab8eb1db6ee99e"
+    },
+    {
+      "frame": 330,
+      "capture": 427,
+      "file": "lidar-000330.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000330.bin",
+      "bytes": 1901136,
+      "sha256": "a8e1d977791092ddcb88df63cda7fbc106a83dd5358023c800a27bb3c83c4de9"
+    },
+    {
+      "frame": 331,
+      "capture": 428,
+      "file": "lidar-000331.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000331.bin",
+      "bytes": 1899856,
+      "sha256": "c4ef3d230facf455cabee9732551cf3e91afbad2528035d02e2a2b83e400ffa1"
+    },
+    {
+      "frame": 332,
+      "capture": 429,
+      "file": "lidar-000332.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000332.bin",
+      "bytes": 1898416,
+      "sha256": "860849b85162be33441e874983d43005d7092f19594d3de7ea16c6281091208b"
+    },
+    {
+      "frame": 333,
+      "capture": 430,
+      "file": "lidar-000333.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000333.bin",
+      "bytes": 1900672,
+      "sha256": "e51d0c65aaaffb88e1c30fa4fa8f581248712513358163441a008d30a0150106"
+    },
+    {
+      "frame": 334,
+      "capture": 431,
+      "file": "lidar-000334.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000334.bin",
+      "bytes": 1904480,
+      "sha256": "579a845e28368795e640b5790de8dc34c07e03279584ac33d35f62b293d744d7"
+    },
+    {
+      "frame": 335,
+      "capture": 432,
+      "file": "lidar-000335.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000335.bin",
+      "bytes": 1902128,
+      "sha256": "a05a71b143a5b7c672ba6af90dcdd12c5065146e327595e24c6c741d45251c5a"
+    },
+    {
+      "frame": 336,
+      "capture": 433,
+      "file": "lidar-000336.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000336.bin",
+      "bytes": 1899952,
+      "sha256": "7c4441021ddf67b05aeec5f06007660691d95ea6e41fc78eab1dcd81a08b217d"
+    },
+    {
+      "frame": 337,
+      "capture": 434,
+      "file": "lidar-000337.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000337.bin",
+      "bytes": 1896800,
+      "sha256": "060baf4e3610fcc2b682f9c22954369792496ef54c9cf534bf34a04e7077301e"
+    },
+    {
+      "frame": 338,
+      "capture": 435,
+      "file": "lidar-000338.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000338.bin",
+      "bytes": 1892400,
+      "sha256": "4676b73bf09b447c92148e89d095b810023311285b820526e673e30960b3e820"
+    },
+    {
+      "frame": 339,
+      "capture": 436,
+      "file": "lidar-000339.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000339.bin",
+      "bytes": 1887136,
+      "sha256": "ae08fab4d4d44736df3d2ee9cf33b8f84347547f4834a820f4198279ef03d425"
+    },
+    {
+      "frame": 340,
+      "capture": 437,
+      "file": "lidar-000340.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000340.bin",
+      "bytes": 1881552,
+      "sha256": "ab5c5111e2872d995514cb9ff668f2427569fca3f13bc65243eb1f747be793b3"
+    },
+    {
+      "frame": 341,
+      "capture": 438,
+      "file": "lidar-000341.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000341.bin",
+      "bytes": 1875616,
+      "sha256": "ed6430a2829b312006c2ca1672a01fd0ffa48cf725bfc6a4da43eda9039165c3"
+    },
+    {
+      "frame": 342,
+      "capture": 439,
+      "file": "lidar-000342.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000342.bin",
+      "bytes": 1868288,
+      "sha256": "f9f027757921a995beda0b864367becc8ab17626eb13c824fb3b148d5413d22b"
+    },
+    {
+      "frame": 343,
+      "capture": 440,
+      "file": "lidar-000343.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000343.bin",
+      "bytes": 1855568,
+      "sha256": "3be2577414325a93427f7208758b07fd7b77f03f69dfefb79de5f473db9f8edc"
+    },
+    {
+      "frame": 344,
+      "capture": 441,
+      "file": "lidar-000344.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000344.bin",
+      "bytes": 1846112,
+      "sha256": "62e3b385356184c152e085e564cc836821f7b644f0f220fbd39a3af54cc4a0c9"
+    },
+    {
+      "frame": 345,
+      "capture": 442,
+      "file": "lidar-000345.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000345.bin",
+      "bytes": 1832784,
+      "sha256": "f31ae4b2fa243a3053ebd1f2b4d19da8cef8db55208473fde1722dccfd86d3c0"
+    },
+    {
+      "frame": 346,
+      "capture": 443,
+      "file": "lidar-000346.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000346.bin",
+      "bytes": 1821152,
+      "sha256": "066649ee88e97ab064c25486904fa4329c03f723a8b67564e8a1b8a489957076"
+    },
+    {
+      "frame": 347,
+      "capture": 444,
+      "file": "lidar-000347.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000347.bin",
+      "bytes": 1809472,
+      "sha256": "e33e15e50af5daad29febadee2ffda400b3038ce7871cd8c03bd326ccdc654ab"
+    },
+    {
+      "frame": 348,
+      "capture": 445,
+      "file": "lidar-000348.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000348.bin",
+      "bytes": 1795696,
+      "sha256": "688135fe6b0759165a9114bcc7d95f61f91a8f37163e7d12552286d02197d133"
+    },
+    {
+      "frame": 349,
+      "capture": 446,
+      "file": "lidar-000349.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000349.bin",
+      "bytes": 1791920,
+      "sha256": "3bd32ddb0bf08cf7c12808776a6e25939b90bf74f08fa58295ce5898afd88dcf"
+    },
+    {
+      "frame": 350,
+      "capture": 447,
+      "file": "lidar-000350.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000350.bin",
+      "bytes": 1789120,
+      "sha256": "c76f1bb20f454ffd8d6603a673bce87d0722d54d728d7738b95a993b837778e2"
+    },
+    {
+      "frame": 351,
+      "capture": 448,
+      "file": "lidar-000351.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000351.bin",
+      "bytes": 1792912,
+      "sha256": "fb638c507f325723a93dd1dc9be94671ec5f97ae574850ca2cd3166e15a1d77a"
+    },
+    {
+      "frame": 352,
+      "capture": 449,
+      "file": "lidar-000352.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000352.bin",
+      "bytes": 1792640,
+      "sha256": "17594b72d7e199168ac8c99fce87f3720d68ca187df65241f63afa13bad93d08"
+    },
+    {
+      "frame": 353,
+      "capture": 450,
+      "file": "lidar-000353.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000353.bin",
+      "bytes": 1788464,
+      "sha256": "226c2ad393911f97d9c685c0c5ef4b320cfdcdc61c306b6a8b35696d5dd60a0c"
+    },
+    {
+      "frame": 354,
+      "capture": 451,
+      "file": "lidar-000354.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000354.bin",
+      "bytes": 1791984,
+      "sha256": "439343c8cd547620b3f1932a699586581a90e59abc2fb269b7d512ef8346b4b8"
+    },
+    {
+      "frame": 355,
+      "capture": 452,
+      "file": "lidar-000355.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000355.bin",
+      "bytes": 1795728,
+      "sha256": "2a29f167bd8b6a120e81fc0c2c62e12f59bfc2a8662a5f3ec8a1e9bd79894ff1"
+    },
+    {
+      "frame": 356,
+      "capture": 453,
+      "file": "lidar-000356.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000356.bin",
+      "bytes": 1794032,
+      "sha256": "30b032b25b92e47b3b143209df2715965a13423025ae9048e36fd7f880dc0c32"
+    },
+    {
+      "frame": 357,
+      "capture": 454,
+      "file": "lidar-000357.bin",
+      "member": "data_3d_raw/2013_05_28_drive_0006_sync/velodyne_points/data/000357.bin",
+      "bytes": 1808640,
+      "sha256": "1954bee393d75244ea00d9d790cc513ad64f55e8d3c077ee524b6a0770b78f5f"
+    }
+  ]
+}

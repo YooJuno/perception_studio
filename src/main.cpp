@@ -184,7 +184,7 @@ int Run(std::vector<std::string> args)
                 << "       perception_studio vision --session PATH --session-track-coverage RUN [--session-frame N]\n"
                 << "       perception_studio vision --import-nuscenes DIRECTORY [--release VERSION] [--scene NAME ...]\n"
                 << "       perception_studio lidar --session PATH --session-scene [--session-frame N]\n"
-                << "       perception_studio lidar --map-session PATH --output DIR [--scene NAME] [--first N] [--last N] [--method ICP|GICP|NDT|RKO-LIO]\n"
+                << "       perception_studio lidar --map-session PATH --output DIR [--scene NAME] [--first N] [--last N] [--method ICP|GICP|NDT|KISS-ICP|RKO-LIO]\n"
                 << "       perception_studio lidar --inspect-loop FILE\n"
                 << "       perception_studio lidar --rebuild-loop-maps GRAPH [--voxel M] [--output DIRECTORY]\n"
                 << "       perception_studio lidar --compare-static-maps FILTERED [--voxel M]\n"

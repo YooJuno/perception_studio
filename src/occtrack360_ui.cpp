@@ -448,7 +448,8 @@ void SeekTrack(const Recording& data)
   }
 }
 
-void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::path& home)
+std::optional<OccTrack360OdometrySelection> DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::path& home,
+                                                         bool busy)
 {
   if (ImGui::Button(playing ? "Pause" : "Play")) {
     playing = !playing;
@@ -510,6 +511,9 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
     }
     ImGui::SetItemTooltip("Center the view at the LiDAR position for this scan.");
   }
+  if (mode == ViewMode::Fixed && drives[chosenDrive].id == 6) {
+    if (const auto selection = DrawOccTrack360Odometry(home,busy)) return selection;
+  }
   UpdateScene(data);
   if (!renderer) renderer = render::CreateOpenGLRenderer();
   DrawLabelSceneViewport(*renderer,scene,viewCamera,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.57f},
@@ -533,6 +537,7 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
     }
     if (!staticMap.Report().empty()) DrawOccTrack360GroundMap(home,staticMap.Report());
   }
+  return {};
 }
 
 fs::path DriveRuns(const fs::path& home)
@@ -552,10 +557,11 @@ void LoadCachedDrive(const fs::path& home)
 
 void OpenOccTrack360() { show = true; }
 
-void DrawOccTrack360(const fs::path& home)
+std::optional<OccTrack360OdometrySelection> DrawOccTrack360(const fs::path& home, bool busy)
 {
   PollOccTrack360Sensors();
   PollOccTrack360PointExport();
+  PollOccTrack360Odometry();
   staticMap.Poll();
   constexpr auto title = "OccTrack360 occupancy tracking";
   try {
@@ -568,7 +574,8 @@ void DrawOccTrack360(const fs::path& home)
   const auto viewport = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,{.5f,.5f});
   ImGui::SetNextWindowSize({std::min(viewport->WorkSize.x-25,940.f),0},ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return {};
+  std::optional<OccTrack360OdometrySelection> selection;
   ImGui::BeginDisabled(job.Active());
   ImGui::SetNextItemWidth(132.f);
   if (ImGui::BeginCombo("##OccTrack360 drive",drives[chosenDrive].name)) {
@@ -607,15 +614,16 @@ void DrawOccTrack360(const fs::path& home)
   }
   if (recording && !job.Active()) {
     if (error.empty() && !missingTrail) SameLineIfFits("Pause");
-    try { DrawRecording(*recording,viewport,home); }
+    try { selection = DrawRecording(*recording,viewport,home,busy); }
     catch (const std::exception& problem) { error = problem.what(); }
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
-  if (ImGui::Button("Close")) {
+  if (ImGui::Button("Close") || selection) {
     playing = false;
     ImGui::CloseCurrentPopup();
   }
   ImGui::EndPopup();
+  return selection;
 }
 
 void ReleaseOccTrack360()
@@ -624,6 +632,7 @@ void ReleaseOccTrack360()
   staticMap.Reset();
   ReleaseOccTrack360Sensors();
   ReleaseOccTrack360PointExport();
+  ReleaseOccTrack360Odometry();
   ReleaseOccTrack360GroundMap();
   renderer.reset();
   voxels.clear();

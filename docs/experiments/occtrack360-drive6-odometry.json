@@ -1,0 +1,22 @@
+{
+  "dataset": "YouthZestLin/OccTrack360",
+  "revision": "0b0d6ad290408819694ab821fe26318494c477c7",
+  "scene": "2013_05_28_drive_0006_sync",
+  "published_scan_indices": [217, 357],
+  "original_capture_indices": [314, 454],
+  "scan_count": 141,
+  "duration_s": 14.632561866,
+  "longest_scan_interval_ms": 104.690687,
+  "reference_distance_m": 93.43803854,
+  "common_accepted_scans": 141,
+  "rpe_distance_m": 5,
+  "rpe_pair_count": 133,
+  "manifest_sha256": "f9f4aae69c24a9128f77fcca3fb0aef95c87309ca53dcf5511cef92ee66c1ff6",
+  "kiss_icp_upstream_revision": "1ffa7d7512f10bfc8b1185095011fa31184019e3",
+  "metrics": {
+    "ICP": {"aligned_ape_rmse_m": 0.223196, "translation_rpe_rmse_m": 0.059869, "rotation_rpe_rmse_deg": 0.238617},
+    "GICP": {"aligned_ape_rmse_m": 0.094229, "translation_rpe_rmse_m": 0.045961, "rotation_rpe_rmse_deg": 0.122035},
+    "NDT": {"aligned_ape_rmse_m": 0.163172, "translation_rpe_rmse_m": 0.096234, "rotation_rpe_rmse_deg": 0.165550},
+    "KISS-ICP": {"aligned_ape_rmse_m": 0.074886, "translation_rpe_rmse_m": 0.040451, "rotation_rpe_rmse_deg": 0.103651}
+  }
+}

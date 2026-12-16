@@ -39,6 +39,7 @@ public:
   void StartParkOccAvm(const std::filesystem::path& home);
   void StartParkOccOdometry(const std::filesystem::path& home, const std::filesystem::path& runs);
   void StartOccTrack360(const std::filesystem::path& home, const std::filesystem::path& runs, int drive);
+  void StartOccTrack360Odometry(const std::filesystem::path& home, const std::filesystem::path& runs);
   void StartOccTrack360StaticMap(const std::filesystem::path& source, const std::filesystem::path& runs);
   void StartOccTrack360GroundMap(const std::filesystem::path& source, const std::filesystem::path& runs,
                                  const std::array<float,2>& height);

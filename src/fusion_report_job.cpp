@@ -168,6 +168,11 @@ void FusionReportJob::StartOccTrack360(const fs::path& home, const fs::path& run
   StartReport(home,runs,{"--drive",std::to_string(drive)},"occtrack360_sequence.py");
 }
 
+void FusionReportJob::StartOccTrack360Odometry(const fs::path& home, const fs::path& runs)
+{
+  StartReport(home,runs,{"--runner",lidar_viewer::ExecutablePath().u8string()},"occtrack360_odometry.py");
+}
+
 void FusionReportJob::StartOccTrack360StaticMap(const fs::path& source, const fs::path& runs)
 {
   StartReport(source,runs,{},"occtrack360_static_map.py");

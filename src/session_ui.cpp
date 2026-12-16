@@ -896,7 +896,8 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   PollFilePicker();
   const auto datasets = DrivingDatasets();
   DrawSurroundTracking(datasets.parent_path());
-  DrawOccTrack360(datasets.parent_path());
+  if (const auto selected = DrawOccTrack360(datasets.parent_path(),busy || loading.valid() || picker.Active()))
+    LoadSessionForDialog(selected->manifest,selected->scan);
   DrawNavsimReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "trajectory-reviews");
   if (current == Workspace::Vision) {
     DrawVectorMapReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "vector-map-reviews");
