@@ -1,12 +1,26 @@
 #include "track_world_path_ui.hpp"
 
 #include <imgui.h>
+#include <lidar_viewer/platform.hpp>
+#include <lidar_viewer/settings_io.hpp>
 
 #include <algorithm>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 
 namespace perception {
+std::filesystem::path SaveWorldTrackCsv(const std::filesystem::path& folder, const TrackReview& review,
+                                        const ReviewTrack& track, const WorldTrackPath& path)
+{
+  std::filesystem::create_directories(folder);
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto file = folder / ("track-world-" + std::to_string(stamp) + "-" +
+                             std::to_string(lidar_viewer::ProcessId()) + ".csv");
+  lidar_viewer::settings::AtomicWriteText(file,WorldTrackCsv(review,track,path));
+  return file;
+}
+
 std::optional<std::size_t> DrawWorldTrackPath(const WorldTrackPath& path, std::size_t selected)
 {
   if (path.points.empty()) return {};

@@ -3,6 +3,10 @@
 
 #include <algorithm>
 #include <cmath>
+#include <iomanip>
+#include <limits>
+#include <locale>
+#include <sstream>
 
 namespace perception {
 WorldTrackPath BuildWorldTrackPath(const TrackReview& review, const ReviewTrack& track)
@@ -23,6 +27,7 @@ WorldTrackPath BuildWorldTrackPath(const TrackReview& review, const ReviewTrack&
     if (!first_stamp) {
       first_stamp = frame.timestamp_ns;
       origin = world.head<2>();
+      path.origin_xy = {origin.x(),origin.y()};
     }
     const double seconds = static_cast<double>(static_cast<long double>(*frame.timestamp_ns) - *first_stamp) / 1.e9;
     const Eigen::Vector2d xy = world.head<2>() - origin;
@@ -59,5 +64,42 @@ std::optional<double> WorldTrackSpeedAt(const WorldTrackPath& path, std::size_t 
   }
   if (seconds > 0.) return distance / seconds;
   return {};
+}
+
+std::string WorldTrackCsv(const TrackReview& review, const ReviewTrack& track, const WorldTrackPath& path)
+{
+  std::ostringstream csv;
+  csv.imbue(std::locale::classic());
+  csv << std::setprecision(std::numeric_limits<double>::max_digits10)
+      << "scene,track_id,source_id,class,review_state,frame,frame_token,timestamp_ns,timestamp_domain,"
+         "segment,world_x_m,world_y_m,elapsed_s,local_speed_m_s\n";
+  const auto text = [&](std::string_view field) {
+    csv << '"';
+    for (const auto character : field) {
+      if (character == '"') csv << '"';
+      csv << character;
+    }
+    csv << '"' << ',';
+  };
+  std::size_t segment = 0;
+  for (const auto& point : path.points) {
+    const auto& sample = track.observations.at(point.observation);
+    const auto& frame = review.session->frames.at(sample.frame);
+    if (!point.connected) ++segment;
+    text(track.scene);
+    text(track.id);
+    text(sample.source_id);
+    text(sample.box.label);
+    text(sample.box.state == ReviewBox::State::Accepted ? "accepted" : "unreviewed");
+    csv << sample.frame + 1 << ',';
+    text(frame.token);
+    csv << frame.timestamp_ns.value() << ',';
+    text(frame.timestamp_domain);
+    csv << segment << ',' << path.origin_xy[0] + point.xy[0] << ',' << path.origin_xy[1] + point.xy[1]
+        << ',' << point.seconds << ',';
+    if (const auto speed = WorldTrackSpeedAt(path,point.observation)) csv << *speed;
+    csv << '\n';
+  }
+  return csv.str();
 }
 }

@@ -933,7 +933,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
   DrawNuScenesTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "static-scenes");
   DrawReviewedSceneExport(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "road-labels");
-  DrawTrackReview();
+  DrawTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "track-trajectories");
   DrawVehicleReview();
   DrawLidarResearch(busy || loading.valid());
   DrawLoopReview();

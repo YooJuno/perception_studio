@@ -36,6 +36,7 @@ float zoom = 1.f;
 std::string error;
 std::string status;
 std::filesystem::path exported;
+std::filesystem::path exported_world_csv;
 bool show{};
 bool draft{};
 std::optional<TrackSwitchFocus> switch_focus;
@@ -68,6 +69,7 @@ void SelectTrack(std::size_t index)
   frame_slider = 1;
   scroll_to_observation = true;
   world_path.reset();
+  exported_world_csv.clear();
   fragment.reset();
   zoom = 1.f;
 }
@@ -336,13 +338,27 @@ void DrawObservationTable(const ReviewTrack& track)
   ImGui::EndTable();
 }
 
-void DrawTrackView(const ReviewTrack& track)
+void DrawTrackView(const ReviewTrack& track, const std::filesystem::path& trajectory_exports)
 {
   if (!world_path) world_path = BuildWorldTrackPath(*review,track);
   const bool has_path = !world_path->points.empty();
   if (has_path) {
     ImGui::Checkbox("World path",&show_world_path);
     ImGui::SetItemTooltip("Use recorded LiDAR poses to show the object's movement in a fixed frame.");
+    if (show_world_path && !trajectory_exports.empty()) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("Export track CSV")) {
+        try {
+          exported_world_csv = SaveWorldTrackCsv(trajectory_exports,*review,track,*world_path);
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      if (!exported_world_csv.empty()) {
+        ImGui::SameLine();
+        if (ImGui::SmallButton("Copy CSV path")) ImGui::SetClipboardText(exported_world_csv.u8string().c_str());
+        ImGui::SetItemTooltip("Copy the saved trajectory file path.");
+      }
+    }
   }
   if (!has_path || !show_world_path) {
     DrawScan(track.observations[point_index]);
@@ -474,7 +490,7 @@ bool TrackReviewBusy()
   return loading.valid();
 }
 
-void DrawTrackReview()
+void DrawTrackReview(const std::filesystem::path& trajectory_exports)
 {
   if (loading.valid() && loading.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     try {
@@ -543,7 +559,7 @@ void DrawTrackReview()
       ImGui::TableSetupColumn("Scan", ImGuiTableColumnFlags_WidthStretch, 2.f);
       ImGui::TableSetupColumn("Observations", ImGuiTableColumnFlags_WidthStretch, 1.2f);
       ImGui::TableNextColumn();
-      DrawTrackView(track);
+      DrawTrackView(track,trajectory_exports);
       const auto& point = track.observations[point_index];
       ImGui::Text("Session frame %zu · %s · %s", point.frame + 1,
                   EvidenceLabel(point.evidence, track), DecisionLabel(point.box.state));

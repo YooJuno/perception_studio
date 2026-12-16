@@ -115,6 +115,11 @@ int main(int argc, char** argv)
   Check(observed_path.points.size() == 2 && std::abs(observed_path.traveled_m - 2.) < 1e-9 &&
         local_speed && std::abs(*local_speed - 20.) < 1e-9 && !WorldTrackSpeedAt(observed_path,2),
         "World motion must account for the scan pose and skip predicted observations");
+  const auto csv = WorldTrackCsv(review,review.tracks[0],observed_path);
+  Check(csv.find("world_x_m,world_y_m,elapsed_s,local_speed_m_s") != std::string::npos &&
+        csv.find(",1,\"0\",0,\"clock\",1,10,0,0,") != std::string::npos &&
+        std::count(csv.begin(),csv.end(),'\n') == 3,
+        "Trajectory CSV must keep absolute world coordinates, timestamp, and observed rows only");
   auto interrupted = review.tracks[1];
   const auto gap = BuildWorldTrackPath(review,interrupted);
   Check(gap.points.size() == 3 && gap.points[1].connected && !gap.points[2].connected && !WorldTrackSpeedAt(gap,2),

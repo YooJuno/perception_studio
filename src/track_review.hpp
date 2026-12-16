@@ -68,5 +68,5 @@ void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const
                            const std::filesystem::path& revisions, TrackSwitchFocus focus, void (*back)());
 void ShowTrackReviewError(std::string message);
 bool TrackReviewBusy();
-void DrawTrackReview();
+void DrawTrackReview(const std::filesystem::path& trajectory_exports = {});
 }
