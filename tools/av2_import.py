@@ -16,11 +16,13 @@ from nuscenes_download import install_lock
 SDK = "0.3.6"
 
 
-def runtime(directory):
+def runtime(directory, *, maps=False):
     directory.parent.mkdir(parents=True,exist_ok=True)
     binary = "Scripts/python.exe" if os.name == "nt" else "bin/python"
     with install_lock(directory.parent / ".install.lock",wait=True):
         if (directory/binary).is_file():
+            if maps:
+                install_map_dependencies(directory,directory/binary)
             return directory / binary
         with TemporaryDirectory(prefix=".av2-runtime-",dir=directory.parent) as temporary:
             staged = Path(temporary) / "environment"
@@ -35,8 +37,24 @@ def runtime(directory):
             subprocess.run([staged/binary,"-c","from av2.utils.io import read_feather; "
                             "from av2.geometry.camera.pinhole_camera import PinholeCamera; "
                             "from av2.utils.synchronization_database import SynchronizationDB"],check=True)
+            if maps:
+                install_map_dependencies(staged,staged/binary)
             staged.rename(directory)
     return directory / binary
+
+
+def install_map_dependencies(directory, python):
+    marker = directory / "map-runtime"
+    if marker.is_file():
+        return
+    print("Preparing the original Argoverse 2 map runtime…",flush=True)
+    pip = [python,"-m","pip"]
+    if subprocess.run([*pip,"--version"],capture_output=True).returncode:
+        pip = [sys.executable,"-m","pip","--python",python]
+    subprocess.run([*pip,"--disable-pip-version-check","install","--no-input","--only-binary=:all:",
+                    "Pillow==11.3.0","matplotlib==3.10.3"],check=True)
+    subprocess.run([python,"-c","from av2.map.map_api import ArgoverseStaticMap"],check=True)
+    marker.touch()
 
 
 def load_selected(home, scene, output, limit):

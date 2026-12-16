@@ -15,12 +15,30 @@
       "official_boxes": 15447,
       "tracks": 185,
       "max_camera_offset_ms": 22.880564,
-      "asset_manifest_sha256": "7592ed4323201fe1e76239e1dd7386db643c1b080085539eeb04544d7836e",
+      "asset_manifest_sha256": "7592ed4323201fe3a01e76239e1dd7386db643c1b080085539eeb04544d7836e",
       "projection_comparison": {
-        "frame_ordinals": [1, 71, 101, 156],
+        "frame_ordinals": [
+          1,
+          71,
+          101,
+          156
+        ],
         "common_visible_returns": 446785,
-        "max_absolute_pixel_component_difference": 0.00005453259760201945,
+        "max_absolute_pixel_component_difference": 5.453259760201945e-05,
         "reference": "av2 PinholeCamera.project_ego_to_img_motion_compensated"
+      },
+      "road_map_projection": {
+        "frames": 156,
+        "camera_views": 1092,
+        "projected_lane_segments": 18750,
+        "projected_crosswalk_segments": 21520,
+        "projected_drivable_edge_segments": 60613,
+        "bev_mask_frames_compared_to_polygon_cell_centers": [
+          1,
+          79,
+          156
+        ],
+        "differing_bev_cells": 0
       }
     },
     {
@@ -32,8 +50,22 @@
       "lidar_returns": 14284998,
       "official_boxes": 5337,
       "tracks": 59,
-      "max_camera_offset_ms": 24.461440,
-      "asset_manifest_sha256": "cf8f5fff3cdc13f99b220462726d4f916049f43b095d31667e8392649d3159c3"
+      "max_camera_offset_ms": 24.46144,
+      "asset_manifest_sha256": "cf8f5fff3cdc13f99b220462726d4f916049f43b095d31667e8392649d3159c3",
+      "road_map_projection": {
+        "frames": 157,
+        "camera_views": 1096,
+        "projected_lane_segments": 16092,
+        "projected_crosswalk_segments": 4352,
+        "projected_drivable_edge_segments": 46880,
+        "bev_mask_frames_compared_to_polygon_cell_centers": [
+          1,
+          79,
+          157
+        ],
+        "differing_bev_cells": 0
+      },
+      "first_frame_camera_views": 4
     }
   ]
 }

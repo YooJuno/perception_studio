@@ -223,6 +223,13 @@ void FusionReportJob::StartArgoverse2Import(const fs::path& datasets, const std:
   StartReport(datasets,datasets / "argoverse2/runs",{"--scene",scene},"av2_import.py");
 }
 
+void FusionReportJob::StartArgoverse2RoadLabels(const fs::path& manifest, const fs::path& datasets,
+                                             const fs::path& reports_root, const std::string& scene)
+{
+  StartReport(manifest,reports_root,{"--dataset-root",(datasets / "argoverse2").u8string(),"--scene",scene},
+              "av2_road_labels.py");
+}
+
 void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const fs::path& manifest,
                                                   int frame, const std::string& digest)
 {

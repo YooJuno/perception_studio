@@ -21,6 +21,8 @@ public:
                        const std::filesystem::path& current_report, const std::filesystem::path& evaluation_directory);
   void StartRoadLabels(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                        const std::filesystem::path& cache, const std::string& scene);
+  void StartArgoverse2RoadLabels(const std::filesystem::path& manifest, const std::filesystem::path& datasets,
+                                 const std::filesystem::path& reports_root, const std::string& scene);
   void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                             const std::filesystem::path& predictions, const std::filesystem::path& reference,
                             const std::string& model);

@@ -608,7 +608,7 @@ void LoadRoadReport(CameraLidarPreview& state, const std::filesystem::path& file
   state.show_road = true;
   state.show_bev = false;
   state.show_points = false;
-  state.show_boxes = !state.bundled_labels.empty() && !state.report;
+  state.show_boxes = state.frame.dataset != "argoverse2" && !state.bundled_labels.empty() && !state.report;
   state.project_boxes = true;
   state.show_summary = false;
   state.results_error.clear();
@@ -618,8 +618,11 @@ void LoadRoadReport(CameraLidarPreview& state, const std::filesystem::path& file
 void StartRoadReport(CameraLidarPreview& state, const std::filesystem::path& reports_root)
 {
   const auto root = reports_root.parent_path();
-  report_job.StartRoadLabels(state.session->manifest, root / "road-labels",
-                             root / "datasets" / "nuscenes-road-map-v1.3", state.frame.scene);
+  if (state.frame.dataset == "argoverse2")
+    report_job.StartArgoverse2RoadLabels(state.session->manifest,root / "datasets",root / "road-labels",state.frame.scene);
+  else
+    report_job.StartRoadLabels(state.session->manifest, root / "road-labels",
+                               root / "datasets" / "nuscenes-road-map-v1.3", state.frame.scene);
   state.road_job_scene = state.frame.scene;
   state.results_error.clear();
 }
@@ -696,6 +699,8 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   const auto* summary = state.report ? GetFusionSummary(*state.report) : nullptr;
   if (!summary) state.show_summary = false;
   const bool can_build = state.can_build_report && !reports_root.empty();
+  const bool av2 = state.frame.dataset == "argoverse2";
+  const bool can_build_road = can_build || (av2 && !reports_root.empty());
   if (report_job.Active()) {
     if (state.confirming) {
       ImGui::TextDisabled("Checking LiDAR detections against six camera views...");
@@ -703,7 +708,8 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
       if (ImGui::Button("Stop")) report_job.Cancel();
     } else if (state.road_job_scene.empty()) ImGui::TextDisabled("Preparing report...");
     else {
-      ImGui::TextDisabled("Preparing road labels for %s", state.road_job_scene.c_str());
+      const auto status = report_job.SurroundProgress();
+      ImGui::TextDisabled("%s",status.empty() ? "Preparing road labels…" : status.c_str());
       SameLineIfFits("Stop");
       if (ImGui::Button("Stop")) report_job.Cancel();
     }
@@ -721,7 +727,8 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   if (ImGui::BeginItemTooltip()) {
     ImGui::TextUnformatted(can_build ? "Open a Studio report, nuScenes prediction JSON, or LCF3D provenance.json."
                                      : "Open a Studio comparison report JSON.");
-    if (can_build) ImGui::TextUnformatted("Road label reports and devkit evaluation provenance.json also open here.");
+    if (can_build_road) ImGui::TextUnformatted("You can also open road label reports here.");
+    if (can_build) ImGui::TextUnformatted("You can also open devkit evaluation provenance.json.");
     if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
     ImGui::EndTooltip();
   }
@@ -760,7 +767,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
       }
     }
   }
-  if (can_build && !state.road_frame) {
+  if (can_build_road && !state.road_frame && state.road_job_scene.empty()) {
     constexpr char label[] = "Build road labels";
     SameLineIfFits(label);
     if (ImGui::Button(label)) {
@@ -770,7 +777,8 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
         state.results_error = problem.what();
       }
     }
-    ImGui::SetItemTooltip("Generate labels for this scene. First use downloads the 399 MB nuScenes map expansion.");
+    ImGui::SetItemTooltip("%s",av2 ? "Project the original 3D lane markings, crossings and drivable area for this log."
+                                  : "First use downloads the 399 MB nuScenes map expansion.");
   } else if (state.road_frame) {
     constexpr char label[] = "Road labels";
     SameLineIfWidthFits(CheckboxWidth(label));
@@ -1223,15 +1231,25 @@ void DrawRoadLegend(const RoadLabelFrame& road, bool bev = false)
     ImGui::TextDisabled("No mapped road features in this camera.");
     return;
   }
-  for (std::size_t i = 0; i < std::size(RoadStyles); ++i) {
-    const auto& style = RoadStyles[i];
-    if (i) SameLineIfWidthFits(ImGui::CalcTextSize(style.label).x);
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(style.color), "%s", style.label);
+  std::array<bool,std::size(RoadStyles)> present{};
+  if (bev) {
+    for (const auto& segment : road.bev_vectors) present[static_cast<std::size_t>(segment.layer)] = true;
+  } else {
+    for (const auto& segment : road.segments) present[static_cast<std::size_t>(segment.layer)] = true;
   }
-  if (bev) return;
+  bool first = true;
+  for (std::size_t i = 0; i < std::size(RoadStyles); ++i) {
+    if (!present[i]) continue;
+    const auto& style = RoadStyles[i];
+    if (!first) SameLineIfWidthFits(ImGui::CalcTextSize(style.label).x);
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(style.color), "%s", style.label);
+    first = false;
+  }
+  if (bev || std::none_of(road.segments.begin(),road.segments.end(),[](const auto& segment) { return segment.depth_occluded; }))
+    return;
   SameLineIfWidthFits(ImGui::CalcTextSize("Depth hint").x);
   ImGui::TextDisabled("Depth hint");
-  ImGui::SetItemTooltip("Faint marks have nearer LiDAR returns. The map uses a flat ground plane.");
+  ImGui::SetItemTooltip("Faint marks have nearer LiDAR returns.");
 }
 
 void DrawRoadSegments(const RoadLabelFrame& road, ImDrawList& draw, ImVec2 origin, float scale)
@@ -1380,7 +1398,7 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
     next.show_road = cached->show_road;
     if (next.show_road && !next.road_reports.empty()) {
       next.show_points = false;
-      next.show_boxes = !next.bundled_labels.empty() && !next.report;
+      next.show_boxes = next.frame.dataset != "argoverse2" && !next.bundled_labels.empty() && !next.report;
     }
     ReadPreviewFrameResults(next);
   }

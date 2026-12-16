@@ -9,6 +9,7 @@
 #include <cmath>
 #include <fstream>
 #include <stdexcept>
+#include <string_view>
 
 namespace perception {
 using nlohmann::json;
@@ -17,10 +18,12 @@ namespace fs = std::filesystem;
 struct RoadLabelReport {
   fs::path root;
   json report;
+  std::string_view dataset;
 };
 
 namespace {
 constexpr char ReportType[] = "NuScenesRoadLabels";
+constexpr char ArgoverseReportType[] = "Argoverse2RoadLabels";
 constexpr char ArchiveHash[] = "9dbc80a095b6b28d9b79fc9a43471a750dc92ca78c6d0db288fd92b34be5a144";
 constexpr int GridSize = 320;
 
@@ -84,11 +87,13 @@ const json* FindFrameRow(const RoadLabelReport& report, const SessionFrame& fram
   const auto& frames = report.report.at("frames");
   const auto match = frames.find(frame.token);
   if (match == frames.end()) return nullptr;
-  if (frame.dataset != "nuscenes" || !frame.timestamp_ns ||
+  if (frame.dataset != report.dataset || !frame.timestamp_ns ||
       match->at("scene") != frame.scene || match->at("timestamp_ns") != *frame.timestamp_ns)
     throw std::runtime_error("The road labels do not match this frame.");
-  if (frame.token.size() != 32 || frame.token.find_first_not_of("0123456789abcdef") != std::string::npos)
-    throw std::runtime_error("Invalid nuScenes LiDAR token for road labels.");
+  const bool valid_token = report.dataset == "nuscenes"
+    ? frame.token.size() == 32 && frame.token.find_first_not_of("0123456789abcdef") == std::string::npos
+    : frame.token == std::to_string(*frame.timestamp_ns);
+  if (!valid_token) throw std::runtime_error("Invalid LiDAR token for road labels.");
   const auto relative = fs::path("bev") / (frame.token + ".png");
   if (match->at("bev_drivable") != relative.generic_u8string())
     throw std::runtime_error("The road label mask path does not match this frame.");
@@ -178,7 +183,8 @@ bool IsRoadLabelReport(const fs::path& file)
   std::array<char, 256> header;
   input.read(header.data(), header.size());
   const std::string_view prefix(header.data(), static_cast<std::size_t>(input.gcount()));
-  return prefix.find("\"type\"") != prefix.npos && prefix.find("\"NuScenesRoadLabels\"") != prefix.npos;
+  return prefix.find("\"type\"") != prefix.npos &&
+         (prefix.find(ReportType) != prefix.npos || prefix.find(ArgoverseReportType) != prefix.npos);
 }
 
 std::shared_ptr<const RoadLabelReport> ReadRoadLabelReport(const fs::path& file, const PreparedSession& session)
@@ -189,15 +195,30 @@ std::shared_ptr<const RoadLabelReport> ReadRoadLabelReport(const fs::path& file,
     throw std::runtime_error("The road label report is unreadable or too large.");
   std::ifstream input(file, std::ios::binary);
   auto document = json::parse(input);
-  if (!document.is_object() || document.at("type") != ReportType || document.at("schema_version") != 1 ||
-      document.at("map").at("archive_sha256") != ArchiveHash ||
+  if (!document.is_object() || document.at("schema_version") != 1 ||
       document.at("bev").at("shape") != json::array({GridSize, GridSize}) ||
       document.at("bev").at("cell_m") != .25 ||
       !document.at("frames").is_object() || document.at("frames").empty())
-    throw std::runtime_error("Unsupported nuScenes road label report.");
+    throw std::runtime_error("Unsupported road label report.");
+  const auto& type = document.at("type");
+  const auto& map = document.at("map");
+  std::string_view dataset;
+  if (type == ReportType && map.at("archive_sha256") == ArchiveHash) dataset = "nuscenes";
+  else if (type == ArgoverseReportType) {
+    dataset = "argoverse2";
+    const auto& log = map.at("log_id");
+    const auto& hashes = map.at("files_sha256");
+    if (!hashes.is_object() || hashes.size() != 3 ||
+        !std::all_of(hashes.begin(),hashes.end(),[](const auto& row) {
+          const auto& hash = row.template get_ref<const std::string&>();
+          return hash.size() == 64 && hash.find_first_not_of("0123456789abcdef") == std::string::npos;
+        }) || !std::all_of(document.at("frames").begin(),document.at("frames").end(),[&](const auto& row) {
+          return row.at("scene") == log;
+        })) throw std::runtime_error("Invalid Argoverse 2 map provenance.");
+  } else throw std::runtime_error("Unsupported road label map source.");
   if (!RoadRecordingMatches(document, session.manifest))
     throw std::runtime_error("The road labels belong to a different recording.");
-  return std::make_shared<RoadLabelReport>(RoadLabelReport{file.parent_path(), std::move(document)});
+  return std::make_shared<RoadLabelReport>(RoadLabelReport{file.parent_path(), std::move(document),dataset});
 }
 
 std::optional<RoadLabelFrame> FindRoadLabels(const RoadLabelReport& report, const SessionFrame& frame,
@@ -255,7 +276,7 @@ std::string ExportRoadLabelSubset(const RoadLabelReport& source, const PreparedS
   }
   if (!RoadRecordingMatches(report, source_manifest))
     throw std::runtime_error("The prepared recording changed during the road label export.");
-  nlohmann::ordered_json subset{{"type", ReportType}, {"schema_version", 1},
+  nlohmann::ordered_json subset{{"type", report.at("type")}, {"schema_version", 1},
     {"prepared_sha256", FileDigest(exported.manifest)}, {"source_prepared_sha256", report.at("prepared_sha256")},
     {"map", report.at("map")}, {"bev", bev}, {"visibility", report.at("visibility")}, {"frames", std::move(rows)}};
   if (report.contains("prepared_scene")) subset["source_prepared_scene"] = report.at("prepared_scene");

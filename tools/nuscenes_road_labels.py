@@ -182,8 +182,9 @@ def sample_edges(lines):
 
 
 def clip_ego_edges(lines):
-    start = lines[:, 0]
-    delta = lines[:, 1] - start
+    start_all = lines[:, 0]
+    delta_all = lines[:, 1] - start_all
+    start,delta = start_all[:,:2],delta_all[:,:2]
     parallel = delta == 0
     outside = np.any(parallel & (np.abs(start) > HALF_M), axis=1)
     with np.errstate(divide="ignore", invalid="ignore"):
@@ -192,8 +193,9 @@ def clip_ego_edges(lines):
     first = np.maximum(0, np.where(parallel, -np.inf, np.minimum(enter, leave)).max(axis=1))
     last = np.minimum(1, np.where(parallel, np.inf, np.maximum(enter, leave)).min(axis=1))
     keep = ~outside & (last > first) & np.any(~parallel, axis=1)
-    selected = start[keep, None] + delta[keep, None] * np.stack((first[keep], last[keep]), axis=1)[..., None]
-    return np.clip(selected, -HALF_M, HALF_M)
+    selected = start_all[keep, None] + delta_all[keep, None] * np.stack((first[keep], last[keep]), axis=1)[..., None]
+    selected[...,:2] = np.clip(selected[...,:2], -HALF_M, HALF_M)
+    return selected
 
 
 def project_edges(optical, intrinsic, size, depth, count):
