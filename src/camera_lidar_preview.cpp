@@ -188,7 +188,8 @@ struct CameraLidarPreview {
   std::string error;
   std::string boxes_error;
   std::string image_labels_error;
-  std::string image_label_to_review;
+  std::optional<CameraImageLabel> picked_image_label;
+  std::string followed_image_label;
   std::string results_error;
   std::string road_error;
   std::string crop_error;
@@ -213,6 +214,7 @@ struct CameraLidarPreview {
   bool mount_only_points = false;
   bool show_boxes = true;
   bool show_image_labels = false;
+  bool refocus_image_label = false;
   bool confirming = false;
   bool show_names = true;
   bool show_missed = true;
@@ -484,6 +486,7 @@ void SetCamera(CameraLidarPreview& state, std::size_t camera)
   if (state.camera == camera) return;
   state.camera = camera;
   state.image_view.Reset();
+  state.refocus_image_label = !state.followed_image_label.empty();
   state.highlighted_box.clear();
   state.texture = {};
   state.playback.reset();
@@ -518,6 +521,8 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
       state.frame.cameras[state.camera].channel != cameras[camera].channel) {
     state.image_view.Reset();
   }
+  if (frame.scene != state.frame.scene || frame.dataset != state.frame.dataset) state.followed_image_label.clear();
+  state.refocus_image_label = !state.followed_image_label.empty();
   state.camera = camera;
   if (state.preferred_camera.empty()) state.preferred_camera = cameras[state.camera].channel;
 
@@ -1794,7 +1799,8 @@ void DrawImageLabelBoxes(CameraLidarPreview& state, const CameraImageLabelView& 
     const auto& box = label.box;
     const ImVec2 first{origin.x + float(box[0])*scale,origin.y + float(box[1])*scale};
     const ImVec2 last{origin.x + float(box[2])*scale,origin.y + float(box[3])*scale};
-    draw.AddRect(first,last,color,0.f,0,1.5f);
+    const bool followed = label.id == state.followed_image_label;
+    draw.AddRect(first,last,followed ? IM_COL32(245,248,253,255) : color,0.f,0,followed ? 2.5f : 1.5f);
     if (inspect && mouse.x >= first.x && mouse.x <= last.x && mouse.y >= first.y && mouse.y <= last.y) {
       const double area = (box[2] - box[0]) * (box[3] - box[1]);
       if (area < smallest) {
@@ -1804,31 +1810,71 @@ void DrawImageLabelBoxes(CameraLidarPreview& state, const CameraImageLabelView& 
     }
   }
   if (!hovered) return;
-  const bool can_review = !report_job.Active();
-  if (can_review && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+  if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
     state.playback.reset();
-    state.image_label_to_review = hovered->id;
+    state.picked_image_label = *hovered;
     ImGui::OpenPopup("##ImageLabelActions");
   }
   if (ImGui::BeginTooltip()) {
     ImGui::TextUnformatted(hovered->class_name.c_str());
     ImGui::Text("Object ID %s",hovered->id.c_str());
-    if (can_review) ImGui::TextDisabled("Right-click to review the source 3D box");
+    ImGui::TextDisabled("Right-click for object actions");
     ImGui::EndTooltip();
   }
 }
 
-void DrawImageLabelActions(CameraLidarPreview& state)
+void FocusImageLabel(CameraLidarPreview& state,const CameraImageLabel& label,ImVec2 area,ImVec2 source_size)
+{
+  const auto& box = label.box;
+  const std::array<float,4> bounds{float(box[0]/source_size.x),float(box[1]/source_size.y),
+                                  float(box[2]/source_size.x),float(box[3]/source_size.y)};
+  state.image_view.Focus(state.texture,area,bounds,source_size);
+}
+
+void DrawImageLabelActions(CameraLidarPreview& state,ImVec2 area,ImVec2 source_size)
 {
   if (!ImGui::BeginPopup("##ImageLabelActions")) return;
-  if (ImGui::MenuItem("Review source 3D box…",nullptr,false,!report_job.Active())) {
+  const auto& label = state.picked_image_label;
+  if (label && ImGui::MenuItem("Zoom to box")) {
+    state.followed_image_label.clear();
+    FocusImageLabel(state,*label,area,source_size);
+  }
+  const bool following = label && state.followed_image_label == label->id;
+  if (label && ImGui::MenuItem("Follow object",nullptr,following)) {
+    state.followed_image_label = following ? std::string{} : label->id;
+    state.refocus_image_label = !following;
+  }
+  std::vector<std::size_t> other_views;
+  if (label && state.image_labels) {
+    for (std::size_t index = 0; index < state.frame.cameras.size(); ++index) {
+      if (index == state.camera) continue;
+      const auto& camera = state.frame.cameras[index];
+      const auto found = state.image_labels->find({state.frame.scene,state.frame.token,camera.channel});
+      if (found != state.image_labels->end() &&
+          std::any_of(found->second.boxes.begin(),found->second.boxes.end(),
+                      [&](const auto& box) { return box.id == label->id; })) {
+        other_views.push_back(index);
+      }
+    }
+  }
+  if (!other_views.empty() && ImGui::BeginMenu("Follow in camera")) {
+    for (const auto index : other_views) {
+      if (ImGui::MenuItem(state.frame.cameras[index].channel.c_str())) {
+        state.followed_image_label = label->id;
+        state.selected_box_camera = BoxCameraSelection{index,{}};
+      }
+    }
+    ImGui::EndMenu();
+  }
+  if (label && ImGui::MenuItem("Review source 3D box…",nullptr,false,!report_job.Active())) {
     try {
       const auto root = LocalSessionLabels(*state.session);
       if (root.empty()) throw std::runtime_error("The original 3D labels are unavailable for this capture.");
       const auto& camera = state.frame.cameras[state.camera].channel;
-      OpenProjectedLabelReview(state.session,state.frame_index,root,camera,state.image_label_to_review,
+      OpenProjectedLabelReview(state.session,state.frame_index,root,camera,label->id,
         [session=state.session, use_in_3d=state.use_in_3d, labels=state.image_labels,
-         points=state.show_points, view=state.image_view, camera](std::size_t frame, std::string_view selected_camera) {
+         points=state.show_points, view=state.image_view, camera, scene=state.frame.scene,
+         followed=state.followed_image_label](std::size_t frame, std::string_view selected_camera) {
           OpenCameraLidarPreview(session,frame,selected_camera,use_in_3d);
           preview->show_points = points;
           preview->show_boxes = false;
@@ -1836,6 +1882,8 @@ void DrawImageLabelActions(CameraLidarPreview& state)
           preview->show_image_labels = !preview->image_labels_file.empty();
           preview->image_labels = labels;
           if (selected_camera == camera) preview->image_view = view;
+          if (preview->frame.scene == scene) preview->followed_image_label = followed;
+          preview->refocus_image_label = !preview->followed_image_label.empty();
         });
       state.opening_review = true;
     } catch (const std::exception& error) { state.results_error = error.what(); }
@@ -1863,6 +1911,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   const auto [width, height] = camera.geometry->image_size;
   const ImVec2 source_size{float(width),float(height)};
   const CameraImageLabelView* image_labels = nullptr;
+  const CameraImageLabel* followed = nullptr;
   if (state.show_image_labels) {
     if (!state.image_labels_error.empty()) {
       ImGui::TextWrapped("%s",state.image_labels_error.c_str());
@@ -1873,6 +1922,17 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
                           image_labels ? image_labels->boxes.size() : std::size_t{0});
     } else {
       ImGui::TextDisabled("Loading projected 2D labels…");
+    }
+    if (image_labels && !state.followed_image_label.empty()) {
+      const auto object = std::find_if(image_labels->boxes.begin(),image_labels->boxes.end(),[&](const auto& row) {
+        return row.id == state.followed_image_label;
+      });
+      if (object != image_labels->boxes.end()) followed = &*object;
+    }
+    if (!state.followed_image_label.empty()) {
+      const auto status = followed ? "Following " + followed->class_name : "Object missing from this view";
+      SameLineIfWidthFits(ImGui::CalcTextSize(status.c_str()).x);
+      ImGui::TextDisabled("%s",status.c_str());
     }
   }
   double first{}, span = 1.;
@@ -1890,6 +1950,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   const float fit = std::min(available.x / width, available.y / height);
   if (fit <= 0.f) return;
   const ImVec2 size{width * fit, height * fit};
+  if (followed && std::exchange(state.refocus_image_label,false)) FocusImageLabel(state,*followed,size,source_size);
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - size.x) * .5f);
   const auto view = state.image_view.Draw(state.texture,size,ImGuiButtonFlags_MouseButtonLeft,source_size);
   if (!view) return;
@@ -1919,7 +1980,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   if (image_labels) DrawImageLabelBoxes(state,*image_labels,*draw,origin,scale);
   draw->PopClipRect();
   DrawBoxActions(state,crop_root,size,source_size);
-  DrawImageLabelActions(state);
+  DrawImageLabelActions(state,size,source_size);
 }
 
 void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& crop_root)
@@ -2314,6 +2375,10 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   DrawPointAlignment(state,camera);
   DrawCameraFrameExport(state,reports_root);
   DrawCameraCocoExport(state);
+  if (state.show_image_labels && !state.followed_image_label.empty()) {
+    SameLineIfFits("Stop following");
+    if (ImGui::SmallButton("Stop following")) state.followed_image_label.clear();
+  }
   if (state.image_view.IsZoomed()) {
     SameLineIfFits("Reset zoom");
     if (ImGui::SmallButton("Reset zoom")) state.image_view.Reset();
