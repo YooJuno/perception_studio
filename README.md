@@ -86,6 +86,8 @@ AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과
 
 **Follow object**로 재생 중 같은 객체 ID의 2D 박스를 화면 중심에 유지. **Follow in camera**에서는 같은 프레임에 그 ID가 기록된 다른 카메라로 이동. **Stop following**으로 따라가기 종료.
 
+**Classes**에서 영상에 표시할 객체 종류를 선택. 표시 건수와 해당 프레임의 전체 2D 라벨 건수를 함께 확인.
+
 AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모델의 3D 박스를 YOLOX-s의 2D 검출과 비교. 한 카메라에서라도 같은 범주의 박스가 IoU 0.30 이상으로 겹치면 기존 3D 위치와 점수를 유지. 확인된 3D 박스에 마우스를 올리면 그 카메라의 2D 박스와 신뢰도·IoU를 표시. 결과표에서 오검출과 추가 미검출을 함께 확인. 최근 검수 결과는 **Tools → Driving examples → Argoverse 2 · Camera + LiDAR detection**에서 다시 열기. [YOLOX 원본 구현](https://github.com/Megvii-BaseDetection/YOLOX)
 
 **Tools → Tracks → Static map and objects…**에서 공식 트랙을 불러와 **Create filtered recording**. 차량·보행자의 세계 좌표 이동을 확인해 해당 박스 내부의 점을 제거. 같은 156개 주행 자세로 만든 **Original / Filtered** 지도를 전환하고, **Open filtered session**으로 필터링한 스캔을 다시 열 수 있음.
