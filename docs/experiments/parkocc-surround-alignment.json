@@ -141,5 +141,25 @@
       }
     ],
     "scope": "Automatic texture candidates. Restrict both projections to nearby observed LiDAR floor and reject nearer elevated returns; candidate subsets differ."
+  },
+  "local_lidar_map": {
+    "dataset_frame": 864,
+    "resolution_m": 0.2,
+    "canvas": [
+      100,
+      100
+    ],
+    "height_above_floor_m": [
+      0.2,
+      1.65
+    ],
+    "floor_cells": 757,
+    "obstacle_cells": 1251,
+    "unknown_cells": 7992,
+    "origin_xy_yaw": [
+      -10.0,
+      -10.0,
+      0.0
+    ]
   }
 }

@@ -329,6 +329,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **LiDAR-supported matches**는 대응점 양쪽 근처에 바닥 반사점이 있는 후보만 표시. 같은 영상 위치에 더 가까운 높은 반사점이 있으면 제외. 한 프레임 검사와 구간 그래프에서 필터를 전환해 후보 수와 오프셋 분포 비교. ParkOcc의 앞·좌 카메라 후보 185개 중 89개에 바닥 근거가 확인됨. [카메라 쌍별 집계](docs/experiments/parkocc-surround-alignment.json)
 
+**LiDAR map**은 현재 ParkOcc 프레임을 20 cm 격자로 표시. **Obstacle height**에서 바닥 기준 최소·최대 높이를 조절. 흰색은 바닥 반사점이 있는 셀, 검은색은 지정 높이의 장애물 반사점이 있는 셀, 회색은 미확인 셀. **Export map**은 로컬 좌표(+x 전방, +y 왼쪽)의 PGM·YAML과 측정 범위를 저장. [Nav2 지도 파일 형식](https://github.com/ros-navigation/navigation2/blob/main/nav2_map_server/README.md)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

@@ -57,6 +57,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/surround_tracking_ui.cpp src/surround_review.cpp src/surround_scores.cpp src/surround_near_field_ui.cpp src/surround_profile_ui.cpp
   src/surround_axes_ui.cpp src/surround_overlap_ui.cpp src/parking_sequence_ui.cpp src/parking_gaps_ui.cpp
   src/parking_avm_ui.cpp src/parking_avm_measurements.cpp src/parking_avm_timeline_ui.cpp
+  src/parking_avm_grid.cpp src/parking_avm_grid_ui.cpp
   src/reverse_tracking_ui.cpp src/reverse_maneuver_ui.cpp
   src/navsim_review_ui.cpp src/feedback_review.cpp src/navsim_training_ui.cpp
   src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_run_ui.cpp src/occupancy_forecast_ui.cpp
@@ -151,6 +152,10 @@ if(BUILD_TESTING)
   target_include_directories(perception_parking_measurements_test PRIVATE src "${PERCEPTION_ROOT}/modules/lidar/include")
   target_link_libraries(perception_parking_measurements_test PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)
   add_test(NAME perception_parking_measurements COMMAND perception_parking_measurements_test)
+  add_executable(perception_parking_grid_test tests/check_parking_avm_grid.cpp src/parking_avm_grid.cpp)
+  target_include_directories(perception_parking_grid_test PRIVATE src "${PERCEPTION_ROOT}/modules/lidar/include")
+  target_link_libraries(perception_parking_grid_test PRIVATE nlohmann_json::nlohmann_json)
+  add_test(NAME perception_parking_grid COMMAND perception_parking_grid_test)
   add_test(NAME perception_data COMMAND "${Python3_EXECUTABLE}" -m unittest discover -s tests -v)
   set_tests_properties(perception_data PROPERTIES WORKING_DIRECTORY "${PERCEPTION_ROOT}")
 endif()

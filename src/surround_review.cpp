@@ -6,6 +6,7 @@
 #include "parking_sequence_ui.hpp"
 #include "parking_gaps_ui.hpp"
 #include "parking_avm_ui.hpp"
+#include "parking_avm_grid_ui.hpp"
 #include "parking_avm_timeline_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
@@ -1102,6 +1103,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
+  PollAvmGridExport();
   for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
@@ -1145,6 +1147,7 @@ void Cancel()
 {
   parkingPicker.Cancel();
   avmPicker.Cancel();
+  CancelAvmGridExport();
   for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }

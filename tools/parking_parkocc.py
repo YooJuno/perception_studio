@@ -13,11 +13,13 @@ import yaml
 if __package__:
     from .nuscenes_download import install_lock
     from .parking_data import acquire
+    from .parking_parkocc_grid import elevation_columns
     from .parking_parkocc_support import GroundSupport, image_foreground_ranges
     from .surround_near_field import ground_plane
 else:
     from nuscenes_download import install_lock
     from parking_data import acquire
+    from parking_parkocc_grid import elevation_columns
     from parking_parkocc_support import GroundSupport, image_foreground_ranges
     from surround_near_field import ground_plane
 
@@ -203,6 +205,7 @@ class ParkOccSource:
         xyz = lidar_points(self.lidars[index])
         self.plane, self.ground_source = floor_from_lidar(xyz)
         self.support = GroundSupport(xyz,self.plane,self.canvas,METERS_PER_PIXEL)
+        self.lidar_xyz = xyz
         self.camera_ranges = {}
         points = np.c_[self.xy, self.xy @ self.plane[:2] + self.plane[2]]
         images = {name: cv2.imdecode(np.frombuffer(path.read_bytes(), np.uint8), cv2.IMREAD_COLOR)
@@ -212,6 +215,9 @@ class ParkOccSource:
         self.warped = {name: cam.warp(images[name]) for name,cam in self.cameras.items()}
         self.raw = images
         self.cached_index = index
+
+    def elevation_grid(self):
+        return elevation_columns(self.lidar_xyz,self.plane)
 
     def support_at(self, name, canvas_pixel):
         if name not in self.camera_ranges:

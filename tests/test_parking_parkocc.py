@@ -7,6 +7,7 @@ import numpy as np
 
 from tools import parking_avm_alignment
 from tools.parking_parkocc import floor_from_lidar, lidar_points, project, read_camera
+from tools.parking_parkocc_grid import elevation_columns
 from tools.parking_parkocc_support import GroundSupport, image_foreground_ranges
 
 
@@ -62,3 +63,9 @@ class ParkOccGroundTests(unittest.TestCase):
                                               np.array([True,True]), center, (60,60))
         self.assertAlmostEqual(foreground[3,3],np.linalg.norm(support.foreground[0]),places=6)
         self.assertEqual(support.status(point,camera,center,foreground),"foreground_return")
+
+    def test_grid_keeps_a_height_gap_and_excludes_the_vehicle(self):
+        xyz = np.array([[2.41,-3.09,-1.98], [2.41,-3.09,-1.38], [0.,0.,-1.8], [11.,0.,-1.3]])
+        report = elevation_columns(xyz,np.array([0.,0.,-2.]))
+        self.assertEqual(report["resolution_m"],.2)
+        self.assertEqual(report["columns"],[[3437,True,[20,620]]])

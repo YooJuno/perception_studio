@@ -1,4 +1,5 @@
 #include "parking_avm_ui.hpp"
+#include "parking_avm_grid_ui.hpp"
 #include "parking_avm_measurements.hpp"
 #include "industrial_image.hpp"
 #include "perception/workspace.hpp"
@@ -26,7 +27,7 @@ struct State {
   fs::path folder, maskPath, storage;
   cv::Mat mask;
   int pair{}, match{};
-  bool overview{}, manual{}, groundOnly{true};
+  bool overview{}, map{}, manual{}, groundOnly{true};
   std::array<std::optional<Point>, 2> marks;
   std::vector<AvmMeasurement> saved;
   std::optional<AvmMeasurement> pending;
@@ -104,7 +105,7 @@ void RestoreMeasurement(State& state, const Json& report)
   if (!state.pending || state.pending->frame != report.at("frame").get<int>() ||
       (!state.pending->frameDigest.empty() && !report.contains("frame_source_sha256"))) return;
   const auto entry = std::exchange(state.pending, {}).value();
-  state.overview = false;
+  state.overview = state.map = false;
   state.manual = true;
   state.pair = entry.pair;
   state.match = 0;
@@ -178,7 +179,7 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path
   if (requestedPair >= 0) {
     state.pair = requestedPair;
     state.match = 0;
-    state.manual = state.overview = false;
+    state.manual = state.overview = state.map = false;
     state.pending.reset();
     state.marks = {};
     state.status.clear();
@@ -191,9 +192,17 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path
     state.status.clear();
   }
   SameLineIfFits("Surround view");
-  ImGui::Checkbox("Surround view", &state.overview);
+  if (ImGui::Checkbox("Surround view",&state.overview) && state.overview) state.map = false;
+  if (report.value("lidar_grid",false)) {
+    SameLineIfFits("LiDAR map");
+    if (ImGui::Checkbox("LiDAR map",&state.map) && state.map) state.overview = false;
+  }
   SavedMeasurements(state, report, busy, openFrame);
   RestoreMeasurement(state, report);
+  if (state.map && report.value("lidar_grid",false)) {
+    DrawAvmGrid(report,folder,photo);
+    return;
+  }
   const auto& pair = report.at("pairs").at(state.pair);
   if (state.overview) {
     const auto canvas = report.at("canvas").get<std::array<int, 2>>();

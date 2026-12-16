@@ -165,6 +165,9 @@ def analyze(home, output, local=None, frame=0, parkocc=False):
         )
         if geometry is not None:
             report["geometry"] = geometry
+            grid = source.elevation_grid()
+            (stage / "lidar-grid.json").write_text(json.dumps(grid,separators=(",", ":")),encoding="utf-8")
+            report["lidar_grid"] = True
         (stage / "report.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
         stage.rename(output)
 
