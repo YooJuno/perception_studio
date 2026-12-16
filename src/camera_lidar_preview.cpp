@@ -7,6 +7,7 @@
 #include "camera_point_projection.hpp"
 #include "fusion_report_job.hpp"
 #include "fusion_results.hpp"
+#include "image_viewport.hpp"
 #include "industrial_image.hpp"
 #include "occtrack360_ego_path_view.hpp"
 #include "perception/lidar_session.hpp"
@@ -120,6 +121,7 @@ struct LoadedRoadReport {
 
 struct BoxActions {
   ReviewBox box;
+  std::array<float,4> bounds;
   std::string annotation, dataset_track;
   std::optional<double> score;
   std::size_t frame{}, camera{}, points{};
@@ -149,6 +151,7 @@ struct CameraLidarPreview {
   std::unique_ptr<studio::render::Renderer> renderer;
   studio::render::Texture texture;
   studio::render::Texture road_texture;
+  ImageViewport image_view;
   std::vector<ProjectedPoint> points;
   std::optional<PointProjectionShift> point_shift;
   std::shared_ptr<const FusionReport> report;
@@ -212,6 +215,7 @@ struct CameraReturn {
   std::optional<IssueReview> issue;
   std::filesystem::path saved_crop;
   bool points, boxes, names, missed, ego_path, mount_only_points;
+  ImageViewport image_view;
 };
 
 struct CachedPreviewReport {
@@ -382,6 +386,7 @@ void SetCamera(CameraLidarPreview& state, std::size_t camera)
 {
   if (state.camera == camera) return;
   state.camera = camera;
+  state.image_view.Reset();
   state.highlighted_box.clear();
   state.texture = {};
   state.playback.reset();
@@ -411,7 +416,12 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
     return !AvailableCamera(camera);
   }), cameras.end());
   if (cameras.empty()) throw std::runtime_error("This frame has no calibrated camera image available.");
-  state.camera = PreferredCameraIndex(state, cameras);
+  const auto camera = PreferredCameraIndex(state, cameras);
+  if (frame.scene != state.frame.scene || state.frame.cameras.empty() ||
+      state.frame.cameras[state.camera].channel != cameras[camera].channel) {
+    state.image_view.Reset();
+  }
+  state.camera = camera;
   if (state.preferred_camera.empty()) state.preferred_camera = cameras[state.camera].channel;
 
   state.frame = std::move(frame);
@@ -1411,8 +1421,7 @@ void DrawBoxNames(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVe
   }
 }
 
-void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float scale, float thickness,
-               bool can_export)
+void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float scale, float thickness)
 {
   const auto mouse = ImGui::GetMousePos();
   const double x = (mouse.x - origin.x) / scale;
@@ -1459,15 +1468,17 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
   if (state.scan && !hovered->lidar_returns)
     hovered->lidar_returns = CountLidarPointsInReviewBox(hovered->source,*state.scan);
   const auto point_count = hovered->lidar_returns.value_or(0);
-  const bool can_crop = can_export && point_count > 0;
   const bool can_track = !report_job.Active() && !state.dataset_tracks.empty() &&
                          (hovered->reference || hovered->dataset_annotation);
-  if (!hovered->views) hovered->views = CameraViewsOfReviewBox(state.frame,hovered->source);
-  const bool can_switch = hovered->views->size() > 1;
-  if ((can_crop || can_track || can_switch) && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+  if (ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+    state.playback.reset();
+    if (!hovered->views) hovered->views = CameraViewsOfReviewBox(state.frame,hovered->source);
     const auto annotation = hovered->outcome ? hovered->outcome : hovered->score ? "Detection" : "Dataset label";
     const auto* identity = can_track ? (hovered->reference ? &hovered->reference->box.id : &hovered->source.id) : nullptr;
-    state.box_actions = BoxActions{hovered->source,annotation,identity ? *identity : std::string{},
+    const auto& box = hovered->image.bounds;
+    const auto [width,height] = state.frame.cameras[state.camera].geometry->image_size;
+    const std::array<float,4> bounds{float(box[0]/width),float(box[1]/height),float(box[2]/width),float(box[3]/height)};
+    state.box_actions = BoxActions{hovered->source,bounds,annotation,identity ? *identity : std::string{},
                                    hovered->score,state.frame_index,state.camera,point_count,*hovered->views};
     ImGui::OpenPopup("##BoxActions");
   }
@@ -1485,9 +1496,7 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
     ImGui::Text("Object ID %s",hovered->source.id.c_str());
     ImGui::Text("Box center %.1f m",hovered->range);
     if (hovered->lidar_returns) ImGui::Text("LiDAR points in box %zu",*hovered->lidar_returns);
-    if (can_switch || (can_crop && can_track)) ImGui::TextDisabled("Right-click for object actions");
-    else if (can_crop) ImGui::TextDisabled("Right-click to save object points");
-    else if (can_track) ImGui::TextDisabled("Right-click to review dataset track");
+    ImGui::TextDisabled("Right-click for object actions");
     ImGui::EndTooltip();
   }
 }
@@ -1510,15 +1519,21 @@ void ReturnFromDatasetTrack()
   preview->show_missed = saved->missed;
   preview->show_ego_path = saved->ego_path;
   preview->mount_only_points = saved->mount_only_points;
+  preview->image_view = saved->image_view;
 }
 
-void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop_root)
+void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop_root, ImVec2 area, ImVec2 source_size)
 {
   if (!ImGui::BeginPopup("##BoxActions")) return;
   const auto& selection = state.box_actions;
   if (selection && state.frame_index == selection->frame && state.camera == selection->camera) {
     ImGui::Text("%s · %zu points",selection->box.label.c_str(),selection->points);
-    if (state.scan && selection->points && !crop_root.empty() && ImGui::MenuItem("Save object point cloud")) {
+    if (ImGui::MenuItem("Zoom to object")) {
+      state.image_view.Focus(state.texture,area,selection->bounds,source_size);
+      state.highlighted_box = selection->box.id;
+    }
+    if (state.scan && selection->points && !crop_root.empty() &&
+        ImGui::MenuItem("Save object point cloud",nullptr,false,!report_job.Active())) {
       try {
         state.saved_crop = ExportReviewBoxCrop(crop_root,state.frame,selection->box,*state.scan,
           state.frame.cameras[state.camera].channel,selection->annotation,selection->score);
@@ -1529,7 +1544,7 @@ void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop
       try {
         CameraReturn back{state.session,state.frame_index,state.frame.cameras[state.camera].channel,state.use_in_3d,
                           state.issue,state.saved_crop,state.show_points,state.show_boxes,state.show_names,state.show_missed,
-                          state.show_ego_path,state.mount_only_points};
+                          state.show_ego_path,state.mount_only_points,state.image_view};
         OpenDatasetTrackObservation(state.session,state.dataset_tracks,selection->dataset_track,state.frame_index,
                                     ReturnFromDatasetTrack);
         camera_return = std::move(back);
@@ -1664,6 +1679,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
     }
   }
   const auto [width, height] = camera.geometry->image_size;
+  const ImVec2 source_size{float(width),float(height)};
   double first{}, span = 1.;
   if (state.show_points && !state.points.empty()) {
     const auto [near, far] = std::minmax_element(state.points.begin(), state.points.end(),
@@ -1676,33 +1692,36 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   }
 
   const auto available = ImGui::GetContentRegionAvail();
-  const float scale = std::min(available.x / width, available.y / height);
-  if (scale <= 0.f) return;
-  const ImVec2 size{width * scale, height * scale};
+  const float fit = std::min(available.x / width, available.y / height);
+  if (fit <= 0.f) return;
+  const ImVec2 size{width * fit, height * fit};
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - size.x) * .5f);
-  ImGui::Image(ImTextureID(state.texture.handle), size);
+  const auto view = state.image_view.Draw(state.texture,size,ImGuiButtonFlags_MouseButtonLeft,source_size);
+  if (!view) return;
   if (!state.show_points && !state.show_boxes && !road) return;
 
-  const auto origin = ImGui::GetItemRectMin();
+  const auto [origin,scale] = *view;
+  const auto clip_min = ImGui::GetItemRectMin(), clip_max = ImGui::GetItemRectMax();
   const float radius = std::clamp(size.x / 700.f, 1.f, 2.f);
   auto* draw = ImGui::GetWindowDrawList();
-  draw->PushClipRect(origin, ImGui::GetItemRectMax(), true);
+  draw->PushClipRect(clip_min,clip_max,true);
   if (road) DrawRoadSegments(*road, *draw, origin, scale);
   if (state.show_points) {
     for (const auto& p : state.points) {
       const double t = (p.range - first) / span;
       const float x = origin.x + p.x * scale, y = origin.y + p.y * scale;
+      if (x + radius < clip_min.x || x - radius > clip_max.x || y + radius < clip_min.y || y - radius > clip_max.y) continue;
       const auto color = IM_COL32(255 - int(t * 145), 173 + int(t * 42), 54 + int(t * 197), 235);
       draw->AddRectFilled({x - radius, y - radius}, {x + radius, y + radius}, color);
     }
   }
   if (state.show_boxes) {
-    DrawBoxes(state,*draw,origin,scale,state.issue ? 2.5f : 1.5f,!crop_root.empty() && !report_job.Active());
+    DrawBoxes(state,*draw,origin,scale,state.issue ? 2.5f : 1.5f);
     if (state.show_names && state.results && state.results->fusion && !state.issue)
       DrawBoxNames(state.boxes, *draw, origin, scale);
   }
   draw->PopClipRect();
-  DrawBoxActions(state,crop_root);
+  DrawBoxActions(state,crop_root,size,source_size);
 }
 
 void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& crop_root)
@@ -2001,6 +2020,10 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   }
   DrawPointAlignment(state,camera);
   DrawCameraFrameExport(state,reports_root);
+  if (state.image_view.IsZoomed()) {
+    SameLineIfFits("Reset zoom");
+    if (ImGui::SmallButton("Reset zoom")) state.image_view.Reset();
+  }
   if (!state.error.empty() && state.error != state.transition_error) ImGui::TextWrapped("%s", state.error.c_str());
   if (!state.saved_crop.empty()) {
     SameLineIfFits("Copy saved crop path");

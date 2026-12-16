@@ -54,6 +54,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 하단 **Open**에서 준비한 KITTI 또는 nuScenes 녹화의 `frames.jsonl`을 고르고 **Camera + LiDAR**를 누른다. 선택한 카메라 영상에 같은 프레임의 LiDAR 점이 거리별 색으로 표시된다. 카메라를 바꾸거나 점 표시를 끌 수 있으며, 기록에 시각과 공통 시간 기준이 있으면 두 센서의 촬영 시각 차이가 표시된다. 이미 준비 녹화를 연 상태에서는 상단 작업 공간 메뉴의 **Camera + LiDAR preview…**로 다시 연다.
 **Play**로 선택한 카메라와 LiDAR 프레임을 기록 간격대로 재생. 해당 카메라가 없는 프레임은 건너뛰고 같은 녹화 안에서 재생. 프레임 번호를 누르면 입력한 프레임으로 바로 이동.
 영상 디코딩과 점군 읽기는 백그라운드에서 처리하며, 빠르게 이동할 때 마지막으로 고른 프레임만 표시.
+카메라 영상은 휠로 확대하고 드래그로 이동. 객체 박스를 우클릭해 **Zoom to object**로 해당 물체를 확대하고, 더블클릭하거나 **Reset zoom**을 눌러 원래 구도로 복귀.
 
 AV2와 nuScenes처럼 공통 시간 기준과 센서 장착 보정을 제공하는 녹화는 점군 표시 상태에서 **Point alignment**를 열어 비교. **Ego motion compensated**는 두 촬영 시각 사이의 자차 움직임을 반영하고, **Mount calibration only**는 센서 장착 위치와 각도만 적용. **Point shift P95**는 두 투영에서 모두 영상에 들어온 동일 반사점의 이동 거리 95백분위값을 원본 영상 픽셀로 표시. [Argoverse 2 센서와 촬영 시각](https://argoverse.github.io/user-guide/datasets/sensor.html)
 
