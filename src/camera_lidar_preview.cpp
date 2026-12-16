@@ -164,7 +164,7 @@ struct CameraLidarPreview {
   std::vector<ProjectedPoint> points;
   std::optional<PointProjectionShift> point_shift;
   CameraExportRange export_range;
-  std::optional<CameraImageLabels> image_labels;
+  std::shared_ptr<const CameraImageLabels> image_labels;
   std::shared_ptr<const FusionReport> report;
   std::vector<LoadedRoadReport> road_reports;
   std::optional<RoadLabelFrame> road_frame;
@@ -186,6 +186,7 @@ struct CameraLidarPreview {
   std::string error;
   std::string boxes_error;
   std::string image_labels_error;
+  std::string image_label_to_review;
   std::string results_error;
   std::string road_error;
   std::string crop_error;
@@ -218,7 +219,7 @@ struct CameraLidarPreview {
   bool show_road = false;
   bool show_bev = false;
   bool show_ego_path = false;
-  bool opening_track = false;
+  bool opening_review = false;
   bool exporting_frame = false;
   bool return_to_quality = false;
 };
@@ -263,7 +264,9 @@ void PollImageLabels()
   auto pending = std::exchange(pending_image_labels,{});
   try {
     auto labels = pending->labels.get();
-    if (preview && preview->session == pending->session) preview->image_labels = std::move(labels);
+    if (preview && preview->session == pending->session) {
+      preview->image_labels = std::make_shared<const CameraImageLabels>(std::move(labels));
+    }
   } catch (const std::exception& error) {
     if (preview && preview->session == pending->session) preview->image_labels_error = error.what();
   }
@@ -1644,7 +1647,7 @@ void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop
         OpenDatasetTrackObservation(state.session,state.dataset_tracks,selection->dataset_track,state.frame_index,
                                     ReturnFromDatasetTrack);
         camera_return = std::move(back);
-        state.opening_track = true;
+        state.opening_review = true;
       } catch (const std::exception& error) { state.crop_error = error.what(); }
     }
     if (selection->views.size() > 1 && ImGui::BeginMenu("Projected camera views")) {
@@ -1757,7 +1760,8 @@ void DrawRoadMask(CameraLidarPreview& state)
   draw->PopClipRect();
 }
 
-void DrawImageLabelBoxes(const std::vector<CameraImageLabel>& labels, ImDrawList& draw, ImVec2 origin,float scale)
+void DrawImageLabelBoxes(CameraLidarPreview& state, const std::vector<CameraImageLabel>& labels,
+                         ImDrawList& draw, ImVec2 origin,float scale)
 {
   const auto mouse = ImGui::GetMousePos();
   const bool inspect = ImGui::IsItemHovered();
@@ -1776,11 +1780,44 @@ void DrawImageLabelBoxes(const std::vector<CameraImageLabel>& labels, ImDrawList
       }
     }
   }
-  if (hovered && ImGui::BeginTooltip()) {
+  if (!hovered) return;
+  const bool can_review = !report_job.Active();
+  if (can_review && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+    state.playback.reset();
+    state.image_label_to_review = hovered->id;
+    ImGui::OpenPopup("##ImageLabelActions");
+  }
+  if (ImGui::BeginTooltip()) {
     ImGui::TextUnformatted(hovered->class_name.c_str());
     ImGui::Text("Object ID %s",hovered->id.c_str());
+    if (can_review) ImGui::TextDisabled("Right-click to review the source 3D box");
     ImGui::EndTooltip();
   }
+}
+
+void DrawImageLabelActions(CameraLidarPreview& state)
+{
+  if (!ImGui::BeginPopup("##ImageLabelActions")) return;
+  if (ImGui::MenuItem("Review source 3D box…",nullptr,false,!report_job.Active())) {
+    try {
+      const auto root = LocalSessionLabels(*state.session);
+      if (root.empty()) throw std::runtime_error("The original 3D labels are unavailable for this capture.");
+      const auto& camera = state.frame.cameras[state.camera].channel;
+      OpenProjectedLabelReview(state.session,state.frame_index,root,camera,state.image_label_to_review,
+        [session=state.session, use_in_3d=state.use_in_3d, labels=state.image_labels,
+         points=state.show_points, view=state.image_view, camera](std::size_t frame, std::string_view selected_camera) {
+          OpenCameraLidarPreview(session,frame,selected_camera,use_in_3d);
+          preview->show_points = points;
+          preview->show_boxes = false;
+          preview->show_road = false;
+          preview->show_image_labels = !preview->image_labels_file.empty();
+          preview->image_labels = labels;
+          if (selected_camera == camera) preview->image_view = view;
+        });
+      state.opening_review = true;
+    } catch (const std::exception& error) { state.results_error = error.what(); }
+  }
+  ImGui::EndPopup();
 }
 
 void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root)
@@ -1855,9 +1892,10 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
     if (state.show_names && state.results && state.results->fusion && !state.issue)
       DrawBoxNames(state.boxes, *draw, origin, scale);
   }
-  if (image_labels) DrawImageLabelBoxes(*image_labels,*draw,origin,scale);
+  if (image_labels) DrawImageLabelBoxes(state,*image_labels,*draw,origin,scale);
   draw->PopClipRect();
   DrawBoxActions(state,crop_root,size,source_size);
+  DrawImageLabelActions(state);
 }
 
 void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& crop_root)
@@ -2233,7 +2271,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (!state.crop_error.empty()) ImGui::TextWrapped("%s",state.crop_error.c_str());
   const auto crop_root = reports_root.empty() ? std::filesystem::path{} : reports_root.parent_path() / "object-crops";
   DrawCameraContent(state,crop_root);
-  if (state.opening_track) ImGui::CloseCurrentPopup();
+  if (state.opening_review) ImGui::CloseCurrentPopup();
   ImGui::EndPopup();
 }
 

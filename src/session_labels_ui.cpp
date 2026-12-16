@@ -27,9 +27,11 @@ std::vector<std::optional<BoxProjection>> camera_projections;
 std::string error;
 std::string saved_path;
 std::string frame_note;
+std::function<void(std::size_t,std::string_view)> resume_camera;
 bool draft{};
 bool show_review{};
 bool camera_load_failed{};
+bool reveal_selected_box{};
 
 void ApplyFrame(LabelReview next, std::size_t index)
 {
@@ -39,6 +41,7 @@ void ApplyFrame(LabelReview next, std::size_t index)
   texture = {};
   camera_projections.clear();
   camera_load_failed = false;
+  reveal_selected_box = false;
   saved_path.clear();
   frame_note.clear();
   error.clear();
@@ -231,6 +234,8 @@ void DrawBoxEditor()
       const auto label = std::to_string(i + 1) + "   " + box.label + "   " + mark;
       ImGui::PushID(static_cast<int>(i));
       if (ImGui::Selectable(label.c_str(), i == box_index)) box_index = i;
+      ImGui::SetItemTooltip("Object ID %s",box.id.c_str());
+      if (i == box_index && std::exchange(reveal_selected_box,false)) ImGui::SetScrollHereY(.5f);
       ImGui::PopID();
     }
   }
@@ -280,6 +285,7 @@ void OpenLabelReview(std::shared_ptr<const PreparedSession> source, std::size_t 
   session = std::move(source);
   label_root = root;
   comparison_root = comparison;
+  resume_camera = {};
   review.reset();
   saved_path.clear();
   frame_note.clear();
@@ -300,6 +306,32 @@ void OpenLabelReview(std::shared_ptr<const PreparedSession> source, std::size_t 
   } catch (const std::exception& problem) {
     error = problem.what();
   }
+  show_review = true;
+}
+
+void OpenProjectedLabelReview(std::shared_ptr<const PreparedSession> source, std::size_t frame,
+                              const std::filesystem::path& root, std::string_view camera, std::string_view object,
+                              std::function<void(std::size_t,std::string_view)> resume)
+{
+  if (draft) throw std::runtime_error("Finish the open 3D label draft before reviewing another object.");
+  auto next = LoadLabelReview(source->frames.at(frame),root);
+  const auto view = std::find_if(next.cameras.begin(),next.cameras.end(),[&](const auto& entry) {
+    return entry.stream.channel == camera;
+  });
+  const auto box = std::find_if(next.boxes.begin(),next.boxes.end(),[&](const auto& entry) { return entry.id == object; });
+  if (view == next.cameras.end() || box == next.boxes.end()) {
+    throw std::runtime_error("The selected projection has no matching camera and 3D box in this capture.");
+  }
+  const auto selected_camera = static_cast<std::size_t>(view - next.cameras.begin());
+  const auto selected_box = static_cast<std::size_t>(box - next.boxes.begin());
+  session = std::move(source);
+  label_root = root;
+  comparison_root.clear();
+  ApplyFrame(std::move(next),frame);
+  camera_index = selected_camera;
+  box_index = selected_box;
+  reveal_selected_box = true;
+  resume_camera = std::move(resume);
   show_review = true;
 }
 
@@ -360,11 +392,21 @@ void DrawLabelReview()
     }
   }
 
-  if (ImGui::Button(draft ? "Discard draft" : "Close")) {
-    review.reset();
-    session.reset();
-    ReleaseLabelReviewImages();
-    ImGui::CloseCurrentPopup();
+  if (ImGui::Button(draft ? "Discard draft" : resume_camera ? "Back to camera" : "Close")) {
+    try {
+      if (resume_camera && review) {
+        const std::string_view channel = review->cameras.empty() ? std::string_view{} : review->cameras[camera_index].stream.channel;
+        resume_camera(frame_index,channel);
+      }
+      resume_camera = {};
+      draft = false;
+      review.reset();
+      session.reset();
+      ReleaseLabelReviewImages();
+      ImGui::CloseCurrentPopup();
+    } catch (const std::exception& problem) {
+      error = problem.what();
+    }
   }
   if (!saved_path.empty()) {
     ImGui::TextWrapped("%s", saved_path.c_str());

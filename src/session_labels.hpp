@@ -2,6 +2,7 @@
 
 #include "perception/session.hpp"
 
+#include <functional>
 #include <nlohmann/json.hpp>
 #include <memory>
 
@@ -54,6 +55,9 @@ std::filesystem::path ExportLabelReview(const LabelReview& review);
 nlohmann::json LabelReviewSnapshot(const LabelReview& review);
 void OpenLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
                      const std::filesystem::path& root, const std::filesystem::path& comparison = {});
+void OpenProjectedLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
+                              const std::filesystem::path& root, std::string_view camera, std::string_view object,
+                              std::function<void(std::size_t,std::string_view)> resume_camera);
 void DrawLabelReview();
 void ReleaseLabelReviewImages();
 }
