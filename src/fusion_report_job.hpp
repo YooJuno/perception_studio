@@ -34,6 +34,7 @@ public:
   void StartVehicleQuality(const std::filesystem::path& effort, const std::string& draft_digest,
                            const std::filesystem::path& dataset = {});
   void StartParkingClip(const std::filesystem::path& home, const std::filesystem::path& folder);
+  void StartParkingAvm(const std::filesystem::path& home, const std::filesystem::path& source = {}, int frame = 0);
   std::string SurroundProgress() const;
   void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry, bool tracking = false);
   void StartAxes(const std::filesystem::path& home, const std::filesystem::path& source);

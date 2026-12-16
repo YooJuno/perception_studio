@@ -1,0 +1,76 @@
+{
+  "dataset": "Four original real fisheye stills with their supplied fisheye calibration and ground homographies",
+  "upstream": "https://github.com/neozhaoliang/surround-view-system-introduction",
+  "revision": "d7abb757203f608901b461eda4c6a5364e71d0d1",
+  "manifest_sha256": "6bc3fadf426f83a800b824bede5ee7c9022d402c42add38c4af1f7bdbbb1ec0e",
+  "canvas_px": [
+    1200,
+    1600
+  ],
+  "recorded_camera_timestamps_available": false,
+  "protocol": "Use the Vision module's existing ground-plane warp. Measure mutual OpenCV SIFT matches inside both valid masks, with ratio < 0.78, center separation <= 48 px and distinct landmarks at least 3 px apart. Report summary statistics with three or more candidates.",
+  "limits": "Canvas pixel displacement only. Automatic matches are candidates and may include nonplanar objects or ambiguous texture. Timing is unavailable for this four-still example.",
+  "manual_example": {
+    "target": "Upper left corner of the ground calibration board",
+    "cameras": [
+      "front",
+      "left"
+    ],
+    "points_canvas_px": [
+      [
+        302.42,
+        298.79
+      ],
+      [
+        302.42,
+        309.27
+      ]
+    ],
+    "delta_canvas_px": [
+      0.0,
+      10.48
+    ]
+  },
+  "pairs": [
+    {
+      "cameras": [
+        "front",
+        "left"
+      ],
+      "overlap_pixels": 128962,
+      "match_candidates": 14,
+      "median_px": 13.22,
+      "p90_px": 36.047
+    },
+    {
+      "cameras": [
+        "front",
+        "right"
+      ],
+      "overlap_pixels": 155351,
+      "match_candidates": 8,
+      "median_px": 8.041,
+      "p90_px": 11.348
+    },
+    {
+      "cameras": [
+        "back",
+        "left"
+      ],
+      "overlap_pixels": 171369,
+      "match_candidates": 2,
+      "median_px": null,
+      "p90_px": null
+    },
+    {
+      "cameras": [
+        "back",
+        "right"
+      ],
+      "overlap_pixels": 164066,
+      "match_candidates": 2,
+      "median_px": null,
+      "p90_px": null
+    }
+  ]
+}

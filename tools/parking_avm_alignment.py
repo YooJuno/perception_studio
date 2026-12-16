@@ -1,0 +1,131 @@
+"""Review overlaps in a calibrated ground-plane surround view."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import sys
+from tempfile import TemporaryDirectory
+
+import cv2
+import numpy as np
+
+VISION = Path(__file__).resolve().parents[1] / "modules" / "vision" / "python"
+sys.path.insert(0, str(VISION))
+from fetch_examples import fetch_dataset
+from studio_surround import SurroundSource
+
+PAIRS = (("front", "left"), ("front", "right"), ("back", "left"), ("back", "right"))
+
+
+def overlap_crop(a, b, views):
+    x, y = max(a.x, b.x), max(a.y, b.y)
+    right, bottom = min(a.x + a.w, b.x + b.w), min(a.y + a.h, b.y + b.h)
+    if right <= x or bottom <= y:
+        return None
+    sa = np.s_[y-a.y:bottom-a.y, x-a.x:right-a.x]
+    sb = np.s_[y-b.y:bottom-b.y, x-b.x:right-b.x]
+    shared = (a.valid[sa] != 0) & (b.valid[sb] != 0)
+    if not shared.any():
+        return None
+    ys, xs = np.nonzero(shared)
+    crop = np.s_[ys.min():ys.max()+1, xs.min():xs.max()+1]
+    bounds = [int(x+xs.min()), int(y+ys.min()), int(xs.max()-xs.min()+1), int(ys.max()-ys.min()+1)]
+    return bounds, shared[crop], views[a.name][sa][crop], views[b.name][sb][crop]
+
+
+def texture_matches(first, second, shared):
+    # Limit keypoints to shared coverage, away from artificial projection edges.
+    mask = cv2.erode(shared.astype(np.uint8) * 255, np.ones((13, 13), np.uint8),
+                     borderType=cv2.BORDER_CONSTANT, borderValue=0)
+    sift = cv2.SIFT_create(800)
+    points_a, desc_a = sift.detectAndCompute(cv2.cvtColor(first, cv2.COLOR_BGR2GRAY), mask)
+    points_b, desc_b = sift.detectAndCompute(cv2.cvtColor(second, cv2.COLOR_BGR2GRAY), mask)
+    if desc_a is None or desc_b is None or min(len(desc_a), len(desc_b)) < 2:
+        return []
+    matcher = cv2.BFMatcher(cv2.NORM_L2)
+
+    def matches(a, b):
+        return {nearest.queryIdx: nearest.trainIdx for nearest, runner_up in matcher.knnMatch(a, b, k=2)
+                if nearest.distance < .78 * runner_up.distance}
+
+    forward = matches(desc_a, desc_b)
+    reverse = matches(desc_b, desc_a)
+    rows = []
+    for i, j in forward.items():
+        if reverse.get(j) != i:
+            continue
+        a, b = points_a[i].pt, points_b[j].pt
+        distance = float(np.linalg.norm(np.subtract(b, a)))
+        if distance <= 48 and not any(np.linalg.norm(np.subtract(a, row["first"])) < 3 or
+                                      np.linalg.norm(np.subtract(b, row["second"])) < 3 for row in rows):
+            rows.append(dict(first=list(a), second=list(b), separation_px=distance))
+    return sorted(rows, key=lambda row: -row["separation_px"])
+
+
+def save_png(path, image):
+    ok, encoded = cv2.imencode(".png", image)
+    if not ok:
+        raise ValueError(f"Could not save {path.name}")
+    path.write_bytes(encoded.tobytes())
+
+
+def analyze(home, output, local=None, frame=0):
+    cv2.setNumThreads(3)
+    if local is None:
+        example = fetch_dataset("surround_avm_example", home / "avm-alignment" / "examples",
+                                max_bytes=10_000_000,
+                                progress=lambda row: print(row.get("message") or row["phase"], flush=True))
+        manifest = Path(example["path"]) / "surround.json"
+    else:
+        manifest = local.resolve(strict=True)
+        if manifest.name != "surround.json" or not manifest.is_file():
+            raise ValueError("Select the calibrated recording's surround.json file")
+    source = SurroundSource(manifest)
+    avm, _ = source.frame(frame)
+    group, stamps = source.groups[frame]
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as work:
+        stage = Path(work) / "result"
+        stage.mkdir()
+        save_png(stage / "surround.png", avm)
+        pairs = []
+        for i, (first, second) in enumerate(PAIRS):
+            pair = dict(cameras=[first, second], pixels=0, matches=[], crop=None)
+            if stamps:
+                pair["exposure_gap_ms"] = abs(stamps[first] - stamps[second]) / 1e6
+            overlap = overlap_crop(source.cameras[first], source.cameras[second], source.warped)
+            if overlap:
+                bounds, shared, a, b = overlap
+                pair.update(crop=bounds, pixels=int(np.count_nonzero(shared)), matches=texture_matches(a, b, shared))
+                save_png(stage / f"pair-{i}-mask.png", shared.astype(np.uint8) * 255)
+                for side, image in enumerate((a, b)):
+                    name = f"pair-{i}-{side}.png"
+                    save_png(stage / name, np.where(shared[:, :, None], image, image // 4))
+                if len(pair["matches"]) >= 3:
+                    values = [row["separation_px"] for row in pair["matches"]]
+                    pair.update(median_px=float(np.median(values)), p90_px=float(np.percentile(values, 90)))
+            pairs.append(pair)
+        report = dict(
+            type="ParkingAvmAlignment", schema_version=1, recording="local" if local else "example",
+            source=str(manifest), input_digest=sha256(manifest.read_bytes()).hexdigest(), name=source.name,
+            frame=frame, frame_count=source.count, camera_timestamps_ns=stamps, canvas=list(source.canvas),
+            image_files={name: path.relative_to(source.root).as_posix() for name, path in group.items()},
+            pairs=pairs,
+        )
+        (stage / "report.json").write_text(json.dumps(report, allow_nan=False), encoding="utf-8")
+        stage.rename(output)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("home", type=Path)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--source", type=Path)
+    parser.add_argument("--frame", type=int, default=0)
+    args = parser.parse_args()
+    analyze(args.home, args.output, args.source, args.frame)
+
+
+if __name__ == "__main__":
+    main()

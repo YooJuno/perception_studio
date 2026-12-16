@@ -130,6 +130,13 @@ void FusionReportJob::StartParkingClip(const fs::path& home, const fs::path& fol
               "surround_runtime.py");
 }
 
+void FusionReportJob::StartParkingAvm(const fs::path& home, const fs::path& source, int frame)
+{
+  std::vector<std::string> options{"--frame", std::to_string(frame)};
+  if (!source.empty()) options.insert(options.end(), {"--source", source.u8string()});
+  StartReport(home, home / "avm-alignment" / "runs", options, "parking_avm_alignment.py");
+}
+
 void FusionReportJob::StartMotion(const fs::path& home, const std::array<float,4>& geometry, bool tracking)
 {
   std::vector<std::string> args{"--geometry"};

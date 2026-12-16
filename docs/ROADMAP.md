@@ -14,6 +14,7 @@
 | 구현·측정 | 차량 축 방향 | [1,262건](experiments/surround-axes.json)에서 L자 피팅·최소 면적 비교. 앞뒤 구분은 제외 |
 | 구현·측정 | 차량 앞뒤 방향 및 저속 방향 유지 | [nuScenes Mini 10개 씬](experiments/stradvision-heading-slot-shape.json)에서 두 방식이 추정한 182건 중 반전 각각 5건. 현재 속도의 근거 없이 연속 추정한 35건 중 반전 6건. |
 | 구현·측정 | DMPR-PS·VPS-Net 구획 및 점유 상태 | [PS2.0 전체 테스트 2,338장](experiments/parking-vision.json), [사선 방향과 빈자리 오판 비교](experiments/parking-vps.json) |
+| 구현·측정 | 어안 카메라 탑뷰의 겹침 정합 검수 | [실제 4카메라 예제](experiments/parking-avm-alignment.json)에서 자동 대응점과 수동 지정점의 픽셀 차이 검수. 보정과 카메라별 시각이 있는 로컬 녹화 프레임 지원 |
 | 구현·측정 | SegFormer 분할과 LiDAR 점유 격자 | [6개 카메라의 도로 관측과 장애물](experiments/surround-semantics.json), [404프레임의 lidarseg 대응](experiments/surround-lidarseg-all.json). 클래스별 누락·과검출 검수 |
 | 구현·측정 | 차량 앞뒤 근거리 반사점과 도로 높이 검수 | [404프레임](experiments/stradvision-near-field.json)에서 범퍼 기준 높이와 주변 도로 평면 기준 비교. 뒤쪽 추가 1,354 → 248개, 누락 130 → 141개. |
 | 구현·측정 | 실제 조향각과 휠 속도 기반 자전거·4륜 운동 모델 | [nuScenes Mini 전진 10개 씬](experiments/vehicle-motion.json)의 위치 RMSE, 종점과 방향 오차. |

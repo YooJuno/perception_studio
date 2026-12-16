@@ -5,6 +5,7 @@
 #include "surround_profile_ui.hpp"
 #include "parking_sequence_ui.hpp"
 #include "parking_gaps_ui.hpp"
+#include "parking_avm_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
@@ -71,6 +72,9 @@ struct Review {
     } else if (doc.at("type") == "SurroundOverlap") {
       if (!doc.at("cases").at("15").is_array() || !doc.at("cases").at("30").is_array() || doc.at("pairs").size() != 6)
         throw std::runtime_error("Incomplete camera overlap report");
+    } else if (doc.at("type") == "ParkingAvmAlignment") {
+      if (doc.at("pairs").size() != 4 || doc.at("canvas").size() != 2 || doc.at("frame_count").get<int>() < 1)
+        throw std::runtime_error("Incomplete camera alignment report");
     } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
       throw std::runtime_error("No samples in this review.");
     }
@@ -141,7 +145,10 @@ Review *parkingVideo = &garage3;
 lidar_viewer::FileDialog parkingPicker;
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
+Review avm{"avm-alignment", "ParkingAvmAlignment"};
+lidar_viewer::FileDialog avmPicker;
 bool useVps{};
+bool avmMode{};
 Review sixViews{"reverse-tracking", "ReverseTracking", "surround"};
 Review backing{"reverse-tracking", "ReverseTracking"};
 Review gaps{"parking-gaps", "ParkingGaps"};
@@ -585,6 +592,50 @@ void Slots(const fs::path &home)
   }
 }
 
+void AvmAlignment(const fs::path &home)
+{
+  static fs::path previous;
+  static int frame = 1;
+  avm.Latest(home);
+  const auto start = [&](const fs::path& source = {}, int index = 0) {
+    avm.error.clear();
+    try { avm.job.StartParkingAvm(home, source, index); }
+    catch (const std::exception& error) { avm.error = error.what(); }
+  };
+  if (auto result = avmPicker.Poll()) {
+    if (!result->error.empty()) avm.error = result->error;
+    else if (!result->path.empty()) start(result->path);
+  }
+  if (avm.job.Active()) {
+    avm.Start("", "Preparing camera overlaps…");
+  } else {
+    ImGui::BeginDisabled(avmPicker.Active());
+    if (ImGui::Button("Example · four fisheyes")) start();
+    SameLineIfFits("Open surround.json…");
+    if (ImGui::Button("Open surround.json…")) avmPicker.OpenFile(home);
+    ImGui::EndDisabled();
+  }
+  if (!avm.error.empty()) ImGui::TextWrapped("%s", avm.error.c_str());
+  if (avm.report.is_null()) return;
+  const auto& report = avm.report;
+  const int count = report.at("frame_count").get<int>(), current = report.at("frame").get<int>()+1;
+  if (previous != avm.result) {
+    previous = avm.result;
+    frame = current;
+  }
+  ImGui::TextWrapped("%s   ·   Frame %d / %d", report.at("recording") == "example" ? "Four-camera example" :
+                     Str(report.at("name")), current, count);
+  if (count > 1) {
+    ImGui::BeginDisabled(avm.job.Active() || avmPicker.Active());
+    ImGui::SetNextItemWidth(180.f);
+    ImGui::SliderInt("##Alignment frame", &frame, 1, count, "Frame %d", ImGuiSliderFlags_AlwaysClamp);
+    SameLineIfFits("Analyze frame");
+    if (ImGui::Button("Analyze frame")) start(fs::u8path(report.at("source").get<std::string>()), frame-1);
+    ImGui::EndDisabled();
+  }
+  AvmAlignmentView(report, avm.result, Photo);
+}
+
 void ParkingVideo(const fs::path &home)
 {
   ImGui::SetNextItemWidth(195);
@@ -944,7 +995,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
+  for (auto *panel : {&dmpr, &vps, &avm, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -972,7 +1023,13 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
     ImGui::EndTabItem();
   };
   page("Road and obstacles", road, [&] { Road(home, tracking, frame, camera); });
-  page("Parking slots", useVps ? vps : dmpr, [&] { Slots(home); });
+  page("Parking slots", useVps ? vps : dmpr, [&] {
+    if (ImGui::RadioButton("Slot detection", !avmMode)) avmMode = false;
+    SameLineIfFits("Camera alignment");
+    if (ImGui::RadioButton("Camera alignment", avmMode)) avmMode = true;
+    if (avmMode) AvmAlignment(home);
+    else Slots(home);
+  });
   page("Parking video", *parkingVideo, [&] { ParkingVideo(home); });
   page("Vehicle motion", motion, [&] { Motion(home); });
 }
@@ -980,7 +1037,8 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 void Cancel()
 {
   parkingPicker.Cancel();
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
+  avmPicker.Cancel();
+  for (auto *panel : {&dmpr, &vps, &avm, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }
 

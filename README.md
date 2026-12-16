@@ -249,6 +249,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Tracking → CAN motion | Track nuScenes Mini | 같은 카메라·LiDAR KF에서 기록 위치, 자전거, 4륜 전환. Vehicle settings는 Vehicle motion 탭과 공유 |
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
+| Parking slots → Camera alignment | Example · four fisheyes 또는 보정된 surround.json 열기 | 주차 탑뷰에서 겹치는 카메라 영상의 대응점과 가로·세로 오프셋 측정 |
 | Parking video | Data 1 또는 Data 3 → First 120 또는 전체 실행 | 지하주차장 영상과 휠·IMU. Past + current, Single frame, Offline, VPS-Net 비교. Next gain·Next loss로 검수 |
 | Parking video → Local recording | Open BEV folder... → 영상 폴더 선택 | 직접 수집한 주차 영상과 센서·정답 동기화, 후진 구획 검출 및 점유 오판 집계 |
 | Vehicle motion → Reverse tracking | Track 3 drives | 6방향 카메라와 CAN을 동기화해 후진 중 차량·보행자 ID 변경 및 누락 검수 |
@@ -317,6 +318,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 - **Use road plane**으로 자차 좌표 높이와 주변 도로 평면 기준 높이를 전환. 카메라가 도로로 분류한 위치의 LiDAR 점으로 평면을 맞춘다. 제한된 관측으로 평면을 계산할 수 없으면 자차 좌표 높이 사용.
 - **Reference returns**는 별도로 맞춘 공식 도로 평면에서 높이 범위를 적용한 lidarseg 구조물의 위치를 표시. **Compare with LiDAR labels → Near-field evaluation**에서 두 높이 기준의 대응·추가·누락 비교. **Inspect largest reduction**은 선택한 앞 또는 뒤 구간에서 추가가 가장 많이 줄어든 녹화를 연다. 이전 결과는 **Recheck**로 갱신.
 - [nuScenes Mini 404프레임 검증](docs/experiments/stradvision-near-field.json)에서 카메라 도로 평면은 400장으로 계산. 앞쪽 추가 반사점은 144 → 10개, 누락 192 → 161개. 뒤쪽 추가 반사점은 1,354 → 248개, 누락 130 → 141개. 녹화된 반사점에 대한 비교로, 데이터에서 관측되지 않은 영역은 별도 확인이 필요하다.
+
+**주차 탑뷰 정합 검수** · **Parking slots → Camera alignment**. 인접 카메라를 선택하고 **Surround view**로 전체 합성 화면에서 겹침 위치를 확인. 각 카메라가 같은 바닥 좌표에 투영한 영상을 나란히 비교. 자동 SIFT 후보는 분리 거리가 큰 순서로 탐색. **Measure manually**에서 같은 바닥 점을 두 영상에 찍으면 픽셀 단위 거리를 표시하고 **Copy measurement**로 좌표와 오프셋을 복사. 시각이 들어 있는 로컬 `surround.json`은 카메라별 촬영 시차를 보여 주며 프레임을 골라 검사할 수 있음. [네 대의 실제 어안 영상과 원본 보정을 사용한 예제](docs/experiments/parking-avm-alignment.json)
 
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
