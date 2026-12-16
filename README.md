@@ -353,7 +353,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Tools → OccTrack360 occupancy tracking…**에서 Drive 06 또는 Drive 09를 골라 **Prepare drive**로 다운로드. 공식 프레임 대응표와 Velodyne 기록 시각으로 Drive 06은 96개 프레임·55초, Drive 09는 240개 프레임·125초를 재생. 원본 20cm 의미·인스턴스 복셀, 전방·좌우 어안 시야와 가시 영역을 확인. **Next observation**에서 같은 ID의 다음 관측으로 이동. [OccTrack360 데이터와 KITTI-360 이용 조건](https://huggingface.co/datasets/YouthZestLin/OccTrack360) · [공식 연구 코드](https://github.com/YouthZest-Lin/OccTrack360) · [Drive 06 실측](docs/experiments/occtrack360-drive6.json) · [Drive 09 실측](docs/experiments/occtrack360-drive9.json)
 
-**Camera + LiDAR…**에서 정지한 라벨 프레임의 원본 카메라와 Velodyne 스캔을 내려받아 확인. 직선 보정된 전방 영상과 좌·우 어안 영상을 전환하고, 공개 보정값으로 계산한 어안·원근 투영에 LiDAR 거리색을 겹쳐 표시. 화면에 라벨 번호와 원본 카메라 촬영 번호를 표시하며, 공개 원본에서 제공되는 센서만 표시. [KITTI-360 센서와 보정 파일](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
+**Camera + LiDAR…**에서 대응하는 원본 카메라와 Velodyne 스캔을 내려받아 확인. 전방 영상과 좌·우 어안 영상에 공개 보정값으로 투영한 LiDAR 거리색을 표시. **Previous / Next**로 공개 영상이 있는 프레임 사이를 이동하고, **LiDAR pairs only**에서 카메라와 LiDAR가 함께 공개된 프레임만 탐색. 화면에 라벨 번호와 원본 카메라 촬영 번호를 표시. [KITTI-360 센서와 보정 파일](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
 
 인스턴스를 고른 뒤 **Track trail**에서 앞서 관측한 복셀 범위의 중심을 표시. 각 프레임의 중심을 공식 KITTI-360 자세로 같은 세계 좌표계에 모아 현재 LiDAR 좌표계에 다시 표현. 연속 관측 구간은 선으로 연결. [KITTI-360 좌표계와 자세 규격](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
 

@@ -8,6 +8,7 @@
 
 #include <algorithm>
 #include <array>
+#include <cmath>
 #include <fstream>
 #include <imgui.h>
 #include <memory>
@@ -29,6 +30,9 @@ int camera{}, requested{}, requestedDrive{};
 std::uint32_t requestedTrack{};
 enum class Layer { Image, Lidar, Track, TrackReturns };
 Layer layer = Layer::Lidar;
+std::optional<Layer> preferredLayer;
+std::string preferredCamera;
+bool pairsOnly{}, pendingLoad{};
 std::unique_ptr<studio::render::Renderer> renderer;
 studio::render::Texture image;
 ImageViewport cameraView;
@@ -43,6 +47,7 @@ const char* CameraTitle(const std::string& name)
 
 void Start(const fs::path& home)
 {
+  pendingLoad = false;
   try {
     job.StartOccTrack360Sensors(home,requestedDrive,requested,requestedTrack);
     error.clear();
@@ -53,6 +58,39 @@ bool MatchedReport()
 {
   return !report.is_null() && report.at("drive") == requestedDrive &&
          report.at("source_frame") == requested && report.at("track_id") == requestedTrack;
+}
+
+struct CameraNeighbours {
+  const OccTrack360CameraFrame* before{};
+  const OccTrack360CameraFrame* after{};
+  const OccTrack360CameraFrame* nearest{};
+};
+
+CameraNeighbours Neighbours(const std::vector<OccTrack360CameraFrame>& frames, int ordinal)
+{
+  CameraNeighbours result;
+  for (const auto& frame : frames) {
+    if (pairsOnly && !frame.lidar) continue;
+    if (frame.ordinal < ordinal) result.before = &frame;
+    if (frame.ordinal > ordinal && !result.after) result.after = &frame;
+    if (!result.nearest || std::abs(frame.ordinal-ordinal) < std::abs(result.nearest->ordinal-ordinal))
+      result.nearest = &frame;
+  }
+  return result;
+}
+
+void SelectFrame(const OccTrack360CameraFrame& selected, int drive, std::uint32_t track, int& ordinal, bool keepView=true)
+{
+  if (keepView && MatchedReport()) {
+    if (preferredCamera.empty()) preferredCamera = report.at("views").at(camera).at("name").get<std::string>();
+    if (!preferredLayer && layer != Layer::Image) preferredLayer = layer;
+  }
+  ordinal = selected.ordinal;
+  requested = selected.scan;
+  requestedDrive = drive;
+  requestedTrack = track;
+  pendingLoad = !MatchedReport();
+  error.clear();
 }
 
 void DrawImage(const fs::path& path, float viewportHeight, const std::optional<std::array<float,4>>& focus)
@@ -83,6 +121,8 @@ void PollOccTrack360Sensors()
       if (parsed.at("type") != "OccTrack360Sensors" || parsed.at("schema_version") != 2 ||
           !parsed.at("views").is_array() || parsed.at("views").empty())
         throw std::runtime_error("Invalid OccTrack360 sensor report");
+      if (parsed.at("drive") != requestedDrive || parsed.at("source_frame") != requested ||
+          parsed.at("track_id") != requestedTrack) return;
       report = std::move(parsed);
       resultFolder = file->parent_path();
       camera = 0;
@@ -110,26 +150,59 @@ void PollOccTrack360Sensors()
         layer = Layer::TrackReturns;
         camera = returnedCamera;
       }
+      const bool hasLidar = report.at("lidar_points").get<int>() > 0;
+      if (preferredLayer) {
+        const bool available = *preferredLayer == Layer::Image ||
+                               (*preferredLayer == Layer::Lidar && hasLidar) ||
+                               (*preferredLayer == Layer::Track && requestedTrack != 0) ||
+                               (*preferredLayer == Layer::TrackReturns && hasLidar && requestedTrack != 0);
+        if (available) layer = *preferredLayer;
+      }
+      for (std::size_t index = 0; index < views.size(); ++index) {
+        if (views[index].at("name") == preferredCamera) camera = static_cast<int>(index);
+      }
       error.clear();
     }
   } catch (const std::exception& problem) { error = problem.what(); }
 }
 
-void DrawOccTrack360Sensors(const fs::path& home, int drive, int frame, std::uint32_t track)
+void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
+                            const std::vector<OccTrack360CameraFrame>& frames, std::uint32_t track)
 {
   constexpr auto title = "OccTrack360 camera and LiDAR";
-  if (ImGui::Button("Camera + LiDAR…")) {
-    requested = frame;
-    requestedTrack = track;
-    requestedDrive = drive;
+  const bool hasPairs = std::any_of(frames.begin(),frames.end(),[](const auto& item) { return item.lidar; });
+  if (!hasPairs) pairsOnly = false;
+  const auto neighbours = Neighbours(frames,frame);
+  if (ImGui::Button("Camera + LiDAR…") && neighbours.nearest) {
+    preferredLayer.reset();
+    preferredCamera.clear();
+    SelectFrame(*neighbours.nearest,drive,track,frame,false);
     ImGui::OpenPopup(title);
-    if (!job.Active() && !MatchedReport()) Start(home);
   }
   const auto viewport = ImGui::GetMainViewport();
   ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Always,{.5f,.5f});
   const auto width = std::min(viewport->WorkSize.x-26,940.f);
   ImGui::SetNextWindowSizeConstraints({width,0},{width,viewport->WorkSize.y-26});
   if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (pendingLoad && !job.Active()) Start(home);
+  ImGui::BeginDisabled(job.Active());
+  ImGui::BeginDisabled(!neighbours.before);
+  if (ImGui::SmallButton("Previous") && neighbours.before) SelectFrame(*neighbours.before,drive,track,frame);
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!neighbours.after);
+  if (ImGui::SmallButton("Next") && neighbours.after) SelectFrame(*neighbours.after,drive,track,frame);
+  ImGui::EndDisabled();
+  SameLineIfFits("LiDAR pairs only");
+  ImGui::BeginDisabled(!hasPairs);
+  if (ImGui::Checkbox("LiDAR pairs only",&pairsOnly)) {
+    const auto paired = Neighbours(frames,frame);
+    if (paired.nearest) SelectFrame(*paired.nearest,drive,track,frame);
+    else pairsOnly = false;
+  }
+  ImGui::EndDisabled();
+  ImGui::EndDisabled();
+  if (pendingLoad && !job.Active()) Start(home);
   ImGui::Text("Drive %02d · Scan %06d",requestedDrive,requested);
   const bool matched = MatchedReport();
   if (matched) {
@@ -149,6 +222,7 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int frame, std::uin
         if (index) SameLineIfFits(CameraTitle(name));
         if (ImGui::RadioButton(CameraTitle(name),camera == int(index)) && camera != int(index)) {
           camera = int(index);
+          preferredCamera = name;
           cameraView.Reset();
         }
       }
@@ -158,10 +232,14 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int frame, std::uin
       ImGui::SetNextItemWidth(178.f);
       constexpr const char* modes[]{"Original image", "LiDAR returns", "Selected track label", "Track LiDAR returns"};
       if (ImGui::BeginCombo("##OccTrack360 camera layer",modes[static_cast<int>(layer)])) {
-        if (ImGui::Selectable(modes[0], layer == Layer::Image)) layer = Layer::Image;
-        if (hasLidar && ImGui::Selectable(modes[1], layer == Layer::Lidar)) layer = Layer::Lidar;
-        if (hasTrack && ImGui::Selectable(modes[2], layer == Layer::Track)) layer = Layer::Track;
-        if (hasTrack && hasLidar && ImGui::Selectable(modes[3], layer == Layer::TrackReturns)) layer = Layer::TrackReturns;
+        const std::array<bool,4> available{true,hasLidar,hasTrack,hasTrack && hasLidar};
+        for (int index = 0; index < static_cast<int>(available.size()); ++index) {
+          const auto next = static_cast<Layer>(index);
+          if (available[index] && ImGui::Selectable(modes[index],layer == next)) {
+            layer = next;
+            preferredLayer = next;
+          }
+        }
         ImGui::EndCombo();
       }
       const auto& selected = views.at(camera);
@@ -189,13 +267,17 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int frame, std::uin
     } catch (const std::exception& problem) { ImGui::TextWrapped("%s",problem.what()); }
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (ImGui::Button("Close")) {
+    pendingLoad = false;
+    ImGui::CloseCurrentPopup();
+  }
   ImGui::EndPopup();
 }
 
 void ReleaseOccTrack360Sensors()
 {
   job.Cancel();
+  pendingLoad = false;
   image = {};
   shown.clear();
   renderer.reset();

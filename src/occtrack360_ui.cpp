@@ -46,7 +46,6 @@ struct Frame {
   double time;
   std::size_t count;
   std::optional<std::array<double,16>> worldFromVelodyne;
-  bool cameraAvailable;
 };
 
 struct Track {
@@ -70,6 +69,7 @@ struct Recording {
   std::unordered_map<unsigned,Class> classes;
   std::unordered_set<std::uint32_t> trackIds;
   std::vector<int> rawFrames;
+  std::vector<OccTrack360CameraFrame> cameraFrames;
   bool hasWorldPoses{};
 };
 
@@ -164,9 +164,14 @@ Recording ReadRecording(const fs::path& file, const Drive& drive)
     }
     const int scan = item.at("recorded_frame").get<int>();
     const auto assets = catalog.find(std::to_string(scan));
-    result.frames.push_back({path,scan,item.at("capture_frame").get<int>(),time,
-                             count,world,item.value("camera_available",true)});
-    if (assets != catalog.end() && assets->contains("lidar")) result.rawFrames.push_back(static_cast<int>(result.frames.size()));
+    result.frames.push_back({path,scan,item.at("capture_frame").get<int>(),time,count,world});
+    if (assets != catalog.end()) {
+      const int ordinal = static_cast<int>(result.frames.size())-1;
+      const bool raw = assets->contains("lidar");
+      if (raw) result.rawFrames.push_back(ordinal+1);
+      if (assets->contains("front") || assets->contains("left") || assets->contains("right"))
+        result.cameraFrames.push_back({ordinal,scan,raw});
+    }
     previous = time;
   }
   if (result.frames.empty()) throw std::runtime_error("The OccTrack360 recording has no frames");
@@ -514,12 +519,9 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
   else if (shownPositions) ImGui::TextDisabled("%zu voxels shown  ·  %zu observed positions",visibleVoxels,shownPositions);
   else ImGui::TextDisabled("%zu voxels shown  ·  20 cm cells",visibleVoxels);
   SameLineIfFits("Camera + LiDAR…");
-  const auto& current = data.frames.at(frame);
-  ImGui::BeginDisabled(playing || home.empty() || !current.cameraAvailable);
+  ImGui::BeginDisabled(playing || home.empty() || data.cameraFrames.empty());
   const auto track = selectedTrack < 0 ? 0U : data.tracks.at(selectedTrack).id;
-  DrawOccTrack360Sensors(home,drives[chosenDrive].id,current.source,track);
-  if (!current.cameraAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("No camera image published for this scan");
+  DrawOccTrack360Sensors(home,drives[chosenDrive].id,frame,data.cameraFrames,track);
   ImGui::EndDisabled();
   if (data.hasWorldPoses)
     DrawOccTrack360PointExport(home,data.folder / "report.json",frame+1,static_cast<int>(data.frames.size()),data.rawFrames);
