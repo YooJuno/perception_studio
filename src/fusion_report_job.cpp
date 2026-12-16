@@ -168,9 +168,10 @@ void FusionReportJob::StartOccTrack360(const fs::path& home)
   StartReport(home, home / "occtrack360/runs", {}, "occtrack360_sequence.py");
 }
 
-void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int frame)
+void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int frame, std::uint32_t track)
 {
-  StartReport(home, home / "occtrack360/sensor-runs", {"--frame", std::to_string(frame)}, "occtrack360_sensors.py");
+  StartReport(home, home / "occtrack360/sensor-runs", {"--frame", std::to_string(frame), "--track", std::to_string(track)},
+              "occtrack360_sensors.py");
 }
 
 void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const fs::path& manifest,

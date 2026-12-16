@@ -1,6 +1,7 @@
 """Retrieve one OccTrack360 sensor group and project its LiDAR into each camera."""
 
 import argparse
+from hashlib import sha256
 import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -14,11 +15,13 @@ if __package__:
     from .camera_projection_cells import nearest_image_cells
     from .kitti360_calibration import matrix_rows, rectified_camera_from_velodyne, transform
     from .nuscenes_download import install_lock
+    from .occtrack360_sequence import CATALOG as LABEL_CATALOG, GRID, ORIGIN, VOXEL_M
     from .parking_data import acquire
 else:
     from camera_projection_cells import nearest_image_cells
     from kitti360_calibration import matrix_rows, rectified_camera_from_velodyne, transform
     from nuscenes_download import install_lock
+    from occtrack360_sequence import CATALOG as LABEL_CATALOG, GRID, ORIGIN, VOXEL_M
     from parking_data import acquire
 
 CATALOG = Path(__file__).resolve().parents[1] / "config/occtrack360-drive6-sensors.json"
@@ -91,7 +94,44 @@ def render(image, pixels, depth):
     return raw, overlay
 
 
-def run(home, output, frame):
+def labelled_instance(cache, frame, track, points):
+    catalog = json.loads(LABEL_CATALOG.read_bytes())
+    source = next(row for row in catalog["frames"] if row["frame"] == frame)
+    label_path = cache.parent / source["file"]
+    if sha256(label_path.read_bytes()).hexdigest() != source["sha256"]:
+        raise ValueError("Prepare the OccTrack360 recording again to load the matching labels")
+    with np.load(label_path,allow_pickle=False) as data:
+        instances = data["instances"]
+        semantics = data["semantics"]
+        valid = data["mask_camera"]
+        if instances.shape != GRID or semantics.shape != GRID or valid.shape != GRID:
+            raise ValueError("The OccTrack360 label volume has changed")
+        mask = (instances == track) & (semantics > 0)
+        # Raw returns use the recorded voxel label. The camera mask describes the separate label volume.
+        indices = np.argwhere(mask & valid)
+        on_track = np.empty((0,3),dtype=np.float32)
+        if points is not None:
+            scaled = (points.astype(np.float64)-ORIGIN)/VOXEL_M
+            inside = ((scaled >= 0) & (scaled < GRID)).all(axis=1)
+            cells = np.floor(scaled[inside]).astype(np.int32)
+            on_track = points[inside][mask[tuple(cells.T)]]
+    return (indices+.5)*VOXEL_M+ORIGIN,on_track
+
+
+def render_label(image, coordinates, original_width):
+    scale = image.shape[1]/original_width
+    mask = np.zeros(image.shape[:2],dtype=np.uint8)
+    for pixel in np.rint(coordinates*scale).astype(int):
+        cv2.circle(mask,tuple(map(int,pixel)),3,255,-1)
+    selected = mask > 0
+    labeled = image.copy()
+    labeled[selected] = (.45*image[selected]+.55*np.array([75,226,255])).astype(np.uint8)
+    contours, _ = cv2.findContours(mask,cv2.RETR_EXTERNAL,cv2.CHAIN_APPROX_SIMPLE)
+    cv2.drawContours(labeled,contours,-1,(107,239,255),1,cv2.LINE_AA)
+    return labeled
+
+
+def run(home, output, frame, track=0):
     catalog = json.loads(CATALOG.read_bytes())
     group = catalog["frames"].get(str(frame), {})
     if not any(name in group for name in CAMERAS):
@@ -109,6 +149,7 @@ def run(home, output, frame):
     if "lidar" in group:
         raw = np.fromfile(downloaded[group["lidar"]["file"]],dtype="<f4").reshape(-1,4)
         points = raw[np.isfinite(raw[:,:3]).all(axis=1),:3]
+    voxels, observed = labelled_instance(cache,frame,track,points) if track else (None,None)
     output.parent.mkdir(parents=True,exist_ok=True)
     with TemporaryDirectory(prefix=".occtrack360-sensors-",dir=output.parent) as work:
         stage = Path(work)
@@ -124,16 +165,27 @@ def run(home, output, frame):
             pixels, depth = (project(points,camera,cache,calibration,(width,height)) if points is not None else
                              (np.empty((0,2),dtype=int),np.empty(0)))
             raw, overlay = render(image,pixels,depth)
-            for name, preview in [("image",raw),("overlay",overlay)]:
+            panels = {"image":raw,"overlay":overlay}
+            projected_label = projected_observed = 0
+            if voxels is not None:
+                track_uv, _ = project(voxels,camera,cache,calibration,(width,height))
+                panels["track"] = render_label(raw,track_uv,width)
+                projected_label = len(track_uv)
+                source_uv, _ = project(observed,camera,cache,calibration,(width,height))
+                panels["track-returns"] = render_label(raw,source_uv,width)
+                projected_observed = len(source_uv)
+            for name, preview in panels.items():
                 ok, encoded = cv2.imencode(".jpg",preview,[cv2.IMWRITE_JPEG_QUALITY,93])
                 if not ok:
                     raise OSError("Cannot save the OccTrack360 camera preview")
                 (stage / f"{camera}-{name}.jpg").write_bytes(encoded.tobytes())
-            views.append(dict(name=camera, projected=len(pixels), image_sha256=asset["sha256"]))
+            views.append(dict(name=camera, projected=len(pixels), selected_label_pixels=projected_label,
+                              selected_return_pixels=projected_observed,
+                              image_sha256=asset["sha256"]))
         result = dict(type="OccTrack360Sensors",schema_version=2,source_frame=frame,
                       capture_frame=catalog["capture_indices"][str(frame)],scene=catalog["scene"],
                       revision=catalog["revision"],views=views,lidar_points=len(points) if points is not None else 0,
-                      lidar_sha256=group.get("lidar",{}).get("sha256"), range_m=MAX_RANGE)
+                      lidar_sha256=group.get("lidar",{}).get("sha256"), range_m=MAX_RANGE, track_id=track)
         (stage / "report.json").write_text(json.dumps(result,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         if output.exists():
             raise ValueError(f"Output already exists: {output}")
@@ -145,9 +197,12 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("home",type=Path)
     parser.add_argument("--frame",type=int,required=True)
+    parser.add_argument("--track",type=int,default=0)
     parser.add_argument("--output",type=Path,required=True)
     args = parser.parse_args()
     try:
-        print(run(args.home,args.output,args.frame))
-    except (OSError,ValueError,KeyError) as error:
+        if not 0 <= args.track <= 0xffffffff:
+            raise ValueError("Invalid OccTrack360 instance ID")
+        print(run(args.home,args.output,args.frame,args.track))
+    except (OSError,ValueError,KeyError,StopIteration) as error:
         parser.exit(1,f"OccTrack360 sensor view: {error}\n")

@@ -20,5 +20,8 @@
   "available_sensor_assets_in_clip": {"front_camera":37,"left_fisheye":96,"right_fisheye":72,"lidar":69},
   "sensor_projection_scan_295": {"original_capture_frame":392,"raw_lidar_points":109004,"front_projected":13045,
                                  "left_projected":16667,"right_projected":15441,"range_limit_m":45},
+  "selected_track_projection_scan_385": {"original_capture_frame":482,"instance_id":26024,"raw_lidar_points":119894,
+                                         "label_cells": {"front":1793,"left":1265,"right":0},
+                                         "projected_raw_returns_in_track": {"front":352,"left":200,"right":0}},
   "sensor_projection_scan_100": {"available_views":["left","right"],"lidar_points":0}
 }

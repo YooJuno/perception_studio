@@ -313,7 +313,8 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
   else ImGui::TextDisabled("%zu voxels shown  ·  20 cm cells",visibleVoxels);
   SameLineIfFits("Camera + LiDAR…");
   ImGui::BeginDisabled(playing || home.empty());
-  DrawOccTrack360Sensors(home,data.frames.at(frame).source);
+  const auto track = selectedTrack < 0 ? 0U : data.tracks.at(selectedTrack).id;
+  DrawOccTrack360Sensors(home,data.frames.at(frame).source,track);
   ImGui::EndDisabled();
 }
 }
