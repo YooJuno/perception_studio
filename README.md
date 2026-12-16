@@ -357,7 +357,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 인스턴스를 고른 뒤 **Track trail**에서 앞서 관측한 복셀 범위의 중심을 표시. 각 프레임의 중심을 공식 KITTI-360 자세로 같은 세계 좌표계에 모아 현재 LiDAR 좌표계에 다시 표현. 연속 관측 구간은 선으로 연결. [KITTI-360 좌표계와 자세 규격](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
 
-고른 인스턴스를 카메라에서 확인하려면 **Camera + LiDAR… → Selected track label**에서 원본 가시 영역 라벨을 표시. **Track LiDAR returns**에서 같은 ID의 라벨 복셀에 들어온 해당 스캔의 반사점을 표시.
+고른 인스턴스를 카메라에서 확인하려면 **Camera + LiDAR… → Selected track label**에서 원본 가시 영역 라벨을 표시. **Track LiDAR returns**에서 같은 ID의 라벨 복셀에 들어온 해당 스캔의 반사점을 표시. **Focus track**으로 표시 영역을 확대하고, 영상에서 휠로 확대·축소하거나 드래그로 이동.
 
 재생 화면의 좌표계 메뉴에서 **Fixed frame**을 고르면 첫 스캔의 LiDAR 위치를 원점으로 고정. 스캔과 인스턴스 관측을 KITTI-360 세계 좌표계에 정렬하고, LiDAR 위치·방향과 이동 경로를 표시. **Static map**에서 두 프레임 이상에 등장한 도로·건물·식생 라벨을 40cm 셀로 모아 고정 배경으로 표시. 차량과 보행자는 현재 프레임의 인스턴스 라벨을 사용. **Center LiDAR**로 현재 주행 지점을 확대.
 

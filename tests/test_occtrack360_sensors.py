@@ -11,6 +11,10 @@ from tools import occtrack360_sensors as sensors
 
 
 class OccTrack360SensorTest(unittest.TestCase):
+    def test_focus_bounds_include_a_single_projected_pixel(self):
+        np.testing.assert_allclose(sensors.normalized_bounds(np.array([[9,19]]),10,20),[.9,.95,1.,1.])
+        self.assertIsNone(sensors.normalized_bounds(np.empty((0,2)),10,20))
+
     def test_mei_front_branch_and_horizon_projection(self):
         calibration = dict(mirror_parameters={"xi":2.},distortion_parameters={"k1":0.,"k2":0.,"p1":0.,"p2":0.},
                            projection_parameters={"gamma1":100.,"gamma2":100.,"u0":50.,"v0":40.})

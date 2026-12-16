@@ -1,13 +1,13 @@
 #include "occtrack360_ground_map_ui.hpp"
 
 #include "fusion_report_job.hpp"
+#include "image_viewport.hpp"
 #include "industrial_image.hpp"
 #include "perception/workspace.hpp"
 #include "scene.hpp"
 
 #include <algorithm>
 #include <array>
-#include <cmath>
 #include <fstream>
 #include <imgui.h>
 #include <lidar_viewer/file_dialog.hpp>
@@ -30,8 +30,7 @@ std::array<float,2> heights{{.2f,1.65f}}, displayedHeights{};
 std::array<std::size_t,3> counts{};
 std::string error;
 bool buildOnOpen{};
-float zoom=1.f;
-ImVec2 pan{};
+ImageViewport mapView;
 
 void Start(const fs::path& home)
 {
@@ -59,8 +58,7 @@ void Load(const fs::path& file)
   const auto& cells = report.at("cells");
   counts = {cells.at("free").get<std::size_t>(),cells.at("occupied").get<std::size_t>(),cells.at("unknown").get<std::size_t>()};
   displayedHeights = report.at("obstacle_height_m").get<std::array<float,2>>();
-  zoom = 1.f;
-  pan = {};
+  mapView.Reset();
   result = file.parent_path();
   shownMap = targetMap;
 }
@@ -87,35 +85,6 @@ fs::path Export(const fs::path& parent)
   return folder;
 }
 
-void DrawImage(float height)
-{
-  const ImVec2 size{ImGui::GetContentRegionAvail().x,height};
-  if (size.x <= 0 || size.y <= 0) return;
-  ImGui::InvisibleButton("##OccTrack360 2D image",size,ImGuiButtonFlags_MouseButtonLeft | ImGuiButtonFlags_MouseButtonRight);
-  ImGui::SetItemKeyOwner(ImGuiKey_MouseWheelY);
-  const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
-  const ImVec2 center{.5f*(low.x+high.x),.5f*(low.y+high.y)};
-  const auto& io = ImGui::GetIO();
-  if (ImGui::IsItemActive()) {
-    pan.x += io.MouseDelta.x;
-    pan.y += io.MouseDelta.y;
-  }
-  if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
-    const float next = std::clamp(zoom*std::pow(1.15f,io.MouseWheel),1.f,16.f);
-    const float offset = 1.f-next/zoom;
-    pan.x += offset*(io.MousePos.x-center.x-pan.x);
-    pan.y += offset*(io.MousePos.y-center.y-pan.y);
-    zoom = next;
-  }
-  const float scale = zoom*std::min(size.x/image.width,size.y/image.height);
-  const ImVec2 from{center.x+pan.x-.5f*scale*image.width,center.y+pan.y-.5f*scale*image.height};
-  const ImVec2 to{from.x+scale*image.width,from.y+scale*image.height};
-  auto* draw = ImGui::GetWindowDrawList();
-  draw->AddRectFilled(low,high,IM_COL32(20,25,32,255));
-  draw->PushClipRect(low,high,true);
-  draw->AddImage(ImTextureID(image.handle),from,to);
-  draw->PopClipRect();
-}
 }
 
 void DrawOccTrack360GroundMap(const fs::path& home, const fs::path& staticMap)
@@ -154,7 +123,7 @@ void DrawOccTrack360GroundMap(const fs::path& home, const fs::path& staticMap)
   if (job.Active()) ImGui::TextDisabled("Building the 2D map…");
   if (shownMap == targetMap && image.handle) {
     const bool heightChanged = heights != displayedHeights;
-    DrawImage(viewport->WorkSize.y*.58f);
+    mapView.Draw(image,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.58f});
     ImGui::TextDisabled("White · %zu road   Black · %zu obstacle   Gray · %zu unknown",counts[0],counts[1],counts[2]);
     if (heightChanged && !job.Active())
       ImGui::TextDisabled("Preview uses %.2f–%.2f m. Build map to apply the new heights.",displayedHeights[0],displayedHeights[1]);
@@ -164,9 +133,9 @@ void DrawOccTrack360GroundMap(const fs::path& home, const fs::path& staticMap)
       catch (const std::exception& problem) { error = problem.what(); }
     }
     ImGui::EndDisabled();
-    if (zoom != 1.f || pan.x != 0.f || pan.y != 0.f) {
+    if (mapView.IsZoomed()) {
       SameLineIfFits("Reset view");
-      if (ImGui::SmallButton("Reset view")) { pan={}; zoom=1.f; }
+      if (ImGui::SmallButton("Reset view")) mapView.Reset();
     }
     if (!exported.empty()) ImGui::TextWrapped("Saved to %s",exported.u8string().c_str());
   }

@@ -130,6 +130,13 @@ def render_label(image, coordinates, original_width):
     return labeled
 
 
+def normalized_bounds(pixels, width, height):
+    if not len(pixels):
+        return None
+    extent = np.array([width,height])
+    return np.r_[pixels.min(axis=0)/extent,(pixels.max(axis=0)+1)/extent].tolist()
+
+
 def run(home, output, frame, track=0, drive=6):
     catalog = json.loads(catalog_path(drive,sensors=True).read_bytes())
     group = catalog["frames"].get(str(frame), {})
@@ -166,20 +173,24 @@ def run(home, output, frame, track=0, drive=6):
             raw, overlay = render(image,pixels,depth)
             panels = {"image":raw,"overlay":overlay}
             projected_label = projected_observed = 0
+            label_bounds = return_bounds = None
             if voxels is not None:
                 track_uv, _ = project(voxels,camera,cache,calibration,(width,height))
                 panels["track"] = render_label(raw,track_uv,width)
                 projected_label = len(track_uv)
+                label_bounds = normalized_bounds(track_uv,width,height)
                 source_uv, _ = project(observed,camera,cache,calibration,(width,height))
                 panels["track-returns"] = render_label(raw,source_uv,width)
                 projected_observed = len(source_uv)
+                return_bounds = normalized_bounds(source_uv,width,height)
             for name, preview in panels.items():
                 ok, encoded = cv2.imencode(".jpg",preview,[cv2.IMWRITE_JPEG_QUALITY,93])
                 if not ok:
                     raise OSError("Cannot save the OccTrack360 camera preview")
                 (stage / f"{camera}-{name}.jpg").write_bytes(encoded.tobytes())
             views.append(dict(name=camera, projected=len(pixels), selected_label_pixels=projected_label,
-                              selected_return_pixels=projected_observed,
+                              selected_return_pixels=projected_observed,selected_label_bounds=label_bounds,
+                              selected_return_bounds=return_bounds,
                               image_sha256=asset["sha256"]))
         result = dict(type="OccTrack360Sensors",schema_version=2,drive=drive,source_frame=frame,
                       capture_frame=catalog["capture_indices"][str(frame)],scene=catalog["scene"],
