@@ -60,6 +60,7 @@ struct ProjectedBox {
   std::optional<FusionCameraEvidence> camera_match;
   std::optional<ReferenceBoxPreview> reference;
   bool dataset_annotation{};
+  std::optional<std::vector<std::size_t>> views;
 };
 
 enum class ComparisonSource { Lidar, Fusion, Camera, Candidate, Dataset };
@@ -128,11 +129,17 @@ struct BoxActions {
   std::string annotation, dataset_track;
   std::optional<double> score;
   std::size_t frame{}, camera{}, points{};
+  std::vector<std::size_t> views;
 };
 
 struct NextCameraPlaybackFrame {
   std::size_t index;
   double due;
+};
+
+struct BoxCameraSelection {
+  std::size_t index;
+  std::string box_id;
 };
 
 struct CameraLidarPreview {
@@ -142,6 +149,7 @@ struct CameraLidarPreview {
   std::size_t frame_index{};
   std::optional<std::size_t> previous_frame, next_frame;
   std::optional<NextCameraPlaybackFrame> playback;
+  std::optional<BoxCameraSelection> selected_box_camera;
   std::optional<std::uint64_t> camera_request;
   PreviewScan scan;
   std::unique_ptr<studio::render::Renderer> renderer;
@@ -175,6 +183,7 @@ struct CameraLidarPreview {
   std::string seek_notice;
   std::string transition_error;
   std::string preferred_camera;
+  std::string highlighted_box;
   ImVec2 viewport_size{};
   std::size_t camera{};
   std::uint64_t seek_frame{};
@@ -377,6 +386,7 @@ void SetCamera(CameraLidarPreview& state, std::size_t camera)
 {
   if (state.camera == camera) return;
   state.camera = camera;
+  state.highlighted_box.clear();
   state.texture = {};
   state.playback.reset();
   state.load_camera = true;
@@ -410,6 +420,8 @@ void SetFrame(CameraLidarPreview& state, std::size_t index)
 
   state.frame = std::move(frame);
   state.frame_index = index;
+  state.highlighted_box.clear();
+  state.selected_box_camera.reset();
   state.texture = {};
   state.can_build_report = CanDetectScene(*state.session, index);
   state.previous_frame = AdjacentFrame(*state.session, index, false);
@@ -670,7 +682,7 @@ void RefreshBoxes(CameraLidarPreview& state)
     if (auto projection = ProjectReviewBox(box, view); projection && !projection->edges.empty()) {
       const auto& p = box.center;
       state.boxes.push_back({std::move(*projection),box,score,color,outcome,std::hypot(p[0],p[1],p[2]),{},
-                             std::move(match),std::move(reference),dataset_annotation});
+                             std::move(match),std::move(reference),dataset_annotation,{}});
     }
   };
   const auto camera_match = [&](const FusionBox& box) -> std::optional<FusionCameraEvidence> {
@@ -1443,6 +1455,7 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
   ProjectedBox* hovered = nullptr;
   double nearest = std::numeric_limits<double>::infinity();
   const bool inspect = ImGui::IsItemHovered();
+  if (inspect && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) state.highlighted_box.clear();
   const auto outline = [&](const BoxProjection& image, ImU32 color, float width) {
     for (const auto& edge : image.edges) {
       draw.AddLine({origin.x + float(edge[0]) * scale, origin.y + float(edge[1]) * scale},
@@ -1451,6 +1464,7 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
   };
   for (auto& box : state.boxes) {
     outline(box.image,box.color,thickness);
+    if (box.source.id == state.highlighted_box) outline(box.image,IM_COL32(245,248,253,255),2.5f);
     if (inspect) {
       const auto& b = box.image.bounds;
       if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) {
@@ -1483,11 +1497,13 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
   const bool can_crop = can_export && point_count > 0;
   const bool can_track = !report_job.Active() && !state.dataset_tracks.empty() &&
                          (hovered->reference || hovered->dataset_annotation);
-  if ((can_crop || can_track) && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+  if (!hovered->views) hovered->views = CameraViewsOfReviewBox(state.frame,hovered->source);
+  const bool can_switch = hovered->views->size() > 1;
+  if ((can_crop || can_track || can_switch) && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
     const auto annotation = hovered->outcome ? hovered->outcome : hovered->score ? "Detection" : "Dataset label";
     const auto* identity = can_track ? (hovered->reference ? &hovered->reference->box.id : &hovered->source.id) : nullptr;
     state.box_actions = BoxActions{hovered->source,annotation,identity ? *identity : std::string{},
-                                   hovered->score,state.frame_index,state.camera,point_count};
+                                   hovered->score,state.frame_index,state.camera,point_count,*hovered->views};
     ImGui::OpenPopup("##BoxActions");
   }
   if (ImGui::BeginTooltip()) {
@@ -1504,7 +1520,7 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
     ImGui::Text("Object ID %s",hovered->source.id.c_str());
     ImGui::Text("Box center %.1f m",hovered->range);
     if (hovered->lidar_returns) ImGui::Text("LiDAR points in box %zu",*hovered->lidar_returns);
-    if (can_crop && can_track) ImGui::TextDisabled("Right-click for object actions");
+    if (can_switch || (can_crop && can_track)) ImGui::TextDisabled("Right-click for object actions");
     else if (can_crop) ImGui::TextDisabled("Right-click to save object points");
     else if (can_track) ImGui::TextDisabled("Right-click to review dataset track");
     ImGui::EndTooltip();
@@ -1553,6 +1569,15 @@ void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop
         camera_return = std::move(back);
         state.opening_track = true;
       } catch (const std::exception& error) { state.crop_error = error.what(); }
+    }
+    if (selection->views.size() > 1 && ImGui::BeginMenu("Projected camera views")) {
+      for (const auto index : selection->views) {
+        const auto& channel = state.frame.cameras.at(index).channel;
+        if (ImGui::MenuItem(channel.c_str(),nullptr,index == state.camera)) {
+          state.selected_box_camera = BoxCameraSelection{index,selection->box.id};
+        }
+      }
+      ImGui::EndMenu();
     }
   } else ImGui::CloseCurrentPopup();
   ImGui::EndPopup();
@@ -1847,6 +1872,11 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (!ImGui::BeginPopupModal(Title)) return;
   state.viewport_size = size;
 
+  if (auto selected = std::exchange(state.selected_box_camera,{})) {
+    state.preferred_camera = state.frame.cameras.at(selected->index).channel;
+    SetCamera(state,selected->index);
+    state.highlighted_box = std::move(selected->box_id);
+  }
   AdvanceCameraPlayback(state);
   DrawFrameNavigation(state);
   if (state.frame.cameras.size() > 1) {

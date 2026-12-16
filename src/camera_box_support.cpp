@@ -2,6 +2,7 @@
 #include "session_labels.hpp"
 
 #include <Eigen/Geometry>
+#include <algorithm>
 #include <chrono>
 #include <fstream>
 #include <lidar_viewer/data_io.hpp>
@@ -9,6 +10,7 @@
 #include <lidar_viewer/settings_io.hpp>
 #include <locale>
 #include <stdexcept>
+#include <utility>
 
 namespace perception {
 namespace {
@@ -37,6 +39,33 @@ std::size_t CountLidarPointsInReviewBox(const ReviewBox& box, const std::vector<
   std::size_t count = 0;
   VisitBoxReturns(box,points,[&](const Eigen::Vector3d&, float) { ++count; });
   return count;
+}
+
+std::vector<std::size_t> CameraViewsOfReviewBox(const SessionFrame& frame, const ReviewBox& box)
+{
+  std::vector<std::pair<double,std::size_t>> projected_views;
+  for (std::size_t index = 0; index < frame.cameras.size(); ++index) {
+    const auto& camera = frame.cameras[index];
+    if (!camera.geometry) continue;
+    const auto projected = ProjectReviewBox(box,{camera,*camera.geometry,"session_calibration"});
+    if (!projected || projected->edges.empty()) continue;
+    const auto& [left,top,right,bottom] = projected->bounds;
+    const auto [width,height] = camera.geometry->image_size;
+    if (width <= 0 || height <= 0) continue;
+    const auto visible_width = std::min(right,double(width)) - std::max(left,0.);
+    const auto visible_height = std::min(bottom,double(height)) - std::max(top,0.);
+    if (visible_width > 0. && visible_height > 0.) {
+      const auto coverage = visible_width * visible_height / (double(width) * height);
+      projected_views.emplace_back(coverage,index);
+    }
+  }
+  std::stable_sort(projected_views.begin(),projected_views.end(),[](const auto& a, const auto& b) {
+    return a.first > b.first;
+  });
+  std::vector<std::size_t> views;
+  views.reserve(projected_views.size());
+  for (const auto& view : projected_views) views.push_back(view.second);
+  return views;
 }
 
 fs::path ExportReviewBoxCrop(const fs::path& output, const SessionFrame& frame, const ReviewBox& box,
