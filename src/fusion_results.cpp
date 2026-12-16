@@ -1,4 +1,5 @@
 #include "fusion_results.hpp"
+#include "session_detector_models.hpp"
 
 #include <Eigen/Geometry>
 
@@ -290,6 +291,31 @@ std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path
 const FusionSummary* GetFusionSummary(const FusionReport& report)
 {
   return report.summary ? &*report.summary : nullptr;
+}
+
+std::optional<float> Argoverse2RescoreThreshold(const FusionReport& report, const std::filesystem::path& folder)
+{
+  const auto& data = report.data;
+  if (data.at("dataset") != "argoverse2" || data.at("sources").contains("fusion")) return {};
+  const auto proof = data.find("provenance");
+  if (proof == data.end() || !proof->is_object()) return {};
+  const auto detectors = proof->find("native_detectors");
+  if (detectors == proof->end() || !detectors->is_object() || detectors->empty()) return {};
+  std::error_code status;
+  if (!std::filesystem::is_regular_file(folder / "scans.tsv",status)) return {};
+  for (const auto& detector : *detectors) {
+    if (!detector.is_object() || !detector.contains("model") || !detector.at("model").is_string()) return {};
+    const auto model = detector.at("model").get<std::string>();
+    const bool known = std::any_of(SessionDetectorModels.begin(),SessionDetectorModels.end(),
+                                  [&](const auto& entry) { return entry.id == model; });
+    if (!known || !std::filesystem::is_regular_file(folder / model / "detections.tsv",status) ||
+        !std::filesystem::is_regular_file(folder / model / "timings.tsv",status)) return {};
+  }
+  const auto score = data.find("score_threshold");
+  if (score == data.end() || !score->is_number()) return {};
+  const auto threshold = score->get<float>();
+  if (threshold >= .1f && threshold <= 1.f) return threshold;
+  return {};
 }
 
 std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame)

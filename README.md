@@ -64,6 +64,8 @@ AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과
 
 **Camera + LiDAR → Compare LiDAR models…**에서 설치된 검출 모델을 최대 두 개 골라 같은 AV2 녹화에서 실행. 결과표의 **false positives**, **missed**를 눌러 해당 카메라 프레임과 3D 박스를 검수. 차체 기준 50m 안의 승용차·보행자·자전거·버스·트럭 다섯 범주를 대상으로, LiDAR가 실제로 관측한 공식 박스와 수평 중심 거리 2m를 기준으로 비교. 이 결과는 녹화별 오류 검수용이며, 원본 검출 파일과 처리 시간은 보고서 폴더에 저장. [AV2 객체 분류](https://argoverse.github.io/user-guide/datasets/sensor.html#sensor-dataset-taxonomy)
 
+검출 결과의 **Change score…**로 신뢰도 기준을 조정. 저장된 예측으로 두 모델의 오검출·미검출을 다시 계산하고 새 보고서를 저장.
+
 AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모델의 3D 박스를 YOLOX-s의 2D 검출과 비교. 한 카메라에서라도 같은 범주의 박스가 IoU 0.30 이상으로 겹치면 기존 3D 위치와 점수를 유지. 확인된 3D 박스에 마우스를 올리면 그 카메라의 2D 박스와 신뢰도·IoU를 표시. 결과표에서 오검출과 추가 미검출을 함께 확인. 최근 검수 결과는 **Tools → Driving examples → Argoverse 2 · Camera + LiDAR detection**에서 다시 열기. [YOLOX 원본 구현](https://github.com/Megvii-BaseDetection/YOLOX)
 
 **Tools → Tracks → Static map and objects…**에서 공식 트랙을 불러와 **Create filtered recording**. 차량·보행자의 세계 좌표 이동을 확인해 해당 박스 내부의 점을 제거. 같은 156개 주행 자세로 만든 **Original / Filtered** 지도를 전환하고, **Open filtered session**으로 필터링한 스캔을 다시 열 수 있음.

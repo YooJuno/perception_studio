@@ -20,4 +20,7 @@ struct Argoverse2DetectionSetup {
 
 void DrawArgoverse2DetectionSetup(Argoverse2DetectionSetup& setup, const std::filesystem::path& manifest,
                                  const std::filesystem::path& reports_root, FusionReportJob& job, std::string& error);
+void DrawArgoverse2Rescore(Argoverse2DetectionSetup& setup, const std::filesystem::path& manifest,
+                           const std::filesystem::path& reports_root, const std::filesystem::path& saved,
+                           float current, FusionReportJob& job, std::string& error);
 }

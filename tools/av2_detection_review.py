@@ -6,6 +6,7 @@ import csv
 import math
 from pathlib import Path
 import re
+import shutil
 import signal
 from statistics import median
 from tempfile import TemporaryDirectory
@@ -14,12 +15,14 @@ from types import SimpleNamespace
 if __package__:
     from .perception_data import rigid_transform, teacher_scene, validate_scene, write_recording
     from .fusion_comparison import (
-        MATCH_DISTANCE_M, compare, in_class_range, read_json, records, sha256, summarize_report, write_json,
+        MATCH_DISTANCE_M, compare, in_class_range, read_existing_comparison, read_json, records,
+        sha256, summarize_report, write_json,
     )
 else:
     from perception_data import rigid_transform, teacher_scene, validate_scene, write_recording
     from fusion_comparison import (
-        MATCH_DISTANCE_M, compare, in_class_range, read_json, records, sha256, summarize_report, write_json,
+        MATCH_DISTANCE_M, compare, in_class_range, read_existing_comparison, read_json, records,
+        sha256, summarize_report, write_json,
     )
 
 from benchmark_perception import run_backend
@@ -36,6 +39,7 @@ CLASSES = {
 }
 RANGES_M = {category: 50. for category in CLASSES.values()}
 SOURCES = ("lidar", "candidate")
+DETECTION_FILES = ("detections.tsv", "timings.tsv")
 
 
 def read_inputs(manifest):
@@ -113,20 +117,54 @@ def native_results(directory, log, tokens):
     return rows, {"providers": sorted(providers), "median_processing_ms": median(timings.values())}
 
 
-def run(manifest, output, runner, python_root, models, threshold):
-    if not 1 <= len(models) <= len(SOURCES) or len(set(models)) != len(models) or not 0.10 <= threshold <= 1.0:
-        raise ValueError("Choose one or two different models and a confidence between 0.10 and 1.")
+def native_receipt(directory):
+    return {file: sha256(directory / file) for file in DETECTION_FILES}
+
+
+def verify_saved_detections(path, frames, manifest_hash):
+    report, modes = read_existing_comparison(path, frames, "sensor-val", dataset="argoverse2")
+    provenance = report["provenance"]
+    if modes not in (("lidar",), SOURCES) or provenance["prepared_sha256"] != manifest_hash:
+        raise ValueError("Choose the original LiDAR detections for this AV2 recording.")
+    native = provenance["native_detectors"]
+    models = [native[mode]["model"] for mode in modes]
+    if len(set(models)) != len(models) or any(model not in MODELS for model in models):
+        raise ValueError("The saved AV2 report has invalid detector identities.")
+    return models, native
+
+
+def copy_saved_detections(source, directory, expected):
+    directory.mkdir()
+    for file in DETECTION_FILES:
+        shutil.copyfile(source / file, directory / file)
+    hashes = native_receipt(directory)
+    if hashes != expected or hashes != native_receipt(source):
+        raise ValueError("The saved AV2 detector outputs changed. Run the models again to refresh them.")
+    return hashes
+
+
+def run(manifest, output, runner, python_root, models, threshold, reuse_report=None):
+    if not 0.10 <= threshold <= 1.0:
+        raise ValueError("Choose a confidence between 0.10 and 1.")
     log, frames, manifest_hash = read_inputs(manifest)
+    saved = {}
+    if reuse_report:
+        models, saved = verify_saved_detections(reuse_report, frames, manifest_hash)
+    if not 1 <= len(models) <= len(SOURCES) or len(set(models)) != len(models):
+        raise ValueError("Choose one or two different LiDAR models.")
     print("Argoverse 2 checking official 3D labels…", flush=True)
     reference = reference_frames(manifest.parent / "labels" / log, log, frames)
     if output.exists():
         raise FileExistsError(f"Output already exists: {output}")
+    output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".av2-detection-", dir=output.parent) as work:
         stage = Path(work) / "result"
         stage.mkdir()
         scans = stage / "scans.tsv"
         write_recording(stage, frames, detector_path_base=manifest.parent)
         (stage / "frames.jsonl").unlink()
+        if reuse_report and (reuse_report.parent / "scans.tsv").read_bytes() != scans.read_bytes():
+            raise ValueError("Saved AV2 detections use different scans or calibration.")
         settings = SimpleNamespace(runner=runner, studio_runner=True, python_root=python_root,
                                    score=threshold, track=[])
         report_rows = {
@@ -138,11 +176,18 @@ def run(manifest, output, runner, python_root, models, threshold):
         }
         native = {}
         for mode, model in zip(SOURCES, models):
-            print(f"Argoverse 2 running {MODELS[model]}…", flush=True)
             directory = stage / model
-            run_backend(settings, "objects", model, directory, scans)
+            if reuse_report:
+                print(f"Argoverse 2 re-scoring {MODELS[model]}…", flush=True)
+                source = reuse_report.parent / model
+                expected = saved[mode].get("output_sha256")
+                hashes = copy_saved_detections(source, directory, expected if expected is not None else native_receipt(source))
+            else:
+                print(f"Argoverse 2 running {MODELS[model]}…", flush=True)
+                run_backend(settings, "objects", model, directory, scans)
+                hashes = native_receipt(directory)
             detections, timing = native_results(directory, log, reference.keys())
-            native[mode] = {"model": model, **timing}
+            native[mode] = {"model": model, "output_sha256": hashes, **timing}
             for frame in frames:
                 token = frame["frame"]
                 scene = teacher_scene(frame, detections[token], model)
@@ -173,11 +218,15 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording", type=Path)
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--runner", type=Path, required=True)
-    parser.add_argument("--python-root", type=Path, required=True)
-    parser.add_argument("--model", action="append", required=True, choices=MODELS)
+    parser.add_argument("--runner", type=Path)
+    parser.add_argument("--python-root", type=Path)
+    source = parser.add_mutually_exclusive_group(required=True)
+    source.add_argument("--model", action="append", choices=MODELS)
+    source.add_argument("--reuse-report", type=Path)
     parser.add_argument("--score", type=float, default=.35)
     args = parser.parse_args()
+    if not args.reuse_report and (args.runner is None or args.python_root is None):
+        parser.error("Native inference needs --runner and --python-root.")
 
     def cancel(_number, _frame):
         raise KeyboardInterrupt
@@ -185,7 +234,7 @@ def main():
     signal.signal(signal.SIGTERM, cancel)
     try:
         run(args.recording.resolve(strict=True), args.output.resolve(), args.runner, args.python_root,
-            args.model, args.score)
+            args.model, args.score, args.reuse_report.resolve(strict=True) if args.reuse_report else None)
     except KeyboardInterrupt:
         parser.exit(130, "Argoverse 2 detection cancelled.\n")
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:

@@ -5,6 +5,7 @@
 
 #include <imgui.h>
 #include <lidar_viewer/config.hpp>
+#include <cmath>
 #include <stdexcept>
 
 namespace perception {
@@ -61,6 +62,33 @@ void DrawArgoverse2DetectionSetup(Argoverse2DetectionSetup& setup, const std::fi
       const auto model = SessionDetectorModels.at(setup.model).id;
       const auto second = setup.comparison >= 0 ? SessionDetectorModels.at(setup.comparison).id : nullptr;
       job.StartArgoverse2Detection(manifest,reports_root,model,second,setup.score);
+      setup.running = true;
+      error.clear();
+      ImGui::CloseCurrentPopup();
+    } catch (const std::exception& problem) { error = problem.what(); }
+  }
+  ImGui::EndDisabled();
+  ImGui::EndPopup();
+}
+
+void DrawArgoverse2Rescore(Argoverse2DetectionSetup& setup, const std::filesystem::path& manifest,
+                           const std::filesystem::path& reports_root, const std::filesystem::path& saved,
+                           float current, FusionReportJob& job, std::string& error)
+{
+  constexpr char label[] = "Change score...";
+  SameLineIfFits(label);
+  if (ImGui::Button(label)) {
+    setup.score = current;
+    ImGui::OpenPopup("##Av2Score");
+  }
+  ImGui::SetItemTooltip("Re-score the saved detections for all models in this report.");
+  if (!ImGui::BeginPopup("##Av2Score")) return;
+  ImGui::SetNextItemWidth(200.f);
+  ImGui::SliderFloat("Minimum score",&setup.score,.10f,1.f,"%.2f",ImGuiSliderFlags_AlwaysClamp);
+  ImGui::BeginDisabled(std::abs(setup.score - current) < .0001f);
+  if (PrimaryAction("Apply score")) {
+    try {
+      job.StartArgoverse2Rescore(manifest,reports_root,saved,setup.score);
       setup.running = true;
       error.clear();
       ImGui::CloseCurrentPopup();

@@ -107,6 +107,16 @@
           "CenterPoint tiny (fast)": {"matched": 1005, "false_positives": 186, "missed": 316},
           "AWML ShortRange": {"matched": 1151, "false_positives": 975, "missed": 170}
         },
+        "saved_output_rescoring": {
+          "0.20": {
+            "CenterPoint tiny (fast)": {"matched": 1074, "false_positives": 692, "missed": 247},
+            "AWML ShortRange": {"matched": 1190, "false_positives": 1486, "missed": 131}
+          },
+          "0.50": {
+            "CenterPoint tiny (fast)": {"matched": 926, "false_positives": 61, "missed": 395},
+            "AWML ShortRange": {"matched": 1072, "false_positives": 700, "missed": 249}
+          }
+        },
         "camera_confirmation": {
           "base_detector": "CenterPoint tiny (fast)",
           "camera_detector": "YOLOX-s",

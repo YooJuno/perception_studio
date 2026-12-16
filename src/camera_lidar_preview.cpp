@@ -135,6 +135,7 @@ struct CameraLidarPreview {
   std::optional<IssueReview> issue;
   Argoverse2DetectionSetup av2_detection;
   std::optional<std::vector<EgoPathSample>> ego_path;
+  std::optional<float> rescore_threshold;
   std::vector<ProjectedBox> boxes;
   std::optional<BoxCropChoice> crop_choice;
   std::filesystem::path saved_crop;
@@ -569,6 +570,7 @@ void LoadPreviewReport(CameraLidarPreview& state, const std::filesystem::path& f
   state.report = std::move(report);
   state.results = std::move(results);
   state.results_file = file;
+  state.rescore_threshold = Argoverse2RescoreThreshold(*state.report,file.parent_path());
   state.single_submission = std::move(single_submission);
   state.project_boxes = true;
   state.results_error.clear();
@@ -780,6 +782,10 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   if (av2 && !reports_root.empty()) {
     DrawArgoverse2DetectionSetup(state.av2_detection,state.session->manifest,reports_root / "av2-detection",
                                 report_job,state.results_error);
+    if (state.rescore_threshold) {
+      DrawArgoverse2Rescore(state.av2_detection,state.session->manifest,reports_root / "av2-detection",
+                           state.results_file,*state.rescore_threshold,report_job,state.results_error);
+    }
   }
   if (can_build && !state.single_submission.empty()) {
     constexpr char compare_label[] = "Compare another...";
@@ -1518,6 +1524,7 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
   if (auto cached = std::exchange(cached_report, {}); cached && cached->session.lock() == next.session) {
     next.report = std::move(cached->report);
     next.results_file = std::move(cached->results_file);
+    if (next.report) next.rescore_threshold = Argoverse2RescoreThreshold(*next.report,next.results_file.parent_path());
     next.single_submission = std::move(cached->single_submission);
     next.source = cached->source;
     next.road_reports = std::move(cached->road_reports);

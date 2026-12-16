@@ -250,6 +250,13 @@ void FusionReportJob::StartArgoverse2Detection(const fs::path& manifest, const f
   StartReport(manifest,reports_root,options,"av2_detection_review.py");
 }
 
+void FusionReportJob::StartArgoverse2Rescore(const fs::path& manifest, const fs::path& reports_root,
+                                           const fs::path& saved, float score)
+{
+  StartReport(manifest,reports_root,{"--reuse-report",saved.u8string(),"--score",std::to_string(score)},
+              "av2_detection_review.py");
+}
+
 void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const fs::path& manifest,
                                                   int frame, const std::string& digest)
 {
