@@ -219,5 +219,28 @@
       "GICP": {"ape_rmse_m": 0.025151, "rpe_translation_rmse_m": 0.034420, "rpe_rotation_rmse_deg": 0.112654},
       "NDT": {"ape_rmse_m": 0.086320, "rpe_translation_rmse_m": 0.171804, "rpe_rotation_rmse_deg": 1.056627}
     }
+  },
+  "semantic_occupancy_coverage": {
+    "representation": "Official ParkOcc occupied voxels projected into 10 cm ground-view cells",
+    "horizontal_support_radius_m": 0.2,
+    "coverage": "Obstacle label columns with at least one single-sweep LiDAR return in or near the column within the same height band",
+    "comparisons": [
+      {
+        "dataset_frame": 448,
+        "height_above_floor_m": [0.2, 1.65],
+        "obstacle_cells": {"annotated": 7933, "same_cell": 1356, "within_20cm": 3721},
+        "pedestrian_cells": {"annotated": 77, "same_cell": 3, "within_20cm": 13}
+      },
+      {
+        "dataset_frame": 448,
+        "height_above_floor_m": [1.2, 1.65],
+        "obstacle_cells": {"annotated": 4912, "same_cell": 846, "within_20cm": 2304}
+      },
+      {
+        "dataset_frame": 864,
+        "height_above_floor_m": [0.2, 1.65],
+        "obstacle_cells": {"annotated": 11055, "same_cell": 2760, "within_20cm": 6431}
+      }
+    ]
   }
 }

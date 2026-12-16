@@ -1,0 +1,233 @@
+{
+  "dataset": "ParkOcc",
+  "version": 6,
+  "scene": "25",
+  "frame_indices": [
+    0,
+    32,
+    64,
+    96,
+    128,
+    160,
+    192,
+    224,
+    256,
+    288,
+    320,
+    352,
+    384,
+    416,
+    448,
+    480,
+    512,
+    544,
+    576,
+    608,
+    640,
+    672,
+    704,
+    736,
+    768,
+    800,
+    832,
+    864,
+    896,
+    928,
+    960,
+    992
+  ],
+  "files": [
+    {
+      "file": "occupancy-0000.npy",
+      "member": "sequences_4/25/0/occ_0.npy",
+      "bytes": 2041728,
+      "sha256": "047effceb636f4eb85183e5e85fab2bda057806fcce03f2ae4ff2748502bdbff"
+    },
+    {
+      "file": "occupancy-0032.npy",
+      "member": "sequences_4/25/32/occ_32.npy",
+      "bytes": 1963360,
+      "sha256": "151534af56a97285e3cfec23fccd1e269f51a813840be387db52358c5c161105"
+    },
+    {
+      "file": "occupancy-0064.npy",
+      "member": "sequences_4/25/64/occ_64.npy",
+      "bytes": 2085280,
+      "sha256": "e99ba751dffddfdd9eb3c0bf1014a5d12760cafffefec18e6e4ba4bc7fcd6919"
+    },
+    {
+      "file": "occupancy-0096.npy",
+      "member": "sequences_4/25/96/occ_96.npy",
+      "bytes": 1816032,
+      "sha256": "fefd6ed8e16a3ed7057bfc9bbd1852c08887f3564d05ead40401b78d192e2c01"
+    },
+    {
+      "file": "occupancy-0128.npy",
+      "member": "sequences_4/25/128/occ_128.npy",
+      "bytes": 1874272,
+      "sha256": "dd740bf8e074ac8444956058b56c6c667d5dbe768078224d6cb8a47962a8483a"
+    },
+    {
+      "file": "occupancy-0160.npy",
+      "member": "sequences_4/25/160/occ_160.npy",
+      "bytes": 1739136,
+      "sha256": "ca58c803450fc0846c3e2cc66081c7f8b1ebfce3951ee61e3f934ebb9bf3e396"
+    },
+    {
+      "file": "occupancy-0192.npy",
+      "member": "sequences_4/25/192/occ_192.npy",
+      "bytes": 1700416,
+      "sha256": "b8a2e54edbd8ae3d43b0b93d48e77ab96a0928bb1a583bc46c003baab9958054"
+    },
+    {
+      "file": "occupancy-0224.npy",
+      "member": "sequences_4/25/224/occ_224.npy",
+      "bytes": 1949760,
+      "sha256": "d8373c00bab171ab2536ca5871ba865b28e2124f657109d107727e73897ed16f"
+    },
+    {
+      "file": "occupancy-0256.npy",
+      "member": "sequences_4/25/256/occ_256.npy",
+      "bytes": 2376640,
+      "sha256": "f126fc76de99e08ab49ec2cc9d5132b0a05f2560478e29e9a0c710c35888e763"
+    },
+    {
+      "file": "occupancy-0288.npy",
+      "member": "sequences_4/25/288/occ_288.npy",
+      "bytes": 2917760,
+      "sha256": "4e5991709e84f36d46eb1046cd3da9f26e03ee72aaa9cc965466adda39ed2909"
+    },
+    {
+      "file": "occupancy-0320.npy",
+      "member": "sequences_4/25/320/occ_320.npy",
+      "bytes": 2792992,
+      "sha256": "9142113e08e0a60c49c74b6981d37df08572ecbc8712acd60b519d15933a2aae"
+    },
+    {
+      "file": "occupancy-0352.npy",
+      "member": "sequences_4/25/352/occ_352.npy",
+      "bytes": 2924000,
+      "sha256": "09955f1b3bc8b3b6f4aee2a909b342cf65cfadf8ec8c8b2eb9b48c9417b4ffa4"
+    },
+    {
+      "file": "occupancy-0384.npy",
+      "member": "sequences_4/25/384/occ_384.npy",
+      "bytes": 3032480,
+      "sha256": "bdea8968156298640ff1b552421ad90218f71e809361654b24970b6db27857a2"
+    },
+    {
+      "file": "occupancy-0416.npy",
+      "member": "sequences_4/25/416/occ_416.npy",
+      "bytes": 3121536,
+      "sha256": "28dcb3832df214bcffa2aa9cb9023f821b200b5a3a3a417eba2ea51bb3f33234"
+    },
+    {
+      "file": "occupancy-0448.npy",
+      "member": "sequences_4/25/448/occ_448.npy",
+      "bytes": 3253536,
+      "sha256": "a3a26c24b34988e4e8ff6cd727c60a8e549684198229770810842c85001518e7"
+    },
+    {
+      "file": "occupancy-0480.npy",
+      "member": "sequences_4/25/480/occ_480.npy",
+      "bytes": 3248672,
+      "sha256": "abde03a39f0a3fdb8415dda6288ce1b7de17acb1a271724c3cd53744f8ab2bb4"
+    },
+    {
+      "file": "occupancy-0512.npy",
+      "member": "sequences_4/25/512/occ_512.npy",
+      "bytes": 3092992,
+      "sha256": "cb9329196a88eec6e753ec6fa01566ef325b168ed36459da37cda2f4ddd0d81d"
+    },
+    {
+      "file": "occupancy-0544.npy",
+      "member": "sequences_4/25/544/occ_544.npy",
+      "bytes": 3121024,
+      "sha256": "d4f0e738ef58afcd8b16e3f5167a40412cc9710c1713f1ef0d78ba2f389d0cf9"
+    },
+    {
+      "file": "occupancy-0576.npy",
+      "member": "sequences_4/25/576/occ_576.npy",
+      "bytes": 3106976,
+      "sha256": "9b41b9c66aa23fa7fcf694e312a2db90670177a36142dffe81aabeabbe1a6f50"
+    },
+    {
+      "file": "occupancy-0608.npy",
+      "member": "sequences_4/25/608/occ_608.npy",
+      "bytes": 3014944,
+      "sha256": "2a6e9598201b3cb0f7a259d5d873b77801da6409e7d2cc4c5a836942cfc7cdea"
+    },
+    {
+      "file": "occupancy-0640.npy",
+      "member": "sequences_4/25/640/occ_640.npy",
+      "bytes": 3172992,
+      "sha256": "e7977fbecdee2bfe9c677d9a8dc22562aa605114a3e356ebb893e96904b30d31"
+    },
+    {
+      "file": "occupancy-0672.npy",
+      "member": "sequences_4/25/672/occ_672.npy",
+      "bytes": 2936256,
+      "sha256": "b67e080a803da4d1ca88e6dbbcc44bbc778b2e30528f1f8ec027512b435ac709"
+    },
+    {
+      "file": "occupancy-0704.npy",
+      "member": "sequences_4/25/704/occ_704.npy",
+      "bytes": 2757440,
+      "sha256": "64eb967067002e3158abe714c59cf6ee6ebd0b4860f12bffc2dc445b4b3e8298"
+    },
+    {
+      "file": "occupancy-0736.npy",
+      "member": "sequences_4/25/736/occ_736.npy",
+      "bytes": 2793088,
+      "sha256": "87ce7ce0a13c8312655ff6917b2e7065f9ea73e388523989170cb51a78815c13"
+    },
+    {
+      "file": "occupancy-0768.npy",
+      "member": "sequences_4/25/768/occ_768.npy",
+      "bytes": 2995232,
+      "sha256": "6707e5f0ae1cd6911286d048033f7a5bb9a64a95f8eff30de7ce3d366a824e45"
+    },
+    {
+      "file": "occupancy-0800.npy",
+      "member": "sequences_4/25/800/occ_800.npy",
+      "bytes": 3098560,
+      "sha256": "dad04d672b36fbd1ac23412d9b0e3da660c7666cea71212e81ae29924f84a59d"
+    },
+    {
+      "file": "occupancy-0832.npy",
+      "member": "sequences_4/25/832/occ_832.npy",
+      "bytes": 3064256,
+      "sha256": "69996a616a9928eb382e24e5ad54c546d1ea7a33975ab1896c6aa685274c17cf"
+    },
+    {
+      "file": "occupancy-0864.npy",
+      "member": "sequences_4/25/864/occ_864.npy",
+      "bytes": 2901952,
+      "sha256": "e73db07092571accdc3f5068a3a33149383a1b62b552e63ce37bb9a097cb7ecf"
+    },
+    {
+      "file": "occupancy-0896.npy",
+      "member": "sequences_4/25/896/occ_896.npy",
+      "bytes": 2740960,
+      "sha256": "f1c71a19222d77ecbe02a206126a9a855c4aed7add20dfa0d268aab221add244"
+    },
+    {
+      "file": "occupancy-0928.npy",
+      "member": "sequences_4/25/928/occ_928.npy",
+      "bytes": 2477824,
+      "sha256": "90631b8761d8fb0b7232d9ea0c0880b2c0b0bf37564595ade6e677bc1ae65c1e"
+    },
+    {
+      "file": "occupancy-0960.npy",
+      "member": "sequences_4/25/960/occ_960.npy",
+      "bytes": 1866464,
+      "sha256": "4ddb4adb099b239d42485cd689ea8bc28a19d5dc4a3cc5085d931f826afc0972"
+    },
+    {
+      "file": "occupancy-0992.npy",
+      "member": "sequences_4/25/992/occ_992.npy",
+      "bytes": 1878400,
+      "sha256": "acc2f7b799e19aa440d85b620e561d4b5451a6167ae5e030a510406395af4718"
+    }
+  ]
+}

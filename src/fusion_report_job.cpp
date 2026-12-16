@@ -157,6 +157,14 @@ void FusionReportJob::StartParkOccOdometry(const fs::path& home, const fs::path&
   StartReport(home, runs, {"--runner", lidar_viewer::ExecutablePath().u8string()}, "parkocc_odometry.py");
 }
 
+void FusionReportJob::StartParkOccOccupancy(const fs::path& home, const fs::path& manifest,
+                                           int frame, const std::string& digest, const std::array<float, 2>& heights)
+{
+  StartReport(manifest, home / "avm-alignment/occupancy", {"--home", home.u8string(), "--frame", std::to_string(frame),
+              "--digest", digest, "--heights", std::to_string(heights[0]), std::to_string(heights[1])},
+              "parkocc_occupancy.py");
+}
+
 std::string FusionReportJob::ParkOccOdometryProgress() const
 {
   const auto log = worker_.LogTail(768);

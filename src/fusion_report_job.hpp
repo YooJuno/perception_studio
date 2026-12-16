@@ -37,6 +37,8 @@ public:
   void StartParkingAvm(const std::filesystem::path& home, const std::filesystem::path& source = {}, int frame = 0);
   void StartParkOccAvm(const std::filesystem::path& home);
   void StartParkOccOdometry(const std::filesystem::path& home, const std::filesystem::path& runs);
+  void StartParkOccOccupancy(const std::filesystem::path& home, const std::filesystem::path& manifest,
+                            int frame, const std::string& digest, const std::array<float, 2>& heights);
   void StartParkOccRegisteredMap(const std::filesystem::path& manifest, const std::filesystem::path& runs,
                                  const std::array<int,3>& range, std::optional<float> center, float half_width,
                                  const std::array<float,2>& heights, int votes);
