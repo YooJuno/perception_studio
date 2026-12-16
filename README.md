@@ -157,6 +157,22 @@ python3 -m venv .venv-nuscenes-eval
 
 ## 이어서 개발하기
 
+### 새 PC에서 시작
+
+개발 기준은 Perception Studio `main`이다. [빌드 절차](#빌드)대로 저장소와 서브모듈을 함께 받아 새 PC에서 빌드한다. 기존 체크아웃에서는 `git pull --ff-only` 뒤에 `git submodule update --init --recursive`를 실행한다. LiDAR Studio 단독 개발은 [LiDAR Studio `dev`](https://github.com/YooJuno/lidar_studio/tree/dev)에서 이어간다.
+
+| 새 PC에서 받을 항목 | 앱 메뉴 |
+| --- | --- |
+| IILABS MID-360, Elevator-VIGS Office1·Office2 | **LiDAR → Examples → Download and open**. LiDAR 점군과 IMU를 함께 준비한 뒤 **Mapping**에서 오도메트리를 선택 |
+| nuScenes Mini | **Vision → Tools → Driving examples → Download nuScenes Mini…** |
+| CenterPoint tiny 등 LiDAR 검출 모델 | **LiDAR → Objects → Method → Install**. 지원 플랫폼에서는 전용 CPU 런타임도 함께 준비 |
+
+데이터셋과 공개 가중치는 앱이 원본 제공처에서 새 PC로 내려받는다. 직접 만든 지도·라벨·체크포인트를 이어 쓰려면 앱에서 내보낸 결과나 해당 작업 폴더를 별도로 옮긴다. AWML ShortRange 2.0 원본 서버는 이전 확인에서 주소 조회가 실패했다. 동일 모델이 필요한 경우 기존 파일을 보관하고, 첫 검출 확인에는 CenterPoint tiny를 사용한다.
+
+Elevator-VIGS 원본에서 Office1 1,394스캔, Office2 983스캔과 각 IMU를 읽었다. IILABS는 원본 응답과 센서 형식을 확인했고 전체 기록 검증은 남아 있다. 다음 배포 작업은 Perception Studio에 실행 라이브러리와 도구를 포함한 설치본을 만들고, 개발 체크아웃이 없는 PC에서 예제와 모델의 첫 다운로드를 검증하는 것이다.
+
+파지 중 운반 물체 검사와 카메라 입력 비교 실험은 [이관용 개발 브랜치](https://github.com/YooJuno/perception_studio/tree/codex/transfer-local-experiments)에서 이어간다.
+
 **nuScenes 검수 트랙의 객체 점군 누적과 정적 지도 비교를 구현했다.** 공식 객체 박스로 이동 객체 점 제거율과 정지 객체 점 보존율을 확인할 수 있다. 검수 수정본과 점 단위 참조를 사용하면 더 넓은 범위에서 품질을 비교할 수 있다. 다른 컴퓨터에서는 `main`과 서브모듈을 맞추고, 아래의 두 씬으로 센서·트랙 기준선을 먼저 재현한다. 카메라 모델용 CUDA 환경 준비는 같은 컴퓨터에서 병행할 수 있다.
 
 ### 씬 처리 큐와 변경분 갱신
