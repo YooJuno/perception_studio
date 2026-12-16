@@ -236,6 +236,15 @@
                            "rows_with_one_or_more_camera_mask_ids": 11534},
     "capture_time_source": "Published frame group timestamp"
   },
+  "point_label_sequence_25": {
+    "dataset_frames": [0, 992],
+    "frame_interval": 32,
+    "exported_frames": 32,
+    "duration_s": 156.3163989,
+    "total_point_rows": 1040300,
+    "labelled_by_exact_occupancy_voxel": 505524,
+    "rows_with_one_or_more_camera_mask_ids": 423776
+  },
   "camera_occlusion_0864": {
     "potentially_hidden_by_camera": {"front": 1681, "back": 3062, "left": 1993, "right": 2959},
     "shared_returns_with_different_mask_ids": 382,

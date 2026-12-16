@@ -58,7 +58,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/surround_axes_ui.cpp src/surround_overlap_ui.cpp src/parking_sequence_ui.cpp src/parking_gaps_ui.cpp
   src/parking_avm_ui.cpp src/parking_avm_measurements.cpp src/parking_avm_timeline_ui.cpp
   src/parking_avm_grid.cpp src/parking_avm_grid_ui.cpp src/parking_registered_map_ui.cpp src/parkocc_occupancy_ui.cpp
-  src/parkocc_camera_projection_ui.cpp
+  src/parkocc_camera_projection_ui.cpp src/parkocc_label_export_ui.cpp
   src/reverse_tracking_ui.cpp src/reverse_maneuver_ui.cpp
   src/navsim_review_ui.cpp src/feedback_review.cpp src/navsim_training_ui.cpp
   src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_run_ui.cpp src/occupancy_forecast_ui.cpp

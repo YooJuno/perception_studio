@@ -61,6 +61,9 @@ std::string FusionReportJob::SurroundProgress() const
   const auto registered = log.rfind("Registered frames ");
   if (registered != std::string::npos)
     return "Registering " + log.substr(registered+18,log.find_first_not_of("0123456789/",registered+18)-registered-18);
+  const auto bundles = log.rfind("Point-label frames ");
+  if (bundles != std::string::npos)
+    return "Exporting " + log.substr(bundles+19, log.find_first_not_of("0123456789/",bundles+19)-bundles-19);
   auto pos = log.rfind("Linking ");
   if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
   pos = log.rfind("Camera files ");
@@ -162,6 +165,15 @@ void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const f
 {
   StartReport(manifest, home / "avm-alignment/camera-projection", {"--home", home.u8string(), "--frame",
               std::to_string(frame), "--digest", digest}, "parkocc_camera_projection.py");
+}
+
+void FusionReportJob::StartParkOccLabelExport(const fs::path& home, const fs::path& manifest,
+                                             const fs::path& destination, const std::array<int, 3>& range,
+                                             const std::string& digest)
+{
+  StartReport(manifest, home / "avm-alignment/point-label-exports", {"--home", home.u8string(), "--destination",
+              destination.u8string(), "--digest", digest, "--first", std::to_string(range[0]), "--last",
+              std::to_string(range[1]), "--step", std::to_string(range[2])}, "parkocc_export_sequence.py");
 }
 
 void FusionReportJob::StartParkOccOccupancy(const fs::path& home, const fs::path& manifest,

@@ -11,6 +11,7 @@
 #include "parking_registered_map_ui.hpp"
 #include "parkocc_occupancy_ui.hpp"
 #include "parkocc_camera_projection_ui.hpp"
+#include "parkocc_label_export_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "industrial_image.hpp"
@@ -834,6 +835,7 @@ void ParkOccCameraPopup(const fs::path& home, const Json& recording, bool busy)
   if (matched) {
     try { DrawParkOccCameraProjection(result, cameraProjection.result); }
     catch (const std::exception& problem) { ImGui::TextWrapped("%s", problem.what()); }
+    DrawParkOccLabelExport(home, recording);
   }
   ImGui::EndPopup();
 }
@@ -1292,6 +1294,7 @@ void Poll()
 {
   PollAvmGridExport();
   PollParkOccPointExport();
+  PollParkOccLabelExport();
   for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &cameraProjection, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
@@ -1337,6 +1340,7 @@ void Cancel()
   avmPicker.Cancel();
   CancelAvmGridExport();
   CancelParkOccPointExport();
+  CancelParkOccLabelExport();
   for (auto *panel : {&dmpr, &vps, &avm, &avmScan, &registeredAvm, &occupancy, &cameraProjection, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }

@@ -345,6 +345,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Export point labels…**에서 현재 프레임을 학습·검수용 NPZ로 저장. `points_xyzi`와 `source_index`는 원본 LiDAR 점과 행 번호. `occupancy_id`는 점이 속한 공식 10cm 점유 복셀 클래스이고 값 `255`는 미라벨. 카메라별 원본 마스크 ID, 투영 여부, 가림 후보는 `camera_mask_id`, `camera_projected`, `camera_potential_occlusion`으로 제공. `metadata_utf8`에는 촬영 시각, 좌표계, 카메라 순서·보정값, 사용한 원본 파일의 SHA-256을 포함. [프레임 448 내보내기 결과](docs/experiments/parkocc-surround-alignment.json)
 
+**Export sequence…**에서 시작·끝 프레임과 간격을 정하고 폴더 선택. 선택 범위의 NPZ를 순서대로 저장하고 `point-labels.jsonl`에 프레임 번호, 기록 시각, 상대 경로, 파일 해시를 기록. Scene 25의 32개 예제 프레임을 한 번에 내보낼 수 있음. [32개 프레임 내보내기 결과](docs/experiments/parkocc-surround-alignment.json)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

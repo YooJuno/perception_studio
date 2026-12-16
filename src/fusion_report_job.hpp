@@ -39,6 +39,9 @@ public:
   void StartParkOccOdometry(const std::filesystem::path& home, const std::filesystem::path& runs);
   void StartParkOccCameraProjection(const std::filesystem::path& home, const std::filesystem::path& manifest,
                                    int frame, const std::string& digest);
+  void StartParkOccLabelExport(const std::filesystem::path& home, const std::filesystem::path& manifest,
+                             const std::filesystem::path& destination, const std::array<int, 3>& range,
+                             const std::string& digest);
   void StartParkOccOccupancy(const std::filesystem::path& home, const std::filesystem::path& manifest,
                             int frame, const std::string& digest, const std::array<float, 2>& heights,
                             bool adjacent);

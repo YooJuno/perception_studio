@@ -1,6 +1,7 @@
 """Project original ParkOcc LiDAR returns into four calibrated fisheye images."""
 
 import argparse
+from dataclasses import dataclass
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -31,6 +32,16 @@ MAX_DEPTH_METERS = 18.
 OCCLUSION_CLEARANCE_M = .50
 PALETTE = np.array([(0, 0, 0), (85, 189, 236), (222, 144, 108), (103, 181, 163), (189, 99, 200),
                     (218, 182, 105), (140, 223, 118), (80, 122, 244), (168, 215, 251)], dtype=np.uint8)
+
+
+@dataclass(frozen=True)
+class Recording:
+    source: ParkOccSource
+    home: Path
+    digest: str
+    source_hashes: dict
+    camera_catalog: dict
+    occupancy_catalog: dict
 
 
 def frontmost(xy, distance, width):
@@ -101,34 +112,41 @@ def render_panels(raw, mask, evidence, disagreement):
     return {"rgb": raw, "depth": depth_view, "masks": id_view, "differences": difference_view, "occlusion": occlusion_view}
 
 
-def review(manifest, home, output, frame, expected_digest):
+def open_recording(manifest, home, expected_digest):
     contents = manifest.read_bytes()
     digest = sha256(contents).hexdigest()
     if digest != expected_digest:
         raise ValueError("The AVM recording changed. Analyze this frame again.")
     source = open_source(manifest, contents)
-    if not isinstance(source, ParkOccSource) or not 0 <= frame < source.count:
-        raise ValueError("Choose a calibrated ParkOcc frame")
+    if not isinstance(source, ParkOccSource):
+        raise ValueError("Choose a calibrated ParkOcc recording")
     catalog = json.loads((ROOT / "config/parkocc-camera-semantic25.json").read_bytes())
     source_catalog = json.loads((ROOT / "config/parkocc-scene25.json").read_bytes())
     metadata = json.loads(contents)["provenance"]
-    sample = source.indices[frame]
-    if (metadata["version"] != catalog["version"] or metadata["scene"] != catalog["scene"] or
-            sample not in catalog["frame_indices"]):
-        raise ValueError("No published camera masks for this frame")
+    if metadata["version"] != catalog["version"] or metadata["scene"] != catalog["scene"]:
+        raise ValueError("No published camera masks for this recording")
     source_hashes = {entry["file"]: entry["sha256"] for entry in source_catalog["files"]}
+    occupancy = json.loads((ROOT / "config/parkocc-occupancy25.json").read_bytes())
+    return Recording(source, home, digest, source_hashes, catalog, occupancy)
+
+
+def write_frame(recording, frame, output, previews=False):
+    source = recording.source
+    catalog = recording.camera_catalog
+    if not 0 <= frame < source.count or source.indices[frame] not in catalog["frame_indices"]:
+        raise ValueError("No published camera masks for this frame")
+    sample = source.indices[frame]
     raw_paths, _ = source.groups[frame]
     for path, name in [(source.lidars[frame], f"lidar-{sample:04d}.bin"),
                        *((path, f"{cam}-{sample:04d}.jpg") for cam, path in raw_paths.items())]:
-        if sha256(path.read_bytes()).hexdigest() != source_hashes.get(name):
+        if sha256(path.read_bytes()).hexdigest() != recording.source_hashes.get(name):
             raise ValueError("The source files do not match the published ParkOcc frame")
     mask_paths = {cam: f"{cam}-semantic-{sample:04d}.bin" for cam in CAMERAS}
-    cache = home / "avm-alignment/examples/parkocc-25/camera-masks"
+    cache = recording.home / "avm-alignment/examples/parkocc-25/camera-masks"
     cache.mkdir(parents=True, exist_ok=True)
     with install_lock(cache / ".lock"):
         acquire_members(cache, catalog | {"files": [item for item in catalog["files"] if item["file"] in mask_paths.values()]})
-    occupancy_catalog = json.loads((ROOT / "config/parkocc-occupancy25.json").read_bytes())
-    occupancy = acquire_labels(home, occupancy_catalog, sample)
+    occupancy = acquire_labels(recording.home, recording.occupancy_catalog, sample)
     voxels = LOWER + (occupancy[:, :3]+.5)*VOXEL
     voxels = voxels[outside_vehicle(voxels) & np.isin(occupancy[:, 3], OBSTACLES)]
     raw = lidar_returns(source.lidars[frame])
@@ -143,10 +161,9 @@ def review(manifest, home, output, frame, expected_digest):
     for index, camera_name in enumerate(CAMERAS):
         camera = source.calibration[camera_name]
         width, height = camera["size"]
-        image = cv2.imdecode(np.frombuffer(raw_paths[camera_name].read_bytes(), np.uint8), cv2.IMREAD_COLOR)
         mask = np.fromfile(cache / mask_paths[camera_name], dtype=np.uint8)
-        if image is None or image.shape[:2] != (height, width) or mask.size != width*height or mask.max() >= len(PALETTE):
-            raise ValueError(f"Incompatible image, mask or OCam dimensions for {camera_name}")
+        if mask.size != width*height or mask.max() >= len(PALETTE):
+            raise ValueError(f"Incompatible mask or OCam dimensions for {camera_name}")
         mask = mask.reshape(height, width)
         evidence = project_camera(xyz, camera, mask)
         hidden = potentially_occluded(evidence, camera, voxels)
@@ -155,44 +172,54 @@ def review(manifest, home, output, frame, expected_digest):
         clear_annotations[index, evidence["indices"][~hidden]] = evidence["labels"][~hidden]
         projected[index, evidence["indices"]] = True
         occluded[index, evidence["indices"][hidden]] = True
-        inputs.append((camera_name, image, mask, evidence))
+        if previews:
+            inputs.append((camera_name, mask, evidence))
+    filename = f"parkocc-25-{sample:04d}-points.npz"
+    provenance = dict(dataset="ParkOcc", dataset_version=catalog["version"], scene=catalog["scene"],
+                      recorded_frame=sample, timestamp_ns=source.times[frame], input_sha256=recording.digest,
+                      lidar_sha256=recording.source_hashes[f"lidar-{sample:04d}.bin"], cameras=CAMERAS,
+                      projection_cell_px=CELL_PIXELS, projection_range_limit_m=MAX_DEPTH_METERS,
+                      occlusion_clearance_m=OCCLUSION_CLEARANCE_M, camera_calibration=source.calibration,
+                      occupancy_sha256=next(item["sha256"] for item in recording.occupancy_catalog["files"]
+                                            if item["file"] == f"occupancy-{sample:04d}.npy"),
+                      camera_mask_sha256={item["file"]: item["sha256"] for item in catalog["files"]
+                                          if item["file"] in mask_paths.values()})
+    bundle = write_bundle(output / filename, xyzi, source_indices, occupancy, annotations, projected, occluded, provenance)
+    report = dict(frame=frame, recorded_frame=sample, timestamp_ns=source.times[frame], point_label_bundle=bundle)
+    if not previews:
+        return report
     shared, disagreement = agreement(annotations)
     clear_shared, clear_disagreement = agreement(clear_annotations)
+    views = []
+    for camera_name, mask, evidence in inputs:
+        image = cv2.imdecode(np.frombuffer(raw_paths[camera_name].read_bytes(), np.uint8), cv2.IMREAD_COLOR)
+        if image is None or image.shape[:2] != mask.shape:
+            raise ValueError(f"Image dimensions do not match the ParkOcc mask for {camera_name}")
+        for panel, preview in render_panels(image, mask, evidence, disagreement).items():
+            ok, encoded = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 92])
+            if not ok:
+                raise OSError(f"Cannot save {camera_name} camera projection")
+            (output / f"{camera_name}-{panel}.jpg").write_bytes(encoded.tobytes())
+        selected = evidence["indices"]
+        labelled = evidence["labels"] > 0
+        views.append(dict(name=camera_name, projected=len(selected), mask_returns=int(labelled.sum()),
+                          shared=int((shared[selected] & labelled).sum()),
+                          different=int((disagreement[selected] & labelled).sum()),
+                          mask_ids=np.bincount(evidence["labels"], minlength=len(PALETTE)).tolist(),
+                          potential_occlusions=int(evidence["occluded"].sum())))
+    return report | dict(cameras=views, shared=int(shared.sum()), different=int(disagreement.sum()),
+                         depth_max_m=MAX_DEPTH_METERS, cell_px=CELL_PIXELS, occlusion_clearance_m=OCCLUSION_CLEARANCE_M,
+                         shared_after_filter=int(clear_shared.sum()), different_after_filter=int(clear_disagreement.sum()))
+
+
+def review(manifest, home, output, frame, expected_digest):
+    recording = open_recording(manifest, home, expected_digest)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".parkocc-camera-", dir=output.parent) as directory:
         staging = Path(directory)
-        filename = f"parkocc-25-{sample:04d}-points.npz"
-        provenance = dict(dataset="ParkOcc", dataset_version=catalog["version"], scene=catalog["scene"],
-                          recorded_frame=sample, timestamp_ns=source.times[frame], input_sha256=digest,
-                          lidar_sha256=source_hashes[f"lidar-{sample:04d}.bin"], cameras=CAMERAS,
-                          projection_cell_px=CELL_PIXELS, projection_range_limit_m=MAX_DEPTH_METERS,
-                          occlusion_clearance_m=OCCLUSION_CLEARANCE_M,
-                          camera_calibration={name: source.calibration[name] for name in CAMERAS},
-                          occupancy_sha256=next(item["sha256"] for item in occupancy_catalog["files"]
-                                                if item["file"] == f"occupancy-{sample:04d}.npy"),
-                          camera_mask_sha256={item["file"]: item["sha256"] for item in catalog["files"]
-                                              if item["file"] in mask_paths.values()})
-        bundle = write_bundle(staging / filename, xyzi, source_indices, occupancy, annotations, projected, occluded, provenance)
-        views = []
-        for camera_name, image, mask, evidence in inputs:
-            for panel, preview in render_panels(image, mask, evidence, disagreement).items():
-                ok, encoded = cv2.imencode(".jpg", preview, [cv2.IMWRITE_JPEG_QUALITY, 92])
-                if not ok:
-                    raise OSError(f"Cannot save {camera_name} camera projection")
-                (staging / f"{camera_name}-{panel}.jpg").write_bytes(encoded.tobytes())
-            selected = evidence["indices"]
-            labelled = evidence["labels"] > 0
-            views.append(dict(name=camera_name, projected=len(selected), mask_returns=int(labelled.sum()),
-                              shared=int((shared[selected] & labelled).sum()),
-                              different=int((disagreement[selected] & labelled).sum()),
-                              mask_ids=np.bincount(evidence["labels"], minlength=len(PALETTE)).tolist(),
-                              potential_occlusions=int(evidence["occluded"].sum())))
-        report = dict(type="ParkOccCameraProjection", schema_version=1, frame=frame, recorded_frame=sample,
-                      source=str(manifest.resolve()), input_digest=digest, cameras=views, timestamp_ns=source.times[frame],
-                      shared=int(shared.sum()), different=int(disagreement.sum()), depth_max_m=MAX_DEPTH_METERS,
-                      cell_px=CELL_PIXELS, occlusion_clearance_m=OCCLUSION_CLEARANCE_M,
-                      shared_after_filter=int(clear_shared.sum()), different_after_filter=int(clear_disagreement.sum()),
-                      point_label_bundle=bundle)
+        report = write_frame(recording, frame, staging, previews=True)
+        report.update(type="ParkOccCameraProjection", schema_version=1, source=str(manifest.resolve()),
+                      input_digest=recording.digest)
         (staging / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
         if output.exists():
             raise ValueError(f"Output already exists: {output}")
