@@ -292,7 +292,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **끊긴 ID 연결** · Tracking → Fusion Link → Review links. 같은 씬에서 최대 3초 간격으로 분리된 Fusion KF 궤적을 양방향 속도 예측과 영상 색 분포로 대조. 이후 장면까지 사용하며 관측 위치와 누락 수는 그대로 유지. [30 m 이내](docs/experiments/surround-relink.json) ID 변경 477 → 461회, 가림 전후 ID 유지 35 → 39건(양쪽 관측 64건). 연결 전 KF 기준으로 정답 ID 일치 16건, 불일치 1건, 판정 불가 3건. 불일치부터 양쪽 카메라로 검수.
 
-**겹치는 카메라의 ID 검수** · **Tracking → Camera overlap → Compare overlaps**. 15 m·30 m, 카메라 조합, **Split IDs**·**Mixed identities** 등으로 사례를 검색. 표에서 **Fusion KF**와 **Pair assignment**를 전환하고 같은 장면의 ID를 대조. 흰 상자는 투영한 nuScenes 라벨, 청록 상자는 대응 검출. **Case details → Copy case**로 두 방식의 결과와 카메라 촬영 시각 차이, 원본 추적 해시를 복사.
+**겹치는 카메라의 ID 검수** · **Tracking → Camera overlap → Compare overlaps**. 15 m·30 m 범위와 카메라 조합을 고른 뒤 표의 건수를 클릭해 해당 사례로 이동. **Fusion KF**와 **Pair assignment**를 전환해 같은 장면의 ID를 대조. 흰 상자는 투영한 nuScenes 라벨, 청록 상자는 대응 검출. **Case details → Copy case**로 두 방식의 결과와 카메라 촬영 시각 차이, 원본 추적 해시를 복사.
 
 [10개 씬 404프레임](docs/experiments/stradvision-overlapping-cameras.json)에서 30 m 이내 차량·보행자 224건을 비교. 카메라 쌍에 일대일 연결과 역투영 검사를 적용했을 때, 다른 물체에 같은 ID가 붙은 경우는 6 → 4건. 같은 물체가 두 카메라에서 같은 ID로 연결된 경우는 115 → 114건. 기본 추적은 Fusion KF. 평가 대상은 가시성과 투영 상자 크기로 선별하며, 움직이는 객체는 카메라 촬영 시각에 따라 투영 위치가 달라질 수 있음.
 

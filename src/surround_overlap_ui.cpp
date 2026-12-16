@@ -15,7 +15,10 @@ using Json = nlohmann::json;
 constexpr const char* kNames[]{"Fusion KF","Pair assignment"};
 constexpr const char* kKeys[]{"fusion","paired"};
 constexpr const char* kScores[]{"joined","split","one_view","missing","merged_different"};
-constexpr const char* kFilters[]{"All cases","Split IDs","Mixed identities","One view missing","Both views missing","Changed outcome"};
+constexpr const char* kColumns[]{"Joined","Split IDs","One missing","Both missing","Mixed identities"};
+enum CaseFilter { All, Joined, Split, OneMissing, BothMissing, Mixed, Changed };
+constexpr const char* kFilters[]{"All cases","Joined","Split IDs","One view missing","Both views missing",
+                                 "Mixed identities","Changed outcome"};
 
 std::string CameraLabel(std::string name)
 {
@@ -27,13 +30,12 @@ std::string CameraLabel(std::string name)
 bool Accept(const Json& row, int pair, int filter, const char* key)
 {
   if (pair && row.at("pair") != pair-1) return false;
-  if (filter == 0) return true;
+  if (filter == All) return true;
   const auto& mode = row.at("mode");
-  if (filter == 5) return mode.at("fusion").at("outcome") != mode.at("paired").at("outcome");
-  if (filter == 2) return row.contains("references");
+  if (filter == Changed) return mode.at("fusion").at("outcome") != mode.at("paired").at("outcome");
+  if (filter == Mixed) return row.contains("references");
   if (row.contains("references")) return false;
-  const int type = filter > 2 ? filter-1 : filter;
-  return mode.at(key).at("outcome") == kScores[type];
+  return mode.at(key).at("outcome") == kScores[filter-Joined];
 }
 
 const char* Status(const Json& value)
@@ -44,11 +46,75 @@ const char* Status(const Json& value)
   if (value == "merged_different") return "One ID for two objects";
   return value == "one_view" ? "One view matched" : "Neither view matched";
 }
+
+void Scores(const Json& scores, int pair, int& model, int& filter, int& selected)
+{
+  const auto view = [&](int m) -> const Json& {
+    const auto& all = scores.at(kKeys[m]);
+    return pair ? all.at(pair-1) : all;
+  };
+  const auto method = [&](int m) {
+    if (ImGui::Selectable(kNames[m], model == m)) model = m;
+  };
+  const auto count = [&](int m, int metric) {
+    const int value = view(m).value(kScores[metric],0);
+    const int choice = Joined + metric;
+    ImGui::PushID(m);
+    ImGui::PushID(metric);
+    if (ImGui::Selectable(std::to_string(value).c_str(), filter == choice && model == m,
+                          value ? ImGuiSelectableFlags_None : ImGuiSelectableFlags_Disabled)) {
+      model = m;
+      filter = choice;
+      selected = -1;
+    }
+    if (value) ImGui::SetItemTooltip("%s", choice == Mixed ? "Compare mixed IDs from either method"
+                                                          : "Open cases for this outcome");
+    ImGui::PopID();
+    ImGui::PopID();
+  };
+
+  const bool compact = ImGui::GetContentRegionAvail().x < 640.f;
+  if (!ImGui::BeginTable("##Overlap results", compact ? 3 : 6, ImGuiTableFlags_RowBg)) return;
+  if (compact) {
+    ImGui::TableSetupColumn("Outcome", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+    for (const auto* name : kNames) ImGui::TableSetupColumn(name);
+    ImGui::TableNextRow(ImGuiTableRowFlags_Headers);
+    ImGui::TableNextColumn();
+    ImGui::TableHeader("Outcome");
+    for (int m = 0; m < 2; ++m) {
+      ImGui::TableNextColumn();
+      method(m);
+    }
+    for (int metric = 0; metric < int(std::size(kScores)); ++metric) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(kColumns[metric]);
+      for (int m = 0; m < 2; ++m) {
+        ImGui::TableNextColumn();
+        count(m, metric);
+      }
+    }
+  } else {
+    ImGui::TableSetupColumn("Association");
+    for (const auto* heading : kColumns) ImGui::TableSetupColumn(heading);
+    ImGui::TableHeadersRow();
+    for (int m = 0; m < 2; ++m) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      method(m);
+      for (int metric = 0; metric < int(std::size(kScores)); ++metric) {
+        ImGui::TableNextColumn();
+        count(m, metric);
+      }
+    }
+  }
+  ImGui::EndTable();
+}
 }
 
 void OverlapView(const Json& result, const Json& frames, int& selected, const OverlapPhoto& photo)
 {
-  static int model{}, filter{1}, pair{};
+  static int model{}, filter{Split}, pair{};
   static bool near{};
   if (ImGui::RadioButton("30 m", !near)) near = false;
   ImGui::SameLine();
@@ -71,25 +137,7 @@ void OverlapView(const Json& result, const Json& frames, int& selected, const Ov
     ImGui::EndCombo();
   }
   const auto& scores = pair ? result.at("pair_metrics").at(radius) : result.at("metrics").at(radius);
-  if (ImGui::BeginTable("##Overlap results",6,ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollX |
-                        ImGuiTableFlags_SizingStretchSame, {0, 60},
-                        std::max(ImGui::GetContentRegionAvail().x, 580.f))) {
-    for (auto heading : {"Association","Joined","Split","One missing","Both missing","Mixed IDs"})
-      ImGui::TableSetupColumn(heading);
-    ImGui::TableHeadersRow();
-    for (int i = 0; i < 2; ++i) {
-      const auto& all = scores.at(kKeys[i]);
-      const auto& row = pair ? all.at(pair-1) : all;
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn();
-      if (ImGui::Selectable(kNames[i], model == i, ImGuiSelectableFlags_SpanAllColumns)) model = i;
-      for (const char* key : kScores) {
-        ImGui::TableNextColumn();
-        ImGui::Text("%d",row.value(key,0));
-      }
-    }
-    ImGui::EndTable();
-  }
+  Scores(scores, pair, model, filter, selected);
   ImGui::SetNextItemWidth(184.f);
   ImGui::Combo("##Overlap filter", &filter, kFilters, int(std::size(kFilters)));
   const auto method = kKeys[model];
