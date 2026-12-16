@@ -106,6 +106,16 @@
         "models": {
           "CenterPoint tiny (fast)": {"matched": 1005, "false_positives": 186, "missed": 316},
           "AWML ShortRange": {"matched": 1151, "false_positives": 975, "missed": 170}
+        },
+        "camera_confirmation": {
+          "base_detector": "CenterPoint tiny (fast)",
+          "camera_detector": "YOLOX-s",
+          "minimum_iou": 0.30,
+          "inferred_camera_views": 580,
+          "matched_2d_camera_observations": 940,
+          "matched": 704,
+          "false_positives": 28,
+          "missed": 617
         }
       },
       "odometry": {

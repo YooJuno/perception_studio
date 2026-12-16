@@ -68,6 +68,9 @@ std::string FusionReportJob::SurroundProgress() const
   const auto tracks = log.rfind("OccTrack360 ");
   if (tracks != std::string::npos)
     return log.substr(tracks, log.find_first_of("\r\n", tracks)-tracks);
+  const auto confirmation = log.rfind("Camera confirmation ");
+  if (confirmation != std::string::npos)
+    return log.substr(confirmation,log.find_first_of("\r\n",confirmation)-confirmation);
   const auto argoverse = log.rfind("Argoverse 2 ");
   const auto detector = log.rfind(" · Processed ");
   if (detector != std::string::npos && (argoverse == std::string::npos || detector > argoverse)) {
@@ -345,9 +348,10 @@ void FusionReportJob::StartSurroundTracking(const fs::path& home)
 }
 
 void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs::path& reports_root,
-                                              const fs::path& report)
+                                              const fs::path& report, bool av2)
 {
-  StartReport(manifest, reports_root / "camera-confirmation", {"--report", report.u8string()},
+  StartReport(manifest, reports_root / (av2 ? "av2-camera-confirmation" : "camera-confirmation"),
+              {"--report", report.u8string()},
               "camera_confirmation.py");
 }
 

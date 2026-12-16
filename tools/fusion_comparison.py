@@ -444,13 +444,13 @@ def comparison_input(args):
     return frames, plan
 
 
-def read_existing_comparison(path, frames, release):
+def read_existing_comparison(path, frames, release, *, dataset="nuscenes"):
     report = read_json(path)
     if (not isinstance(report, dict) or report.get("type") != "CameraLidarDetectionComparison"
             or type(report.get("schema_version")) is not int or report["schema_version"] != 1
-            or report.get("dataset") != "nuscenes" or report.get("release") != release
+            or report.get("dataset") != dataset or report.get("release") != release
             or report.get("coordinates") != "lidar_flu" or report.get("units") != "meters"):
-        raise ValueError("Choose a nuScenes comparison report for this dataset release")
+        raise ValueError(f"Choose a {dataset} comparison report for this dataset release")
     rows = report["frames"]
     summary = report["summary"]
     if (not isinstance(rows, dict) or rows.keys() != {frame["frame"] for frame in frames}

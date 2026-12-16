@@ -5,10 +5,17 @@
 #include <memory>
 
 namespace perception {
+struct FusionCameraEvidence {
+  std::string channel;
+  std::array<double,4> bounds;
+  double overlap{}, confidence{};
+};
+
 struct FusionBox {
   ReviewBox box;
   std::optional<double> score;
   bool false_positive{};
+  std::vector<FusionCameraEvidence> camera_evidence;
 };
 
 struct FusionSource {

@@ -184,6 +184,22 @@ std::vector<FusionBox> ReadBoxes(const Json& rows, bool predictions)
         throw std::runtime_error("A prediction confidence is outside 0 to 1.");
       item.score = score;
       item.false_positive = row.at("false_positive").get<bool>();
+      if (const auto evidence = row.find("camera_evidence"); evidence != row.end()) {
+        if (!evidence->is_array() || evidence->size() > 32)
+          throw std::runtime_error("Expected camera evidence for a recorded 3D box.");
+        std::set<std::string> channels;
+        for (const auto& match : *evidence) {
+          FusionCameraEvidence projected{match.at("camera").get<std::string>(),
+            match.at("bounds").get<std::array<double,4>>(),match.at("iou").get<double>(),match.at("score").get<double>()};
+          const auto& b = projected.bounds;
+          if (projected.channel.empty() || !channels.insert(projected.channel).second ||
+              !(b[0] >= 0. && b[1] >= 0. && b[2] > b[0] && b[3] > b[1] && b[2] <= 1e6 && b[3] <= 1e6) ||
+              !(projected.overlap >= 0. && projected.overlap <= 1. &&
+                projected.confidence >= 0. && projected.confidence <= 1.))
+            throw std::runtime_error("Invalid camera evidence for a recorded 3D box.");
+          item.camera_evidence.push_back(std::move(projected));
+        }
+      }
     }
   }
   return boxes;

@@ -269,25 +269,28 @@ void DrawDrivingExamples(bool available)
       try { vehicle = finding_draft.get(); }
       catch (const std::exception&) { vehicle.clear(); }
     }
-    const auto folder = datasets.parent_path() / "fusion-reports" / "camera-confirmation";
-    std::error_code ec;
-    std::filesystem::path latest;
-    auto newest = std::filesystem::file_time_type::min();
-    for (const auto& entry : std::filesystem::directory_iterator(folder, ec)) {
-      const auto result = entry.path() / "result";
-      if (!std::filesystem::is_regular_file(result / "frames.jsonl", ec) ||
-          !std::filesystem::is_regular_file(result / "camera_matches.json", ec)) continue;
-      const auto time = std::filesystem::last_write_time(result / "report.json", ec);
-      if (!ec && time > newest) { newest = time; latest = result; }
-    }
-    if (!latest.empty() && ImGui::MenuItem("nuScenes · Camera + LiDAR detection")) {
-      try {
-        LoadSessionForDialog(latest / "frames.jsonl");
-        pick_input = PickInput::CameraConfirmation;
-        show_dialog = false;
-      } catch (const std::exception& problem) {
-        error = problem.what();
-        show_dialog = true;
+    const auto reports = datasets.parent_path() / "fusion-reports";
+    for (const auto& [label, subfolder] : {std::pair{"nuScenes · Camera + LiDAR detection","camera-confirmation"},
+                                          std::pair{"Argoverse 2 · Camera + LiDAR detection","av2-camera-confirmation"}}) {
+      std::error_code ec;
+      std::filesystem::path latest;
+      auto newest = std::filesystem::file_time_type::min();
+      for (const auto& entry : std::filesystem::directory_iterator(reports / subfolder, ec)) {
+        const auto result = entry.path() / "result";
+        if (!std::filesystem::is_regular_file(result / "frames.jsonl", ec) ||
+            !std::filesystem::is_regular_file(result / "camera_matches.json", ec)) continue;
+        const auto time = std::filesystem::last_write_time(result / "report.json", ec);
+        if (!ec && time > newest) { newest = time; latest = result; }
+      }
+      if (!latest.empty() && ImGui::MenuItem(label)) {
+        try {
+          LoadSessionForDialog(latest / "frames.jsonl");
+          pick_input = PickInput::CameraConfirmation;
+          show_dialog = false;
+        } catch (const std::exception& problem) {
+          error = problem.what();
+          show_dialog = true;
+        }
       }
     }
   }
@@ -438,7 +441,8 @@ void PollFilePicker()
         std::size_t index = 0;
         std::ifstream selected(new_session.manifest.parent_path() / "preview-frame.txt");
         if (!(selected >> index) || index >= new_session.frames.size()) index = 0;
-        OpenCameraLidarPreview(std::make_shared<PreparedSession>(std::move(new_session)), index, "CAM_FRONT");
+        const auto* camera = new_session.frames.at(index).dataset == "argoverse2" ? "ring_front_center" : "CAM_FRONT";
+        OpenCameraLidarPreview(std::make_shared<PreparedSession>(std::move(new_session)),index,camera);
         return;
       }
       pending_session = std::make_shared<PreparedSession>(std::move(new_session));

@@ -79,7 +79,7 @@ public:
   void StartSurroundOverlap(const std::filesystem::path& home, const std::filesystem::path& source);
   void StartSurroundTracking(const std::filesystem::path& home);
   void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
-                               const std::filesystem::path& report);
+                               const std::filesystem::path& report, bool av2);
   void StartSensorFeedback(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                            const std::filesystem::path& comparison, bool neural,
                            const std::filesystem::path& cuda_environment);
