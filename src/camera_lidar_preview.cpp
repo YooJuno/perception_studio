@@ -11,6 +11,7 @@
 #include "scene.hpp"
 #include "session_detection_ui.hpp"
 #include "session_labels.hpp"
+#include "vehicle_returns.hpp"
 
 #include <Eigen/Core>
 #include <imgui.h>
@@ -108,6 +109,13 @@ struct LoadedRoadReport {
   std::shared_ptr<const RoadLabelReport> labels;
 };
 
+struct BoxCropChoice {
+  ReviewBox box;
+  std::string annotation;
+  std::optional<double> score;
+  std::size_t frame{}, camera{}, points{};
+};
+
 struct CameraLidarPreview {
   std::shared_ptr<const PreparedSession> session;
   std::function<void(std::size_t, std::string_view)> use_in_3d;
@@ -127,6 +135,8 @@ struct CameraLidarPreview {
   Argoverse2DetectionSetup av2_detection;
   std::optional<std::vector<EgoPathSample>> ego_path;
   std::vector<ProjectedBox> boxes;
+  std::optional<BoxCropChoice> crop_choice;
+  std::filesystem::path saved_crop;
   std::filesystem::path results_file;
   std::filesystem::path road_file;
   std::filesystem::path bundled_labels;
@@ -135,6 +145,7 @@ struct CameraLidarPreview {
   std::string boxes_error;
   std::string results_error;
   std::string road_error;
+  std::string crop_error;
   std::string road_job_scene;
   std::string navigation_notice;
   std::string transition_error;
@@ -1214,40 +1225,68 @@ void DrawBoxNames(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVe
   }
 }
 
-void DrawBoxes(std::vector<ProjectedBox>& boxes, const std::optional<std::vector<KittiPoint>>& scan,
-               ImDrawList& draw, ImVec2 origin, float scale, float thickness)
+void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float scale, float thickness,
+               bool can_export)
 {
   const auto mouse = ImGui::GetMousePos();
   const double x = (mouse.x - origin.x) / scale;
   const double y = (mouse.y - origin.y) / scale;
   ProjectedBox* hovered = nullptr;
-  double area = std::numeric_limits<double>::infinity();
+  double nearest = std::numeric_limits<double>::infinity();
   const bool inspect = ImGui::IsItemHovered();
-  for (auto& box : boxes) {
+  for (auto& box : state.boxes) {
     for (const auto& edge : box.image.edges) {
       draw.AddLine({origin.x + float(edge[0]) * scale, origin.y + float(edge[1]) * scale},
                    {origin.x + float(edge[2]) * scale, origin.y + float(edge[3]) * scale}, box.color, thickness);
     }
     if (inspect) {
       const auto& b = box.image.bounds;
-      const double candidate_area = (b[2] - b[0]) * (b[3] - b[1]);
-      if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3] && candidate_area < area) {
-        hovered = &box;
-        area = candidate_area;
+      if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) {
+        const auto& geometry = *state.frame.cameras[state.camera].geometry;
+        if (const auto depth = DistanceToBoxAtCameraPixel(geometry,box.source,x,y); depth && *depth < nearest) {
+          hovered = &box;
+          nearest = *depth;
+        }
       }
     }
   }
-  if (hovered && ImGui::BeginTooltip()) {
+  if (!hovered) return;
+  if (state.scan && !hovered->lidar_returns)
+    hovered->lidar_returns = CountLidarPointsInReviewBox(hovered->source,*state.scan);
+  const bool can_crop = can_export && hovered->lidar_returns.value_or(0) > 0;
+  if (can_crop && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+    const auto annotation = hovered->outcome ? hovered->outcome : hovered->score ? "Detection" : "Dataset label";
+    state.crop_choice = BoxCropChoice{hovered->source,annotation,hovered->score,state.frame_index,state.camera,
+                                     *hovered->lidar_returns};
+    ImGui::OpenPopup("##ObjectCrop");
+  }
+  if (ImGui::BeginTooltip()) {
     ImGui::TextUnformatted(hovered->source.label.c_str());
     if (hovered->outcome) ImGui::TextUnformatted(hovered->outcome);
     if (hovered->score) ImGui::Text("Confidence %.3f", *hovered->score);
     ImGui::Text("Object ID %s",hovered->source.id.c_str());
     ImGui::Text("Box center %.1f m",hovered->range);
-    if (scan && !hovered->lidar_returns)
-      hovered->lidar_returns = CountLidarPointsInReviewBox(hovered->source,*scan);
     if (hovered->lidar_returns) ImGui::Text("LiDAR points in box %zu",*hovered->lidar_returns);
+    if (can_crop) ImGui::TextDisabled("Right-click to save object points");
     ImGui::EndTooltip();
   }
+}
+
+void DrawBoxCropMenu(CameraLidarPreview& state, const std::filesystem::path& crop_root)
+{
+  if (!ImGui::BeginPopup("##ObjectCrop")) return;
+  const auto& selection = state.crop_choice;
+  if (selection && state.scan && state.frame_index == selection->frame && state.camera == selection->camera) {
+    ImGui::Text("%s · %zu points",selection->box.label.c_str(),selection->points);
+    if (ImGui::MenuItem("Save object point cloud")) {
+      try {
+        state.saved_crop = ExportReviewBoxCrop(crop_root,state.frame,selection->box,*state.scan,
+          state.frame.cameras[state.camera].channel,selection->annotation,selection->score);
+        state.crop_error.clear();
+      } catch (const std::exception& error) { state.crop_error = error.what(); }
+    }
+  } else ImGui::CloseCurrentPopup();
+  ImGui::EndPopup();
 }
 
 constexpr struct RoadStyle {
@@ -1347,7 +1386,7 @@ void DrawRoadMask(CameraLidarPreview& state)
   draw->PopClipRect();
 }
 
-void DrawImage(CameraLidarPreview& state)
+void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root)
 {
   if (!state.texture.handle) return;
   const auto* road = state.show_road && state.road_frame ? &*state.road_frame : nullptr;
@@ -1386,17 +1425,18 @@ void DrawImage(CameraLidarPreview& state)
     }
   }
   if (state.show_boxes) {
-    DrawBoxes(state.boxes,state.scan,*draw,origin,scale,state.issue ? 2.5f : 1.5f);
+    DrawBoxes(state,*draw,origin,scale,state.issue ? 2.5f : 1.5f,!crop_root.empty() && !report_job.Active());
     if (state.show_names && state.results && state.results->fusion && !state.issue)
       DrawBoxNames(state.boxes, *draw, origin, scale);
   }
   draw->PopClipRect();
+  DrawBoxCropMenu(state,crop_root);
 }
 
-void DrawCameraContent(CameraLidarPreview& state)
+void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& crop_root)
 {
   if (!state.show_ego_path) {
-    DrawImage(state);
+    DrawImage(state,crop_root);
     return;
   }
   if (!state.ego_path) state.ego_path = SampleRecordedEgoPath(*state.session,state.frame_index);
@@ -1409,7 +1449,7 @@ void DrawCameraContent(CameraLidarPreview& state)
   if (camera_height > 88.f) {
     const float camera_width = beside ? area.x-plot_width-spacing.x : area.x;
     if (ImGui::BeginChild("##Camera beside recorded path",{camera_width,camera_height},ImGuiChildFlags_None,
-                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) DrawImage(state);
+                          ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse)) DrawImage(state,crop_root);
     ImGui::EndChild();
     if (beside) ImGui::SameLine();
   }
@@ -1600,7 +1640,14 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     ImGui::TextWrapped("Camera - LiDAR time %+.1f ms", static_cast<double>(delta_ms));
   }
   if (!state.error.empty() && state.error != state.transition_error) ImGui::TextWrapped("%s", state.error.c_str());
-  DrawCameraContent(state);
+  if (!state.saved_crop.empty()) {
+    SameLineIfFits("Copy saved crop path");
+    if (ImGui::SmallButton("Copy saved crop path")) ImGui::SetClipboardText(state.saved_crop.u8string().c_str());
+    ImGui::SetItemTooltip("Saved points.pcd and object.json.");
+  }
+  if (!state.crop_error.empty()) ImGui::TextWrapped("%s",state.crop_error.c_str());
+  const auto crop_root = reports_root.empty() ? std::filesystem::path{} : reports_root.parent_path() / "object-crops";
+  DrawCameraContent(state,crop_root);
   ImGui::EndPopup();
 }
 

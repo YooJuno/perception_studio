@@ -56,6 +56,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 **Recorded path**에서 1초 전부터 3초 후까지 자차의 기록 궤적을 확인. 차체 자세가 있으면 현재 차량의 전방·좌측을 사용하고, LiDAR 자세만 있는 녹화는 센서 축을 표시. 영상과 궤적은 같은 스캔으로 이동하며, 기록 자세가 비는 구간은 이어 그리지 않음.
 
 영상의 3D 상자에 마우스를 올리면 객체 ID, LiDAR에서 상자 중심까지의 거리, 상자 안에 들어온 실측 점 수를 확인.
+상자를 우클릭해 **Save object point cloud**를 누르면 해당 객체의 점만 PCD로 저장. 좌표는 상자 중심과 방향을 기준으로 기록하며, 원래 프레임의 좌표로 되돌리는 데 필요한 자세·객체 ID는 `object.json`에 함께 저장. **Copy saved crop path**로 결과 폴더 위치 복사.
 
 **Tools → Driving examples → Argoverse 2 Sensor…**에서 교차로와 자전거가 나오는 도로 주행을 다운로드. **Camera + LiDAR**에서 7방향 영상, 듀얼 LiDAR 스캔과 공식 3D 박스를 확인. **Tracks → Review dataset tracks…**에서 같은 객체 ID를 따라 검수. AV2 원본 SDK로 시각 대응과 센서 변환을 계산하고, 촬영별 ego 자세를 적용. 두 녹화에서 313개 스캔과 2,188장 영상 확인. [Argoverse 2 Sensor 공식 데이터와 형식](https://argoverse.github.io/user-guide/datasets/sensor.html) · [원본 SDK](https://github.com/argoverse/av2-api) · [녹화별 검증 결과](docs/experiments/argoverse2-sensor-replay.json)
 

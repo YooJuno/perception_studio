@@ -12,4 +12,6 @@ struct VehicleReturns {
 // Compare measured ranges along camera rays with the oriented box depth interval.
 VehicleReturns ProjectVehicleReturns(const VehicleScan& scan, const SessionCameraGeometry& camera,
                                      const ReviewBox& box);
+std::optional<double> DistanceToBoxAtCameraPixel(const SessionCameraGeometry& camera, const ReviewBox& box,
+                                                double x, double y);
 }
