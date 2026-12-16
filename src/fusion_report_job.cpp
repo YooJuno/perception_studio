@@ -364,10 +364,11 @@ void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs
 
 void FusionReportJob::StartCameraFrameExport(const fs::path& manifest, const fs::path& reports_root,
                                              const std::string& scene, const std::string& frame,
-                                             const std::string& camera, const fs::path& comparison)
+                                             const std::string& camera, const fs::path& comparison, bool all_cameras)
 {
   std::vector<std::string> options{"--scene",scene,"--frame",frame,"--camera",camera};
   if (!comparison.empty()) options.insert(options.end(),{"--comparison",comparison.u8string()});
+  if (all_cameras) options.emplace_back("--all-cameras");
   StartReport(manifest,reports_root / "frame-exports",options,"camera_lidar_frame_export.py");
 }
 

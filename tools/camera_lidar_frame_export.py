@@ -84,11 +84,41 @@ def compare_document(path, frame):
     return cropped
 
 
-def export_capture(manifest, scene, token, channel, output, comparison=None):
+def select_images(manifest, frame, primary, all_cameras):
+    cameras = [(primary, sensor_path(manifest, primary["image"]))]
+    if not all_cameras:
+        return cameras
+    seen = {primary["camera_id"]}
+    for camera in frame["cameras"]:
+        if camera is primary or not camera["calibrated"]:
+            continue
+        channel = camera["camera_id"]
+        if channel in seen:
+            raise ValueError("The capture has a duplicate camera channel.")
+        seen.add(channel)
+        path = (manifest.parent / camera["image"]).resolve()
+        if not path.is_file():
+            continue
+        rigid_transform(camera["T_camera_source"])
+        cameras.append((camera, path))
+    return cameras
+
+
+def camera_receipt(frame, camera):
+    lidar_stamp, capture_stamp = frame.get("timestamp_ns"), camera.get("timestamp_ns")
+    comparable = (type(lidar_stamp) is int and type(capture_stamp) is int and frame.get("timestamp_domain") and
+                  frame["timestamp_domain"] == camera.get("timestamp_domain"))
+    return {"camera": camera["camera_id"], "camera_timestamp_ns": capture_stamp,
+            "camera_timestamp_domain": camera.get("timestamp_domain"),
+            "camera_minus_lidar_ns": capture_stamp - lidar_stamp if comparable else None}
+
+
+def export_capture(manifest, scene, token, channel, output, comparison=None, *, all_cameras=False):
     manifest = manifest.resolve(strict=True)
     manifest_checksum = sha256(manifest)
     frame, camera = select_capture(manifest, scene, token, channel)
-    original_scan, original_image = sensor_path(manifest, frame["lidar"]), sensor_path(manifest, camera["image"])
+    original_scan = sensor_path(manifest, frame["lidar"])
+    cameras = select_images(manifest, frame, camera, all_cameras)
     labels, labels_relative = capture_labels(manifest, frame, original_scan)
     detections = compare_document(comparison, frame) if comparison else None
     if output.exists():
@@ -109,9 +139,7 @@ def export_capture(manifest, scene, token, channel, output, comparison=None):
             digests[target.relative_to(stage).as_posix()] = digest
 
         scan_file = "scan" + "".join(original_scan.suffixes)
-        image_file = "image" + original_image.suffix
         copy(original_scan, scan_file)
-        copy(original_image, image_file)
         if labels:
             copy(labels, labels_relative)
         portable = {k: v for k, v in frame.items() if k != "original_lidar_feather"}
@@ -121,23 +149,24 @@ def export_capture(manifest, scene, token, channel, output, comparison=None):
         else:
             portable.pop("cloud", None)
             portable.pop("detector_from_lidar", None)
-        portable["cameras"] = [{**camera, "image": image_file}]
+        portable["cameras"] = []
+        for view, original_image in cameras:
+            name = component(view["camera_id"])
+            image_file = (f"cameras/{name}" if all_cameras else "image") + original_image.suffix
+            copy(original_image, image_file)
+            portable["cameras"].append({**view, "image": image_file})
         write_json(stage / "frames.jsonl", portable)
         digests["frames.jsonl"] = sha256(stage / "frames.jsonl")
         if detections:
             write_json(stage / "frame-comparison.json", detections)
             digests["frame-comparison.json"] = sha256(stage / "frame-comparison.json")
-        lidar_stamp, camera_stamp = frame.get("timestamp_ns"), camera.get("timestamp_ns")
-        comparable = (type(lidar_stamp) is int and type(camera_stamp) is int and frame.get("timestamp_domain") and
-                      frame["timestamp_domain"] == camera.get("timestamp_domain"))
         if sha256(manifest) != manifest_checksum:
             raise ValueError("The prepared recording changed during export.")
         report = {
             "type": "CameraLidarFrameExport", "schema_version": 1, "dataset": frame.get("dataset"),
-            "scene": scene, "frame": token, "camera": channel, "source_manifest_sha256": manifest_checksum,
-            "lidar_timestamp_ns": lidar_stamp, "lidar_timestamp_domain": frame.get("timestamp_domain"),
-            "camera_timestamp_ns": camera_stamp, "camera_timestamp_domain": camera.get("timestamp_domain"),
-            "camera_minus_lidar_ns": camera_stamp - lidar_stamp if comparable else None,
+            "scene": scene, "frame": token, "source_manifest_sha256": manifest_checksum,
+            "lidar_timestamp_ns": frame.get("timestamp_ns"), "lidar_timestamp_domain": frame.get("timestamp_domain"),
+            **camera_receipt(frame, camera), "camera_captures": [camera_receipt(frame, view) for view, _ in cameras],
             "files_sha256": digests,
         }
         write_json(stage / "report.json", report)
@@ -151,6 +180,7 @@ def main():
     parser.add_argument("--scene", required=True)
     parser.add_argument("--frame", required=True)
     parser.add_argument("--camera", required=True)
+    parser.add_argument("--all-cameras", action="store_true")
     parser.add_argument("--comparison", type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
@@ -160,7 +190,8 @@ def main():
 
     signal.signal(signal.SIGTERM, cancel)
     try:
-        export_capture(args.manifest, args.scene, args.frame, args.camera, args.output.resolve(), args.comparison)
+        export_capture(args.manifest, args.scene, args.frame, args.camera, args.output.resolve(), args.comparison,
+                       all_cameras=args.all_cameras)
     except KeyboardInterrupt:
         parser.exit(130, "Frame export cancelled.\n")
     except (OSError, ValueError, KeyError, TypeError, RuntimeError) as error:

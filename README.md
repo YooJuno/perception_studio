@@ -73,7 +73,7 @@ AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과
 검출 결과의 **Change score…**로 신뢰도 기준을 조정. 저장된 예측으로 두 모델의 오검출·미검출을 다시 계산하고 새 보고서를 저장.
 공식 라벨과 일치한 검출 박스에 마우스를 올리면 기준 박스가 초록색으로 표시되고, 두 중심의 수평 오차를 미터 단위로 확인.
 
-카메라 미리보기의 **Export frame**은 현재 영상, LiDAR 원본 스캔, 보정값, 프레임에 연결된 3D 라벨과 검출 결과를 한 폴더에 저장. 내보낸 폴더의 `frames.jsonl`을 Studio에서 열면 같은 프레임을 다시 확인할 수 있음.
+카메라 미리보기의 **Export frame**에서 현재 카메라 또는 같은 프레임에 대응하는 전체 카메라를 선택. 원본 영상, 공통 LiDAR 스캔, 보정값, 3D 라벨과 검출 결과를 한 폴더에 저장. 내보낸 폴더의 `frames.jsonl`을 Studio에서 열면 같은 프레임을 다시 확인할 수 있음.
 
 AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모델의 3D 박스를 YOLOX-s의 2D 검출과 비교. 한 카메라에서라도 같은 범주의 박스가 IoU 0.30 이상으로 겹치면 기존 3D 위치와 점수를 유지. 확인된 3D 박스에 마우스를 올리면 그 카메라의 2D 박스와 신뢰도·IoU를 표시. 결과표에서 오검출과 추가 미검출을 함께 확인. 최근 검수 결과는 **Tools → Driving examples → Argoverse 2 · Camera + LiDAR detection**에서 다시 열기. [YOLOX 원본 구현](https://github.com/Megvii-BaseDetection/YOLOX)
 

@@ -84,7 +84,7 @@ public:
                                const std::filesystem::path& report, bool av2);
   void StartCameraFrameExport(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                               const std::string& scene, const std::string& frame, const std::string& camera,
-                              const std::filesystem::path& comparison);
+                              const std::filesystem::path& comparison, bool all_cameras);
   void StartSensorFeedback(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                            const std::filesystem::path& comparison, bool neural,
                            const std::filesystem::path& cuda_environment);

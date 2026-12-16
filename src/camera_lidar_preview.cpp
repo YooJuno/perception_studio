@@ -1764,6 +1764,41 @@ void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& c
   else DrawRecordedEgoPath(*state.ego_path,plot_width,plot_height,"LiDAR +X","LiDAR +Y");
   ImGui::EndGroup();
 }
+
+void DrawCameraFrameExport(CameraLidarPreview& state, const std::filesystem::path& reports_root)
+{
+  if (reports_root.empty() || !state.texture.handle || !state.scan || state.scan->empty()) return;
+  const auto start = [&](bool all_cameras) {
+    try {
+      const auto comparison = state.results ? state.results_file : std::filesystem::path{};
+      report_job.StartCameraFrameExport(state.session->manifest,reports_root,state.frame.scene,state.frame.token,
+        state.frame.cameras[state.camera].channel,comparison,all_cameras);
+      state.exporting_frame = true;
+      state.results_error.clear();
+    } catch (const std::exception& error) { state.results_error = error.what(); }
+  };
+  constexpr char label[] = "Export frame";
+  SameLineIfFits(label);
+  ImGui::BeginDisabled(report_job.Active() || results_picker.Active());
+  if (ImGui::SmallButton(label)) {
+    state.playback.reset();
+    if (state.frame.cameras.size() > 1) ImGui::OpenPopup("##FrameExport");
+    else start(false);
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Save the source images, LiDAR scan, calibration and available 3D labels for this frame.");
+  if (ImGui::BeginPopup("##FrameExport")) {
+    if (ImGui::MenuItem("Current camera")) start(false);
+    const auto all = "All " + std::to_string(state.frame.cameras.size()) + " cameras";
+    if (ImGui::MenuItem(all.c_str())) start(true);
+    ImGui::EndPopup();
+  }
+  if (!state.saved_frame.empty()) {
+    constexpr char path_label[] = "Copy frame export path";
+    SameLineIfFits(path_label);
+    if (ImGui::SmallButton(path_label)) ImGui::SetClipboardText(state.saved_frame.u8string().c_str());
+  }
+}
 }
 
 bool CanPreviewCameraLidar(const SessionFrame& frame, std::string_view camera_channel)
@@ -1959,27 +1994,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     const auto delta_ms = (static_cast<long double>(*camera.timestamp_ns) - *state.frame.timestamp_ns) / 1.e6L;
     ImGui::TextWrapped("Camera - LiDAR time %+.1f ms", static_cast<double>(delta_ms));
   }
-  if (!reports_root.empty() && state.texture.handle && state.scan && !state.scan->empty()) {
-    constexpr char export_label[] = "Export frame";
-    SameLineIfFits(export_label);
-    ImGui::BeginDisabled(report_job.Active() || results_picker.Active());
-    if (ImGui::SmallButton(export_label)) {
-      try {
-        const auto comparison = state.results ? state.results_file : std::filesystem::path{};
-        report_job.StartCameraFrameExport(state.session->manifest,reports_root,state.frame.scene,state.frame.token,
-                                          camera.channel,comparison);
-        state.exporting_frame = true;
-        state.results_error.clear();
-      } catch (const std::exception& error) { state.results_error = error.what(); }
-    }
-    ImGui::EndDisabled();
-    ImGui::SetItemTooltip("Save the source image, LiDAR scan, calibration and available 3D labels for this frame.");
-    if (!state.saved_frame.empty()) {
-      constexpr char export_path[] = "Copy frame export path";
-      SameLineIfFits(export_path);
-      if (ImGui::SmallButton(export_path)) ImGui::SetClipboardText(state.saved_frame.u8string().c_str());
-    }
-  }
+  DrawCameraFrameExport(state,reports_root);
   if (!state.error.empty() && state.error != state.transition_error) ImGui::TextWrapped("%s", state.error.c_str());
   if (!state.saved_crop.empty()) {
     SameLineIfFits("Copy saved crop path");
