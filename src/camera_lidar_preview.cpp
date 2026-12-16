@@ -2,6 +2,7 @@
 #include "av2_detection_ui.hpp"
 #include "av2_import_ui.hpp"
 #include "camera_box_support.hpp"
+#include "camera_coco_export.hpp"
 #include "camera_frame_loader.hpp"
 #include "camera_image_labels.hpp"
 #include "camera_lidar_playback.hpp"
@@ -178,6 +179,7 @@ struct CameraLidarPreview {
   std::filesystem::path saved_crop;
   std::filesystem::path saved_frame;
   std::filesystem::path image_labels_file;
+  std::filesystem::path saved_coco;
   std::filesystem::path dataset_tracks;
   std::filesystem::path results_file;
   std::filesystem::path road_file;
@@ -257,6 +259,13 @@ struct PendingImageLabels {
 
 std::optional<PendingImageLabels> pending_image_labels;
 
+struct PendingCocoExport {
+  std::shared_ptr<const PreparedSession> session;
+  std::future<std::filesystem::path> file;
+};
+
+std::optional<PendingCocoExport> pending_coco_export;
+
 void PollImageLabels()
 {
   if (!pending_image_labels ||
@@ -282,6 +291,19 @@ void StartImageLabels(CameraLidarPreview& state)
         return ReadCameraImageLabels(file,*session);
       })});
   } catch (const std::exception& error) { state.image_labels_error = error.what(); }
+}
+
+void PollCocoExport()
+{
+  if (!pending_coco_export ||
+      pending_coco_export->file.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  auto pending = std::exchange(pending_coco_export,{});
+  try {
+    auto file = pending->file.get();
+    if (preview && preview->session == pending->session) preview->saved_coco = std::move(file);
+  } catch (const std::exception& error) {
+    if (preview && preview->session == pending->session) preview->results_error = error.what();
+  }
 }
 
 CameraFrameLoader& PreviewLoader()
@@ -1965,6 +1987,29 @@ void DrawPointAlignment(CameraLidarPreview& state, const SessionCamera& camera)
   }
 }
 
+void DrawCameraCocoExport(CameraLidarPreview& state)
+{
+  if (!state.show_image_labels || !state.image_labels || state.image_labels->empty()) return;
+  constexpr char label[] = "Export COCO";
+  SameLineIfFits(label);
+  ImGui::BeginDisabled(pending_coco_export.has_value());
+  if (ImGui::SmallButton(label)) {
+    try {
+      state.results_error.clear();
+      pending_coco_export.emplace(PendingCocoExport{state.session,
+        std::async(std::launch::async,[session=state.session,labels=state.image_labels] {
+          return ExportCameraCoco(*session,*labels);
+        })});
+    } catch (const std::exception& error) { state.results_error = error.what(); }
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Save a COCO bounding-box JSON beside the recording. Reviewed bundles use approved labels.");
+  if (!state.saved_coco.empty()) {
+    SameLineIfFits("Copy COCO path");
+    if (ImGui::SmallButton("Copy COCO path")) ImGui::SetClipboardText(state.saved_coco.u8string().c_str());
+  }
+}
+
 void DrawCameraFrameExport(CameraLidarPreview& state, const std::filesystem::path& reports_root)
 {
   if (reports_root.empty() || !state.texture.handle || !state.scan || state.scan->empty()) return;
@@ -2149,6 +2194,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
 {
   PollPreviewReport();
   PollImageLabels();
+  PollCocoExport();
   if (!preview) {
     if (cached_report && cached_report->session.expired()) cached_report.reset();
     return;
@@ -2267,6 +2313,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   }
   DrawPointAlignment(state,camera);
   DrawCameraFrameExport(state,reports_root);
+  DrawCameraCocoExport(state);
   if (state.image_view.IsZoomed()) {
     SameLineIfFits("Reset zoom");
     if (ImGui::SmallButton("Reset zoom")) state.image_view.Reset();

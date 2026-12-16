@@ -692,6 +692,8 @@ nuScenes **Scene detection… → Export reviewed frames…**에서 저장한 �
 
 승인 라벨 묶음의 **2D labels**는 승인한 박스만 표시. 새 묶음의 `projected-labels.jsonl`에 카메라 보정값과 검수본 경로를 저장하며, 기존 묶음은 프레임별 `cameras.json`에서 읽음.
 
+**2D labels → Export COCO**는 박스가 있는 카메라 영상을 객체 검출 형식으로 저장. 검수 묶음은 승인 박스를 사용하고, 원본 투영 묶음은 각 박스에 미검수 상태를 기록. JSON의 영상 경로는 녹화 폴더 기준이며, 원본 3D 객체 ID로 추적 가능. [COCO 데이터 형식](https://cocodataset.org/#format-data)
+
 검수 창의 **Attach road labels…**에서 같은 녹화로 생성한 도로 라벨 `report.json`을 고른다. 선택한 프레임의 BEV 마스크·도로 벡터·카메라 투영만 묶음에 추가된다. 프레임 시각과 카메라 보정이 일치해야 한다. 옮긴 묶음을 **Camera + LiDAR**로 열면 승인 박스와 도로 라벨을 함께 볼 수 있다. 도로 라벨의 출처는 공식 지도 투영으로 기록된다.
 
 ```python
