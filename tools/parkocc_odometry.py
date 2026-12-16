@@ -1,7 +1,6 @@
 """Compare Studio LiDAR odometry with the published ParkOcc poses."""
 
 import argparse
-from decimal import Decimal
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -10,18 +9,17 @@ from tempfile import TemporaryDirectory
 from time import monotonic
 
 import numpy as np
-import yaml
 
 if __package__:
     from .mapping_evaluation import evaluate, evo_commands
     from .nuscenes_download import install_lock
     from .parking_parkocc import ROOT, REPOSITORY, acquire_members
-    from .parkocc_registered_map import pose_records
+    from .parkocc_registered_map import recorded_poses
 else:
     from mapping_evaluation import evaluate, evo_commands
     from nuscenes_download import install_lock
     from parking_parkocc import ROOT, REPOSITORY, acquire_members
-    from parkocc_registered_map import pose_records
+    from parkocc_registered_map import recorded_poses
 
 
 METHODS = ("ICP", "GICP", "NDT")
@@ -34,12 +32,10 @@ def prepare(home, catalog):
     with install_lock(folder / ".lock"):
         acquire_members(folder, catalog)
         contents = (folder / "poses.yaml").read_bytes()
-        records = yaml.load(contents, Loader=yaml.BaseLoader)
         indices = catalog["frame_indices"]
-        times = [int(Decimal(records[str(index)]["headstamp"]) * 1_000_000_000) for index in indices]
-        if sorted(set(times)) != times:
+        times, poses = zip(*recorded_poses(contents, indices), strict=True)
+        if tuple(sorted(set(times))) != times:
             raise ValueError("ParkOcc scan timestamps must be unique and ordered")
-        poses = pose_records(contents, indices, times)
         for pose in poses:
             # The published float matrices have rounding error. Project each validated rotation onto SO(3).
             u, _, vt = np.linalg.svd(pose[:3, :3])

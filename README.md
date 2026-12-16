@@ -337,6 +337,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 같은 창의 **3D ray evidence**에서 LiDAR 원점부터 각 반사점까지 지나간 10cm 복셀을 계산. 차량·벽·보행자의 라벨 복셀을 직접 반사, 반사점 도달 전 통과, 광선 미통과로 표시. 탑뷰는 위에서 겹쳐 보이는 복셀을 열 단위로 표시하며 표는 원본 3D 복셀을 집계. [Amanatides–Woo 복셀 순회](https://www.eecs.yorku.ca/~amana/research/grid.pdf)
 
+**Add adjacent scans**에서 앞뒤 최대 두 스캔씩 내려받아 ParkOcc가 제공한 자세로 기준 프레임에 정합. **Compare sweeps**에서 단일 스캔과 누적 스캔을 나란히 보고, 같은 기준 라벨 복셀 중 반사가 새롭게 관측된 수를 확인. 각 광선의 시작점은 해당 스캔의 LiDAR 위치를 사용. 이동 객체의 관측도 함께 누적되므로 시간 범위를 화면에 표시. [프레임 448 누적 결과](docs/experiments/parkocc-surround-alignment.json)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

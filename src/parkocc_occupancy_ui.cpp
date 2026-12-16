@@ -19,7 +19,9 @@ using Json = nlohmann::json;
 std::unique_ptr<studio::render::Renderer> renderer;
 std::array<studio::render::Texture, 2> images;
 std::array<fs::path, 2> shown;
-bool rayView{};
+enum class View { Returns, Rays, Adjacent };
+View view = View::Returns;
+fs::path previousReport;
 
 struct Legend {
   const char* name;
@@ -99,34 +101,81 @@ void DrawScoreTable(const Json& report, bool ray)
   if (!ray) row("Any obstacle", report.at("totals"));
   ImGui::EndTable();
 }
+
+void DrawAccumulationTable(const Json& report)
+{
+  const auto& baseline = report.at("rays");
+  const auto& combined = report.at("accumulation").at("rays");
+  if (!ImGui::BeginTable("Return coverage over multiple scans", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH))
+    return;
+  ImGui::TableSetupColumn("Class");
+  ImGui::TableSetupColumn("Labelled voxels");
+  ImGui::TableSetupColumn("One sweep");
+  ImGui::TableSetupColumn("With adjacent sweeps");
+  ImGui::TableSetupColumn("New returns");
+  ImGui::TableHeadersRow();
+  for (std::size_t index = 0; index < baseline.size(); ++index) {
+    const auto& before = baseline.at(index);
+    const auto& after = combined.at(index);
+    const auto total = after.at("annotated").get<std::size_t>();
+    const auto first = before.at("hit").get<std::size_t>();
+    const auto many = after.at("hit").get<std::size_t>();
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn(); ImGui::TextUnformatted(after.at("name").get_ref<const std::string&>().c_str());
+    ImGui::TableNextColumn(); ImGui::Text("%zu", total);
+    ImGui::TableNextColumn(); CoverageCell(first, total);
+    ImGui::TableNextColumn(); CoverageCell(many, total);
+    ImGui::TableNextColumn(); ImGui::Text("%+lld", static_cast<long long>(many) - static_cast<long long>(first));
+  }
+  ImGui::EndTable();
+}
 }
 
 void DrawParkOccOccupancy(const Json& report, const fs::path& folder)
 {
+  const bool hasAccumulation = report.contains("accumulation");
+  if (previousReport != folder) {
+    previousReport = folder;
+    if (hasAccumulation) view = View::Adjacent;
+    else if (view == View::Adjacent) view = View::Rays;
+  }
   if (report.contains("rays")) {
-    if (ImGui::RadioButton("Return coverage", !rayView)) rayView = false;
+    if (ImGui::RadioButton("Return coverage", view == View::Returns)) view = View::Returns;
     SameLineIfFits("3D ray evidence");
-    if (ImGui::RadioButton("3D ray evidence", rayView)) rayView = true;
+    if (ImGui::RadioButton("3D ray evidence", view == View::Rays)) view = View::Rays;
     ImGui::SetItemTooltip("Traces each measured LiDAR ray from the sensor to its return. The table counts original 3D label voxels.");
-  } else rayView = false;
-  LoadPanel(0, folder / "labels.png");
-  LoadPanel(1, folder / (rayView ? "rays.png" : "returns.png"));
+    if (hasAccumulation) {
+      SameLineIfFits("Compare sweeps");
+      if (ImGui::RadioButton("Compare sweeps", view == View::Adjacent)) view = View::Adjacent;
+    }
+  } else view = View::Returns;
+  const bool adjacent = view == View::Adjacent;
+  const bool ray = view == View::Rays;
+  LoadPanel(0, folder / (adjacent ? "rays.png" : "labels.png"));
+  LoadPanel(1, folder / (adjacent ? "accumulated.png" : ray ? "rays.png" : "returns.png"));
   const float extent = std::min(ImGui::GetContentRegionAvail().x*.46f, ImGui::GetMainViewport()->WorkSize.y*.37f);
   if (extent > 0 && ImGui::BeginTable("Occupancy views", 2, ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted("Published labels");
+    ImGui::TextUnformatted(adjacent ? "Reference sweep" : "Published labels");
     DrawPanel(0, extent);
-    DrawLegend(labels);
+    if (adjacent) DrawLegend(rays);
+    else DrawLegend(labels);
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(rayView ? "Ray evidence by column" : "Single-sweep LiDAR coverage");
+    if (adjacent) {
+      const auto& frames = report.at("accumulation").at("frames");
+      const auto first = frames.front().at("timestamp_ns").get<std::int64_t>();
+      const auto last = frames.back().at("timestamp_ns").get<std::int64_t>();
+      ImGui::Text("%zu registered sweeps  ·  %.2f s", frames.size(), (last-first)/1e9);
+    } else ImGui::TextUnformatted(ray ? "Ray evidence by column" : "Single-sweep LiDAR coverage");
     DrawPanel(1, extent);
-    if (rayView) DrawLegend(rays);
-    else DrawLegend(support);
+    if (ray) DrawLegend(rays);
+    else if (!adjacent) DrawLegend(support);
     ImGui::EndTable();
   }
   const auto heights = report.at("obstacle_height_m").get<std::array<double, 2>>();
   ImGui::TextDisabled("Front up  ·  10 cm cells  ·  Obstacles %.2f–%.2f m above floor", heights[0], heights[1]);
-  DrawScoreTable(report, rayView);
+  if (adjacent) DrawAccumulationTable(report);
+  else DrawScoreTable(report, ray);
   if (ImGui::SmallButton("Copy report path")) ImGui::SetClipboardText((folder / "report.json").u8string().c_str());
 }
 
@@ -134,6 +183,8 @@ void ReleaseParkOccOccupancy()
 {
   images = {};
   shown = {};
+  previousReport.clear();
+  view = View::Returns;
   renderer.reset();
 }
 }

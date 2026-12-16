@@ -749,11 +749,12 @@ void ParkOccOccupancyPopup(const fs::path& home, const Json& recording, bool bus
   const auto& result = occupancy.report;
   const bool matched = !result.is_null() && result.at("frame") == frame && result.at("source") == source &&
                        result.at("input_digest") == digest;
-  const auto start = [&] {
+  const bool hasAdjacent = matched && result.contains("accumulation");
+  const auto start = [&](bool adjacent) {
     occupancy.error.clear();
     try {
       occupancy.job.StartParkOccOccupancy(home, fs::u8path(source.get<std::string>()), frame,
-                                         digest.get<std::string>(), heights);
+                                         digest.get<std::string>(), heights, adjacent);
     } catch (const std::exception& problem) {
       occupancy.error = problem.what();
     }
@@ -762,7 +763,7 @@ void ParkOccOccupancyPopup(const fs::path& home, const Json& recording, bool bus
   ImGui::BeginDisabled(busy);
   if (ImGui::Button("Occupancy labels")) {
     ImGui::OpenPopup("ParkOcc labels and LiDAR");
-    if (!matched && !occupancy.job.Active()) start();
+    if (!matched && !occupancy.job.Active()) start(false);
   }
   ImGui::EndDisabled();
   const auto viewport = ImGui::GetMainViewport()->WorkSize;
@@ -777,7 +778,11 @@ void ParkOccOccupancyPopup(const fs::path& home, const Json& recording, bool bus
                            ImGuiSliderFlags_AlwaysClamp);
     SameLineIfFits("Compare");
     ImGui::BeginDisabled(busy);
-    if (ImGui::Button("Compare")) start();
+    if (ImGui::Button("Compare")) start(hasAdjacent);
+    if (!hasAdjacent) {
+      SameLineIfFits("Add adjacent scans");
+      if (ImGui::Button("Add adjacent scans")) start(true);
+    }
     ImGui::EndDisabled();
   }
   if (!occupancy.error.empty()) ImGui::TextWrapped("%s", occupancy.error.c_str());

@@ -23,18 +23,25 @@ from studio_surround import local_file
 RESOLUTION = .20
 
 
-def pose_records(contents, indices, times):
-    records = yaml.load(contents, Loader=yaml.BaseLoader)
+def recorded_poses(contents, indices):
+    records = yaml.load(contents, Loader=getattr(yaml, "CBaseLoader", yaml.BaseLoader))
     result = []
-    for frame, stamp in zip(indices, times, strict=True):
+    for frame in indices:
         row = records[str(frame)]
-        if int(Decimal(row["headstamp"])*1_000_000_000) != stamp:
-            raise ValueError(f"Pose time does not match ParkOcc frame {frame}")
         matrix = np.asarray(row["matrix"], dtype=np.float64).reshape(4,4)
         if (not np.isfinite(matrix).all() or not np.allclose(matrix[3], [0,0,0,1], atol=1e-5)
                 or not np.allclose(matrix[:3,:3] @ matrix[:3,:3].T,np.eye(3),atol=1e-3)
                 or not np.isclose(np.linalg.det(matrix[:3,:3]),1,atol=1e-3)):
             raise ValueError(f"Invalid rigid pose for ParkOcc frame {frame}")
+        result.append((int(Decimal(row["headstamp"])*1_000_000_000), matrix))
+    return result
+
+
+def pose_records(contents, indices, times):
+    result = []
+    for frame, expected, (stamp, matrix) in zip(indices, times, recorded_poses(contents, indices), strict=True):
+        if stamp != expected:
+            raise ValueError(f"Pose time does not match ParkOcc frame {frame}")
         result.append(matrix)
     return result
 

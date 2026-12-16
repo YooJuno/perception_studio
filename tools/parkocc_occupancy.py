@@ -16,10 +16,12 @@ from studio_surround import local_file
 if __package__:
     from .nuscenes_download import install_lock
     from .parking_parkocc import ROOT, REPOSITORY, acquire_members, floor_from_lidar, lidar_points
+    from .parkocc_occupancy_context import adjacent_scans
     from .parkocc_ray_evidence import trace_voxels
 else:
     from nuscenes_download import install_lock
     from parking_parkocc import ROOT, REPOSITORY, acquire_members, floor_from_lidar, lidar_points
+    from parkocc_occupancy_context import adjacent_scans
     from parkocc_ray_evidence import trace_voxels
 
 CLASSES = {1: "Car", 2: "Wall", 3: "Road", 4: "Parking", 5: "Person"}
@@ -99,14 +101,9 @@ def compare(labels, xyz, plane, heights):
     return semantic, coverage, totals, scores
 
 
-def ray_review(labels, xyz, plane, heights):
-    centers = LOWER + (labels[:, :3]+.5)*VOXEL
-    obstacle = outside_vehicle(centers) & within_height(centers, plane, heights) & np.isin(labels[:, 3], OBSTACLES)
-    cells = labels[obstacle, :3]
-    classes = labels[obstacle, 3]
-    crossed, occupied = trace_voxels(xyz[outside_vehicle(xyz)], LOWER, GRID, VOXEL)
-    traced = crossed[tuple(cells.T)]
+def draw_rays(cells, classes, crossed, occupied):
     hit = occupied[tuple(cells.T)]
+    traced = crossed[tuple(cells.T)] & ~hit
 
     counts = []
     for class_id in (*OBSTACLES, None):
@@ -123,7 +120,24 @@ def ray_review(labels, xyz, plane, heights):
     return palette[layer], counts
 
 
-def review(manifest, home, output, frame, expected_digest, heights):
+def ray_review(labels, xyz, plane, heights, context):
+    centers = LOWER + (labels[:, :3]+.5)*VOXEL
+    obstacle = outside_vehicle(centers) & within_height(centers, plane, heights) & np.isin(labels[:, 3], OBSTACLES)
+    cells = labels[obstacle, :3]
+    classes = labels[obstacle, 3]
+    crossed, occupied = trace_voxels(xyz[outside_vehicle(xyz)], LOWER, GRID, VOXEL)
+    ray_view, rows = draw_rays(cells, classes, crossed, occupied)
+    if not context:
+        return ray_view, rows, None, None
+    for _, sensor_origin, endpoints in context:
+        extra_crossed, extra_hits = trace_voxels(endpoints, LOWER, GRID, VOXEL, sensor_origin)
+        crossed |= extra_crossed
+        occupied |= extra_hits
+    combined_view, combined_rows = draw_rays(cells, classes, crossed, occupied)
+    return ray_view, rows, combined_view, combined_rows
+
+
+def review(manifest, home, output, frame, expected_digest, heights, accumulate=False):
     if not np.isfinite(heights).all() or not 0 <= heights[0] <= heights[1] <= 4:
         raise ValueError("Choose a valid height band above the LiDAR floor")
     content = manifest.read_bytes()
@@ -151,16 +165,27 @@ def review(manifest, home, output, frame, expected_digest, heights):
     xyz = lidar_points(lidar)
     plane, method = floor_from_lidar(xyz)
     semantic, coverage, totals, scores = compare(labels, xyz, plane, heights)
-    ray_view, rays = ray_review(labels, xyz, plane, heights)
+    context = []
+    if accumulate:
+        pose_hash = next(item["sha256"] for item in raw["files"] if item["file"] == "poses.yaml")
+        context = adjacent_scans(home, manifest, sample, row["time_ns"], pose_hash, outside_vehicle)
+    ray_view, rays, combined_view, combined_rays = ray_review(labels, xyz, plane, heights, context)
     report = dict(type="ParkOccOccupancy", schema_version=1, frame=frame, recorded_frame=sample,
                   source=str(manifest.resolve()), input_digest=digest, dataset_version=catalog["version"],
                   dataset_source=REPOSITORY, annotated_voxels=len(labels), totals=totals, classes=scores,
                   cell_m=VOXEL, near_m=NEAR_METERS, obstacle_height_m=heights, floor_source=method,
                   floor_plane=plane.tolist(), timestamp_ns=row["time_ns"], rays=rays)
+    panels = {"labels": semantic, "returns": coverage, "rays": ray_view}
+    if context:
+        comparisons = [entry for entry, _, _ in context]
+        comparisons.append(dict(frame=sample, timestamp_ns=row["time_ns"]))
+        comparisons.sort(key=lambda entry: entry["timestamp_ns"])
+        report["accumulation"] = dict(frames=comparisons, rays=combined_rays, pose_sha256=pose_hash)
+        panels["accumulated"] = combined_view
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".parkocc-labels-", dir=output.parent) as directory:
         staging = Path(directory)
-        for panel, image in (("labels", semantic), ("returns", coverage), ("rays", ray_view)):
+        for panel, image in panels.items():
             if not cv2.imwrite(str(staging / f"{panel}.png"), image):
                 raise OSError(f"Could not write {panel} image")
         (staging / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
@@ -177,9 +202,10 @@ if __name__ == "__main__":
     parser.add_argument("--frame", type=int, required=True)
     parser.add_argument("--digest", required=True)
     parser.add_argument("--heights", nargs=2, type=float, default=(.20, 1.65))
+    parser.add_argument("--adjacent-scans", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     try:
-        print(review(args.manifest, args.home, args.output, args.frame, args.digest, args.heights))
+        print(review(args.manifest, args.home, args.output, args.frame, args.digest, args.heights, args.adjacent_scans))
     except (OSError, KeyError, ValueError, RuntimeError) as error:
         parser.exit(1, f"ParkOcc occupancy: {error}\n")

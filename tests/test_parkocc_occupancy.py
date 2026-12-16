@@ -15,6 +15,11 @@ class ParkOccOccupancyTests(unittest.TestCase):
         self.assertEqual(set(map(tuple, np.argwhere(hits))), {(3, 2, 2), (0, 3, 2)})
         self.assertEqual(set(map(tuple, np.argwhere(crossed))), {(2, 2, 2), (2, 2, 1), (2, 2, 0), (1, 2, 2)})
 
+    def test_registered_ray_uses_the_original_sensor_origin(self):
+        crossed, hits = trace_voxels([[1.5, 0., 0.]], np.full(3, -2.), (4, 4, 4), 1., [-.75, 0., 0.])
+        self.assertEqual(set(map(tuple, np.argwhere(hits))), {(3, 2, 2)})
+        self.assertEqual(set(map(tuple, np.argwhere(crossed))), {(1, 2, 2), (2, 2, 2)})
+
     def test_shared_grid_and_coverage_for_stacked_obstacles(self):
         labels = np.array([[140, 65, 11, 1], [140, 65, 12, 1], [142, 65, 11, 2],
                            [145, 65, 11, 5], [136, 65, 6, 3], [152, 65, 27, 2]])

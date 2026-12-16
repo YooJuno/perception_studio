@@ -158,11 +158,13 @@ void FusionReportJob::StartParkOccOdometry(const fs::path& home, const fs::path&
 }
 
 void FusionReportJob::StartParkOccOccupancy(const fs::path& home, const fs::path& manifest,
-                                           int frame, const std::string& digest, const std::array<float, 2>& heights)
+                                           int frame, const std::string& digest, const std::array<float, 2>& heights,
+                                           bool adjacent)
 {
-  StartReport(manifest, home / "avm-alignment/occupancy", {"--home", home.u8string(), "--frame", std::to_string(frame),
-              "--digest", digest, "--heights", std::to_string(heights[0]), std::to_string(heights[1])},
-              "parkocc_occupancy.py");
+  std::vector<std::string> args{"--home", home.u8string(), "--frame", std::to_string(frame),
+                               "--digest", digest, "--heights", std::to_string(heights[0]), std::to_string(heights[1])};
+  if (adjacent) args.emplace_back("--adjacent-scans");
+  StartReport(manifest, home / "avm-alignment/occupancy", args, "parkocc_occupancy.py");
 }
 
 std::string FusionReportJob::ParkOccOdometryProgress() const

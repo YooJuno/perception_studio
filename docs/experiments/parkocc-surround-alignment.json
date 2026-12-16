@@ -227,7 +227,15 @@
     "ray_evidence_0448": {
       "height_above_floor_m": [0.2, 1.65],
       "counts_3d": {"labelled_obstacle_voxels": 40430, "direct_return": 3495, "crossed_before_return": 6777, "untraced": 30158},
-      "pedestrian_3d": {"labelled_voxels": 263, "direct_return": 1, "crossed_before_return": 7, "untraced": 255}
+      "pedestrian_3d": {"labelled_voxels": 263, "direct_return": 1, "crossed_before_return": 7, "untraced": 255},
+      "registered_sweeps": {
+        "dataset_frames": [446, 447, 448, 449, 450],
+        "duration_s": 0.7445052,
+        "labelled_obstacle_voxels": 40430,
+        "direct_return": 5561,
+        "crossed_before_return": 7325,
+        "untraced": 27544
+      }
     },
     "comparisons": [
       {
