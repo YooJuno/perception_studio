@@ -70,7 +70,8 @@ IndexedFrames Index(const PreparedSession& session)
 bool CanCleanStaticScene(const SessionFrame& frame)
 {
   return frame.scan.extension() == ".bin" &&
-    (frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1" || frame.dataset == "nuscenes");
+    (frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1" ||
+     frame.dataset == "nuscenes" || frame.dataset == "argoverse2");
 }
 
 bool HasNuScenesStaticScans(const PreparedSession& session, std::string_view scene)

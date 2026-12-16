@@ -1,4 +1,5 @@
 #include "static_map_ui.hpp"
+#include "av2_import_ui.hpp"
 #include "static_map.hpp"
 #include "mapping_canvas.hpp"
 #include "object_gap_preview.hpp"
@@ -56,6 +57,7 @@ void RefreshProfiles()
 bool approved_only{}, show{}, accumulate_objects{}, can_audit{};
 bool remove_object_ground{};
 ImVec2 dialog_viewport_size{};
+bool dialog_expanded{};
 StaticMotionSettings motion;
 fs::path annotation_dataset, audit_file, pending_audit;
 std::string annotation_release;
@@ -569,7 +571,8 @@ void DrawInput(const std::shared_ptr<const PreparedSession>& recording, bool bus
   if (filtering.Running()) return;
   ImGui::BeginDisabled(busy || filtering.Running() || rebuilding.valid() || object_loading.valid() ||
                        picker.Active() || reading_profiles.valid());
-  ImGui::TextUnformatted(scene.c_str());
+  const auto* name = Argoverse2RecordingName(scene);
+  ImGui::TextUnformatted(name ? name : scene.c_str());
   const bool choose = ImGui::Button(tracklets.empty() ? "Choose track file…" : "Change tracks…");
   if (!tracklets.empty()) {
     ImGui::SameLine();
@@ -1224,13 +1227,20 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
   const auto size = viewport->WorkSize;
   const bool viewport_changed = size.x != dialog_viewport_size.x || size.y != dialog_viewport_size.y;
   const ImVec2 limit{std::max(1.f, size.x - 24.f), std::max(1.f, size.y - 24.f)};
-  const auto condition = viewport_changed ? ImGuiCond_Always : ImGuiCond_Appearing;
-  if (opening || viewport_changed) ImGui::SetNextWindowPos(viewport->GetWorkCenter(), condition, {.5f, .5f});
-  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, limit);
-  ImGui::SetNextWindowSize({std::min(1030.f, limit.x), std::min(object_report.is_null() ? 680.f : 790.f, limit.y)},
-                           condition);
-  if (!ImGui::BeginPopupModal(kTitle)) return;
+  const bool expanded = summary.has_value();
+  const bool resize = opening || viewport_changed || expanded != dialog_expanded;
+  if (resize) ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Always,{.5f,.5f});
+  if (expanded) {
+    ImGui::SetNextWindowSizeConstraints({0.f,0.f},limit);
+    ImGui::SetNextWindowSize({std::min(1030.f,limit.x),std::min(object_report.is_null() ? 680.f : 790.f,limit.y)},
+                             resize ? ImGuiCond_Always : ImGuiCond_Appearing);
+  } else {
+    const float width = std::min(520.f,limit.x);
+    ImGui::SetNextWindowSizeConstraints({width,0.f},{width,limit.y});
+  }
+  if (!ImGui::BeginPopupModal(kTitle,nullptr,expanded ? ImGuiWindowFlags_None : ImGuiWindowFlags_AlwaysAutoResize)) return;
   dialog_viewport_size = size;
+  dialog_expanded = expanded;
   try {
     Poll();
     if (!summary && session) DrawInput(session, busy);

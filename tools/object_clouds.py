@@ -222,7 +222,7 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
     for key in dict.fromkeys((*scheduled, *gaps)):
         observations = scheduled.get(key, ())
         frame = frames[key]
-        fields = {"nuscenes": 5, "kitti-raw": 4, "boreas-objects-v1": 4}.get(frame["dataset"])
+        fields = {"nuscenes": 5, "argoverse2": 5, "kitti-raw": 4, "boreas-objects-v1": 4}.get(frame["dataset"])
         path = Path(frame["lidar"])
         if not fields or path.suffix.lower() != ".bin":
             raise ValueError(f"Unsupported object scan format: {path}")

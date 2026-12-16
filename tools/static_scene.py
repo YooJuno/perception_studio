@@ -174,7 +174,7 @@ def cleaned_frames(frames, boxes, stage, padding, stats, with_detector):
             yield frame
             continue
         path = Path(frame["lidar"])
-        fields = {"kitti-raw": 4, "boreas-objects-v1": 4, "nuscenes": 5}.get(frame["dataset"])
+        fields = {"kitti-raw": 4, "boreas-objects-v1": 4, "nuscenes": 5, "argoverse2": 5}.get(frame["dataset"])
         if not fields or path.suffix.lower() != ".bin" or path.stat().st_size % (4 * fields):
             raise ValueError(f"Unsupported raw scan format for removing a moving object: {path}")
         points = np.fromfile(path, dtype="<f4").reshape(-1, fields)

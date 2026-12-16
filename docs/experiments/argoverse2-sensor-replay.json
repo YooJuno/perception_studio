@@ -52,6 +52,23 @@
           "KISS-ICP": 0.028884,
           "GICP": 0.024315
         }
+      },
+      "dynamic_point_filter": {
+        "frames": 156,
+        "posed_frames": 156,
+        "changed_scans": 156,
+        "removed_points": 834736,
+        "stationary_speed_m_s": 0.3,
+        "moving_speed_m_s": 1.0,
+        "padding_m": 0.0,
+        "unique_moving_tracks": 40,
+        "moving_classes": {
+          "PEDESTRIAN": 1555,
+          "REGULAR_VEHICLE": 1574
+        },
+        "most_changed_frame": 83,
+        "most_changed_removed": 8672,
+        "native_filtered_map_points": 166544
       }
     },
     {
