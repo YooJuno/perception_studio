@@ -27,6 +27,7 @@ struct SessionTimingQuality {
   std::size_t above_limit{};
   std::optional<double> p95_ms;
   std::optional<double> maximum_ms;
+  std::optional<std::size_t> maximum_overlay_frame;
 };
 
 struct SessionSceneQuality {

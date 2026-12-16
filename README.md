@@ -1243,7 +1243,7 @@ python tools/navsim_evaluation.py --split navhard_two_stage --group "$group" \
 
 **Tools → Recording → Inspect session quality…**에서 현재 세션을 검사하거나 `frames.jsonl`을 선택한다. 씬별로 카메라·ego pose의 LiDAR 대비 시간차, 누락 영상·스캔, 보정·pose 메타데이터를 확인할 수 있다. 기본 시간차 기준은 20 ms이며, 로컬 타임스탬프의 클록이 다르면 별도로 표시한다. 같은 씬에서 LiDAR 간격이 중앙값의 세 배를 넘는 구간도 찾는다. 이상 항목의 **Scan** 또는 **Image**를 누르면 해당 스캔이나 카메라 원본을 연다.
 
-시간차 항목의 **Overlay**에서 해당 카메라와 스캔에 점군을 겹쳐 확인. **Point alignment**로 자차 움직임 보정 전후를 비교하고, **Back to quality**로 기존 검사 결과에 복귀.
+시간차 항목의 **Overlay**에서 해당 카메라와 스캔에 점군을 겹쳐 확인. 카메라별 **Max skew** 값으로 가장 큰 시간차가 기록된 프레임을 바로 열기. **Point alignment**로 자차 움직임 보정 전후를 비교하고, **Back to quality**로 기존 검사 결과에 복귀.
 
 같은 검사를 배치로 실행하면 JSON 보고서가 출력된다.
 

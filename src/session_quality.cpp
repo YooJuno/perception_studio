@@ -13,7 +13,7 @@ namespace {
 using Json = nlohmann::json;
 
 struct TimingSamples {
-  std::vector<double> magnitudes;
+  std::vector<std::pair<double,std::optional<std::size_t>>> magnitudes;
 
   SessionTimingQuality Summarize(double max_skew_ms)
   {
@@ -21,13 +21,15 @@ struct TimingSamples {
     result.paired = magnitudes.size();
     if (magnitudes.empty()) return result;
     std::sort(magnitudes.begin(), magnitudes.end());
-    const auto over = std::upper_bound(magnitudes.begin(), magnitudes.end(), max_skew_ms);
+    const auto over = std::upper_bound(magnitudes.begin(),magnitudes.end(),max_skew_ms,
+      [](double limit, const auto& sample) { return limit < sample.first; });
     result.above_limit = static_cast<std::size_t>(magnitudes.end() - over);
     const double rank = .95 * static_cast<double>(magnitudes.size() - 1);
     const auto low = static_cast<std::size_t>(rank);
     const auto high = std::min(low + 1, magnitudes.size() - 1);
-    result.p95_ms = magnitudes[low] + (rank - low) * (magnitudes[high] - magnitudes[low]);
-    result.maximum_ms = magnitudes.back();
+    result.p95_ms = magnitudes[low].first + (rank - low) * (magnitudes[high].first - magnitudes[low].first);
+    result.maximum_ms = magnitudes.back().first;
+    result.maximum_overlay_frame = magnitudes.back().second;
     return result;
   }
 };
@@ -62,7 +64,7 @@ void ReportPair(const SessionFrame& frame, std::optional<std::int64_t> time, std
   } else {
     const double offset = DifferenceMs(*time, *frame.timestamp_ns);
     const double magnitude = std::abs(offset);
-    samples.magnitudes.push_back(magnitude);
+    samples.magnitudes.emplace_back(magnitude,issue.camera_overlay_available ? std::optional{issue.frame} : std::nullopt);
     if (magnitude <= max_skew_ms) return;
     issue.code = "time_offset";
     issue.detail = "Time offset above limit";

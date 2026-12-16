@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <future>
 #include <limits>
 #include <utility>
@@ -48,7 +49,17 @@ void PollQuality()
   }
 }
 
-void DrawTimingRow(const char* name, const SessionTimingQuality& timing)
+void OpenQualityOverlay(std::size_t frame, std::string_view camera)
+{
+  try {
+    OpenCameraLidarTimingReview(review->session,frame,camera);
+    ImGui::CloseCurrentPopup();
+  } catch (const std::exception& problem) {
+    error = problem.what();
+  }
+}
+
+void DrawTimingRow(const char* name, const SessionTimingQuality& timing, bool busy)
 {
   ImGui::TableNextRow();
   ImGui::TableNextColumn();
@@ -59,20 +70,36 @@ void DrawTimingRow(const char* name, const SessionTimingQuality& timing)
   if (timing.p95_ms) ImGui::Text("%.2f ms", *timing.p95_ms);
   else ImGui::TextDisabled("—");
   ImGui::TableNextColumn();
+  if (timing.maximum_overlay_frame) {
+    char label[48];
+    std::snprintf(label,sizeof(label),"%.2f ms",*timing.maximum_ms);
+    ImGui::PushID(name);
+    ImGui::BeginDisabled(busy);
+    if (ImGui::SmallButton(label)) OpenQualityOverlay(*timing.maximum_overlay_frame,name);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Open camera and LiDAR overlay for frame %zu.",*timing.maximum_overlay_frame + 1);
+    ImGui::PopID();
+  } else if (timing.maximum_ms) {
+    ImGui::Text("%.2f ms",*timing.maximum_ms);
+  } else {
+    ImGui::TextDisabled("—");
+  }
+  ImGui::TableNextColumn();
   ImGui::Text("%zu", timing.above_limit);
 }
 
-void DrawTiming(const SessionSceneQuality& scene)
+void DrawTiming(const SessionSceneQuality& scene, bool busy)
 {
-  if (!ImGui::BeginTable("Timing coverage", 4,
+  if (!ImGui::BeginTable("Timing coverage", 5,
       ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp)) return;
   ImGui::TableSetupColumn("Sensor");
   ImGui::TableSetupColumn("Paired");
   ImGui::TableSetupColumn("P95 skew");
+  ImGui::TableSetupColumn("Max skew");
   ImGui::TableSetupColumn("Above limit");
   ImGui::TableHeadersRow();
-  for (const auto& [camera, timing] : scene.cameras) DrawTimingRow(camera.c_str(), timing);
-  DrawTimingRow("Ego pose", scene.ego);
+  for (const auto& [camera, timing] : scene.cameras) DrawTimingRow(camera.c_str(),timing,busy);
+  DrawTimingRow("Ego pose",scene.ego,busy);
   ImGui::EndTable();
 }
 
@@ -133,15 +160,13 @@ std::optional<Workspace> DrawIssues(const SessionSceneQuality& scene, bool busy,
         ImGui::EndDisabled();
         ImGui::SetItemTooltip("Inspect the camera and LiDAR alignment for this capture.");
       }
-      if (open_overlay || open_scan || open_image) {
+      if (open_overlay) {
+        OpenQualityOverlay(issue.frame,issue.camera);
+      } else if (open_scan || open_image) {
         const auto workspace = open_scan ? Workspace::Lidar : Workspace::Vision;
         try {
-          if (open_overlay) {
-            OpenCameraLidarTimingReview(review->session,issue.frame,issue.camera);
-          } else {
-            navigate(review->session, issue.frame, workspace, open_image ? std::string_view(issue.camera) : "");
-            target = workspace;
-          }
+          navigate(review->session, issue.frame, workspace, open_image ? std::string_view(issue.camera) : "");
+          target = workspace;
           ImGui::CloseCurrentPopup();
         } catch (const std::exception& problem) {
           error = problem.what();
@@ -220,7 +245,7 @@ std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& 
         ImGui::TextDisabled("Median %.2f ms", *scene.typical_scan_interval_ms);
       }
     }
-    DrawTiming(scene);
+    DrawTiming(scene,busy || checking.valid());
     if (!checking.valid()) target = DrawIssues(scene, busy, navigate);
     ImGui::SetNextItemWidth(150.f);
     ImGui::BeginDisabled(checking.valid());
