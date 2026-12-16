@@ -1,5 +1,6 @@
 #include "fusion_report_job.hpp"
 
+#include <lidar_viewer/config.hpp>
 #include <lidar_viewer/platform.hpp>
 
 #include <chrono>
@@ -68,6 +69,12 @@ std::string FusionReportJob::SurroundProgress() const
   if (tracks != std::string::npos)
     return log.substr(tracks, log.find_first_of("\r\n", tracks)-tracks);
   const auto argoverse = log.rfind("Argoverse 2 ");
+  const auto detector = log.rfind(" · Processed ");
+  if (detector != std::string::npos && (argoverse == std::string::npos || detector > argoverse)) {
+    const auto newline = log.rfind('\n',detector);
+    const auto line = newline == std::string::npos ? 0 : newline + 1;
+    return log.substr(line,log.find_first_of("\r\n",detector)-line);
+  }
   if (argoverse != std::string::npos)
     return log.substr(argoverse, log.find_first_of("\r\n",argoverse)-argoverse);
   auto pos = log.rfind("Linking ");
@@ -228,6 +235,16 @@ void FusionReportJob::StartArgoverse2RoadLabels(const fs::path& manifest, const 
 {
   StartReport(manifest,reports_root,{"--dataset-root",(datasets / "argoverse2").u8string(),"--scene",scene},
               "av2_road_labels.py");
+}
+
+void FusionReportJob::StartArgoverse2Detection(const fs::path& manifest, const fs::path& reports_root,
+                                              const char* model, const char* comparison, float score)
+{
+  std::vector<std::string> options{"--runner",lidar_viewer::ExecutablePath().u8string(),
+    "--python-root",lidar_viewer::ProjectResourcePath("python").u8string(),
+    "--model",model,"--score",std::to_string(score)};
+  if (comparison) options.insert(options.end(),{"--model",comparison});
+  StartReport(manifest,reports_root,options,"av2_detection_review.py");
 }
 
 void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const fs::path& manifest,

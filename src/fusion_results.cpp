@@ -142,7 +142,7 @@ std::optional<FusionSummary> ReadSummary(const Json& report)
     throw std::runtime_error("The summary detectors do not cover the same recorded frames.");
 
   FusionSummary summary{frames, ReadSummaryRow(*found, "All frames"), ReadSummaryRows(found->at("by_scene")),
-                        ReadSummaryRows(found->at("by_class")), {}};
+                        ReadSummaryRows(found->at("by_class")), {}, found->value("scope", "")};
   const auto matches_sources = [&](const FusionSummaryRow& row) {
     return row.lidar.has_value() == has_lidar && row.fusion.has_value() == has_fusion &&
            row.camera.has_value() == has_camera && row.candidate.has_value() == has_candidate &&
@@ -297,6 +297,7 @@ std::optional<FusionResults> FindFusionResults(const FusionReport& report, const
 
   FusionResults result;
   result.match_distance_m = report.match_distance_m;
+  result.show_detector_names = report.data.value("show_detector_names", false);
   const auto& sources = report.data.at("sources");
   result.dataset.name = sources.at("dataset").get<std::string>();
   result.dataset.boxes = ReadBoxes(row.at("dataset"), false);

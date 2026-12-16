@@ -96,6 +96,18 @@
         "differing_bev_cells": 0
       },
       "first_frame_camera_views": 4,
+      "detection_review": {
+        "evaluated_scans": 157,
+        "reference_cuboids": 1321,
+        "score_threshold": 0.35,
+        "vehicle_range_m": 50,
+        "horizontal_center_match_m": 2,
+        "provider": "ONNX Runtime CPUExecutionProvider",
+        "models": {
+          "CenterPoint tiny (fast)": {"matched": 1005, "false_positives": 186, "missed": 316},
+          "AWML ShortRange": {"matched": 1151, "false_positives": 975, "missed": 170}
+        }
+      },
       "odometry": {
         "common_scans": 157,
         "reference_path_m": 111.991,

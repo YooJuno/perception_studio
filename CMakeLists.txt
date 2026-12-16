@@ -65,7 +65,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/occtrack360_ui.cpp src/occtrack360_sensor_ui.cpp src/occtrack360_static_map.cpp src/occtrack360_ground_map_ui.cpp
   src/occtrack360_point_export_ui.cpp src/occtrack360_image_export_ui.cpp src/occtrack360_ego_path_view.cpp
   src/occtrack360_odometry_ui.cpp src/occtrack360_odometry_map_ui.cpp
-  src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/av2_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
+  src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/av2_import_ui.cpp src/av2_detection_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
 target_include_directories(perception_studio PRIVATE include
   "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"
   "${PERCEPTION_ROOT}/modules/lidar/src/viewer/panels")

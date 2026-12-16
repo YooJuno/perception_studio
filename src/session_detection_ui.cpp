@@ -1,4 +1,5 @@
 #include "session_detection_ui.hpp"
+#include "session_detector_models.hpp"
 #include "camera_lidar_preview.hpp"
 #include "loop_maps_ui.hpp"
 #include "session_labels.hpp"
@@ -32,10 +33,7 @@ namespace fs = std::filesystem;
 using nlohmann::json;
 using lidar_viewer::DetectorModelInstallation;
 
-struct Model { const char* id; const char* name; };
-constexpr Model models[]{{"tiny", "CenterPoint tiny (fast)"}, {"short_range", "AWML ShortRange"},
-  {"base", "CenterPoint base"}, {"transfusion", "TransFusion LiDAR"}, {"sigma", "CenterPoint Sigma"},
-  {"short_range_v4", "Autoware ShortRange v4.1"}};
+constexpr auto& models = SessionDetectorModels;
 
 struct ReviewCase {
   std::size_t frame, missed, false_positives;

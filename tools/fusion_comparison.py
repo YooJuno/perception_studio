@@ -106,11 +106,11 @@ def checked_capture(manifest, dataset_root, release, scenes, *, use_prepared_geo
     return output
 
 
-def in_class_range(frame, box):
+def in_class_range(frame, box, ranges=CLASS_RANGE_M):
     lidar_pose = np.asarray(frame["world_from_lidar"])
     ego_center = np.asarray(frame["world_from_ego"])[:2, 3]
     center = lidar_pose[:2, :3] @ box["center"] + lidar_pose[:2, 3]
-    return math.dist(center, ego_center) < CLASS_RANGE_M[box["class_name"]]
+    return math.dist(center, ego_center) < ranges[box["class_name"]]
 
 
 def official_boxes(frame, annotations):
@@ -355,16 +355,16 @@ def saved_lidar_boxes(frame, directories):
             for box in document["boxes"]]
 
 
-def compare(frame, detected, reference, score):
+def compare(frame, detected, reference, score, ranges=CLASS_RANGE_M):
     rotation = np.asarray(frame["world_from_lidar"])[:2, :3]
     candidates = []
     for box in detected:
         confidence = box["confidence"]
         if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
             raise ValueError("Expected detection confidence in the interval from 0 to 1")
-        if box["class_name"] not in CLASS_RANGE_M:
-            raise ValueError(f"Unknown nuScenes detection class: {box['class_name']}")
-        if confidence >= score and in_class_range(frame, box):
+        if box["class_name"] not in ranges:
+            raise ValueError(f"Unknown detection class: {box['class_name']}")
+        if confidence >= score and in_class_range(frame, box, ranges):
             candidates.append(box)
     candidates.sort(key=lambda box: -box["confidence"])
     remaining = {box["id"]: (box, rotation @ box["center"]) for box in reference}
@@ -404,16 +404,16 @@ def summarize_group(rows, modes, category=None):
     return summary
 
 
-def summarize_report(rows, modes):
+def summarize_report(rows, modes, classes=CLASS_RANGE_M):
     scenes = defaultdict(list)
     for row in rows.values():
         scenes[row["scene"]].append(row)
     summary = summarize_group(rows.values(), modes)
     summary.update(frames=len(rows), frames_by_scene={scene: len(items) for scene, items in scenes.items()})
     summary["by_scene"] = [{"label": scene, **summarize_group(items, modes)} for scene, items in scenes.items()]
-    classes = [{"label": category, **summarize_group(rows.values(), modes, category)} for category in CLASS_RANGE_M]
+    by_class = [{"label": category, **summarize_group(rows.values(), modes, category)} for category in classes]
     summary["by_class"] = sorted(
-        (row for row in classes if row["reference_boxes"] or
+        (row for row in by_class if row["reference_boxes"] or
          any(count["false_positives"] for count in row["detection_counts"].values())),
         key=lambda row: (-row["reference_boxes"], row["label"]))
     return summary

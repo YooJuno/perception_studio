@@ -1,4 +1,5 @@
 #include "camera_lidar_preview.hpp"
+#include "av2_detection_ui.hpp"
 #include "av2_import_ui.hpp"
 #include "camera_box_support.hpp"
 #include "fusion_report_job.hpp"
@@ -123,6 +124,7 @@ struct CameraLidarPreview {
   std::optional<RoadLabelFrame> road_frame;
   std::optional<FusionResults> results;
   std::optional<IssueReview> issue;
+  Argoverse2DetectionSetup av2_detection;
   std::optional<std::vector<EgoPathSample>> ego_path;
   std::vector<ProjectedBox> boxes;
   std::filesystem::path results_file;
@@ -273,7 +275,7 @@ const FusionDetectionResult* SelectedDetector(const std::optional<FusionResults>
 
 const char* SourceLabel(ComparisonSource source, const std::optional<FusionResults>& results)
 {
-  if (results && results->candidate) {
+  if (results && (results->candidate || results->show_detector_names)) {
     if (const auto* detector = SelectedDetector(results, source)) return detector->name.c_str();
   }
   return SourceLabel(source);
@@ -639,7 +641,13 @@ void PollPreviewReport()
   try {
     if (const auto file = report_job.Poll(); file && preview) {
       if (!preview->road_job_scene.empty()) LoadRoadReport(*preview, *file);
-      else if (preview->confirming) {
+      else if (preview->av2_detection.running) {
+        LoadPreviewReport(*preview,*file,true);
+        preview->show_road = false;
+        preview->show_bev = false;
+        preview->show_points = false;
+        preview->show_boxes = true;
+      } else if (preview->confirming) {
         LoadPreviewReport(*preview, *file, false);
         preview->source = ComparisonSource::Fusion;
         preview->show_missed = false;
@@ -656,6 +664,7 @@ void PollPreviewReport()
   if (preview && !report_job.Active()) {
     preview->road_job_scene.clear();
     preview->confirming = false;
+    preview->av2_detection.running = false;
   }
 }
 
@@ -712,6 +721,11 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
       ImGui::TextDisabled("Checking LiDAR detections against six camera views...");
       SameLineIfFits("Stop");
       if (ImGui::Button("Stop")) report_job.Cancel();
+    } else if (state.av2_detection.running) {
+      const auto status = report_job.SurroundProgress();
+      ImGui::TextDisabled("%s",status.empty() ? "Starting LiDAR detection…" : status.c_str());
+      SameLineIfFits("Stop");
+      if (ImGui::Button("Stop")) report_job.Cancel();
     } else if (state.road_job_scene.empty()) ImGui::TextDisabled("Preparing report...");
     else {
       const auto status = report_job.SurroundProgress();
@@ -723,8 +737,11 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
   ImGui::BeginDisabled(results_picker.Active() || report_job.Active());
   if (ImGui::Button("Open results...")) {
     try {
-      const auto& current = state.road_reports.empty() ? state.results_file : state.road_reports.front().file;
-      results_picker.OpenFile(current.empty() ? std::filesystem::current_path() : current.parent_path());
+      const auto& current = state.results_file.empty() && !state.road_reports.empty() ?
+                            state.road_reports.front().file : state.results_file;
+      const auto directory = reports_root / "av2-detection";
+      results_picker.OpenFile(!current.empty() ? current.parent_path() :
+                              av2 && std::filesystem::is_directory(directory) ? directory : std::filesystem::current_path());
       state.pick_comparison = false;
     } catch (const std::exception& problem) {
       state.results_error = problem.what();
@@ -737,6 +754,10 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     if (can_build) ImGui::TextUnformatted("You can also open devkit evaluation provenance.json.");
     if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
     ImGui::EndTooltip();
+  }
+  if (av2 && !reports_root.empty()) {
+    DrawArgoverse2DetectionSetup(state.av2_detection,state.session->manifest,reports_root / "av2-detection",
+                                report_job,state.results_error);
   }
   if (can_build && !state.single_submission.empty()) {
     constexpr char compare_label[] = "Compare another...";
@@ -934,7 +955,8 @@ std::optional<FusionIssueFilter> DrawSummaryTable(const char* id, const char* la
   for (const auto& row : rows) {
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::TextWrapped("%s", row.label.c_str());
+    const auto* title = by_scene ? Argoverse2RecordingName(row.label) : nullptr;
+    ImGui::TextWrapped("%s", title ? title : row.label.c_str());
     ImGui::PushID(row.label.c_str());
 
     const auto issue_number = [&](std::optional<std::size_t> count, FusionIssueKind kind, FusionDetector mode,
@@ -1040,6 +1062,7 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
   };
   ImGui::TextWrapped("%zu frame%s   %zu dataset box%s", summary.frames, summary.frames == 1 ? "" : "s",
                      overall.reference_boxes, overall.reference_boxes == 1 ? "" : "es");
+  if (!summary.scope.empty()) ImGui::TextWrapped("%s",summary.scope.c_str());
   if (both) {
     ImGui::TextWrapped("Matched / false positives / missed");
     const auto detector_total = [&](const FusionSummaryCounts& count, ComparisonSource source, FusionDetector mode) {

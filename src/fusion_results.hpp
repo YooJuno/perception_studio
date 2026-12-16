@@ -26,6 +26,7 @@ struct FusionResults {
   std::optional<FusionDetectionResult> lidar, fusion;
   double match_distance_m{};
   std::optional<FusionDetectionResult> camera, candidate;
+  bool show_detector_names{};
 };
 
 struct FusionSummaryCounts {
@@ -60,6 +61,7 @@ struct FusionSummary {
   FusionSummaryRow overall;
   std::vector<FusionSummaryRow> by_scene, by_class;
   std::optional<FusionOfficialEvaluation> official;
+  std::string scope;
 };
 
 enum class FusionIssueKind { Missed, FalsePositive, Recovered, NewlyMissed };

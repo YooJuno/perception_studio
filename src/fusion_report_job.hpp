@@ -23,6 +23,8 @@ public:
                        const std::filesystem::path& cache, const std::string& scene);
   void StartArgoverse2RoadLabels(const std::filesystem::path& manifest, const std::filesystem::path& datasets,
                                  const std::filesystem::path& reports_root, const std::string& scene);
+  void StartArgoverse2Detection(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                                const char* model, const char* comparison, float score);
   void StartVectorMapReview(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                             const std::filesystem::path& predictions, const std::filesystem::path& reference,
                             const std::string& model);

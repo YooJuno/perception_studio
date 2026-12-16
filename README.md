@@ -61,6 +61,8 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 
 AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과 횡단보도를 영상에 투영. 주행 가능 영역의 경계 높이는 원본 지면 래스터에서 읽음. 앞에 LiDAR 반사점이 있는 선은 흐리게 표시. **BEV mask**에서 같은 시점의 80 × 80m 주행 가능 영역을 확인하고 **Copy export path**로 투영과 격자 결과 저장 위치 복사. [AV2 지도와 지면 높이](https://argoverse.github.io/user-guide/api/hd_maps.html)
 
+**Camera + LiDAR → Compare LiDAR models…**에서 설치된 검출 모델을 최대 두 개 골라 같은 AV2 녹화에서 실행. 결과표의 **false positives**, **missed**를 눌러 해당 카메라 프레임과 3D 박스를 검수. 차체 기준 50m 안의 승용차·보행자·자전거·버스·트럭 다섯 범주를 대상으로, LiDAR가 실제로 관측한 공식 박스와 수평 중심 거리 2m를 기준으로 비교. 이 결과는 녹화별 오류 검수용이며, 원본 검출 파일과 처리 시간은 보고서 폴더에 저장. [AV2 객체 분류](https://argoverse.github.io/user-guide/datasets/sensor.html#sensor-dataset-taxonomy)
+
 **Tools → Tracks → Static map and objects…**에서 공식 트랙을 불러와 **Create filtered recording**. 차량·보행자의 세계 좌표 이동을 확인해 해당 박스 내부의 점을 제거. 같은 156개 주행 자세로 만든 **Original / Filtered** 지도를 전환하고, **Open filtered session**으로 필터링한 스캔을 다시 열 수 있음.
 
 ### nuScenes 도로 구조 라벨
