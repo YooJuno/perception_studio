@@ -1,4 +1,5 @@
 #include "track_review.hpp"
+#include "track_world_path_ui.hpp"
 #include "perception/lidar_session.hpp"
 
 #include <imgui.h>
@@ -25,9 +26,11 @@ std::optional<std::size_t> fragment;
 std::optional<std::size_t> requested_frame;
 std::optional<std::string> requested_dataset_track;
 std::optional<std::size_t> displayed_scan;
+std::optional<WorldTrackPath> world_path;
 std::vector<ImVec2> scan_points;
 int frame_slider = 1;
 bool scroll_to_observation{};
+bool show_world_path{};
 double max_gap_s = 1.;
 float zoom = 1.f;
 std::string error;
@@ -64,6 +67,7 @@ void SelectTrack(std::size_t index)
   point_index = 0;
   frame_slider = 1;
   scroll_to_observation = true;
+  world_path.reset();
   fragment.reset();
   zoom = 1.f;
 }
@@ -332,6 +336,32 @@ void DrawObservationTable(const ReviewTrack& track)
   ImGui::EndTable();
 }
 
+void DrawTrackView(const ReviewTrack& track)
+{
+  if (!world_path) world_path = BuildWorldTrackPath(*review,track);
+  const bool has_path = !world_path->points.empty();
+  if (has_path) {
+    ImGui::Checkbox("World path",&show_world_path);
+    ImGui::SetItemTooltip("Use recorded LiDAR poses to show the object's movement in a fixed frame.");
+  }
+  if (!has_path || !show_world_path) {
+    DrawScan(track.observations[point_index]);
+    return;
+  }
+  if (const auto selected = DrawWorldTrackPath(*world_path,point_index)) {
+    point_index = *selected;
+    frame_slider = static_cast<int>(point_index + 1);
+    scroll_to_observation = true;
+  }
+  if (world_path->connected_seconds > 0.) {
+    ImGui::Text("%.1f m over %.1f s of connected observations",world_path->traveled_m,world_path->connected_seconds);
+    if (const auto speed = WorldTrackSpeedAt(*world_path,point_index)) {
+      ImGui::Text("Local speed %.2f m/s",*speed);
+      ImGui::SetItemTooltip("Estimate from adjacent observed positions and their scan timestamps.");
+    }
+  } else ImGui::TextDisabled("No consecutive observations with recorded poses.");
+}
+
 void DrawDecision(ReviewTrack& track)
 {
   auto& sample = track.observations[point_index];
@@ -349,11 +379,13 @@ void DrawDecision(ReviewTrack& track)
   if (edited) {
     box.state = ReviewBox::State::Pending;
     draft = true;
+    world_path.reset();
   }
   if (ImGui::Button("Accept box")) {
     if (ValidReviewBox(box)) {
       box.state = ReviewBox::State::Accepted;
       draft = true;
+      world_path.reset();
       error.clear();
     } else error = "The box needs finite coordinates and positive size.";
   }
@@ -361,6 +393,7 @@ void DrawDecision(ReviewTrack& track)
   if (ImGui::Button("Reject box")) {
     box.state = ReviewBox::State::Rejected;
     draft = true;
+    world_path.reset();
   }
   if (ImGui::SmallButton(track.dataset_annotations ? "Accept annotations in track" : "Accept detections in track")) {
     for (auto& row : track.observations) {
@@ -382,6 +415,8 @@ void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::
   status.clear();
   scan_points.clear();
   displayed_scan.reset();
+  world_path.reset();
+  show_world_path = false;
   requested_frame = initial_frame;
   requested_dataset_track.reset();
   switch_focus.reset();
@@ -494,6 +529,7 @@ void DrawTrackReview()
               [](const auto& p, auto index){return p.frame < index;});
           point_index = static_cast<std::size_t>(old - track.observations.begin());
           frame_slider = static_cast<int>(point_index + 1);
+          world_path.reset();
           draft = true;
         }
         status = added ? std::to_string(added) + " boxes proposed for review." :
@@ -507,7 +543,7 @@ void DrawTrackReview()
       ImGui::TableSetupColumn("Scan", ImGuiTableColumnFlags_WidthStretch, 2.f);
       ImGui::TableSetupColumn("Observations", ImGuiTableColumnFlags_WidthStretch, 1.2f);
       ImGui::TableNextColumn();
-      DrawScan(track.observations[point_index]);
+      DrawTrackView(track);
       const auto& point = track.observations[point_index];
       ImGui::Text("Session frame %zu · %s · %s", point.frame + 1,
                   EvidenceLabel(point.evidence, track), DecisionLabel(point.box.state));
@@ -537,6 +573,7 @@ void DrawTrackReview()
     review.reset();
     scan_points.clear();
     displayed_scan.reset();
+    world_path.reset();
     switch_focus.reset();
     ImGui::CloseCurrentPopup();
     if (back) back();

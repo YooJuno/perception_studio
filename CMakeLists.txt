@@ -33,7 +33,7 @@ add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
 add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp
-  src/track_review.cpp src/fusion_results.cpp src/road_label_results.cpp src/object_gaps.cpp src/vehicle_returns.cpp)
+  src/track_review.cpp src/track_world_path.cpp src/fusion_results.cpp src/road_label_results.cpp src/object_gaps.cpp src/vehicle_returns.cpp)
 target_include_directories(perception_review_core PUBLIC include)
 target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json
   PRIVATE ${OpenCV_LIBS} OpenSSL::Crypto)
@@ -52,7 +52,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/stationary_alignment.cpp src/vehicle_revision.cpp src/vehicle_study.cpp src/vehicle_review_ui.cpp src/vehicle_quality_ui.cpp
   src/vehicle_camera_ui.cpp src/dynamic_map_review_ui.cpp src/background_review.cpp
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/camera_box_support.cpp src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
-  src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
+  src/track_review_ui.cpp src/track_world_path_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
   src/surround_tracking_ui.cpp src/surround_review.cpp src/surround_scores.cpp src/surround_near_field_ui.cpp src/surround_profile_ui.cpp
   src/surround_axes_ui.cpp src/surround_overlap_ui.cpp src/parking_sequence_ui.cpp src/parking_gaps_ui.cpp

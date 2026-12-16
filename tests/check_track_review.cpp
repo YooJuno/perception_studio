@@ -1,4 +1,5 @@
 #include "track_review.hpp"
+#include "track_world_path.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -109,6 +110,19 @@ int main(int argc, char** argv)
         "Processing must preserve predictions without approving or publishing a review");
   auto review = ReadTrackReview(session, source);
   Check(review.tracks.size() == 3, "Both fragments and the overlapping track are required");
+  const auto observed_path = BuildWorldTrackPath(review,review.tracks[0]);
+  const auto local_speed = WorldTrackSpeedAt(observed_path,1);
+  Check(observed_path.points.size() == 2 && std::abs(observed_path.traveled_m - 2.) < 1e-9 &&
+        local_speed && std::abs(*local_speed - 20.) < 1e-9 && !WorldTrackSpeedAt(observed_path,2),
+        "World motion must account for the scan pose and skip predicted observations");
+  auto interrupted = review.tracks[1];
+  const auto gap = BuildWorldTrackPath(review,interrupted);
+  Check(gap.points.size() == 3 && gap.points[1].connected && !gap.points[2].connected && !WorldTrackSpeedAt(gap,2),
+        "World motion must leave a break across a recording gap");
+  interrupted.observations[1].box.state = ReviewBox::State::Rejected;
+  const auto rejected = BuildWorldTrackPath(review,interrupted);
+  Check(rejected.points.size() == 2 && !rejected.points.back().connected && rejected.connected_seconds == 0.,
+        "A rejected detection must leave a break in the observed path");
   Check(DefaultTrackReviewFile(*session) == source, "The default source file could not be found");
   Check(!CanJoinTracks(review.tracks[0], review.tracks[2]), "Simultaneous detections must not be merged");
   Check(ConflictingTrackFrame(review.tracks[0], review.tracks[2]) == 1, "Expected the overlapping scan");
