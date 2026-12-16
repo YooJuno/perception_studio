@@ -55,7 +55,7 @@ Vision과 LiDAR는 하나의 실행 파일에서 상단 메뉴로 전환한다. 
 **Play**로 선택한 카메라와 LiDAR 프레임을 기록 간격대로 재생. 해당 카메라가 없는 프레임은 건너뛰고 같은 녹화 안에서 재생. 프레임 번호를 누르면 입력한 프레임으로 바로 이동.
 영상 디코딩과 점군 읽기는 백그라운드에서 처리하며, 빠르게 이동할 때 마지막으로 고른 프레임만 표시.
 
-AV2와 nuScenes처럼 공통 시간 기준과 센서 장착 보정을 제공하는 녹화는 점군 표시 상태에서 **Point alignment**를 열어 비교. **Ego motion compensated**는 두 촬영 시각 사이의 자차 움직임을 반영하고, **Mount calibration only**는 센서 장착 위치와 각도만 적용. 같은 영상 위에서 정적 배경의 점군 투영 차이를 확인. [Argoverse 2 센서와 촬영 시각](https://argoverse.github.io/user-guide/datasets/sensor.html)
+AV2와 nuScenes처럼 공통 시간 기준과 센서 장착 보정을 제공하는 녹화는 점군 표시 상태에서 **Point alignment**를 열어 비교. **Ego motion compensated**는 두 촬영 시각 사이의 자차 움직임을 반영하고, **Mount calibration only**는 센서 장착 위치와 각도만 적용. **Point shift P95**는 두 투영에서 모두 영상에 들어온 동일 반사점의 이동 거리 95백분위값을 원본 영상 픽셀로 표시. [Argoverse 2 센서와 촬영 시각](https://argoverse.github.io/user-guide/datasets/sensor.html)
 
 **Recorded path**에서 1초 전부터 3초 후까지 자차의 기록 궤적을 확인. 차체 자세가 있으면 현재 차량의 전방·좌측을 사용하고, LiDAR 자세만 있는 녹화는 센서 축을 표시. 영상과 궤적은 같은 스캔으로 이동하며, 기록 자세가 비는 구간은 이어 그리지 않음.
 

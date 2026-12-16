@@ -52,6 +52,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/stationary_alignment.cpp src/vehicle_revision.cpp src/vehicle_study.cpp src/vehicle_review_ui.cpp src/vehicle_quality_ui.cpp
   src/vehicle_camera_ui.cpp src/dynamic_map_review_ui.cpp src/background_review.cpp
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/camera_frame_loader.cpp src/camera_box_support.cpp
+  src/camera_point_projection.cpp
   src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/track_world_path_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
