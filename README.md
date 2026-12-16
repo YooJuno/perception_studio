@@ -363,6 +363,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 학습 샘플의 `ego-motion.npz`에는 해당 스캔 기준 1초 전부터 3초 후까지 0.25초 간격으로 기록한 자차 자세를 저장. 현재 LiDAR 좌표계에서 X는 전방, Y는 좌측. 보간에 필요한 기록 자세가 부족한 시점은 `valid` 마스크로 표시.
 
+**Recorded ego path…**에서 같은 자세를 카메라 옆 평면도에서 확인. 현재 위치는 흰 화살표, 이전 궤적은 파란색, 이후 궤적은 민트색. 기록 자세가 비는 구간은 끊어서 표시.
+
 재생 화면의 좌표계 메뉴에서 **Fixed frame**을 고르면 첫 스캔의 LiDAR 위치를 원점으로 고정. 스캔과 인스턴스 관측을 KITTI-360 세계 좌표계에 정렬하고, LiDAR 위치·방향과 이동 경로를 표시. **Static map**에서 두 프레임 이상에 등장한 도로·건물·식생 라벨을 40cm 셀로 모아 고정 배경으로 표시. 차량과 보행자는 현재 프레임의 인스턴스 라벨을 사용. **Center LiDAR**로 현재 주행 지점을 확대.
 
 **Static map → 2D map…**에서 도로의 지역별 높이를 기준으로 장애물 높이 범위를 지정. 흰색은 라벨로 확인한 도로·주차면, 검은색은 높이 범위에 들어온 고정 장애물, 회색은 도로 근거가 부족하거나 높이가 겹친 셀. 기본 장애물 높이 0.20–1.65m. **Save map…**으로 40cm 격자 PGM과 ROS 2 Nav2용 YAML을 저장. [Nav2 지도 모드와 임계값](https://docs.nav2.org/rolling/tutorials/general_tutorials/navigation2_with_keepout_filter/navigation2_with_keepout_filter/)

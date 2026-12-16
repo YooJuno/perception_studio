@@ -15,6 +15,7 @@ import yaml
 if __package__:
     from .kitti360_calibration import matrix_rows
     from .occtrack360_camera_projection import CAMERA_FIELDS, MAX_RANGE, project, project_fisheye, project_image_labels
+    from .occtrack360_ego_path import preview_ego_path, recorded_ego_path
     from .nuscenes_download import install_lock
     from .occtrack360_sequence import CAMERA_STREAMS, DRIVES, GRID, ORIGIN, VOXEL_M, catalog_path, drive_cache
     from .parking_data import acquire
@@ -22,6 +23,7 @@ if __package__:
 else:
     from kitti360_calibration import matrix_rows
     from occtrack360_camera_projection import CAMERA_FIELDS, MAX_RANGE, project, project_fisheye, project_image_labels
+    from occtrack360_ego_path import preview_ego_path, recorded_ego_path
     from nuscenes_download import install_lock
     from occtrack360_sequence import CAMERA_STREAMS, DRIVES, GRID, ORIGIN, VOXEL_M, catalog_path, drive_cache
     from parking_data import acquire
@@ -195,8 +197,13 @@ def run(home, output, frame, track=0, drive=6):
                               selected_return_pixels=projected_observed,selected_label_bounds=label_bounds,
                               selected_return_bounds=return_bounds,projected_label_pixels=labelled_pixels,
                               image_sha256=asset["sha256"]))
+        capture = catalog["capture_indices"][str(frame)]
+        try:
+            ego_path = preview_ego_path(recorded_ego_path(cache.parent,drive,capture))
+        except (OSError,ValueError,KeyError) as problem:
+            ego_path = dict(unavailable_reason=str(problem))
         result = dict(type="OccTrack360Sensors",schema_version=2,drive=drive,source_frame=frame,
-                      capture_frame=catalog["capture_indices"][str(frame)],scene=catalog["scene"],
+                      capture_frame=capture,scene=catalog["scene"],ego_path=ego_path,
                       revision=catalog["revision"],views=views,lidar_points=len(points) if points is not None else 0,
                       lidar_sha256=group.get("lidar",{}).get("sha256"), range_m=MAX_RANGE, track_id=track)
         (stage / "report.json").write_text(json.dumps(result,indent=2,allow_nan=False)+"\n",encoding="utf-8")

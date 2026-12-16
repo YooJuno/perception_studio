@@ -2,6 +2,7 @@
 
 #include "fusion_report_job.hpp"
 #include "image_viewport.hpp"
+#include "occtrack360_ego_path_view.hpp"
 #include "occtrack360_image_export_ui.hpp"
 #include "industrial_image.hpp"
 #include "perception/workspace.hpp"
@@ -33,7 +34,7 @@ enum class Layer { Image, Lidar, Track, TrackReturns, ProjectedLabels };
 Layer layer = Layer::Lidar;
 std::optional<Layer> preferredLayer;
 std::string preferredCamera;
-bool pairsOnly{}, pendingLoad{};
+bool pairsOnly{}, pendingLoad{}, showEgoPath{};
 std::unique_ptr<studio::render::Renderer> renderer;
 studio::render::Texture image;
 ImageViewport cameraView;
@@ -100,7 +101,8 @@ void SelectFrame(const OccTrack360CameraFrame& selected, int drive, std::uint32_
   error.clear();
 }
 
-void DrawImage(const fs::path& path, float viewportHeight, const std::optional<std::array<float,4>>& focus)
+void DrawImage(const fs::path& path, float width, float viewportHeight,
+               const std::optional<std::array<float,4>>& focus)
 {
   if (shown != path) {
     const auto src = industrial::ReadImage(path, cv::IMREAD_COLOR);
@@ -111,7 +113,6 @@ void DrawImage(const fs::path& path, float viewportHeight, const std::optional<s
     image = renderer->UploadImage({rgba.datastart,rgba.dataend},rgba.cols,rgba.rows);
     shown = path;
   }
-  const float width = ImGui::GetContentRegionAvail().x;
   const float height = std::min(viewportHeight*.63f,width*image.height/image.width);
   if (focus) cameraView.Focus(image,{width,height},*focus);
   cameraView.Draw(image,{width,height});
@@ -262,7 +263,28 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
         if (ImGui::SmallButton("Focus track")) focus = bounds->get<std::array<float,4>>();
       }
       constexpr const char* suffixes[]{"-image.jpg","-overlay.jpg","-track.jpg","-track-returns.jpg","-projected-labels.jpg"};
-      DrawImage(resultFolder / (name + suffixes[static_cast<int>(layer)]),viewport->WorkSize.y,focus);
+      const auto motion = report.find("ego_path");
+      const bool hasMotion = motion != report.end() && motion->contains("samples");
+      const float panelWidth = ImGui::GetContentRegionAvail().x;
+      const float pathWidth = std::min(panelWidth,270.f);
+      const bool sideBySide = showEgoPath && hasMotion && panelWidth >= 650.f;
+      const float imageWidth = sideBySide ? panelWidth-pathWidth-ImGui::GetStyle().ItemSpacing.x : panelWidth;
+      const auto drawPath = [&] {
+        const float height = std::clamp(viewport->WorkSize.y*.29f,140.f,250.f);
+        DrawOccTrack360EgoPath(*motion,pathWidth,height);
+      };
+      const auto drawCamera = [&] {
+        DrawImage(resultFolder / (name + suffixes[static_cast<int>(layer)]),imageWidth,viewport->WorkSize.y,focus);
+      };
+      if (sideBySide) {
+        ImGui::BeginGroup();
+        drawCamera();
+        ImGui::EndGroup();
+        ImGui::SameLine();
+        ImGui::BeginGroup();
+        drawPath();
+        ImGui::EndGroup();
+      } else drawCamera();
       if (layer == Layer::Lidar)
         ImGui::TextDisabled("%d projected returns  ·  Up to %.0f m from the camera",
                             selected.at("projected").get<int>(),report.at("range_m").get<double>());
@@ -278,6 +300,14 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
         if (ImGui::SmallButton("Reset view")) cameraView.Reset();
       }
       DrawOccTrack360ImageExport(home,requestedDrive,requested);
+      if (hasMotion) {
+        const char* label = showEgoPath ? "Hide ego path" : "Recorded ego path…";
+        SameLineIfFits(label);
+        if (ImGui::SmallButton(label)) showEgoPath = !showEgoPath;
+      }
+      if (showEgoPath && hasMotion && panelWidth < 650.f) drawPath();
+      if (showEgoPath && !hasMotion)
+        ImGui::TextDisabled("Recorded ego path unavailable for this scan");
     } catch (const std::exception& problem) { ImGui::TextWrapped("%s",problem.what()); }
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
@@ -293,6 +323,7 @@ void ReleaseOccTrack360Sensors()
   job.Cancel();
   ReleaseOccTrack360ImageExport();
   pendingLoad = false;
+  showEgoPath = false;
   image = {};
   shown.clear();
   renderer.reset();

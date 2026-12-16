@@ -51,6 +51,9 @@ def sample_path(timestamps, captures, poses, anchor, offsets_ns=OFFSETS_NS):
     transforms = np.full((len(offsets_ns),4,4),np.nan)
     sources = np.full((len(offsets_ns),2),-1,dtype=np.int32)
     valid = np.zeros(len(offsets_ns),dtype=bool)
+    connected = np.zeros(len(offsets_ns),dtype=bool)
+    segments = np.r_[0,np.cumsum(np.diff(timestamps) > MAX_POSE_INTERVAL_NS)]
+    previous_segment = None
     for slot, offset in enumerate(offsets_ns):
         target = stamp+offset
         right = np.searchsorted(timestamps,target)
@@ -61,12 +64,23 @@ def sample_path(timestamps, captures, poses, anchor, offsets_ns=OFFSETS_NS):
             fraction = (target-timestamps[left])/(timestamps[right]-timestamps[left])
             pose = interpolated_pose(poses[left],poses[right],fraction)
         else:
+            previous_segment = None
             continue
         transforms[slot] = anchor_from_world @ pose
         sources[slot] = [captures[left],captures[right]]
         valid[slot] = True
+        connected[slot] = previous_segment == segments[left]
+        previous_segment = segments[right]
     return dict(anchor_timestamp_ns=stamp,sample_offset_s=offsets_ns.astype(float)/1e9,valid=valid,
-                anchor_from_velodyne=transforms,source_capture_brackets=sources)
+                anchor_from_velodyne=transforms,source_capture_brackets=sources,connected_to_previous=connected)
+
+
+def preview_ego_path(motion):
+    return dict(samples=[
+        dict(time_s=float(seconds),xy_m=pose[:2,3].tolist() if valid else None,continuous=bool(connected))
+        for seconds,pose,valid,connected in zip(motion["sample_offset_s"],motion["anchor_from_velodyne"],
+                                               motion["valid"],motion["connected_to_previous"],strict=True)
+    ])
 
 
 def recorded_ego_path(folder, drive, anchor):
