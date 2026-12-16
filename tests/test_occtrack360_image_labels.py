@@ -2,7 +2,8 @@ import unittest
 
 import numpy as np
 
-from tools.occtrack360_image_labels import bounds_for_instances, raster_labels
+from tools.occtrack360_camera_projection import raster_labels
+from tools.occtrack360_image_labels import bounds_for_instances
 
 
 class OccTrack360ImageLabelsTest(unittest.TestCase):

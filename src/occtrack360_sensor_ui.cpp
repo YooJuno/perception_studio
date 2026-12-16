@@ -29,7 +29,7 @@ fs::path resultFolder, shown;
 std::string error;
 int camera{}, requested{}, requestedDrive{};
 std::uint32_t requestedTrack{};
-enum class Layer { Image, Lidar, Track, TrackReturns };
+enum class Layer { Image, Lidar, Track, TrackReturns, ProjectedLabels };
 Layer layer = Layer::Lidar;
 std::optional<Layer> preferredLayer;
 std::string preferredCamera;
@@ -59,6 +59,12 @@ bool MatchedReport()
 {
   return !report.is_null() && report.at("drive") == requestedDrive &&
          report.at("source_frame") == requested && report.at("track_id") == requestedTrack;
+}
+
+bool HasProjectedLabels(const Json& view)
+{
+  const auto pixels = view.find("projected_label_pixels");
+  return pixels != view.end() && pixels->is_number_integer();
 }
 
 struct CameraNeighbours {
@@ -152,16 +158,17 @@ void PollOccTrack360Sensors()
         layer = Layer::TrackReturns;
         camera = returnedCamera;
       }
+      for (std::size_t index = 0; index < views.size(); ++index) {
+        if (views[index].at("name") == preferredCamera) camera = static_cast<int>(index);
+      }
       const bool hasLidar = report.at("lidar_points").get<int>() > 0;
       if (preferredLayer) {
         const bool available = *preferredLayer == Layer::Image ||
                                (*preferredLayer == Layer::Lidar && hasLidar) ||
                                (*preferredLayer == Layer::Track && requestedTrack != 0) ||
-                               (*preferredLayer == Layer::TrackReturns && hasLidar && requestedTrack != 0);
+                               (*preferredLayer == Layer::TrackReturns && hasLidar && requestedTrack != 0) ||
+                               (*preferredLayer == Layer::ProjectedLabels && HasProjectedLabels(views.at(camera)));
         if (available) layer = *preferredLayer;
-      }
-      for (std::size_t index = 0; index < views.size(); ++index) {
-        if (views[index].at("name") == preferredCamera) camera = static_cast<int>(index);
       }
       error.clear();
     }
@@ -230,11 +237,14 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
       }
       const bool hasLidar = report.at("lidar_points").get<int>() > 0;
       const bool hasTrack = requestedTrack != 0;
+      const auto& selected = views.at(camera);
+      const bool hasProjection = HasProjectedLabels(selected);
+      if (layer == Layer::ProjectedLabels && !hasProjection) layer = Layer::Image;
       SameLineIfFits("0000000000000000000");
       ImGui::SetNextItemWidth(178.f);
-      constexpr const char* modes[]{"Original image", "LiDAR returns", "Selected track label", "Track LiDAR returns"};
+      constexpr const char* modes[]{"Original image","LiDAR returns","Selected track label","Track LiDAR returns","Projected labels"};
       if (ImGui::BeginCombo("##OccTrack360 camera layer",modes[static_cast<int>(layer)])) {
-        const std::array<bool,4> available{true,hasLidar,hasTrack,hasTrack && hasLidar};
+        const std::array<bool,5> available{true,hasLidar,hasTrack,hasTrack && hasLidar,hasProjection};
         for (int index = 0; index < static_cast<int>(available.size()); ++index) {
           const auto next = static_cast<Layer>(index);
           if (available[index] && ImGui::Selectable(modes[index],layer == next)) {
@@ -244,7 +254,6 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
         }
         ImGui::EndCombo();
       }
-      const auto& selected = views.at(camera);
       const auto name = selected.at("name").get<std::string>();
       std::optional<std::array<float,4>> focus;
       const auto bounds = selected.find(layer == Layer::TrackReturns ? "selected_return_bounds" : "selected_label_bounds");
@@ -252,7 +261,7 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
         SameLineIfFits("Focus track");
         if (ImGui::SmallButton("Focus track")) focus = bounds->get<std::array<float,4>>();
       }
-      constexpr const char* suffixes[]{"-image.jpg", "-overlay.jpg", "-track.jpg", "-track-returns.jpg"};
+      constexpr const char* suffixes[]{"-image.jpg","-overlay.jpg","-track.jpg","-track-returns.jpg","-projected-labels.jpg"};
       DrawImage(resultFolder / (name + suffixes[static_cast<int>(layer)]),viewport->WorkSize.y,focus);
       if (layer == Layer::Lidar)
         ImGui::TextDisabled("%d projected returns  ·  Up to %.0f m from the camera",
@@ -261,6 +270,8 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
         ImGui::TextDisabled("Track #%u  ·  %d projected label cells",requestedTrack,selected.at("selected_label_pixels").get<int>());
       else if (layer == Layer::TrackReturns)
         ImGui::TextDisabled("Track #%u  ·  %d projected returns inside its label",requestedTrack,selected.at("selected_return_pixels").get<int>());
+      else if (layer == Layer::ProjectedLabels)
+        ImGui::TextDisabled("%d pixels labelled from the published voxel volume",selected.at("projected_label_pixels").get<int>());
       else if (!hasLidar) ImGui::TextDisabled("Camera image available for this scan");
       if (cameraView.IsZoomed()) {
         SameLineIfFits("Reset view");
