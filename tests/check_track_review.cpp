@@ -177,6 +177,12 @@ int main(int argc, char** argv)
   std::ofstream(reference_path) << reference_track.dump() << '\n';
   const auto reference = ReadTrackReview(session, reference_path);
   Check(reference.tracks.front().dataset_annotations, "Dataset track provenance was lost");
+  const auto observation = LocateDatasetTrackObservation(reference,"reference",0);
+  Check(observation.track == 0 && observation.observation == 0, "The selected dataset track must open at the exact scan");
+  bool absent_annotation = false;
+  try { LocateDatasetTrackObservation(reference,"reference",1); }
+  catch (const std::runtime_error&) { absent_annotation = true; }
+  Check(absent_annotation,"A missing track observation must not open a different scan or object");
   const auto reference_revision = ExportTrackReview(reference);
   const auto reopened_reference = ReadTrackReview(session, reference_revision);
   Check(reopened_reference.tracks.front().dataset_annotations &&

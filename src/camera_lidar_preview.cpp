@@ -11,6 +11,7 @@
 #include "scene.hpp"
 #include "session_detection_ui.hpp"
 #include "session_labels.hpp"
+#include "track_review.hpp"
 #include "vehicle_returns.hpp"
 
 #include <Eigen/Core>
@@ -55,6 +56,7 @@ struct ProjectedBox {
   std::optional<std::size_t> lidar_returns;
   std::optional<FusionCameraEvidence> camera_match;
   std::optional<ReferenceBoxPreview> reference;
+  bool dataset_annotation{};
 };
 
 enum class ComparisonSource { Lidar, Fusion, Camera, Candidate, Dataset };
@@ -118,9 +120,9 @@ struct LoadedRoadReport {
   std::shared_ptr<const RoadLabelReport> labels;
 };
 
-struct BoxCropChoice {
+struct BoxActions {
   ReviewBox box;
-  std::string annotation;
+  std::string annotation, dataset_track;
   std::optional<double> score;
   std::size_t frame{}, camera{}, points{};
 };
@@ -145,8 +147,9 @@ struct CameraLidarPreview {
   std::optional<std::vector<EgoPathSample>> ego_path;
   std::optional<float> rescore_threshold;
   std::vector<ProjectedBox> boxes;
-  std::optional<BoxCropChoice> crop_choice;
+  std::optional<BoxActions> box_actions;
   std::filesystem::path saved_crop;
+  std::filesystem::path dataset_tracks;
   std::filesystem::path results_file;
   std::filesystem::path road_file;
   std::filesystem::path bundled_labels;
@@ -177,6 +180,17 @@ struct CameraLidarPreview {
   bool show_road = false;
   bool show_bev = false;
   bool show_ego_path = false;
+  bool opening_track = false;
+};
+
+struct CameraReturn {
+  std::shared_ptr<const PreparedSession> session;
+  std::size_t frame;
+  std::string channel;
+  std::function<void(std::size_t,std::string_view)> use_in_3d;
+  std::optional<IssueReview> issue;
+  std::filesystem::path saved_crop;
+  bool points, boxes, names, missed, ego_path;
 };
 
 struct CachedPreviewReport {
@@ -190,6 +204,7 @@ struct CachedPreviewReport {
 
 std::optional<CameraLidarPreview> preview;
 std::optional<CachedPreviewReport> cached_report;
+std::optional<CameraReturn> camera_return;
 lidar_viewer::FileDialog results_picker;
 FusionReportJob report_job;
 
@@ -508,20 +523,41 @@ void DrawFrameNavigation(CameraLidarPreview& state)
   if (!state.navigation_notice.empty()) ImGui::TextWrapped("%s", state.navigation_notice.c_str());
 }
 
+std::filesystem::path FindDatasetTracks(const CameraLidarPreview& state)
+{
+  const auto& frame = state.frame;
+  std::error_code error;
+  if (!state.bundled_labels.empty()) {
+    const auto file = SessionLabelDirectory(frame,state.bundled_labels).parent_path() / "tracklets.jsonl";
+    if (std::filesystem::is_regular_file(file,error)) return file;
+  }
+  if (frame.dataset == "argoverse2") {
+    // A saved fusion review references the scans of the original AV2 import.
+    const auto source = frame.scan.parent_path().parent_path();
+    if (std::filesystem::is_regular_file(source / "import.json",error)) {
+      const auto file = SessionLabelDirectory(frame,source / "labels").parent_path() / "tracklets.jsonl";
+      if (std::filesystem::is_regular_file(file,error)) return file;
+    }
+  }
+  return {};
+}
+
 void RefreshBoxes(CameraLidarPreview& state)
 {
   state.boxes.clear();
   state.boxes_error.clear();
   if (!state.show_boxes) return;
+  try { state.dataset_tracks = FindDatasetTracks(state); }
+  catch (const std::runtime_error&) { state.dataset_tracks.clear(); }
   const auto& camera = state.frame.cameras[state.camera];
   const ReviewCamera view{camera, *camera.geometry, "session_calibration"};
   const auto add = [&](const ReviewBox& box, std::optional<double> score, ImU32 color, const char* outcome,
                        std::optional<FusionCameraEvidence> match = {},
-                       std::optional<ReferenceBoxPreview> reference = {}) {
+                       std::optional<ReferenceBoxPreview> reference = {}, bool dataset_annotation = false) {
     if (auto projection = ProjectReviewBox(box, view); projection && !projection->edges.empty()) {
       const auto& p = box.center;
       state.boxes.push_back({std::move(*projection),box,score,color,outcome,std::hypot(p[0],p[1],p[2]),{},
-                             std::move(match),std::move(reference)});
+                             std::move(match),std::move(reference),dataset_annotation});
     }
   };
   const auto camera_match = [&](const FusionBox& box) -> std::optional<FusionCameraEvidence> {
@@ -547,7 +583,8 @@ void RefreshBoxes(CameraLidarPreview& state)
         const bool official = state.frame.dataset == "argoverse2" && saved.original.value("source","") == "ground_truth";
         if (!saved.archived && !official) throw std::runtime_error("This frame is missing the exported review receipt.");
         const auto color = official ? SourceColor(ComparisonSource::Dataset) : IM_COL32(233, 151, 255, 255);
-        for (const auto& box : saved.boxes) add(box, {}, color, official ? "Dataset label" : "Approved 3D box");
+        for (const auto& box : saved.boxes)
+          add(box,{},color,official ? "Dataset label" : "Approved 3D box",{},{},official);
       } catch (const std::exception& problem) { state.boxes_error = problem.what(); }
     }
     return;
@@ -556,20 +593,21 @@ void RefreshBoxes(CameraLidarPreview& state)
   if (state.issue) {
     const auto kind = state.issue->filter.kind;
     for (const auto& row : state.issue->boxes)
-      add(row.box,row.score,IssueColor(kind),IssueLabel(kind),camera_match(row),matched_reference(row));
+      add(row.box,row.score,IssueColor(kind),IssueLabel(kind),camera_match(row),matched_reference(row),
+          kind != FusionIssueKind::FalsePositive);
     return;
   }
 
   const auto color = SourceColor(state.source);
   if (state.source == ComparisonSource::Dataset) {
-    for (const auto& row : state.results->dataset.boxes) add(row.box, row.score, color, nullptr);
+    for (const auto& row : state.results->dataset.boxes) add(row.box,row.score,color,nullptr,{},{},true);
   } else if (const auto* detector = SelectedDetector(state.results, state.source)) {
     for (const auto& row : detector->boxes) {
       add(row.box, row.score, row.false_positive ? FalsePositiveColor : color,
           row.false_positive ? "False positive" : "Matched dataset label",camera_match(row),matched_reference(row));
     }
     if (state.show_missed) {
-      for (const auto& box : detector->missed) add(box, {}, MissedColor, "Missed dataset label");
+      for (const auto& box : detector->missed) add(box,{},MissedColor,"Missed dataset label",{},{},true);
     }
   }
 }
@@ -1312,12 +1350,16 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
   }
   if (state.scan && !hovered->lidar_returns)
     hovered->lidar_returns = CountLidarPointsInReviewBox(hovered->source,*state.scan);
-  const bool can_crop = can_export && hovered->lidar_returns.value_or(0) > 0;
-  if (can_crop && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
+  const auto point_count = hovered->lidar_returns.value_or(0);
+  const bool can_crop = can_export && point_count > 0;
+  const bool can_track = !report_job.Active() && !state.dataset_tracks.empty() &&
+                         (hovered->reference || hovered->dataset_annotation);
+  if ((can_crop || can_track) && ImGui::IsMouseReleased(ImGuiMouseButton_Right)) {
     const auto annotation = hovered->outcome ? hovered->outcome : hovered->score ? "Detection" : "Dataset label";
-    state.crop_choice = BoxCropChoice{hovered->source,annotation,hovered->score,state.frame_index,state.camera,
-                                     *hovered->lidar_returns};
-    ImGui::OpenPopup("##ObjectCrop");
+    const auto* identity = can_track ? (hovered->reference ? &hovered->reference->box.id : &hovered->source.id) : nullptr;
+    state.box_actions = BoxActions{hovered->source,annotation,identity ? *identity : std::string{},
+                                   hovered->score,state.frame_index,state.camera,point_count};
+    ImGui::OpenPopup("##BoxActions");
   }
   if (ImGui::BeginTooltip()) {
     ImGui::TextUnformatted(hovered->source.label.c_str());
@@ -1333,22 +1375,54 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
     ImGui::Text("Object ID %s",hovered->source.id.c_str());
     ImGui::Text("Box center %.1f m",hovered->range);
     if (hovered->lidar_returns) ImGui::Text("LiDAR points in box %zu",*hovered->lidar_returns);
-    if (can_crop) ImGui::TextDisabled("Right-click to save object points");
+    if (can_crop && can_track) ImGui::TextDisabled("Right-click for object actions");
+    else if (can_crop) ImGui::TextDisabled("Right-click to save object points");
+    else if (can_track) ImGui::TextDisabled("Right-click to review dataset track");
     ImGui::EndTooltip();
   }
 }
 
-void DrawBoxCropMenu(CameraLidarPreview& state, const std::filesystem::path& crop_root)
+void ReturnFromDatasetTrack()
 {
-  if (!ImGui::BeginPopup("##ObjectCrop")) return;
-  const auto& selection = state.crop_choice;
-  if (selection && state.scan && state.frame_index == selection->frame && state.camera == selection->camera) {
+  auto saved = std::exchange(camera_return,{});
+  if (!saved) return;
+  try { OpenCameraLidarPreview(std::move(saved->session),saved->frame,saved->channel,std::move(saved->use_in_3d)); }
+  catch (const std::exception& error) {
+    ShowTrackReviewError(error.what());
+    return;
+  }
+  if (!preview) return;
+  preview->issue = std::move(saved->issue);
+  preview->saved_crop = std::move(saved->saved_crop);
+  preview->show_points = saved->points;
+  preview->show_boxes = saved->boxes;
+  preview->show_names = saved->names;
+  preview->show_missed = saved->missed;
+  preview->show_ego_path = saved->ego_path;
+}
+
+void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop_root)
+{
+  if (!ImGui::BeginPopup("##BoxActions")) return;
+  const auto& selection = state.box_actions;
+  if (selection && state.frame_index == selection->frame && state.camera == selection->camera) {
     ImGui::Text("%s · %zu points",selection->box.label.c_str(),selection->points);
-    if (ImGui::MenuItem("Save object point cloud")) {
+    if (state.scan && selection->points && !crop_root.empty() && ImGui::MenuItem("Save object point cloud")) {
       try {
         state.saved_crop = ExportReviewBoxCrop(crop_root,state.frame,selection->box,*state.scan,
           state.frame.cameras[state.camera].channel,selection->annotation,selection->score);
         state.crop_error.clear();
+      } catch (const std::exception& error) { state.crop_error = error.what(); }
+    }
+    if (!selection->dataset_track.empty() && ImGui::MenuItem("Review dataset track...",nullptr,false,!TrackReviewBusy())) {
+      try {
+        CameraReturn back{state.session,state.frame_index,state.frame.cameras[state.camera].channel,state.use_in_3d,
+                          state.issue,state.saved_crop,state.show_points,state.show_boxes,state.show_names,state.show_missed,
+                          state.show_ego_path};
+        OpenDatasetTrackObservation(state.session,state.dataset_tracks,selection->dataset_track,state.frame_index,
+                                    ReturnFromDatasetTrack);
+        camera_return = std::move(back);
+        state.opening_track = true;
       } catch (const std::exception& error) { state.crop_error = error.what(); }
     }
   } else ImGui::CloseCurrentPopup();
@@ -1496,7 +1570,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
       DrawBoxNames(state.boxes, *draw, origin, scale);
   }
   draw->PopClipRect();
-  DrawBoxCropMenu(state,crop_root);
+  DrawBoxActions(state,crop_root);
 }
 
 void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& crop_root)
@@ -1715,6 +1789,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (!state.crop_error.empty()) ImGui::TextWrapped("%s",state.crop_error.c_str());
   const auto crop_root = reports_root.empty() ? std::filesystem::path{} : reports_root.parent_path() / "object-crops";
   DrawCameraContent(state,crop_root);
+  if (state.opening_track) ImGui::CloseCurrentPopup();
   ImGui::EndPopup();
 }
 

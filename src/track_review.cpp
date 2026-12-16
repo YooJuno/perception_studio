@@ -393,6 +393,20 @@ std::array<TrackReviewLocation, 2> LocateTrackSwitch(const TrackReview& review, 
   return {locate(focus.previous_id, focus.previous_frame), locate(focus.current_id, focus.current_frame)};
 }
 
+TrackReviewLocation LocateDatasetTrackObservation(const TrackReview& review, std::string_view id, std::size_t frame)
+{
+  const auto& scene = review.session->frames.at(frame).scene;
+  for (std::size_t index = 0; index < review.tracks.size(); ++index) {
+    const auto& track = review.tracks[index];
+    if (!track.dataset_annotations || track.scene != scene || track.id != id) continue;
+    const auto found = std::lower_bound(track.observations.begin(),track.observations.end(),frame,
+      [](const auto& observation, auto value) { return observation.frame < value; });
+    if (found != track.observations.end() && found->frame == frame)
+      return {index,static_cast<std::size_t>(found - track.observations.begin())};
+  }
+  throw std::runtime_error("This dataset track has no annotation at the selected frame.");
+}
+
 std::optional<std::size_t> ConflictingTrackFrame(const ReviewTrack& first, const ReviewTrack& second)
 {
   auto a = first.observations.begin(), b = second.observations.begin();

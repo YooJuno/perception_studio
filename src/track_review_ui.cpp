@@ -23,9 +23,11 @@ std::size_t track_index{};
 std::size_t point_index{};
 std::optional<std::size_t> fragment;
 std::optional<std::size_t> requested_frame;
+std::optional<std::string> requested_dataset_track;
 std::optional<std::size_t> displayed_scan;
 std::vector<ImVec2> scan_points;
 int frame_slider = 1;
+bool scroll_to_observation{};
 double max_gap_s = 1.;
 float zoom = 1.f;
 std::string error;
@@ -36,6 +38,7 @@ bool draft{};
 std::optional<TrackSwitchFocus> switch_focus;
 std::filesystem::path run_revisions;
 void (*return_to_report)(){};
+const char* return_label = "Return to evaluation";
 
 const char* EvidenceLabel(TrackEvidence evidence, const ReviewTrack& track)
 {
@@ -60,6 +63,7 @@ void SelectTrack(std::size_t index)
   track_index = index;
   point_index = 0;
   frame_slider = 1;
+  scroll_to_observation = true;
   fragment.reset();
   zoom = 1.f;
 }
@@ -84,7 +88,7 @@ void SelectFrameInTrack(std::size_t track, std::size_t frame)
 std::string TrackSummary(const ReviewTrack& track)
 {
   return "#" + (track.dataset_annotations ? track.id.substr(0, 8) : track.id) + "  " + track.label + "  |  " +
-         std::to_string(track.observations.front().frame + 1) + "–" +
+         std::to_string(track.observations.front().frame + 1) + "-" +
          std::to_string(track.observations.back().frame + 1);
 }
 
@@ -291,7 +295,10 @@ void DrawObservationTable(const ReviewTrack& track)
   const auto& points = track.observations;
   ImGui::SetNextItemWidth(-58.f);
   ImGui::SliderInt("Scan", &frame_slider, 1, static_cast<int>(points.size()), "%d", ImGuiSliderFlags_AlwaysClamp);
-  if (ImGui::IsItemDeactivatedAfterEdit()) point_index = static_cast<std::size_t>(frame_slider - 1);
+  if (ImGui::IsItemDeactivatedAfterEdit()) {
+    point_index = static_cast<std::size_t>(frame_slider - 1);
+    scroll_to_observation = true;
+  }
   if (!ImGui::BeginTable("##observations", 3, ImGuiTableFlags_ScrollY | ImGuiTableFlags_RowBg, {0.f, 152.f})) return;
   ImGui::TableSetupScrollFreeze(0, 1);
   ImGui::TableSetupColumn("Frame");
@@ -300,6 +307,7 @@ void DrawObservationTable(const ReviewTrack& track)
   ImGui::TableHeadersRow();
   ImGuiListClipper clipper;
   clipper.Begin(static_cast<int>(points.size()));
+  if (scroll_to_observation) clipper.IncludeItemByIndex(static_cast<int>(point_index));
   while (clipper.Step()) {
     for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
       const auto& row = points[static_cast<std::size_t>(index)];
@@ -310,6 +318,10 @@ void DrawObservationTable(const ReviewTrack& track)
                             ImGuiSelectableFlags_SpanAllColumns)) {
         point_index = static_cast<std::size_t>(index);
         frame_slider = index + 1;
+      }
+      if (scroll_to_observation && point_index == static_cast<std::size_t>(index)) {
+        ImGui::SetScrollHereY(.5f);
+        scroll_to_observation = false;
       }
       ImGui::TableNextColumn();
       ImGui::TextUnformatted(EvidenceLabel(row.evidence, track));
@@ -371,12 +383,24 @@ void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::
   scan_points.clear();
   displayed_scan.reset();
   requested_frame = initial_frame;
+  requested_dataset_track.reset();
   switch_focus.reset();
   run_revisions.clear();
   return_to_report = nullptr;
+  return_label = "Return to evaluation";
   draft = false;
   show = true;
   loading = std::async(std::launch::async, ReadTrackReview, std::move(session), path);
+}
+
+void OpenDatasetTrackObservation(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path,
+                                 std::string id, std::size_t frame, void (*back)())
+{
+  if (loading.valid()) throw std::runtime_error("Track review is still opening.");
+  OpenTrackReview(std::move(session),path,frame);
+  requested_dataset_track = std::move(id);
+  return_to_report = back;
+  return_label = "Return to camera";
 }
 
 void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
@@ -401,6 +425,7 @@ void ShowTrackReviewError(std::string message)
 {
   review.reset();
   switch_focus.reset();
+  requested_dataset_track.reset();
   run_revisions.clear();
   return_to_report = nullptr;
   exported.clear();
@@ -423,6 +448,8 @@ void DrawTrackReview()
       if (!run_revisions.empty()) review->revision_root = run_revisions;
       if (switch_focus) {
         SelectObservation(LocateTrackSwitch(*review, *switch_focus)[0]);
+      } else if (requested_dataset_track && requested_frame) {
+        SelectObservation(LocateDatasetTrackObservation(*review,*requested_dataset_track,*requested_frame));
       } else if (requested_frame) {
         auto nearest = std::numeric_limits<double>::infinity();
         for (std::size_t index = 0; index < review->tracks.size(); ++index) {
@@ -437,6 +464,7 @@ void DrawTrackReview()
         }
       }
     } catch (const std::exception& problem) {
+      if (requested_dataset_track) review.reset();
       error = problem.what();
     }
   }
@@ -502,7 +530,7 @@ void DrawTrackReview()
     ImGui::EndDisabled();
     ImGui::SameLine();
   }
-  const auto close = return_to_report ? (draft ? "Discard and return" : "Return to evaluation") :
+  const auto close = return_to_report ? (draft ? "Discard and return" : return_label) :
                                       (draft ? "Discard draft" : "Close");
   if (ImGui::Button(close)) {
     const auto back = std::exchange(return_to_report, nullptr);

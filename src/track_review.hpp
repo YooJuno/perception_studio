@@ -48,6 +48,7 @@ std::filesystem::path DefaultTrackReviewFile(const PreparedSession& session);
 std::vector<std::string> TrackProfilesForScene(const std::filesystem::path& path, std::string_view scene);
 const char* TrackEvidenceName(TrackEvidence evidence);
 std::array<TrackReviewLocation, 2> LocateTrackSwitch(const TrackReview& review, const TrackSwitchFocus& focus);
+TrackReviewLocation LocateDatasetTrackObservation(const TrackReview& review, std::string_view id, std::size_t frame);
 std::optional<std::size_t> ConflictingTrackFrame(const ReviewTrack& first, const ReviewTrack& second);
 bool CanJoinTracks(const ReviewTrack& first, const ReviewTrack& second);
 void JoinTracks(TrackReview& review, std::size_t target, std::size_t fragment);
@@ -58,6 +59,8 @@ std::filesystem::path SnapshotUnreviewedTracks(std::shared_ptr<const PreparedSes
 
 void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path,
                      std::optional<std::size_t> initial_frame = std::nullopt);
+void OpenDatasetTrackObservation(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path,
+                                 std::string id, std::size_t frame, void (*back)());
 void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                         const std::filesystem::path& revisions, std::optional<std::size_t> initial_frame,
                         void (*back)());
