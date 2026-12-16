@@ -2,6 +2,7 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
+from functools import lru_cache
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -13,63 +14,63 @@ from uuid import uuid4
 import numpy as np
 
 if __package__:
+    from .occtrack360_label_fusion import MAX_NEIGHBOUR_GAP_S, confirmed_static_labels, point_labels
     from .nuscenes_download import install_lock
-    from .occtrack360_sequence import CAMERA_MASKS, DRIVES, GRID, ORIGIN, RECORD, VOXEL_M, catalog_path, drive_cache
+    from .occtrack360_sequence import CAMERA_MASKS, DRIVES, ORIGIN, RECORD, VOXEL_M, catalog_path, drive_cache
     from .parking_data import acquire
     from .processing_queue import digest as checksum_file
 else:
+    from occtrack360_label_fusion import MAX_NEIGHBOUR_GAP_S, confirmed_static_labels, point_labels
     from nuscenes_download import install_lock
-    from occtrack360_sequence import CAMERA_MASKS, DRIVES, GRID, ORIGIN, RECORD, VOXEL_M, catalog_path, drive_cache
+    from occtrack360_sequence import CAMERA_MASKS, DRIVES, ORIGIN, RECORD, VOXEL_M, catalog_path, drive_cache
     from parking_data import acquire
     from processing_queue import digest as checksum_file
 
 
-def point_labels(points, voxels):
-    semantic = np.zeros(len(points),dtype=np.uint16)
-    instance = np.zeros(len(points),dtype=np.uint32)
-    flags = np.zeros(len(points),dtype=np.uint8)
-    mapped = np.zeros(len(points),dtype=bool)
-    xyz = (points[:,:3].astype(float)-ORIGIN)/VOXEL_M
-    inside = np.flatnonzero(((xyz >= 0) & (xyz < GRID)).all(axis=1))
-    cell = np.floor(xyz[inside]).astype(np.int32)
-    flat = np.ravel_multi_index(cell.T,GRID)
-    labelled = np.ravel_multi_index((voxels["x"],voxels["y"],voxels["z"]),GRID)
-    if (np.diff(labelled) <= 0).any():
-        raise ValueError("Prepare the OccTrack360 sequence again to restore the label index")
-    lookup = np.searchsorted(labelled,flat)
-    candidates = lookup < len(labelled)
-    known = labelled[lookup[candidates]] == flat[candidates]
-    positions = inside[candidates][known]
-    data = voxels[lookup[candidates][known]]
-    semantic[positions] = data["class_id"]
-    instance[positions] = data["track_id"]
-    flags[positions] = data["flags"]
-    mapped[positions] = True
-    return semantic,instance,flags,mapped
-
-
-def export_frame(source, stage, row, lidar_path, digest):
+def read_voxels(folder, row):
     member = Path(row["file"])
     if member.name != row["file"] or member.suffix != ".voxels":
         raise ValueError("The prepared OccTrack360 label path is invalid")
-    label = source.parent / member
+    label = folder / member
     if label.stat().st_size != row["voxels"]*RECORD.itemsize:
         raise ValueError("The prepared OccTrack360 labels are incomplete")
-    voxels = np.fromfile(label,dtype=RECORD)
+    return np.fromfile(label,dtype=RECORD)
+
+
+def nearby_frames(frames, index):
+    if index == 0 or index+1 == len(frames):
+        return []
+    clock = frames[index]["time_s"]
+    neighbours = (index-1,index+1)
+    if any(abs(clock-frames[pos]["time_s"]) > MAX_NEIGHBOUR_GAP_S for pos in neighbours):
+        return []
+    return neighbours
+
+
+def export_frame(stage, row, lidar_path, digest, voxels, neighbours):
     points = np.fromfile(lidar_path,dtype="<f4").reshape(-1,4)
     semantic,instance,flags,mapped = point_labels(points,voxels)
+    pose = np.array(row["world_from_velodyne"]).reshape(4,4)
+    evidence = mapped.astype(np.uint8)
+    if neighbours:
+        recovered, labels = confirmed_static_labels(points,voxels,mapped,pose,
+                                                   [(item[0],item[1]) for item in neighbours])
+        semantic[recovered] = labels
+        evidence[recovered] = 2
     file = f"{row['recorded_frame']:06}.npz"
     kwargs = dict(points_xyzi=points,semantic_id=semantic,instance_id=instance,
-                  camera_mask_flags=flags,has_voxel_label=mapped,time_s=np.float64(row["time_s"]),
+                  camera_mask_flags=flags,has_voxel_label=mapped,semantic_evidence=evidence,time_s=np.float64(row["time_s"]),
                   recorded_frame=np.int32(row["recorded_frame"]),capture_frame=np.int32(row["capture_frame"]),
-                  world_from_velodyne=np.array(row["world_from_velodyne"]).reshape(4,4))
+                  world_from_velodyne=pose)
     np.savez_compressed(stage/file,**kwargs)
     return dict(recorded_frame=row["recorded_frame"],capture_frame=row["capture_frame"],time_s=row["time_s"],
-                file=file,points=len(points),labelled_points=int(mapped.sum()),lidar_sha256=digest,
+                file=file,points=len(points),labelled_points=int(np.count_nonzero(evidence)),direct_points=int(mapped.sum()),
+                recovered_static_points=int(np.count_nonzero(evidence == 2)),support_scans=[item[2] for item in neighbours],
+                lidar_sha256=digest,
                 label_sha256=row["source_sha256"],export_sha256=checksum_file(stage/file))
 
 
-def run(home, source, output, first, last, stride, *, destination=None):
+def run(home, source, output, first, last, stride, *, destination=None, adjacent=False):
     source_bytes = source.read_bytes()
     source_digest = sha256(source_bytes).hexdigest()
     recording = json.loads(source_bytes)
@@ -77,18 +78,20 @@ def run(home, source, output, first, last, stride, *, destination=None):
     if (recording["type"] != "OccTrack360" or recording["schema_version"] != 2 or
             recording["record_bytes"] != RECORD.itemsize or not 1 <= first <= last <= len(frames) or stride < 1):
         raise ValueError("Select a valid range in the prepared OccTrack360 recording")
+    if any("world_from_velodyne" not in row for row in frames):
+        raise ValueError("Prepare the drive again to add the original Velodyne poses")
     drive = recording.get("drive",6)
     if drive not in DRIVES:
         raise ValueError("Unknown OccTrack360 drive")
     catalog = json.loads(catalog_path(drive,sensors=True).read_bytes())
     if recording["scene"] != catalog["scene"] or recording["revision"] != catalog["revision"]:
         raise ValueError("The prepared recording and raw sensor release do not match")
-    requested = frames[first-1:last:stride]
-    group = [(row,catalog["frames"][str(row["recorded_frame"])].get("lidar")) for row in requested]
-    available = [(row,asset) for row,asset in group if asset]
+    requested = range(first-1,last,stride)
+    group = [(index,catalog["frames"][str(frames[index]["recorded_frame"])].get("lidar")) for index in requested]
+    available = [(index,asset) for index,asset in group if asset]
     if not available:
         raise ValueError("No raw Velodyne scans were published for the selected range")
-    skipped = [row["recorded_frame"] for row,asset in group if not asset]
+    skipped = [frames[index]["recorded_frame"] for index,asset in group if not asset]
     cache = drive_cache(home,drive) / "sensors"
     cache.mkdir(parents=True,exist_ok=True)
     base = f"https://huggingface.co/datasets/{catalog['dataset']}/resolve/{catalog['revision']}/"
@@ -104,9 +107,17 @@ def run(home, source, output, first, last, stride, *, destination=None):
     with TemporaryDirectory(prefix=".occtrack360-export-",dir=export_root) as temporary:
         stage = Path(temporary)
         results = []
-        for index, ((row,asset), path) in enumerate(zip(available,paths,strict=True),1):
-            results.append(export_frame(source,stage,row,path,asset["sha256"]))
-            print(f"OccTrack360 point labels {index}/{len(available)}",flush=True)
+
+        @lru_cache(maxsize=5)
+        def labels(index):
+            return read_voxels(source.parent,frames[index])
+
+        for ordinal, ((index,asset), path) in enumerate(zip(available,paths,strict=True),1):
+            support = nearby_frames(frames,index) if adjacent else []
+            neighbours = [(np.array(frames[pos]["world_from_velodyne"]).reshape(4,4),labels(pos),
+                           frames[pos]["recorded_frame"]) for pos in support]
+            results.append(export_frame(stage,frames[index],path,asset["sha256"],labels(index),neighbours))
+            print(f"OccTrack360 point labels {ordinal}/{len(available)}",flush=True)
         if checksum_file(source) != source_digest:
             raise ValueError("The prepared recording changed during export")
         report = dict(type="OccTrack360PointLabels",schema_version=1,drive=drive,scene=recording["scene"],
@@ -114,6 +125,10 @@ def run(home, source, output, first, last, stride, *, destination=None):
                       coordinate_frame="Velodyne",label_source="Published voxel containing each recorded return",
                       input_sha256=source_digest,point_count=sum(row["points"] for row in results),
                       labelled_count=sum(row["labelled_points"] for row in results),
+                      direct_labelled_count=sum(row["direct_points"] for row in results),
+                      recovered_static_count=sum(row["recovered_static_points"] for row in results),
+                      adjacent_static_labels=adjacent,
+                      semantic_evidence_codes={0:"unlabelled",1:"direct voxel",2:"two adjacent static voxels"},
                       camera_mask_bits=CAMERA_MASKS,skipped_scans=skipped,frames=results,classes=recording["classes"])
         (stage / "report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
         if target.exists():
@@ -140,10 +155,12 @@ if __name__ == "__main__":
     parser.add_argument("--home",type=Path,required=True)
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--destination",type=Path)
+    parser.add_argument("--adjacent-static",action="store_true")
     parser.add_argument("--range",nargs=3,type=int,required=True,metavar=("FIRST","LAST","STRIDE"))
     arguments = parser.parse_args()
     signal.signal(signal.SIGTERM,cancelled)
     try:
-        print(run(arguments.home,arguments.source,arguments.output,*arguments.range,destination=arguments.destination))
+        print(run(arguments.home,arguments.source,arguments.output,*arguments.range,
+                  destination=arguments.destination,adjacent=arguments.adjacent_static))
     except (OSError,ValueError,KeyError) as problem:
         parser.exit(1,f"OccTrack360 point labels: {problem}\n")

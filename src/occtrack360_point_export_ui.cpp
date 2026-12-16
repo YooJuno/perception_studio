@@ -20,6 +20,7 @@ using Json = nlohmann::json;
 struct ExportRequest {
   fs::path home,source;
   std::array<int,3> range;
+  bool adjacent;
 };
 FusionReportJob job;
 lidar_viewer::FileDialog picker;
@@ -28,6 +29,7 @@ std::array<int,3> range{1,1,1};
 Json result;
 std::string error;
 int suggestedFrame{};
+bool adjacent{};
 }
 
 void PollOccTrack360PointExport()
@@ -37,7 +39,7 @@ void PollOccTrack360PointExport()
       const auto request = std::exchange(pending,std::nullopt);
       if (!picked->error.empty()) throw std::runtime_error(picked->error);
       if (request && !picked->path.empty()) {
-        job.StartOccTrack360PointExport(request->home,request->source,picked->path,request->range);
+        job.StartOccTrack360PointExport(request->home,request->source,picked->path,request->range,request->adjacent);
         result = nullptr;
         error.clear();
       }
@@ -96,11 +98,13 @@ void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, in
     const int requested = valid ? (range[1]-range[0])/range[2]+1 : 0;
     if (valid) ImGui::TextDisabled("%td / %d selected frames have raw LiDAR",available,requested);
     else ImGui::TextDisabled("Use frame numbers from 1 to %d",frameCount);
+    ImGui::Checkbox("Fill static labels from adjacent scans",&adjacent);
+    ImGui::SetItemTooltip("Fill an unlabelled return when both nearby scans agree on its static class.");
     ImGui::BeginDisabled(available == 0);
     if (ImGui::Button("Choose folder and export…")) {
       try {
         picker.OpenDirectory(home);
-        pending = ExportRequest{home,source,range};
+        pending = ExportRequest{home,source,range,adjacent};
         error.clear();
       } catch (const std::exception& problem) { error = problem.what(); }
     }
@@ -110,6 +114,9 @@ void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, in
   std::error_code comparison;
   if (!result.is_null() && fs::equivalent(fs::u8path(result.at("source_recording").get<std::string>()),source,comparison)) {
     ImGui::Text("Exported frames %zu  ·  Labelled returns %zu",result.at("frames").size(),result.at("labelled_count").get<std::size_t>());
+    if (result.value("adjacent_static_labels",false))
+      ImGui::TextDisabled("%zu original labels  ·  %zu filled from adjacent scans",
+                          result.at("direct_labelled_count").get<std::size_t>(),result.at("recovered_static_count").get<std::size_t>());
     ImGui::TextWrapped("%s",result.at("export_path").get_ref<const std::string&>().c_str());
     if (ImGui::SmallButton("Copy dataset folder"))
       ImGui::SetClipboardText(result.at("export_path").get_ref<const std::string&>().c_str());

@@ -21,7 +21,9 @@
     "raised_minimum": {"obstacle_height_m": [0.6, 1.65], "free_cells": 71692, "occupied_cells": 43289, "unknown_cells": 2971245}
   },
   "point_label_export": {"requested_frame_ordinals": [164, 168], "exported_scan": 905, "original_capture": 991,
-                         "unpublished_scans": [895, 900, 910, 915], "points": 119793, "points_matched_to_published_labels": 4401},
+                         "unpublished_scans": [895, 900, 910, 915], "points": 119793, "points_matched_to_published_labels": 4401,
+                         "static_points_filled_from_adjacent_scans": 476, "points_labelled_with_adjacent_support": 4877,
+                         "adjacent_support_scans": [900, 910]},
   "verified_sensor_frames": [
     {"label_scan": 905, "original_capture": 991, "lidar_points": 119793, "track": 26061, "front_label_cells": 672, "left_label_cells": 499},
     {"label_scan": 1245, "original_capture": 1335, "lidar_points": 121014, "track": 24001, "front_label_cells": 5, "left_label_cells": 5}

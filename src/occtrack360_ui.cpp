@@ -521,7 +521,8 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
   if (!current.cameraAvailable && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("No camera image published for this scan");
   ImGui::EndDisabled();
-  DrawOccTrack360PointExport(home,data.folder / "report.json",frame+1,static_cast<int>(data.frames.size()),data.rawFrames);
+  if (data.hasWorldPoses)
+    DrawOccTrack360PointExport(home,data.folder / "report.json",frame+1,static_cast<int>(data.frames.size()),data.rawFrames);
   if (mode == ViewMode::StaticMap) {
     if (staticMap.Active()) ImGui::TextDisabled("Building the static map…");
     else if (!staticMap.Error().empty()) {

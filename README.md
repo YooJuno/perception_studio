@@ -365,6 +365,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Export labels…**에서 프레임 범위와 저장 폴더를 선택. 원본 Velodyne의 XYZI를 그대로 저장하고, 해당 점이 들어간 공식 복셀의 클래스·인스턴스 ID와 카메라 마스크를 NPZ에 기록. 라벨 유효 여부, 원본 촬영 번호, 재생 시각, LiDAR 자세도 함께 저장. 원본 스캔이 공개된 프레임만 내보내며, 빠진 스캔 번호는 결과의 `report.json`에 기록.
 
+**Fill static labels from adjacent scans**를 켜면 바로 앞뒤 프레임을 공식 자세로 정합해, 두 프레임에서 같은 정적 클래스가 확인되는 미라벨 점을 채움. 차량·보행자 주변은 보완 대상에서 제외. NPZ의 `semantic_evidence`에서 미라벨(0), 현재 프레임 원본 라벨(1), 앞뒤 프레임으로 보완한 라벨(2)을 구분.
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

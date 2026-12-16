@@ -186,12 +186,12 @@ void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int drive, i
 }
 
 void FusionReportJob::StartOccTrack360PointExport(const fs::path& home, const fs::path& source, const fs::path& destination,
-                                                 const std::array<int,3>& range)
+                                                 const std::array<int,3>& range, bool adjacent)
 {
-  StartReport(source,home / "occtrack360/label-export-runs",
-              {"--home",home.u8string(),"--destination",destination.u8string(),"--range",
-               std::to_string(range[0]),std::to_string(range[1]),std::to_string(range[2])},
-              "occtrack360_point_labels.py");
+  std::vector<std::string> options{"--home",home.u8string(),"--destination",destination.u8string(),"--range",
+                                    std::to_string(range[0]),std::to_string(range[1]),std::to_string(range[2])};
+  if (adjacent) options.emplace_back("--adjacent-static");
+  StartReport(source,home / "occtrack360/label-export-runs",options,"occtrack360_point_labels.py");
 }
 
 void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const fs::path& manifest,
