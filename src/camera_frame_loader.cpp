@@ -19,6 +19,7 @@ struct CameraRequest {
   std::array<int,2> size;
   std::optional<FrameHandle> lidar;
   PreviewScan scan;
+  CameraImageResolution resolution;
 };
 
 DecodedCameraFrame Decode(CameraRequest request)
@@ -30,8 +31,9 @@ DecodedCameraFrame Decode(CameraRequest request)
     if (image.cols != request.size[0] || image.rows != request.size[1])
       throw std::runtime_error("Camera image does not match its calibrated dimensions.");
     const auto longest = std::max(image.cols,image.rows);
-    if (longest > 1400) {
-      const double scale = 1400. / longest;
+    const int limit = request.resolution == CameraImageResolution::Detail ? 2560 : 1400;
+    if (longest > limit) {
+      const double scale = static_cast<double>(limit) / longest;
       cv::resize(image,image,{},scale,scale,cv::INTER_AREA);
     }
     cv::cvtColor(image,result.rgba,cv::COLOR_BGR2RGBA);
@@ -84,11 +86,11 @@ CameraFrameLoader::CameraFrameLoader() : impl_(std::make_unique<Impl>()) {}
 CameraFrameLoader::~CameraFrameLoader() = default;
 
 std::uint64_t CameraFrameLoader::Request(std::filesystem::path image, std::array<int,2> size,
-                                         std::optional<FrameHandle> lidar, PreviewScan scan)
+                                         std::optional<FrameHandle> lidar, PreviewScan scan, CameraImageResolution resolution)
 {
   std::lock_guard lock(impl_->mutex);
   const auto request = ++impl_->serial;
-  impl_->queued = CameraRequest{request,std::move(image),size,std::move(lidar),std::move(scan)};
+  impl_->queued = CameraRequest{request,std::move(image),size,std::move(lidar),std::move(scan),resolution};
   impl_->result.reset();
   impl_->ready.notify_one();
   return request;

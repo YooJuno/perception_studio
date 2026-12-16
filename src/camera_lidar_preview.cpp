@@ -192,6 +192,7 @@ struct CameraLidarPreview {
   bool can_detect_av2 = false;
   bool pick_comparison = false;
   bool load_camera = true;
+  bool requested_camera_detail = false;
   bool points_ready = false;
   bool show_points = true;
   bool mount_only_points = false;
@@ -1334,6 +1335,7 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
 void RequestCamera(CameraLidarPreview& state)
 {
   state.texture = {};
+  state.requested_camera_detail = false;
   state.points.clear();
   state.point_shift.reset();
   state.points_ready = false;
@@ -1352,23 +1354,40 @@ void RequestCamera(CameraLidarPreview& state)
   }
 }
 
+void RequestCameraDetail(CameraLidarPreview& state, const SessionCamera& camera)
+{
+  if (state.requested_camera_detail || state.camera_request || state.playback || !state.image_view.IsZoomed()) return;
+  const auto [width,height] = camera.geometry->image_size;
+  if (std::max(state.texture.width,state.texture.height) >= std::max(width,height)) return;
+  state.requested_camera_detail = true;
+  try {
+    state.camera_request = PreviewLoader().Request(camera.image,camera.geometry->image_size,std::nullopt,state.scan,
+                                                  CameraImageResolution::Detail);
+  } catch (const std::exception&) {}
+}
+
 void FinishCamera(CameraLidarPreview& state)
 {
   if (!state.camera_request) return;
   auto result = PreviewLoader().Poll(*state.camera_request);
   if (!result) return;
   state.camera_request.reset();
-  state.scan = std::move(result->scan);
-  state.error = std::move(result->error);
-  if (!state.error.empty()) state.playback.reset();
+  const bool refining = state.texture.handle != 0;
+  if (!refining) {
+    state.scan = std::move(result->scan);
+    state.error = std::move(result->error);
+    if (!state.error.empty()) state.playback.reset();
+  }
   if (result->rgba.empty()) return;
   try {
     const auto& rgba = result->rgba;
     if (!state.renderer) state.renderer = studio::render::CreateOpenGLRenderer();
     state.texture = state.renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows);
   } catch (const std::exception& problem) {
-    state.playback.reset();
-    state.error = problem.what();
+    if (!refining) {
+      state.playback.reset();
+      state.error = problem.what();
+    }
   }
 }
 
@@ -1701,6 +1720,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (available.x - size.x) * .5f);
   const auto view = state.image_view.Draw(state.texture,size,ImGuiButtonFlags_MouseButtonLeft,source_size);
   if (!view) return;
+  RequestCameraDetail(state,camera);
   if (!state.show_points && !state.show_boxes && !road) return;
 
   const auto [origin,scale] = *view;
@@ -1729,7 +1749,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
 
 void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& crop_root)
 {
-  if (state.load_camera || state.camera_request) {
+  if (state.load_camera || (state.camera_request && !state.texture.handle)) {
     ImGui::TextDisabled("Loading camera frame…");
     return;
   }

@@ -9,6 +9,7 @@
 
 namespace perception {
 using PreviewScan = std::shared_ptr<const std::vector<KittiPoint>>;
+enum class CameraImageResolution { Playback, Detail };
 
 struct DecodedCameraFrame {
   cv::Mat rgba;
@@ -24,7 +25,8 @@ public:
   CameraFrameLoader& operator=(const CameraFrameLoader&) = delete;
 
   std::uint64_t Request(std::filesystem::path image, std::array<int,2> size,
-                        std::optional<FrameHandle> lidar, PreviewScan scan);
+                        std::optional<FrameHandle> lidar, PreviewScan scan,
+                        CameraImageResolution resolution = CameraImageResolution::Playback);
   std::optional<DecodedCameraFrame> Poll(std::uint64_t request);
   void Cancel();
 
