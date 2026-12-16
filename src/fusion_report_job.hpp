@@ -36,6 +36,7 @@ public:
   void StartParkingClip(const std::filesystem::path& home, const std::filesystem::path& folder);
   void StartParkingAvm(const std::filesystem::path& home, const std::filesystem::path& source = {}, int frame = 0);
   void StartParkOccAvm(const std::filesystem::path& home);
+  void StartParkOccOdometry(const std::filesystem::path& home, const std::filesystem::path& runs);
   void StartParkOccRegisteredMap(const std::filesystem::path& manifest, const std::filesystem::path& runs,
                                  const std::array<int,3>& range, std::optional<float> center, float half_width,
                                  const std::array<float,2>& heights, int votes);
@@ -43,6 +44,7 @@ public:
                            const std::filesystem::path& scans, const std::array<int,3>& range,
                            const std::string& manifest_digest);
   std::string SurroundProgress() const;
+  std::string ParkOccOdometryProgress() const;
   void StartMotion(const std::filesystem::path& home, const std::array<float,4>& geometry, bool tracking = false);
   void StartAxes(const std::filesystem::path& home, const std::filesystem::path& source);
   void StartProfile(const std::filesystem::path& home, bool parallel);

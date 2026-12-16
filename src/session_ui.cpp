@@ -7,6 +7,7 @@
 #include "lidar_research_ui.hpp"
 #include "loop_maps_ui.hpp"
 #include "mapping_review_ui.hpp"
+#include "parkocc_odometry_ui.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "nuscenes_track_review_ui.hpp"
 #include "session_detection_ui.hpp"
@@ -743,6 +744,9 @@ namespace {
 void DrawMappingTools(bool available)
 {
   if (!ImGui::BeginMenu("Mapping and odometry", available)) return;
+  if (ImGui::MenuItem("ParkOcc garage odometry…", nullptr, false, !DrivingDatasets().empty())) {
+    OpenParkOccOdometry();
+  }
   if (active_session) {
     const auto& active = active_session->frames.at(active_frame);
     if (CanRunLidarResearch(active)) {
@@ -920,6 +924,9 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   DrawLoopReview();
   DrawLoopMapDialog(true);
   if (const auto target = DrawMappingReview(active_session, busy, OpenSessionReviewFrame)) return target;
+  if (const auto selected = DrawParkOccOdometry(datasets.parent_path(), busy || loading.valid() || picker.Active())) {
+    LoadSessionForDialog(selected->manifest, selected->frame);
+  }
   if (const auto target = DrawTrackingEvaluation(active_session, busy, OpenSessionReviewFrame)) return target;
   DrawStaticMap(active_session, busy || loading.valid(), LoadSessionForDialog);
   DrawDynamicMapReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "dynamic-map-benchmark");

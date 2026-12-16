@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -149,6 +150,22 @@ void FusionReportJob::StartParkingAvm(const fs::path& home, const fs::path& sour
 void FusionReportJob::StartParkOccAvm(const fs::path& home)
 {
   StartReport(home, home / "avm-alignment" / "runs", {"--parkocc"}, "parking_avm_alignment.py");
+}
+
+void FusionReportJob::StartParkOccOdometry(const fs::path& home, const fs::path& runs)
+{
+  StartReport(home, runs, {"--runner", lidar_viewer::ExecutablePath().u8string()}, "parkocc_odometry.py");
+}
+
+std::string FusionReportJob::ParkOccOdometryProgress() const
+{
+  const auto log = worker_.LogTail(768);
+  constexpr std::string_view marker = "ParkOcc odometry ";
+  const auto offset = log.rfind(marker);
+  if (offset == std::string::npos) return SurroundProgress();
+  const auto end = log.find_first_of("\r\n", offset);
+  const auto step = log.substr(offset + marker.size(), end - offset - marker.size());
+  return step == "scoring" ? "Evaluating the matched trajectory frames…" : "Running " + step;
 }
 
 void FusionReportJob::StartParkOccRegisteredMap(const fs::path& manifest, const fs::path& runs,

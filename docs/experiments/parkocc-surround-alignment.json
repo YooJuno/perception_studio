@@ -204,5 +204,20 @@
       "using_recorded_poses": 0.672,
       "using_inverse_poses": 0.0
     }
+  },
+  "garage_lidar_odometry": {
+    "dataset_frames": [864, 991],
+    "duration_s": 19.1636951,
+    "source": "ParkOcc, version 6, scene 25",
+    "pose_reference": "Published LiDAR pose at each group timestamp, withheld from registration",
+    "reference_distance_m": 18.740562,
+    "common_frames": 128,
+    "rpe_distance_m": 5.0,
+    "rpe_pairs": 104,
+    "methods": {
+      "ICP": {"ape_rmse_m": 0.034321, "rpe_translation_rmse_m": 0.069478, "rpe_rotation_rmse_deg": 0.380118},
+      "GICP": {"ape_rmse_m": 0.025151, "rpe_translation_rmse_m": 0.034420, "rpe_rotation_rmse_deg": 0.112654},
+      "NDT": {"ape_rmse_m": 0.086320, "rpe_translation_rmse_m": 0.171804, "rpe_rotation_rmse_deg": 1.056627}
+    }
   }
 }

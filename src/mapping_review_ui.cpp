@@ -104,20 +104,25 @@ void DrawInputs(const PreparedSession& session, bool busy)
   }
 }
 
-void DrawMetrics(const MappingReview& report)
+}
+
+void DrawMappingMetrics(const MappingReview& report, const char* name,
+                        const std::map<std::string, double>* mapping_seconds)
 {
-  ImGui::Text("%s  |  RMSE on %zu matched scans", report.scene.c_str(), report.common_frames);
+  ImGui::Text("%s  |  RMSE on %zu matched scans", name ? name : report.scene.c_str(), report.common_frames);
   if (report.rpe_pairs && report.rpe_distance_m) {
     if (*report.rpe_pairs) ImGui::TextDisabled("%zu reference pairs at %.2f m", *report.rpe_pairs, *report.rpe_distance_m);
     else ImGui::TextDisabled("No reference scan pair at %.2f m", *report.rpe_distance_m);
   }
-  if (!ImGui::BeginTable("Odometry metrics", 5,
-      ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp, {625, 0})) return;
+  if (!ImGui::BeginTable("Odometry metrics", mapping_seconds ? 6 : 5,
+      ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchProp,
+      {mapping_seconds ? 715.f : 625.f, 0})) return;
   ImGui::TableSetupColumn("Method");
   ImGui::TableSetupColumn("Accepted scans");
   ImGui::TableSetupColumn("Aligned APE (m)");
   ImGui::TableSetupColumn("Translation RPE (m)");
   ImGui::TableSetupColumn("Rotation RPE (°)");
+  if (mapping_seconds) ImGui::TableSetupColumn("Map + export (s)");
   ImGui::TableHeadersRow();
   for (const auto& method : report.methods) {
     ImGui::TableNextRow();
@@ -134,10 +139,17 @@ void DrawMetrics(const MappingReview& report)
     ImGui::TableNextColumn();
     if (method.rotation_rmse_deg) ImGui::Text("%.3f", *method.rotation_rmse_deg);
     else ImGui::TextDisabled("—");
+    if (mapping_seconds) {
+      ImGui::TableNextColumn();
+      const auto time = mapping_seconds->find(method.name);
+      if (time == mapping_seconds->end()) ImGui::TextDisabled("—");
+      else ImGui::Text("%.1f", time->second);
+    }
   }
   ImGui::EndTable();
 }
 
+namespace {
 std::optional<Workspace> DrawWorstFrames(const MappingReview& report, const PreparedSession& session, bool busy,
                                          void (*open_frame)(std::size_t, Workspace))
 {
@@ -230,7 +242,7 @@ std::optional<Workspace> DrawMappingReview(const std::shared_ptr<const PreparedS
   try {
     if (session) Poll(*session);
     if (review && session) {
-      DrawMetrics(*review);
+      DrawMappingMetrics(*review);
       target = DrawWorstFrames(*review, *session, busy, open_frame);
       if (ImGui::SmallButton("Copy report path")) ImGui::SetClipboardText(report_path.u8string().c_str());
       if (evaluator) {

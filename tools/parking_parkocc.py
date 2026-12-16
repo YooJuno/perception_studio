@@ -34,24 +34,26 @@ CANVAS = (500, 500)
 METERS_PER_PIXEL = .04
 
 
+def acquire_members(folder, catalog):
+    artifacts = {
+        row["file"]: (KAGGLE + quote(row["member"], safe="") + f"?datasetVersionNumber={catalog['version']}",
+                      None, row["bytes"], row["sha256"]) for row in catalog["files"]
+    }
+    print(f"ParkOcc files 0/{len(artifacts)}", flush=True)
+    with ThreadPoolExecutor(max_workers=5) as workers:
+        downloads = workers.map(lambda name: acquire(folder, name, artifacts=artifacts), artifacts)
+        for done, _ in enumerate(downloads, 1):
+            if done % 5 == 0 or done == len(artifacts):
+                print(f"ParkOcc files {done}/{len(artifacts)}", flush=True)
+
+
 def sample_manifest(home):
     """Download the calibrated, sampled clip by immutable member and checksum."""
     catalog = json.loads((ROOT / "config" / "parkocc-scene25.json").read_bytes())
     folder = home / "avm-alignment" / "examples" / "parkocc-25"
     folder.mkdir(parents=True, exist_ok=True)
-    artifacts = {
-        row["file"]: (KAGGLE + quote(row["member"], safe="") + f"?datasetVersionNumber={catalog['version']}",
-                      None, row["bytes"], row["sha256"]) for row in catalog["files"]
-    }
     with install_lock(folder / ".lock"):
-        print(f"ParkOcc files 0/{len(artifacts)}", flush=True)
-        with ThreadPoolExecutor(max_workers=5) as workers:
-            downloads = workers.map(lambda name: acquire(folder, name, artifacts=artifacts), artifacts)
-            for done, path in enumerate(downloads,1):
-                if not path.is_file():
-                    raise ValueError("ParkOcc sample is incomplete")
-                if done % 5 == 0 or done == len(artifacts):
-                    print(f"ParkOcc files {done}/{len(artifacts)}", flush=True)
+        acquire_members(folder, catalog)
         poses = yaml.load((folder / "poses.yaml").read_text(), Loader=yaml.BaseLoader)
         frames = []
         for index in catalog["frame_indices"]:

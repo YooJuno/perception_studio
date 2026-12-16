@@ -1427,6 +1427,8 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 
 ## LiDAR 오도메트리 정량 평가
 
+**Tools → Mapping and odometry → ParkOcc garage odometry**에서 실내 주차장 LiDAR 스캔 128개를 내려받고 ICP·GICP·NDT를 비교. 원본 데이터의 864–991번 스캔을 약 19.16초 구간 그대로 사용하며 공개 자세는 평가에만 사용. 표에서 같은 스캔의 위치 APE, 같은 5m 구간의 이동·회전 RPE, 지도 생성·내보내기 시간을 확인. **Open LiDAR scans…**에서 원본을 열고 **Inspect largest position errors**에서 방식별 최대 오차 스캔으로 이동. [실측 결과](docs/experiments/parkocc-surround-alignment.json)
+
 **Open loop review…**에서 후보의 두 스캔을 겹쳐 보고 **Approve** 또는 **Reject**를 선택한다. **Export revision**은 원본 후보와 판정, 승인한 제약을 버전별로 저장한다. 같은 메뉴에서 저장한 `loops.json`을 열어 이어서 검토할 수 있다.
 
 **Pose graph → Add trajectory…**에서 각 매핑 구간의 `trajectory.csv`를 고르고 **Optimize poses**를 실행한다. 정확한 스캔 타임스탬프로 입력을 연결하고, 구간 내부 오도메트리와 승인한 루프 제약을 사용한다. 초기 배치와 최적화 궤적을 각각 `initial.csv`와 `optimized.csv`로 내보낸다. 독립 기준 자세가 있으면 화면과 `summary.json`에 두 결과의 위치 APE를 함께 표시한다. [SciPy sparse least squares](https://docs.scipy.org/doc/scipy/reference/generated/scipy.optimize.least_squares.html)
