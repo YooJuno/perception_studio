@@ -195,6 +195,7 @@ struct CameraLidarPreview {
   bool load_camera = true;
   bool points_ready = false;
   bool show_points = true;
+  bool mount_only_points = false;
   bool show_boxes = true;
   bool confirming = false;
   bool show_names = true;
@@ -215,7 +216,7 @@ struct CameraReturn {
   std::function<void(std::size_t,std::string_view)> use_in_3d;
   std::optional<IssueReview> issue;
   std::filesystem::path saved_crop;
-  bool points, boxes, names, missed, ego_path;
+  bool points, boxes, names, missed, ego_path, mount_only_points;
 };
 
 struct CachedPreviewReport {
@@ -1323,9 +1324,18 @@ void DrawReportSummary(CameraLidarPreview& state, const FusionSummary& summary)
   if (request) OpenIssueReview(state, std::move(*request));
 }
 
-std::vector<ProjectedPoint> Project(const std::vector<KittiPoint>& scan, const SessionCameraGeometry& camera)
+const std::array<double,16>* MountCalibration(const SessionFrame& frame, const SessionCamera& camera)
 {
-  const Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::RowMajor>> extrinsics(camera.camera_from_lidar.data());
+  if (!frame.timestamp_ns || !camera.timestamp_ns || camera.timestamp_domain.empty() ||
+      camera.timestamp_domain != frame.timestamp_domain || !camera.geometry ||
+      !camera.geometry->camera_from_lidar_same_time) return nullptr;
+  return &*camera.geometry->camera_from_lidar_same_time;
+}
+
+std::vector<ProjectedPoint> Project(const std::vector<KittiPoint>& scan, const SessionCameraGeometry& camera,
+                                    const std::array<double,16>& transform)
+{
+  const Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::RowMajor>> extrinsics(transform.data());
   const Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> intrinsics(camera.intrinsics.data());
   const auto [width, height] = camera.image_size;
   const int columns = std::min(160, width);
@@ -1336,7 +1346,6 @@ std::vector<ProjectedPoint> Project(const std::vector<KittiPoint>& scan, const S
   for (std::size_t i = 0; i < scan.size(); i += stride) {
     const auto& p = scan[i];
     const Eigen::Vector3d lidar(p.x, p.y, p.z);
-    // Prepared extrinsics already map the LiDAR scan coordinates into this camera exposure.
     const Eigen::Vector3d optical = extrinsics.topLeftCorner<3, 3>() * lidar + extrinsics.topRightCorner<3, 1>();
     if (!optical.allFinite() || optical.z() <= 0.) continue;
     const Eigen::Vector3d pixel = intrinsics * optical;
@@ -1544,6 +1553,7 @@ void ReturnFromDatasetTrack()
   preview->show_names = saved->names;
   preview->show_missed = saved->missed;
   preview->show_ego_path = saved->ego_path;
+  preview->mount_only_points = saved->mount_only_points;
 }
 
 void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop_root)
@@ -1563,7 +1573,7 @@ void DrawBoxActions(CameraLidarPreview& state, const std::filesystem::path& crop
       try {
         CameraReturn back{state.session,state.frame_index,state.frame.cameras[state.camera].channel,state.use_in_3d,
                           state.issue,state.saved_crop,state.show_points,state.show_boxes,state.show_names,state.show_missed,
-                          state.show_ego_path};
+                          state.show_ego_path,state.mount_only_points};
         OpenDatasetTrackObservation(state.session,state.dataset_tracks,selection->dataset_track,state.frame_index,
                                     ReturnFromDatasetTrack);
         camera_return = std::move(back);
@@ -1685,24 +1695,26 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   if (!state.texture.handle) return;
   const auto* road = state.show_road && state.road_frame ? &*state.road_frame : nullptr;
   if (road) DrawRoadLegend(*road);
+  const auto& camera = state.frame.cameras[state.camera];
+  const auto* mount = state.mount_only_points ? MountCalibration(state.frame,camera) : nullptr;
   if (state.show_points && !state.points_ready && state.scan) {
     state.points_ready = true;
-    try { state.points = Project(*state.scan,*state.frame.cameras[state.camera].geometry); }
+    try { state.points = Project(*state.scan,*camera.geometry,mount ? *mount : camera.geometry->camera_from_lidar); }
     catch (const std::exception& error) {
       state.playback.reset();
       state.error = error.what();
     }
   }
-  const auto [width, height] = state.frame.cameras[state.camera].geometry->image_size;
+  const auto [width, height] = camera.geometry->image_size;
   double first{}, span = 1.;
   if (state.show_points && !state.points.empty()) {
     const auto [near, far] = std::minmax_element(state.points.begin(), state.points.end(),
       [](const auto& a, const auto& b) { return a.range < b.range; });
     first = near->range;
     span = std::max(.001, far->range - first);
-    ImGui::TextWrapped("LiDAR range %.1f to %.1f m, amber to cyan", first, far->range);
+    ImGui::TextWrapped("%sLiDAR range %.1f to %.1f m, amber to cyan", mount ? "Mount only  |  " : "", first, far->range);
   } else if (state.show_points && state.error.empty()) {
-    ImGui::TextWrapped("No LiDAR returns project into this camera image.");
+    ImGui::TextWrapped("%sNo LiDAR returns project into this camera image.",mount ? "Mount only  |  " : "");
   }
 
   const auto available = ImGui::GetContentRegionAvail();
@@ -1763,6 +1775,30 @@ void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& c
   if (HasCaptureEgoPose(state.frame)) DrawRecordedEgoPath(*state.ego_path,plot_width,plot_height);
   else DrawRecordedEgoPath(*state.ego_path,plot_width,plot_height,"LiDAR +X","LiDAR +Y");
   ImGui::EndGroup();
+}
+
+void DrawPointAlignment(CameraLidarPreview& state, const SessionCamera& camera)
+{
+  if (!state.show_points || !state.texture.handle || !MountCalibration(state.frame,camera)) return;
+  constexpr char label[] = "Point alignment";
+  SameLineIfFits(label);
+  if (ImGui::SmallButton(label)) {
+    state.playback.reset();
+    ImGui::OpenPopup("##PointAlignment");
+  }
+  ImGui::SetItemTooltip("Compare the point overlay with and without ego motion between the two captures.");
+  if (ImGui::BeginPopup("##PointAlignment")) {
+    const auto select = [&](const char* title, bool mount_only) {
+      if (ImGui::MenuItem(title,nullptr,state.mount_only_points == mount_only)) {
+        state.mount_only_points = mount_only;
+        state.points.clear();
+        state.points_ready = false;
+      }
+    };
+    select("Ego motion compensated",false);
+    select("Mount calibration only",true);
+    ImGui::EndPopup();
+  }
 }
 
 void DrawCameraFrameExport(CameraLidarPreview& state, const std::filesystem::path& reports_root)
@@ -1994,6 +2030,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     const auto delta_ms = (static_cast<long double>(*camera.timestamp_ns) - *state.frame.timestamp_ns) / 1.e6L;
     ImGui::TextWrapped("Camera - LiDAR time %+.1f ms", static_cast<double>(delta_ms));
   }
+  DrawPointAlignment(state,camera);
   DrawCameraFrameExport(state,reports_root);
   if (!state.error.empty() && state.error != state.transition_error) ImGui::TextWrapped("%s", state.error.c_str());
   if (!state.saved_crop.empty()) {

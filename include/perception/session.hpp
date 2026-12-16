@@ -5,6 +5,7 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -16,6 +17,7 @@ struct SessionCameraGeometry {
   std::array<double, 9> intrinsics;
   std::array<double, 16> camera_from_lidar;
   std::array<int, 2> image_size;
+  std::optional<std::array<double, 16>> camera_from_lidar_same_time{};
 };
 
 struct SessionCamera {

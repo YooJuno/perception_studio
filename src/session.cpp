@@ -79,11 +79,12 @@ MetadataState CalibrationMetadata(const Json& camera, std::optional<SessionCamer
       (matrix.row(2) - Eigen::RowVector3d(0, 0, 1)).cwiseAbs().maxCoeff() > 1e-6) {
     return MetadataState::Invalid;
   }
-  const auto status = PoseMetadata(camera, "T_camera_source");
+  SessionCameraGeometry result{};
+  std::optional<std::array<double, 16>> extrinsic;
+  const auto status = PoseMetadata(camera, "T_camera_source", &extrinsic);
   const auto dimensions = camera.find("image_size");
   if (status != MetadataState::Available || dimensions == camera.end()) return status;
   if (!dimensions->is_array() || dimensions->size() != 2) return MetadataState::Invalid;
-  SessionCameraGeometry result{};
   for (int axis = 0; axis < 2; ++axis) {
     const auto& size = dimensions->at(axis);
     if (!size.is_number_integer() || size.get<double>() <= 0 || size.get<double>() > 16384) {
@@ -91,12 +92,10 @@ MetadataState CalibrationMetadata(const Json& camera, std::optional<SessionCamer
     }
     result.image_size[axis] = size.get<int>();
   }
-  const auto& extrinsic = camera.at("T_camera_source");
-  for (int row = 0; row < 4; ++row) {
-    for (int col = 0; col < 4; ++col) {
-      result.camera_from_lidar[row * 4 + col] = extrinsic[row][col].get<double>();
-      if (row < 3 && col < 3) result.intrinsics[row * 3 + col] = matrix(row, col);
-    }
+  result.camera_from_lidar = *extrinsic;
+  PoseMetadata(camera, "T_camera_lidar_same_time", &result.camera_from_lidar_same_time);
+  for (int row = 0; row < 3; ++row) {
+    for (int col = 0; col < 3; ++col) result.intrinsics[row * 3 + col] = matrix(row, col);
   }
   geometry = result;
   return status;
