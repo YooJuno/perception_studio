@@ -23,6 +23,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <iterator>
 #include <limits>
@@ -169,10 +170,12 @@ struct CameraLidarPreview {
   std::string crop_error;
   std::string road_job_scene;
   std::string navigation_notice;
+  std::string seek_notice;
   std::string transition_error;
   std::string preferred_camera;
   ImVec2 viewport_size{};
   std::size_t camera{};
+  std::uint64_t seek_frame{};
   ComparisonSource source = ComparisonSource::Dataset;
   bool open = true;
   bool can_build_report = false;
@@ -516,6 +519,51 @@ std::optional<std::size_t> NextFalsePositive(const CameraLidarPreview& state)
   return std::nullopt;
 }
 
+void DrawFramePosition(CameraLidarPreview& state)
+{
+  const auto* title = state.frame.dataset == "argoverse2" ? Argoverse2RecordingName(state.frame.scene) : nullptr;
+  const auto* scene = title ? title : state.frame.scene.c_str();
+  const auto count = "Frame " + std::to_string(state.frame_index + 1) + " of " +
+                     std::to_string(state.session->frames.size());
+  SameLineIfWidthFits(ImGui::CalcTextSize(scene).x + ImGui::CalcTextSize(count.c_str()).x +
+                      ImGui::GetStyle().ItemSpacing.x + 2.f*ImGui::GetStyle().FramePadding.x);
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextWrapped("%s",scene);
+  if (title) ImGui::SetItemTooltip("%s",state.frame.scene.c_str());
+  SameLineIfFits(count.c_str());
+  if (state.issue || state.session->frames.size() == 1) {
+    ImGui::TextUnformatted(count.c_str());
+    return;
+  }
+  ImGui::BeginDisabled(results_picker.Active());
+  if (ImGui::SmallButton((count + "###CameraFrameJump").c_str())) {
+    state.playback.reset();
+    state.seek_frame = state.frame_index + 1;
+    state.seek_notice.clear();
+    ImGui::OpenPopup("##CameraFramePosition");
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Go to another frame in this recording.");
+  if (!ImGui::BeginPopup("##CameraFramePosition")) return;
+  ImGui::SetNextItemWidth(120.f);
+  if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+  const bool submitted = ImGui::InputScalar("Frame number",ImGuiDataType_U64,&state.seek_frame,nullptr,nullptr,nullptr,
+    ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+  const bool valid = state.seek_frame > 0 && state.seek_frame <= state.session->frames.size();
+  ImGui::TextDisabled("1 to %zu",state.session->frames.size());
+  ImGui::BeginDisabled(!valid);
+  const bool jump = PrimaryAction("Go to frame");
+  ImGui::EndDisabled();
+  if (valid && (submitted || jump)) {
+    try {
+      SetFrame(state,static_cast<std::size_t>(state.seek_frame - 1));
+      ImGui::CloseCurrentPopup();
+    } catch (const std::exception& error) { state.seek_notice = error.what(); }
+  }
+  if (!state.seek_notice.empty()) ImGui::TextWrapped("%s",state.seek_notice.c_str());
+  ImGui::EndPopup();
+}
+
 void DrawFrameNavigation(CameraLidarPreview& state)
 {
   const char* previous_label = state.issue ? "Previous issue" : "Previous frame";
@@ -574,13 +622,7 @@ void DrawFrameNavigation(CameraLidarPreview& state)
       state.navigation_notice = problem.what();
     }
   }
-  const auto* title = state.frame.dataset == "argoverse2" ? Argoverse2RecordingName(state.frame.scene) : nullptr;
-  const auto label = (title ? std::string(title) : state.frame.scene) + "  ·  Frame " + std::to_string(state.frame_index + 1) +
-                     " of " + std::to_string(state.session->frames.size());
-  SameLineIfWidthFits(ImGui::CalcTextSize(label.c_str()).x);
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextWrapped("%s", label.c_str());
-  if (title) ImGui::SetItemTooltip("%s",state.frame.scene.c_str());
+  DrawFramePosition(state);
   if (!state.navigation_notice.empty()) ImGui::TextWrapped("%s", state.navigation_notice.c_str());
 }
 
