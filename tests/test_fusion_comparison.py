@@ -399,6 +399,13 @@ class FusionComparisonTests(unittest.TestCase):
         self.assertEqual([(box["id"], box["false_positive"]) for box in result["boxes"]],
                          [("high-confidence", False), ("wrong-class", True), ("duplicate", True)])
         self.assertEqual(result["missed_ids"], ["bicycle"])
+        match = result["boxes"][0]
+        self.assertEqual(match["matched_label_id"], "car")
+        self.assertEqual(match["center_error_m"], 1.0)
+        rechecked = compare(frame, [match], [], .1)["boxes"][0]
+        self.assertTrue(rechecked["false_positive"])
+        self.assertNotIn("matched_label_id", rechecked)
+        self.assertNotIn("center_error_m", rechecked)
 
     def test_paired_original_results_must_match_their_recorded_hashes(self):
         with tempfile.TemporaryDirectory() as temp:

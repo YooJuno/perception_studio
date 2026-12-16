@@ -38,6 +38,13 @@ struct ProjectedPoint {
   double depth = std::numeric_limits<double>::infinity();
 };
 
+struct ReferenceBoxPreview {
+  ReviewBox box;
+  double center_error_m{};
+  bool projected{};
+  std::optional<BoxProjection> image;
+};
+
 struct ProjectedBox {
   BoxProjection image;
   ReviewBox source;
@@ -47,6 +54,7 @@ struct ProjectedBox {
   double range{};
   std::optional<std::size_t> lidar_returns;
   std::optional<FusionCameraEvidence> camera_match;
+  std::optional<ReferenceBoxPreview> reference;
 };
 
 enum class ComparisonSource { Lidar, Fusion, Camera, Candidate, Dataset };
@@ -508,10 +516,12 @@ void RefreshBoxes(CameraLidarPreview& state)
   const auto& camera = state.frame.cameras[state.camera];
   const ReviewCamera view{camera, *camera.geometry, "session_calibration"};
   const auto add = [&](const ReviewBox& box, std::optional<double> score, ImU32 color, const char* outcome,
-                       std::optional<FusionCameraEvidence> match = {}) {
+                       std::optional<FusionCameraEvidence> match = {},
+                       std::optional<ReferenceBoxPreview> reference = {}) {
     if (auto projection = ProjectReviewBox(box, view); projection && !projection->edges.empty()) {
       const auto& p = box.center;
-      state.boxes.push_back({std::move(*projection),box,score,color,outcome,std::hypot(p[0],p[1],p[2]),{},std::move(match)});
+      state.boxes.push_back({std::move(*projection),box,score,color,outcome,std::hypot(p[0],p[1],p[2]),{},
+                             std::move(match),std::move(reference)});
     }
   };
   const auto camera_match = [&](const FusionBox& box) -> std::optional<FusionCameraEvidence> {
@@ -519,6 +529,15 @@ void RefreshBoxes(CameraLidarPreview& state)
       return hit.channel == camera.channel;
     });
     return found == box.camera_evidence.end() ? std::nullopt : std::optional<FusionCameraEvidence>(*found);
+  };
+  const auto matched_reference = [&](const FusionBox& box) -> std::optional<ReferenceBoxPreview> {
+    if (!box.match || !state.results) return {};
+    const auto& annotations = state.results->dataset.boxes;
+    const auto found = std::find_if(annotations.begin(),annotations.end(),[&](const auto& label) {
+      return label.box.id == box.match->label_id;
+    });
+    if (found == annotations.end()) return {};
+    return ReferenceBoxPreview{found->box,box.match->center_error_m,false,{}};
   };
 
   if (!state.results) {
@@ -536,7 +555,8 @@ void RefreshBoxes(CameraLidarPreview& state)
 
   if (state.issue) {
     const auto kind = state.issue->filter.kind;
-    for (const auto& row : state.issue->boxes) add(row.box,row.score,IssueColor(kind),IssueLabel(kind),camera_match(row));
+    for (const auto& row : state.issue->boxes)
+      add(row.box,row.score,IssueColor(kind),IssueLabel(kind),camera_match(row),matched_reference(row));
     return;
   }
 
@@ -546,7 +566,7 @@ void RefreshBoxes(CameraLidarPreview& state)
   } else if (const auto* detector = SelectedDetector(state.results, state.source)) {
     for (const auto& row : detector->boxes) {
       add(row.box, row.score, row.false_positive ? FalsePositiveColor : color,
-          row.false_positive ? "False positive" : "Matched dataset label",camera_match(row));
+          row.false_positive ? "False positive" : "Matched dataset label",camera_match(row),matched_reference(row));
     }
     if (state.show_missed) {
       for (const auto& box : detector->missed) add(box, {}, MissedColor, "Missed dataset label");
@@ -1256,11 +1276,14 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
   ProjectedBox* hovered = nullptr;
   double nearest = std::numeric_limits<double>::infinity();
   const bool inspect = ImGui::IsItemHovered();
-  for (auto& box : state.boxes) {
-    for (const auto& edge : box.image.edges) {
+  const auto outline = [&](const BoxProjection& image, ImU32 color, float width) {
+    for (const auto& edge : image.edges) {
       draw.AddLine({origin.x + float(edge[0]) * scale, origin.y + float(edge[1]) * scale},
-                   {origin.x + float(edge[2]) * scale, origin.y + float(edge[3]) * scale}, box.color, thickness);
+                   {origin.x + float(edge[2]) * scale, origin.y + float(edge[3]) * scale},color,width);
     }
+  };
+  for (auto& box : state.boxes) {
+    outline(box.image,box.color,thickness);
     if (inspect) {
       const auto& b = box.image.bounds;
       if (x >= b[0] && x <= b[2] && y >= b[1] && y <= b[3]) {
@@ -1273,6 +1296,14 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
     }
   }
   if (!hovered) return;
+  if (auto& reference = hovered->reference) {
+    if (!reference->projected) {
+      const auto& camera = state.frame.cameras[state.camera];
+      reference->image = ProjectReviewBox(reference->box,{camera,*camera.geometry,"session_calibration"});
+      reference->projected = true;
+    }
+    if (reference->image) outline(*reference->image,SourceColor(ComparisonSource::Dataset),2.f);
+  }
   if (const auto& match = hovered->camera_match) {
     const auto& b = match->bounds;
     draw.AddRect({origin.x + float(b[0])*scale,origin.y + float(b[1])*scale},
@@ -1294,6 +1325,11 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
     if (hovered->score) ImGui::Text("Confidence %.3f", *hovered->score);
     if (const auto& match = hovered->camera_match)
       ImGui::Text("Camera confidence %.2f   IoU %.2f",match->confidence,match->overlap);
+    if (const auto& reference = hovered->reference) {
+      ImGui::Text("Horizontal center error %.2f m",reference->center_error_m);
+      if (reference->image && !reference->image->edges.empty())
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(SourceColor(ComparisonSource::Dataset)),"Dataset box");
+    }
     ImGui::Text("Object ID %s",hovered->source.id.c_str());
     ImGui::Text("Box center %.1f m",hovered->range);
     if (hovered->lidar_returns) ImGui::Text("LiDAR points in box %zu",*hovered->lidar_returns);

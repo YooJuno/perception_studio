@@ -104,8 +104,8 @@
         "horizontal_center_match_m": 2,
         "provider": "ONNX Runtime CPUExecutionProvider",
         "models": {
-          "CenterPoint tiny (fast)": {"matched": 1005, "false_positives": 186, "missed": 316},
-          "AWML ShortRange": {"matched": 1151, "false_positives": 975, "missed": 170}
+          "CenterPoint tiny (fast)": {"matched": 1005, "false_positives": 186, "missed": 316, "median_matched_center_error_m": 0.184900},
+          "AWML ShortRange": {"matched": 1151, "false_positives": 975, "missed": 170, "median_matched_center_error_m": 0.187464}
         },
         "saved_output_rescoring": {
           "0.20": {

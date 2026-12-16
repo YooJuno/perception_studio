@@ -185,6 +185,13 @@ std::vector<FusionBox> ReadBoxes(const Json& rows, bool predictions)
         throw std::runtime_error("A prediction confidence is outside 0 to 1.");
       item.score = score;
       item.false_positive = row.at("false_positive").get<bool>();
+      if (row.contains("matched_label_id") || row.contains("center_error_m")) {
+        FusionBoxMatch match{row.at("matched_label_id").get<std::string>(),row.at("center_error_m").get<double>()};
+        if (item.false_positive || match.label_id.empty() || !std::isfinite(match.center_error_m) ||
+            match.center_error_m < 0.)
+          throw std::runtime_error("Invalid center error for a matched 3D box.");
+        item.match = std::move(match);
+      }
       if (const auto evidence = row.find("camera_evidence"); evidence != row.end()) {
         if (!evidence->is_array() || evidence->size() > 32)
           throw std::runtime_error("Expected camera evidence for a recorded 3D box.");
@@ -207,7 +214,8 @@ std::vector<FusionBox> ReadBoxes(const Json& rows, bool predictions)
 }
 
 std::optional<FusionDetectionResult> ReadDetection(const char* key, const Json& sources, const Json& frame,
-                                                   const std::map<std::string, const ReviewBox*>& annotations)
+                                                   const std::map<std::string, const ReviewBox*>& annotations,
+                                                   const std::array<double,16>& world_from_lidar, double match_distance)
 {
   const auto result = frame.find(key);
   if (result == frame.end()) return std::nullopt;
@@ -218,10 +226,27 @@ std::optional<FusionDetectionResult> ReadDetection(const char* key, const Json& 
   detection.matched = std::count_if(detection.boxes.begin(), detection.boxes.end(), [](const auto& item) {
     return !item.false_positive;
   });
+  std::set<std::string_view> matched_ids;
+  for (const auto& prediction : detection.boxes) {
+    if (!prediction.match) continue;
+    const auto& match = *prediction.match;
+    const auto target = annotations.find(match.label_id);
+    if (target == annotations.end() || target->second->label != prediction.box.label ||
+        !matched_ids.insert(match.label_id).second || match.center_error_m >= match_distance)
+      throw std::runtime_error("A detection match must identify a unique label of the same class.");
+    std::array<double,2> horizontal{};
+    for (int i = 0; i < 3; ++i) {
+      const auto delta = prediction.box.center[i] - target->second->center[i];
+      horizontal[0] += world_from_lidar[i]*delta;
+      horizontal[1] += world_from_lidar[4 + i]*delta;
+    }
+    if (std::abs(std::hypot(horizontal[0],horizontal[1])-match.center_error_m) > 1e-6)
+      throw std::runtime_error("The saved center error differs from the recorded 3D box positions.");
+  }
   std::set<std::string> ids;
   for (const auto& id : result->at("missed_ids").get<std::vector<std::string>>()) {
     const auto box = annotations.find(id);
-    if (box == annotations.end() || !ids.insert(id).second)
+    if (box == annotations.end() || !ids.insert(id).second || matched_ids.count(id))
       throw std::runtime_error("A missed object does not identify a unique dataset label.");
     detection.missed.push_back(*box->second);
   }
@@ -345,10 +370,10 @@ std::optional<FusionResults> FindFusionResults(const FusionReport& report, const
   result.dataset.boxes = ReadBoxes(row.at("dataset"), false);
   std::map<std::string, const ReviewBox*> annotations;
   for (const auto& box : result.dataset.boxes) annotations.emplace(box.box.id, &box.box);
-  result.lidar = ReadDetection("lidar", sources, row, annotations);
-  result.fusion = ReadDetection("fusion", sources, row, annotations);
-  result.camera = ReadDetection("camera", sources, row, annotations);
-  result.candidate = ReadDetection("candidate", sources, row, annotations);
+  result.lidar = ReadDetection("lidar",sources,row,annotations,pose,report.match_distance_m);
+  result.fusion = ReadDetection("fusion",sources,row,annotations,pose,report.match_distance_m);
+  result.camera = ReadDetection("camera",sources,row,annotations,pose,report.match_distance_m);
+  result.candidate = ReadDetection("candidate",sources,row,annotations,pose,report.match_distance_m);
   return result;
 }
 
@@ -382,7 +407,7 @@ std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const Fusi
   if (filter.kind == FusionIssueKind::Missed) {
     if (!detector) return issues;
     for (const auto& box : detector->missed) {
-      if (matches(box)) issues.push_back({box, std::nullopt, false});
+      if (matches(box)) issues.push_back({box,std::nullopt,false,{},{}});
     }
     return issues;
   }
@@ -394,7 +419,7 @@ std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const Fusi
   std::set<std::string_view> excluded;
   for (const auto& box : still_missed) excluded.insert(box.id);
   for (const auto& box : missed) {
-    if (matches(box) && excluded.find(box.id) == excluded.end()) issues.push_back({box, std::nullopt, false});
+    if (matches(box) && excluded.find(box.id) == excluded.end()) issues.push_back({box,std::nullopt,false,{},{}});
   }
   return issues;
 }

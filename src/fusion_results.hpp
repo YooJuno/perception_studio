@@ -11,11 +11,17 @@ struct FusionCameraEvidence {
   double overlap{}, confidence{};
 };
 
+struct FusionBoxMatch {
+  std::string label_id;
+  double center_error_m{};
+};
+
 struct FusionBox {
   ReviewBox box;
   std::optional<double> score;
   bool false_positive{};
   std::vector<FusionCameraEvidence> camera_evidence;
+  std::optional<FusionBoxMatch> match;
 };
 
 struct FusionSource {

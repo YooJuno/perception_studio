@@ -365,7 +365,7 @@ def compare(frame, detected, reference, score, ranges=CLASS_RANGE_M):
         if box["class_name"] not in ranges:
             raise ValueError(f"Unknown detection class: {box['class_name']}")
         if confidence >= score and in_class_range(frame, box, ranges):
-            candidates.append(box)
+            candidates.append({k: v for k, v in box.items() if k not in ("matched_label_id", "center_error_m")})
     candidates.sort(key=lambda box: -box["confidence"])
     remaining = {box["id"]: (box, rotation @ box["center"]) for box in reference}
     for candidate in candidates:
@@ -375,6 +375,8 @@ def compare(frame, detected, reference, score, ranges=CLASS_RANGE_M):
                              if box["class_name"] == candidate["class_name"]), default=(math.inf, None))
         candidate["false_positive"] = distance >= MATCH_DISTANCE_M
         if not candidate["false_positive"]:
+            candidate["matched_label_id"] = key
+            candidate["center_error_m"] = distance
             del remaining[key]
     return {"boxes": candidates, "missed_ids": list(remaining)}
 
