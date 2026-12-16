@@ -55,3 +55,20 @@ class AvmAlignmentTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "max_skew_ns"):
                 analyze(root, root / "rejected", local=source / "surround.json")
             self.assertFalse((root / "rejected").exists())
+
+    def test_frame_digest_changes_when_an_image_changes_without_manifest_edit(self):
+        with TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            source = root / "capture"
+            make_fixture(source)
+            manifest = source / "surround.json"
+            analyze(root, root / "first", local=manifest)
+            pixels = np.full((48, 64, 3), 37, np.uint8)
+            ok, png = cv2.imencode(".png", pixels)
+            self.assertTrue(ok)
+            (source / "front-0.png").write_bytes(png.tobytes())
+            analyze(root, root / "updated", local=manifest)
+            first = json.loads((root / "first/report.json").read_bytes())
+            updated = json.loads((root / "updated/report.json").read_bytes())
+            self.assertEqual(first["input_digest"], updated["input_digest"])
+            self.assertNotEqual(first["frame_source_sha256"], updated["frame_source_sha256"])

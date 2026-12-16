@@ -1,4 +1,5 @@
 #include "parking_avm_ui.hpp"
+#include "parking_avm_measurements.hpp"
 #include "industrial_image.hpp"
 #include "perception/workspace.hpp"
 
@@ -11,23 +12,114 @@
 #include <optional>
 #include <stdexcept>
 #include <string>
+#include <utility>
 
 namespace perception::surround {
 namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
-using Point = std::array<float, 2>;
+using Point = AvmPoint;
 constexpr const char* kPairs[]{"Front / Left", "Front / Right", "Rear / Left", "Rear / Right"};
 constexpr ImU32 kOwn = IM_COL32(69, 230, 207, 255), kOther = IM_COL32(255, 183, 73, 255);
 
 struct State {
-  fs::path folder, maskPath;
+  fs::path folder, maskPath, storage;
   cv::Mat mask;
   int pair{}, match{};
   bool overview{}, manual{};
   std::array<std::optional<Point>, 2> marks;
+  std::vector<AvmMeasurement> saved;
+  std::optional<AvmMeasurement> pending;
   std::string status;
 };
+
+void SavedMeasurements(State& state, const Json& report, bool busy, const std::function<void(int)>& openFrame)
+{
+  SameLineIfFits("Saved measurements (000)");
+  const auto label = "Saved measurements (" + std::to_string(state.saved.size()) + ")##SavedAvm";
+  if (ImGui::Button(label.c_str())) {
+    state.saved = LoadAvmMeasurements(state.storage);
+    ImGui::OpenPopup("Saved views");
+  }
+  const float popupWidth = std::min(525.f, ImGui::GetMainViewport()->WorkSize.x - 28.f);
+  ImGui::SetNextWindowSize({popupWidth, 0}, ImGuiCond_Always);
+  if (!ImGui::BeginPopup("Saved views")) return;
+  if (state.saved.empty()) ImGui::TextDisabled("Save a manual measurement to review it again.");
+  else {
+    if (ImGui::Button("Copy CSV")) ImGui::SetClipboardText(AvmMeasurementsCsv(state.saved, report).c_str());
+    std::optional<AvmMeasurement> open, remove;
+    const float tableHeight = ImGui::GetTextLineHeightWithSpacing() * std::min(9.f, float(state.saved.size()+1));
+    if (ImGui::BeginTable("##Measurements", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0, tableHeight})) {
+      ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 68.f);
+      ImGui::TableSetupColumn("Cameras");
+      ImGui::TableSetupColumn("Offset", ImGuiTableColumnFlags_WidthFixed, 78.f);
+      ImGui::TableSetupColumn("##Remove", ImGuiTableColumnFlags_WidthFixed, 63.f);
+      ImGui::TableSetupScrollFreeze(0, 1);
+      ImGui::TableHeadersRow();
+      ImGuiListClipper clipper;
+      clipper.Begin(int(state.saved.size()));
+      while (clipper.Step()) {
+        for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+          const auto& entry = state.saved[row];
+          ImGui::PushID(entry.id.c_str());
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::BeginDisabled(busy);
+          if (ImGui::Selectable(std::to_string(entry.frame+1).c_str(), false, ImGuiSelectableFlags_NoAutoClosePopups))
+            open = entry;
+          ImGui::SetItemTooltip("Open saved points in this frame");
+          ImGui::EndDisabled();
+          ImGui::TableNextColumn();
+          ImGui::TextUnformatted(kPairs[entry.pair]);
+          ImGui::TableNextColumn();
+          ImGui::Text("%.1f px", entry.Distance());
+          ImGui::TableNextColumn();
+          if (ImGui::SmallButton("Remove")) remove = entry;
+          ImGui::PopID();
+        }
+      }
+      ImGui::EndTable();
+    }
+    if (remove) {
+      try {
+        RemoveAvmMeasurement(state.storage, *remove);
+        state.saved = LoadAvmMeasurements(state.storage);
+      } catch (const std::exception& error) {
+        ImGui::TextWrapped("%s", error.what());
+      }
+    }
+    if (open) {
+      state.pending = open;
+      if (open->frame != report.at("frame").get<int>() ||
+          (!open->frameDigest.empty() && !report.contains("frame_source_sha256")))
+        openFrame(open->frame);
+      ImGui::CloseCurrentPopup();
+    }
+  }
+  ImGui::EndPopup();
+}
+
+void RestoreMeasurement(State& state, const Json& report)
+{
+  if (!state.pending || state.pending->frame != report.at("frame").get<int>() ||
+      (!state.pending->frameDigest.empty() && !report.contains("frame_source_sha256"))) return;
+  const auto entry = std::exchange(state.pending, {}).value();
+  state.overview = false;
+  state.manual = true;
+  state.pair = entry.pair;
+  state.match = 0;
+  state.marks = {};
+  state.status.clear();
+  const auto digest = report.value("frame_source_sha256", std::string{});
+  const auto& savedCrop = report.at("pairs").at(entry.pair).at("crop");
+  if ((!entry.frameDigest.empty() && entry.frameDigest != digest) || savedCrop.is_null()) {
+    state.status = "The source frame has changed. The saved points apply to the earlier frame.";
+    return;
+  }
+  const auto crop = savedCrop.get<std::array<int, 4>>();
+  for (int i = 0; i < 2; ++i)
+    state.marks[i] = Point{entry.points[i][0]-crop[0], entry.points[i][1]-crop[1]};
+}
 
 void Mark(ImDrawList& draw, ImVec2 p, ImU32 color)
 {
@@ -65,11 +157,19 @@ void DrawPairImage(const fs::path& path, const std::array<int, 4>& crop, State& 
 }
 }
 
-void AvmAlignmentView(const Json& report, const fs::path& folder, AvmPhoto photo)
+void AvmAlignmentView(const Json& report, const fs::path& folder, const fs::path& measurementRoot, AvmPhoto photo,
+                      bool busy, const std::function<void(int)>& openFrame)
 {
   static State state;
   if (state.folder != folder) {
+    const auto storage = AvmMeasurementsPath(measurementRoot, report);
+    auto saved = LoadAvmMeasurements(storage);
     state.folder = folder;
+    if (state.storage != storage) {
+      state.storage = storage;
+      state.pending.reset();
+    }
+    state.saved = std::move(saved);
     state.marks = {};
     state.match = 0;
     state.status.clear();
@@ -82,6 +182,8 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, AvmPhoto photo
   }
   SameLineIfFits("Surround view");
   ImGui::Checkbox("Surround view", &state.overview);
+  SavedMeasurements(state, report, busy, openFrame);
+  RestoreMeasurement(state, report);
   const auto& pair = report.at("pairs").at(state.pair);
   if (state.overview) {
     const auto canvas = report.at("canvas").get<std::array<int, 2>>();
@@ -124,18 +226,42 @@ void AvmAlignmentView(const Json& report, const fs::path& folder, AvmPhoto photo
     }
     if (points[0] || points[1]) {
       SameLineIfFits("Clear points");
-      if (ImGui::Button("Clear points")) points = state.marks = {};
+      if (ImGui::Button("Clear points")) {
+        points = state.marks = {};
+        state.status.clear();
+      }
     }
     if (points[0] && points[1]) {
       const float dx = (*points[1])[0] - (*points[0])[0], dy = (*points[1])[1] - (*points[0])[1];
       ImGui::Text("Offset %.1f px   ·   x %+.1f   y %+.1f", std::hypot(dx,dy), dx, dy);
+      auto a = *points[0], b = *points[1];
+      a[0] += crop[0]; b[0] += crop[0]; a[1] += crop[1]; b[1] += crop[1];
+      const AvmMeasurement measurement{{}, report.at("frame").get<int>(), state.pair, {a,b},
+                                      report.value("frame_source_sha256", std::string{}),
+                                      pair.value("exposure_gap_ms", -1.)};
+      const auto save = [&] {
+        try {
+          SaveAvmMeasurement(state.storage, measurement, report);
+          state.saved = LoadAvmMeasurements(state.storage);
+          state.status = "Measurement saved.";
+          return true;
+        } catch (const std::exception& error) {
+          state.status = error.what();
+          return false;
+        }
+      };
+      SameLineIfFits("Save measurement");
+      if (ImGui::Button("Save measurement")) save();
+      const int next = measurement.frame+1;
+      if (next < report.at("frame_count").get<int>()) {
+        SameLineIfFits("Save & next");
+        ImGui::BeginDisabled(busy);
+        if (ImGui::Button("Save & next") && save()) openFrame(next);
+        ImGui::EndDisabled();
+      }
       SameLineIfFits("Copy measurement");
       if (ImGui::Button("Copy measurement")) {
-        auto a = *points[0], b = *points[1];
-        a[0] += crop[0]; b[0] += crop[0]; a[1] += crop[1]; b[1] += crop[1];
-        const Json data{{"manifest_sha256",report.at("input_digest")},{"frame",report.at("frame")},
-                        {"cameras",pair.at("cameras")},{"canvas_px",{a,b}},{"delta_px",{dx,dy}}};
-        ImGui::SetClipboardText(data.dump(2).c_str());
+        ImGui::SetClipboardText(AvmMeasurementJson(measurement, report).dump(2).c_str());
       }
     } else ImGui::TextWrapped("Click the same ground feature in each view.");
     if (!state.status.empty()) ImGui::TextWrapped("%s", state.status.c_str());

@@ -633,7 +633,9 @@ void AvmAlignment(const fs::path &home)
     if (ImGui::Button("Analyze frame")) start(fs::u8path(report.at("source").get<std::string>()), frame-1);
     ImGui::EndDisabled();
   }
-  AvmAlignmentView(report, avm.result, Photo);
+  AvmAlignmentView(report, avm.result, home / "avm-alignment" / "measurements", Photo,
+                   avm.job.Active() || avmPicker.Active(),
+                   [&](int index) { start(fs::u8path(report.at("source").get<std::string>()), index); });
 }
 
 void ParkingVideo(const fs::path &home)

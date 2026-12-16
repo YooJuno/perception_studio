@@ -319,7 +319,9 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 - **Reference returns**는 별도로 맞춘 공식 도로 평면에서 높이 범위를 적용한 lidarseg 구조물의 위치를 표시. **Compare with LiDAR labels → Near-field evaluation**에서 두 높이 기준의 대응·추가·누락 비교. **Inspect largest reduction**은 선택한 앞 또는 뒤 구간에서 추가가 가장 많이 줄어든 녹화를 연다. 이전 결과는 **Recheck**로 갱신.
 - [nuScenes Mini 404프레임 검증](docs/experiments/stradvision-near-field.json)에서 카메라 도로 평면은 400장으로 계산. 앞쪽 추가 반사점은 144 → 10개, 누락 192 → 161개. 뒤쪽 추가 반사점은 1,354 → 248개, 누락 130 → 141개. 녹화된 반사점에 대한 비교로, 데이터에서 관측되지 않은 영역은 별도 확인이 필요하다.
 
-**주차 탑뷰 정합 검수** · **Parking slots → Camera alignment**. 인접 카메라를 선택하고 **Surround view**로 전체 합성 화면에서 겹침 위치를 확인. 각 카메라가 같은 바닥 좌표에 투영한 영상을 나란히 비교. 자동 SIFT 후보는 분리 거리가 큰 순서로 탐색. **Measure manually**에서 같은 바닥 점을 두 영상에 찍으면 픽셀 단위 거리를 표시하고 **Copy measurement**로 좌표와 오프셋을 복사. 시각이 들어 있는 로컬 `surround.json`은 카메라별 촬영 시차를 보여 주며 프레임을 골라 검사할 수 있음. [네 대의 실제 어안 영상과 원본 보정을 사용한 예제](docs/experiments/parking-avm-alignment.json)
+**주차 탑뷰 정합 검수** · **Parking slots → Camera alignment**. 인접 카메라를 선택하고 **Surround view**로 전체 합성 화면에서 겹침 위치를 확인. 각 카메라가 같은 바닥 좌표에 투영한 영상을 나란히 비교. 자동 SIFT 후보는 분리 거리가 큰 순서로 탐색. **Measure manually**에서 같은 바닥 점을 두 영상에 찍으면 픽셀 단위 거리를 표시. 시각이 들어 있는 로컬 `surround.json`은 카메라별 촬영 시차를 보여 주며 프레임을 골라 검사할 수 있음. [네 대의 실제 어안 영상과 원본 보정을 사용한 예제](docs/experiments/parking-avm-alignment.json)
+
+**Save measurement**로 현재 점을 저장하거나 **Save & next**로 다음 프레임에서 계속 측정. **Saved measurements**에서 프레임 번호를 누르면 카메라 쌍과 저장한 점을 복원. **Copy CSV**로 녹화에 저장된 좌표·오프셋·카메라 시차를 복사. 새로 분석한 프레임의 측정값에는 원본 영상과 보정의 해시도 기록해 입력이 바뀐 프레임과 구분한다.
 
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 

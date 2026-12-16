@@ -81,6 +81,7 @@ def analyze(home, output, local=None, frame=0):
         manifest = local.resolve(strict=True)
         if manifest.name != "surround.json" or not manifest.is_file():
             raise ValueError("Select the calibrated recording's surround.json file")
+    manifest_bytes = manifest.read_bytes()
     source = SurroundSource(manifest)
     avm, _ = source.frame(frame)
     group, stamps = source.groups[frame]
@@ -106,10 +107,16 @@ def analyze(home, output, local=None, frame=0):
                     values = [row["separation_px"] for row in pair["matches"]]
                     pair.update(median_px=float(np.median(values)), p90_px=float(np.percentile(values, 90)))
             pairs.append(pair)
+        if manifest.read_bytes() != manifest_bytes:
+            raise ValueError("The camera manifest changed during analysis. Run the frame again")
         report = dict(
             type="ParkingAvmAlignment", schema_version=1, recording="local" if local else "example",
-            source=str(manifest), input_digest=sha256(manifest.read_bytes()).hexdigest(), name=source.name,
+            source=str(manifest), input_digest=sha256(manifest_bytes).hexdigest(), name=source.name,
             frame=frame, frame_count=source.count, camera_timestamps_ns=stamps, canvas=list(source.canvas),
+            frame_source_sha256=sha256(json.dumps(
+                dict(calibration=source.frame_calibration(), stamps=stamps,
+                     images={name: sha256(image.tobytes()).hexdigest() for name, image in source.raw.items()}),
+                sort_keys=True, separators=(",", ":"), allow_nan=False).encode()).hexdigest(),
             image_files={name: path.relative_to(source.root).as_posix() for name, path in group.items()},
             pairs=pairs,
         )
