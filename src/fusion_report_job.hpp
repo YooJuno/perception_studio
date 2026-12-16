@@ -40,6 +40,7 @@ public:
   void StartProfile(const std::filesystem::path& home, bool parallel);
   void StartLabelScores(const std::filesystem::path& home, bool full);
   void StartSemantics(const std::filesystem::path& home, const std::string& sample);
+  void StartSurroundOverlap(const std::filesystem::path& home, const std::filesystem::path& source);
   void StartSurroundTracking(const std::filesystem::path& home);
   void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                                const std::filesystem::path& report);

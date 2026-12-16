@@ -55,7 +55,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/track_review_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
   src/session_quality.cpp src/session_quality_ui.cpp
   src/surround_tracking_ui.cpp src/surround_review.cpp src/surround_scores.cpp src/surround_near_field_ui.cpp src/surround_profile_ui.cpp
-  src/surround_axes_ui.cpp src/parking_sequence_ui.cpp src/parking_gaps_ui.cpp src/reverse_tracking_ui.cpp src/reverse_maneuver_ui.cpp
+  src/surround_axes_ui.cpp src/surround_overlap_ui.cpp src/parking_sequence_ui.cpp src/parking_gaps_ui.cpp src/reverse_tracking_ui.cpp src/reverse_maneuver_ui.cpp
   src/navsim_review_ui.cpp src/feedback_review.cpp src/navsim_training_ui.cpp
   src/waymax_review_ui.cpp src/stride_review_ui.cpp src/occupancy_review_ui.cpp src/occupancy_run_ui.cpp src/occupancy_forecast_ui.cpp
   src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)

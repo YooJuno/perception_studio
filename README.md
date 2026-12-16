@@ -244,6 +244,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | 탭 | 실행 | 확인할 내용 |
 | --- | --- | --- |
 | Tracking | nuScenes Mini 다운로드 → Track nuScenes Mini | 6개 카메라와 LiDAR의 차량·보행자 추적. 표에서 모델을 선택하고 15 m·30 m 범위 전환 |
+| Tracking → Camera overlap | 센서 추적 후 Compare overlaps | 겹치는 두 카메라에서 동일 객체의 ID 분리, 다른 객체의 ID 병합, 한쪽 또는 양쪽 누락 검수 |
 | Tracking → Vehicle axis | 센서 추적 후 Fit vehicle axes | 차량별 LiDAR 점과 카메라 영상, 최소 면적·L자 피팅의 차체 축 오차 비교 |
 | Tracking → CAN motion | Track nuScenes Mini | 같은 카메라·LiDAR KF에서 기록 위치, 자전거, 4륜 전환. Vehicle settings는 Vehicle motion 탭과 공유 |
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
@@ -290,6 +291,10 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 15 m 이내 404프레임에서 가림 구간 27건. Fusion KF는 직전에 24건, 양쪽에서 21건을 관측했고 17건에서 같은 ID를 유지. Camera KF는 각각 12건, 7건, 3건. 가시성 라벨은 사후 평가에만 사용.
 
 **끊긴 ID 연결** · Tracking → Fusion Link → Review links. 같은 씬에서 최대 3초 간격으로 분리된 Fusion KF 궤적을 양방향 속도 예측과 영상 색 분포로 대조. 이후 장면까지 사용하며 관측 위치와 누락 수는 그대로 유지. [30 m 이내](docs/experiments/surround-relink.json) ID 변경 477 → 461회, 가림 전후 ID 유지 35 → 39건(양쪽 관측 64건). 연결 전 KF 기준으로 정답 ID 일치 16건, 불일치 1건, 판정 불가 3건. 불일치부터 양쪽 카메라로 검수.
+
+**겹치는 카메라의 ID 검수** · **Tracking → Camera overlap → Compare overlaps**. 15 m·30 m, 카메라 조합, **Split IDs**·**Mixed identities** 등으로 사례를 검색. 표에서 **Fusion KF**와 **Pair assignment**를 전환하고 같은 장면의 ID를 대조. 흰 상자는 투영한 nuScenes 라벨, 청록 상자는 대응 검출. **Case details → Copy case**로 두 방식의 결과와 카메라 촬영 시각 차이, 원본 추적 해시를 복사.
+
+[10개 씬 404프레임](docs/experiments/stradvision-overlapping-cameras.json)에서 30 m 이내 차량·보행자 224건을 비교. 카메라 쌍에 일대일 연결과 역투영 검사를 적용했을 때, 다른 물체에 같은 ID가 붙은 경우는 6 → 4건. 같은 물체가 두 카메라에서 같은 ID로 연결된 경우는 115 → 114건. 기본 추적은 Fusion KF. 평가 대상은 가시성과 투영 상자 크기로 선별하며, 움직이는 객체는 카메라 촬영 시각에 따라 투영 위치가 달라질 수 있음.
 
 **차체 축 추정** · Tracking → Vehicle axis. Fusion KF 차량 중심 반경 2.8 m와 카메라 상자 안의 반사점 사용. 20점 미만, 최소 면적 사각형의 긴 변이 2.4 m 미만, 짧은 변이 2.7 m 초과 또는 장단비가 1.3 미만인 관측은 제외. 정답은 피팅 후 2 m 이내 차량끼리 일대일 대응. 각도 오차는 앞뒤를 구분하지 않는 0–90° 범위. 흰 선은 정답 축, 주황은 최소 면적, 청록은 L자 피팅. 축 길이는 구분용.
 

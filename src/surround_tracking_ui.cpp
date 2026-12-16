@@ -40,7 +40,7 @@ std::unique_ptr<studio::render::Renderer> renderer;
 std::array<CameraImage, 2> images;
 Json report;
 fs::path reportFile;
-bool axisMode{};
+bool axisMode{}, overlapMode{};
 bool can_mode{}, visible{}, requested{}, near_only{true}, playing{};
 enum class EventGroup { Tracking, Parked, Occlusion, Relink, Crossing };
 EventGroup selectedGroup{};
@@ -251,12 +251,9 @@ struct Captions {
   }
 };
 
-void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
-                int slot, float width, float height, ImU32 color, const char* filter = nullptr,
-                const Json* reference = nullptr)
+const studio::render::Texture& CameraTexture(const fs::path& raw, const Json& camera, int slot)
 {
-  const auto& c = row.at("cameras").at(channel);
-  const auto file = raw / fs::u8path(c.at("image").get<std::string>());
+  const auto file = raw / fs::u8path(camera.at("image").get<std::string>());
   auto& cache = images.at(slot);
   if (file != cache.file) {
     const auto src = industrial::ReadImage(file, cv::IMREAD_COLOR);
@@ -267,7 +264,47 @@ void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
     cache.texture = renderer->UploadImage({rgba.datastart, rgba.dataend}, rgba.cols, rgba.rows, slot);
     cache.file = file;
   }
-  const auto& tex = cache.texture;
+  return cache.texture;
+}
+
+void DrawOverlapPhoto(const fs::path& raw, const Json& row, int channel, const Json& label,
+                      const Json* detection, int slot, float width, float height)
+{
+  const auto& tex = CameraTexture(raw, row.at("cameras").at(channel), slot);
+  const auto reference = label.get<std::array<float, 4>>();
+  const auto detected = detection ? detection->at("box").get<std::array<float, 4>>() : reference;
+  const float left = std::min(reference[0], detected[0]);
+  const float top = std::min(reference[1], detected[1]);
+  const float right = std::max(reference[2], detected[2]);
+  const float bottom = std::max(reference[3], detected[3]);
+  const float fit = std::min(width / tex.width, height / tex.height);
+  const float zoom = std::min(width / std::max(160.f, (right-left)*1.5f),
+                             height / std::max(110.f, (bottom-top)*1.55f));
+  const float scale = std::max(fit, zoom);
+  const float w = std::min(float(tex.width), width/scale);
+  const float h = std::min(float(tex.height), height/scale);
+  const float x = std::clamp((left+right-w)*.5f, 0.f, tex.width-w);
+  const float y = std::clamp((top+bottom-h)*.5f, 0.f, tex.height-h);
+  ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (width-w*scale)*.5f);
+  ImGui::Image(ImTextureID(tex.handle), {w*scale,h*scale},
+               {x/tex.width,y/tex.height}, {(x+w)/tex.width,(y+h)/tex.height});
+  auto* draw = ImGui::GetWindowDrawList();
+  const auto start = ImGui::GetItemRectMin();
+  draw->PushClipRect(start, ImGui::GetItemRectMax(), true);
+  const auto box = [&](const std::array<float, 4>& bounds, ImU32 color, float stroke) {
+    draw->AddRect({start.x+(bounds[0]-x)*scale,start.y+(bounds[1]-y)*scale},
+                  {start.x+(bounds[2]-x)*scale,start.y+(bounds[3]-y)*scale}, color, 2, 0, stroke);
+  };
+  if (detection) box(detected, aqua, 4.f);
+  box(reference, IM_COL32_WHITE, 2.f);
+  draw->PopClipRect();
+}
+
+void DrawCamera(const fs::path& raw, const Json& row, int channel, int selected,
+                int slot, float width, float height, ImU32 color, const char* filter = nullptr,
+                const Json* reference = nullptr)
+{
+  const auto& tex = CameraTexture(raw, row.at("cameras").at(channel), slot);
   const float scale = std::min(width / tex.width, height / tex.height);
   const auto x0 = ImGui::GetCursorPosX();
   ImGui::SetCursorPosX(x0 + (width - tex.width * scale) * .5f);
@@ -699,15 +736,23 @@ void DrawSurroundTracking(const fs::path& home)
         std::error_code ec;
         ImGui::BeginDisabled(job.Active());
         bool use_can = can_mode;
-        if (ImGui::RadioButton("Sensors", !can_mode && !axisMode)) { use_can = false; axisMode = false; }
+        if (ImGui::RadioButton("Sensors", !can_mode && !axisMode && !overlapMode))
+          use_can = axisMode = overlapMode = false;
         ImGui::SameLine();
-        if (ImGui::RadioButton("CAN motion", can_mode)) { use_can = true; axisMode = false; }
+        if (ImGui::RadioButton("CAN motion", can_mode)) {
+          use_can = true;
+          axisMode = overlapMode = false;
+        }
         ImGui::SetItemTooltip("Compare the same camera + LiDAR tracker using recorded poses or wheel odometry.");
         SameLineIfFits("Vehicle axis      ");
         if (ImGui::RadioButton("Vehicle axis", axisMode)) {
           axisMode = true;
-          use_can = false;
-          playing = false;
+          use_can = overlapMode = playing = false;
+        }
+        SameLineIfFits("Camera overlap");
+        if (ImGui::RadioButton("Camera overlap", overlapMode)) {
+          overlapMode = true;
+          use_can = axisMode = playing = false;
         }
         ImGui::EndDisabled();
         if (use_can != can_mode) {
@@ -719,7 +764,14 @@ void DrawSurroundTracking(const fs::path& home)
           error.clear();
           latest();
         }
-        if (axisMode && !report.is_null() && report.value("schema_version", 1) == 2) {
+        if (overlapMode && !report.is_null() && report.value("schema_version", 1) == 2) {
+          try {
+            surround::CameraOverlap(home, reportFile, report.at("frames"), [&](int n, int view, const Json& label,
+                                                          const Json* detection, int slot, float w, float h) {
+              DrawOverlapPhoto(raw, report.at("frames").at(n), view, label, detection, slot, w, h);
+            });
+          } catch (const std::exception& problem) { error = problem.what(); }
+        } else if (axisMode && !report.is_null() && report.value("schema_version", 1) == 2) {
           try {
             surround::VehicleAxes(home, reportFile, [&](int n, int view, int id, float w, float h) {
               DrawCamera(raw, report.at("frames").at(n), view, id, 0, w, h, aqua, "depth_kf");
@@ -743,9 +795,11 @@ void DrawSurroundTracking(const fs::path& home)
           }
           if (can_mode) surround::VehicleSettings();
           else ImGui::SetItemTooltip("YOLOX-s and TrackEval are installed on first use. Uses recorded ego poses and camera calibration.");
-          if (!can_mode && !axisMode && fs::is_regular_file(raw / "v1.0-mini/scene.json", ec))
+          if (!can_mode && !axisMode && !overlapMode && fs::is_regular_file(raw / "v1.0-mini/scene.json", ec))
             surround::ProfileButton(home, job.Active());
-          if (axisMode)
+          if (overlapMode)
+            ImGui::TextWrapped("Run sensor tracking first to compare camera overlap.");
+          else if (axisMode)
             ImGui::TextWrapped("Run sensor tracking first to get camera boxes and LiDAR depth for vehicle fitting.");
           else if (report.is_null())
             ImGui::TextWrapped("%s", can_mode ? "Compare recorded poses, bicycle and 4-wheel odometry with Fusion KF. Downloads nuScenes CAN bus (781 MB) on first use."

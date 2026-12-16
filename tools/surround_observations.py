@@ -60,13 +60,13 @@ def ground_point(camera, world_from_camera, ground_z, detection):
     return point[:2] if np.isfinite(point).all() else None
 
 
-def observations(frame, scan=None):
+def observations(frame, scan=None, *, raw_only=False):
     world = np.asarray(frame["world_from_lidar"])
     ego = np.asarray(frame["world_from_ego"])[:3, 3]
     raw = []
     for i, camera in enumerate(frame["cameras"]):
         pose = world @ np.linalg.inv(camera["T_camera_source"])
-        projected = project(scan, camera) if scan is not None else None
+        projected = project(scan, camera, with_indices=raw_only) if scan is not None else None
         for obj in camera["detections"]:
             category = obj["class_name"]
             if category not in ("person", "car"):
@@ -86,8 +86,13 @@ def observations(frame, scan=None):
                 view.update(refined[1])
                 sigma = .22 if category == "person" else .5
             raw.append(dict(kind=category, xy=point, views=[view], sigma=sigma))
+    return raw if raw_only else merge_observations(raw)
+
+
+def merge_observations(raw):
     merged = []
-    for obj in sorted(raw, key=lambda r: -r["views"][0]["score"]):
+    for raw_object in sorted(raw, key=lambda r: -r["views"][0]["score"]):
+        obj = dict(raw_object, views=list(raw_object["views"]))
         view = obj["views"][0]
         choices = [(float(np.linalg.norm(other["xy"] - obj["xy"])), j) for j, other in enumerate(merged)
                    if other["kind"] == obj["kind"] and all(v["camera"] != view["camera"] for v in other["views"])]

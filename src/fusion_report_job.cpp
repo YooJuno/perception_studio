@@ -160,6 +160,12 @@ void FusionReportJob::StartSemantics(const fs::path& home, const std::string& sa
   StartReport(home, home / "surround-semantics" / "runs", {"--sample", sample, "--task", "semantics"}, "surround_runtime.py");
 }
 
+void FusionReportJob::StartSurroundOverlap(const fs::path& home, const fs::path& source)
+{
+  StartReport(home, source.parent_path().parent_path() / "overlap",
+              {"--source", source.u8string()}, "surround_overlap.py");
+}
+
 void FusionReportJob::StartSurroundTracking(const fs::path& home)
 {
   if (home.empty()) throw std::runtime_error("Perception Studio data directory unavailable.");

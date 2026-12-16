@@ -1,5 +1,6 @@
 #include "surround_review.hpp"
 #include "surround_scores.hpp"
+#include "content_digest.hpp"
 #include "surround_near_field_ui.hpp"
 #include "surround_profile_ui.hpp"
 #include "parking_sequence_ui.hpp"
@@ -23,6 +24,7 @@
 #include <opencv2/imgproc.hpp>
 #include <stdexcept>
 #include <string>
+#include <string_view>
 #include <vector>
 
 namespace perception::surround
@@ -57,7 +59,8 @@ struct Review {
       throw std::runtime_error("Invalid review size.");
     std::ifstream stream(file);
     auto doc = Json::parse(stream);
-    if (doc.at("type") != type || doc.at("schema_version") != 1)
+    const int version = std::string_view(type) == "SurroundOverlap" ? 2 : 1;
+    if (doc.at("type") != type || doc.at("schema_version") != version)
       throw std::runtime_error("Unexpected review type.");
     if (doc.at("type") == "SurroundSemantics") {
       if (doc.at("cameras").size() != 6)
@@ -65,6 +68,9 @@ struct Review {
     } else if (doc.at("type") == "SurroundProfile") {
       if (doc.at("frames") != 30 || doc.at("mode") != runsFolder)
         throw std::runtime_error("Incomplete CPU profile.");
+    } else if (doc.at("type") == "SurroundOverlap") {
+      if (!doc.at("cases").at("15").is_array() || !doc.at("cases").at("30").is_array() || doc.at("pairs").size() != 6)
+        throw std::runtime_error("Incomplete camera overlap report");
     } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
       throw std::runtime_error("No samples in this review.");
     }
@@ -120,6 +126,7 @@ struct Review {
 
 Review road{"surround-semantics", "SurroundSemantics"};
 Review axes{"", "SurroundAxes", "axes"};
+Review overlap{"", "SurroundOverlap", "overlap"};
 Review serialCpu{"surround-profile", "SurroundProfile", "serial"};
 Review autoCpu{"surround-profile", "SurroundProfile", "auto"};
 Review ten{"surround-semantics", "SurroundLidarseg", "scores-scenes"};
@@ -835,6 +842,38 @@ void VehicleSettings(bool path_only)
   }
 }
 
+void CameraOverlap(const fs::path &home, const fs::path &source, const Json& frames, const OverlapPhoto& photo)
+{
+  static fs::path previous;
+  static std::string source_digest;
+  if (previous != source) {
+    if (overlap.job.Active()) {
+      overlap.job.Cancel();
+      ImGui::TextDisabled("Switching recordings…");
+      return;
+    }
+    std::ifstream input(source, std::ios::binary);
+    const std::string contents{std::istreambuf_iterator<char>(input), {}};
+    if (contents.empty()) throw std::runtime_error("Saved tracking result unavailable");
+    source_digest = ContentSha256(contents);
+    previous = source;
+    overlap.report = nullptr;
+    overlap.error.clear();
+    overlap.scanned = false;
+  }
+  overlap.Latest(source.parent_path().parent_path());
+  if (overlap.Start(overlap.report.is_null() ? "Compare overlaps" : "Run again", "Comparing camera overlaps…"))
+    overlap.job.StartSurroundOverlap(home, source);
+  if (!overlap.error.empty()) ImGui::TextWrapped("%s", overlap.error.c_str());
+  if (overlap.report.is_null()) {
+    ImGui::TextWrapped("Compare simultaneous camera detections and track IDs where views overlap.");
+  } else if (overlap.report.at("source_sha256") != source_digest) {
+    ImGui::TextWrapped("This tracking result has changed. Run the comparison again.");
+  } else {
+    OverlapView(overlap.report, frames, overlap.index, photo);
+  }
+}
+
 void VehicleAxes(const fs::path &home, const fs::path &source, const AxisCamera &photo)
 {
   static fs::path previous;
@@ -905,7 +944,7 @@ void ProfileButton(const fs::path &home, bool busy)
 
 void Poll()
 {
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes}) {
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap}) {
     try {
       if (const auto file = panel->job.Poll())
         panel->Load(*file);
@@ -941,7 +980,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
 void Cancel()
 {
   parkingPicker.Cancel();
-  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes})
+  for (auto *panel : {&dmpr, &vps, &garage3, &garage1, &localParking, &backing, &sixViews, &gaps, &motion, &road, &ten, &allFrames, &serialCpu, &autoCpu, &axes, &overlap})
     panel->job.Cancel();
 }
 

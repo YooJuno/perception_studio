@@ -1,0 +1,200 @@
+{
+  "dataset": "nuScenes Mini, 10 scenes, 404 keyframes with six cameras and LiDAR",
+  "protocol": "Compare Fusion KF and one-to-one candidate pair assignment using the same cached YOLOX-s detections and recorded ego poses. Pair assignment checks mutual image reprojection for weakly supported associations and can relax distance limits when both views share sufficient LiDAR returns. Kalman filtering is shared.",
+  "reference_gate": "Official car and pedestrian annotations with scene-level visibility levels 3 or 4. Project the eight box corners using the ego pose at each camera exposure, retaining at least 60 percent of the projected rectangle and a box center at least 2 percent inside each image edge. Both dimensions must be at least 8 px before clipping. Match same-category detections and projected boxes one-to-one at IoU >= 0.25.",
+  "evaluation_unit": "One object, camera pair and keyframe. Mixed IDs count different labeled objects associated with the same track across two views. The mixed ID tally is separate from the same-object outcomes.",
+  "corroboration": "App-triggered run. Baseline tracking reproduced every saved per-camera detection and ID. An independent check used official calibration and shutter ego poses to project raw annotations again, verifying boxes, match IoU, baseline IDs, and all outcome totals.",
+  "limits": "Visibility is a label eligibility proxy. Moving objects may shift between camera exposures. Counts describe nuScenes Mini only.",
+  "tracking_default": "fusion",
+  "source_sha256": "5b870f0cc6346babbd0ad383b505ecf64bc1a086130b142b808c452f10344e26",
+  "report_sha256": "8cc709561729e1cfff41128221258d848ea04b7c66c87a2a52d76b56ada806da",
+  "camera_pairs": [
+    [
+      "CAM_FRONT",
+      "CAM_FRONT_LEFT"
+    ],
+    [
+      "CAM_FRONT",
+      "CAM_FRONT_RIGHT"
+    ],
+    [
+      "CAM_FRONT_LEFT",
+      "CAM_BACK_LEFT"
+    ],
+    [
+      "CAM_FRONT_RIGHT",
+      "CAM_BACK_RIGHT"
+    ],
+    [
+      "CAM_BACK_LEFT",
+      "CAM_BACK"
+    ],
+    [
+      "CAM_BACK_RIGHT",
+      "CAM_BACK"
+    ]
+  ],
+  "metrics": {
+    "15": {
+      "fusion": {
+        "joined": 38,
+        "missing": 4,
+        "one_view": 5,
+        "merged_different": 1
+      },
+      "paired": {
+        "joined": 38,
+        "missing": 4,
+        "one_view": 5,
+        "merged_different": 1
+      }
+    },
+    "30": {
+      "fusion": {
+        "split": 19,
+        "joined": 115,
+        "one_view": 35,
+        "missing": 55,
+        "merged_different": 6
+      },
+      "paired": {
+        "split": 20,
+        "joined": 114,
+        "one_view": 35,
+        "missing": 55,
+        "merged_different": 4
+      }
+    }
+  },
+  "pair_metrics": {
+    "15": {
+      "fusion": [
+        {
+          "joined": 13,
+          "one_view": 1
+        },
+        {},
+        {
+          "joined": 13,
+          "missing": 3,
+          "one_view": 4,
+          "merged_different": 1
+        },
+        {
+          "joined": 10,
+          "missing": 1
+        },
+        {},
+        {
+          "joined": 2
+        }
+      ],
+      "paired": [
+        {
+          "joined": 13,
+          "one_view": 1
+        },
+        {},
+        {
+          "joined": 13,
+          "missing": 3,
+          "one_view": 4,
+          "merged_different": 1
+        },
+        {
+          "joined": 10,
+          "missing": 1
+        },
+        {},
+        {
+          "joined": 2
+        }
+      ]
+    },
+    "30": {
+      "fusion": [
+        {
+          "joined": 39,
+          "missing": 4,
+          "one_view": 1,
+          "merged_different": 1,
+          "split": 1
+        },
+        {
+          "joined": 24,
+          "one_view": 7,
+          "split": 4,
+          "missing": 10,
+          "merged_different": 1
+        },
+        {
+          "split": 6,
+          "joined": 17,
+          "missing": 7,
+          "one_view": 6,
+          "merged_different": 1
+        },
+        {
+          "joined": 24,
+          "one_view": 13,
+          "split": 8,
+          "missing": 26,
+          "merged_different": 1
+        },
+        {
+          "missing": 2
+        },
+        {
+          "joined": 11,
+          "missing": 6,
+          "merged_different": 2,
+          "one_view": 8
+        }
+      ],
+      "paired": [
+        {
+          "joined": 39,
+          "missing": 4,
+          "one_view": 1,
+          "merged_different": 1,
+          "split": 1
+        },
+        {
+          "joined": 24,
+          "one_view": 7,
+          "split": 4,
+          "missing": 10
+        },
+        {
+          "split": 6,
+          "joined": 17,
+          "missing": 7,
+          "one_view": 6,
+          "merged_different": 1
+        },
+        {
+          "joined": 24,
+          "one_view": 13,
+          "split": 8,
+          "missing": 26
+        },
+        {
+          "missing": 2
+        },
+        {
+          "joined": 10,
+          "missing": 6,
+          "merged_different": 2,
+          "one_view": 8,
+          "split": 1
+        }
+      ]
+    }
+  },
+  "unique_mixed_id_cases_at_30m": 6,
+  "candidate_separates_baseline_mixed_ids_at_30m": 2,
+  "exposure_gap_ms_at_30m": {
+    "median": 7.631,
+    "max": 42.618
+  }
+}
