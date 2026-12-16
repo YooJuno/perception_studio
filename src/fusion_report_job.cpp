@@ -67,6 +67,9 @@ std::string FusionReportJob::SurroundProgress() const
   const auto tracks = log.rfind("OccTrack360 ");
   if (tracks != std::string::npos)
     return log.substr(tracks, log.find_first_of("\r\n", tracks)-tracks);
+  const auto argoverse = log.rfind("Argoverse 2 ");
+  if (argoverse != std::string::npos)
+    return log.substr(argoverse, log.find_first_of("\r\n",argoverse)-argoverse);
   auto pos = log.rfind("Linking ");
   if (pos != std::string::npos) return "Tracking " + log.substr(pos+8,log.find_first_not_of("0123456789/",pos+8)-pos-8);
   pos = log.rfind("Camera files ");
@@ -213,6 +216,11 @@ void FusionReportJob::StartOccTrack360TrainingExport(const fs::path& home, const
               {"--home",home.u8string(),"--destination",destination.u8string(),"--range",
                std::to_string(range[0]),std::to_string(range[1]),std::to_string(range[2])},
               "occtrack360_training_set.py");
+}
+
+void FusionReportJob::StartArgoverse2Import(const fs::path& datasets, const std::string& scene)
+{
+  StartReport(datasets,datasets / "argoverse2/runs",{"--scene",scene},"av2_import.py");
 }
 
 void FusionReportJob::StartParkOccCameraProjection(const fs::path& home, const fs::path& manifest,

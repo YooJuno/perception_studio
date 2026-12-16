@@ -2,6 +2,7 @@
 #include "perception/lidar_session.hpp"
 #include "perception/loop_review.hpp"
 #include "perception/session_quality.hpp"
+#include "av2_import_ui.hpp"
 #include "boreas_examples_ui.hpp"
 #include "kitti_odometry_ui.hpp"
 #include "lidar_research_ui.hpp"
@@ -324,6 +325,7 @@ void DrawDrivingExamples(bool available)
       LoadSessionForDialog(*imported);
     }
     if (ImGui::MenuItem("Download nuScenes Mini...")) OpenNuScenesMiniDownload();
+    if (ImGui::MenuItem("Argoverse 2 Sensor…")) OpenArgoverse2Import();
     if (ImGui::MenuItem("Import nuScenes folder...")) {
       try {
         pick_input = PickInput::NuScenes;
@@ -565,7 +567,8 @@ std::optional<FrameHandle> PreparedLidarFrame()
 {
   if (!active_session || active_lidar_scene) return std::nullopt;
   const auto& frame = active_session->frames.at(active_frame);
-  if (frame.dataset == "nuscenes" && frame.scan.extension() == ".bin") return MakeLidarFrame(frame);
+  if ((frame.dataset == "nuscenes" || frame.dataset == "argoverse2") && frame.scan.extension() == ".bin")
+    return MakeLidarFrame(frame);
   return std::nullopt;
 }
 
@@ -913,6 +916,10 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
       LoadSessionForDialog(*manifest);
     }
     if (const auto imported = DrawNuScenesImport(datasets / "nuscenes-imports", busy || loading.valid())) {
+      pick_input = PickInput::Session;
+      LoadSessionForDialog(*imported);
+    }
+    if (const auto imported = DrawArgoverse2Import(datasets,busy || loading.valid() || picker.Active())) {
       pick_input = PickInput::Session;
       LoadSessionForDialog(*imported);
     }

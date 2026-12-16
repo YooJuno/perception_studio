@@ -1,4 +1,5 @@
 #include "camera_lidar_preview.hpp"
+#include "av2_import_ui.hpp"
 #include "fusion_report_job.hpp"
 #include "fusion_results.hpp"
 #include "industrial_image.hpp"
@@ -183,7 +184,7 @@ void DrawPreviewLayers(CameraLidarPreview& state)
     SameLineIfWidthFits(CheckboxWidth(label));
     ImGui::Checkbox(label, &state.show_points);
     if (!state.bundled_labels.empty()) {
-      constexpr char boxes_label[] = "Approved boxes";
+      const auto* boxes_label = state.frame.dataset == "argoverse2" ? "Dataset boxes" : "Approved boxes";
       SameLineIfWidthFits(CheckboxWidth(boxes_label));
       if (ImGui::Checkbox(boxes_label, &state.show_boxes)) state.project_boxes = true;
     }
@@ -468,11 +469,13 @@ void DrawFrameNavigation(CameraLidarPreview& state)
       state.navigation_notice = problem.what();
     }
   }
-  const auto label = state.frame.scene + "  ·  Frame " + std::to_string(state.frame_index + 1) +
+  const auto* title = state.frame.dataset == "argoverse2" ? Argoverse2RecordingName(state.frame.scene) : nullptr;
+  const auto label = (title ? std::string(title) : state.frame.scene) + "  ·  Frame " + std::to_string(state.frame_index + 1) +
                      " of " + std::to_string(state.session->frames.size());
   SameLineIfWidthFits(ImGui::CalcTextSize(label.c_str()).x);
   ImGui::AlignTextToFramePadding();
   ImGui::TextWrapped("%s", label.c_str());
+  if (title) ImGui::SetItemTooltip("%s",state.frame.scene.c_str());
   if (!state.navigation_notice.empty()) ImGui::TextWrapped("%s", state.navigation_notice.c_str());
 }
 
@@ -494,8 +497,10 @@ void RefreshBoxes(CameraLidarPreview& state)
     if (!state.report && !state.bundled_labels.empty()) {
       try {
         const auto saved = LoadLabelReview(state.frame, state.bundled_labels, false);
-        if (!saved.archived) throw std::runtime_error("This frame is missing the exported review receipt.");
-        for (const auto& box : saved.boxes) add(box, {}, IM_COL32(233, 151, 255, 255), "Approved 3D box");
+        const bool official = state.frame.dataset == "argoverse2" && saved.original.value("source","") == "ground_truth";
+        if (!saved.archived && !official) throw std::runtime_error("This frame is missing the exported review receipt.");
+        const auto color = official ? SourceColor(ComparisonSource::Dataset) : IM_COL32(233, 151, 255, 255);
+        for (const auto& box : saved.boxes) add(box, {}, color, official ? "Dataset label" : "Approved 3D box");
       } catch (const std::exception& problem) { state.boxes_error = problem.what(); }
     }
     return;
@@ -1359,7 +1364,8 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
   next.use_in_3d = std::move(use_in_3d);
   next.preferred_camera.assign(preferred_camera);
   std::error_code status;
-  if (std::filesystem::is_regular_file(next.session->manifest.parent_path() / "bundle.json", status))
+  if (next.session->frames.at(frame_index).dataset == "argoverse2" ||
+      std::filesystem::is_regular_file(next.session->manifest.parent_path() / "bundle.json", status))
     next.bundled_labels = LocalSessionLabels(*next.session);
   SetFrame(next, frame_index);
   if (!preferred_camera.empty() && next.frame.cameras.at(next.camera).channel != preferred_camera)

@@ -1,0 +1,39 @@
+{
+  "dataset": "Argoverse 2 Sensor",
+  "split": "val",
+  "original_sdk": "av2 0.3.6",
+  "lidar_output_frame": "Upper LiDAR origin with egovehicle axes",
+  "camera_projection": "Original poses at the LiDAR and camera timestamps",
+  "recordings": [
+    {
+      "name": "Busy intersection",
+      "log": "04994d08-156c-3018-9717-ba0e29be8153",
+      "duration_s": 15.499805,
+      "scans": 156,
+      "camera_views": 1092,
+      "lidar_returns": 15363182,
+      "official_boxes": 15447,
+      "tracks": 185,
+      "max_camera_offset_ms": 22.880564,
+      "asset_manifest_sha256": "7592ed4323201fe1e76239e1dd7386db643c1b080085539eeb04544d7836e",
+      "projection_comparison": {
+        "frame_ordinals": [1, 71, 101, 156],
+        "common_visible_returns": 446785,
+        "max_absolute_pixel_component_difference": 0.00005453259760201945,
+        "reference": "av2 PinholeCamera.project_ego_to_img_motion_compensated"
+      }
+    },
+    {
+      "name": "Street with cyclists",
+      "log": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+      "duration_s": 15.600183,
+      "scans": 157,
+      "camera_views": 1096,
+      "lidar_returns": 14284998,
+      "official_boxes": 5337,
+      "tracks": 59,
+      "max_camera_offset_ms": 24.461440,
+      "asset_manifest_sha256": "cf8f5fff3cdc13f99b220462726d4f916049f43b095d31667e8392649d3159c3"
+    }
+  ]
+}

@@ -50,6 +50,7 @@ public:
                                    const std::filesystem::path& destination, const std::array<int,3>& range, bool adjacent);
   void StartOccTrack360TrainingExport(const std::filesystem::path& home, const std::filesystem::path& source,
                                       const std::filesystem::path& destination, const std::array<int,3>& range);
+  void StartArgoverse2Import(const std::filesystem::path& datasets, const std::string& scene);
   void StartParkOccCameraProjection(const std::filesystem::path& home, const std::filesystem::path& manifest,
                                    int frame, const std::string& digest);
   void StartParkOccLabelExport(const std::filesystem::path& home, const std::filesystem::path& manifest,

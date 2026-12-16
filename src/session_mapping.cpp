@@ -42,7 +42,7 @@ InputFormat ScanFormat(const SessionFrame& frame)
                               frame.dataset == "boreas-objects-v1" || frame.dataset == "parkocc")) {
     return InputFormat::KittiXyzi;
   }
-  if (extension == ".bin" && frame.dataset == "nuscenes") return InputFormat::NuScenesXyzir;
+  if (extension == ".bin" && (frame.dataset == "nuscenes" || frame.dataset == "argoverse2")) return InputFormat::NuScenesXyzir;
   throw std::runtime_error("Unsupported scan format for frame " + frame.token);
 }
 }
