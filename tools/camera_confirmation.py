@@ -3,7 +3,6 @@ import argparse
 from collections import Counter
 import signal
 import sys
-from itertools import product
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -13,28 +12,15 @@ import numpy as np
 if __package__:
     from . import fusion_comparison as fusion
     from .av2_detection_review import RANGES_M as AV2_RANGES_M, read_inputs as read_av2_inputs
+    from .camera_cuboid_projection import image_box
     from .perception_data import write_recording
 else:
     import fusion_comparison as fusion
     from av2_detection_review import RANGES_M as AV2_RANGES_M, read_inputs as read_av2_inputs
+    from camera_cuboid_projection import image_box
     from perception_data import write_recording
 
-CORNERS = np.array(list(product((-.5, .5), repeat=3)))
 MIN_IOU = .30
-
-
-def image_box(box, camera):
-    x, y, z, w = box["orientation_xyzw"]
-    rotation = np.array(fusion.nusc._rotation_matrix(fusion.nusc._quaternion([w, x, y, z], "box"))).reshape(3, 3)
-    corners = (CORNERS * box["size"]) @ rotation.T + box["center"]
-    transform = np.asarray(camera["T_camera_source"])
-    xyz = corners @ transform[:3, :3].T + transform[:3, 3]
-    if not np.isfinite(xyz).all() or np.min(xyz[:, 2]) <= .1:
-        return None
-    uv = xyz @ np.asarray(camera["K"]).T
-    pixels = (uv[:, :2] / uv[:, 2:]).clip(0, camera["image_size"])
-    lo, hi = pixels.min(0), pixels.max(0)
-    return None if (hi - lo < 2).any() else np.r_[lo, hi]
 
 
 def overlap(a, b):

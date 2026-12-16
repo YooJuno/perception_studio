@@ -10,11 +10,16 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 if __package__:
+    from .camera_cuboid_projection import project_image_box
     from .fusion_comparison import DETECTOR_SOURCES, read_json, records, sensor_path, sha256, summarize_report, write_json
-    from .perception_data import rigid_transform, validate_scene
+    from .perception_data import box_corners, rigid_transform, validate_scene
 else:
+    from camera_cuboid_projection import project_image_box
     from fusion_comparison import DETECTOR_SOURCES, read_json, records, sensor_path, sha256, summarize_report, write_json
-    from perception_data import rigid_transform, validate_scene
+    from perception_data import box_corners, rigid_transform, validate_scene
+
+
+PROJECTED_LABELS = "projected-labels.jsonl"
 
 
 def component(value):
@@ -56,8 +61,8 @@ def capture_labels(manifest, frame, scan):
         if "T_world_frame" in scene and not np.allclose(rigid_transform(scene["T_world_frame"]),
                                                        rigid_transform(frame["world_from_lidar"]), atol=1e-6, rtol=0):
             raise ValueError("The saved label pose differs from the LiDAR capture.")
-        return source, Path("labels") / suffix
-    return None, None
+        return source, Path("labels") / suffix, scene
+    return None, None, None
 
 
 def load_comparison(path):
@@ -141,11 +146,41 @@ def copy_asset(source, destination, stage, digests):
     digests[target.relative_to(stage).as_posix()] = digest
 
 
+def write_projected_labels(stage, frame, scene, label_path):
+    cameras = [camera for camera in frame["cameras"]
+               if camera.get("distortion") is None or np.allclose(camera["distortion"], 0, atol=1e-10, rtol=0)]
+    if not cameras:
+        return
+    cuboids = [(box, box_corners(box)) for box in scene["boxes"]]
+    with (stage / PROJECTED_LABELS).open("a", encoding="utf-8") as stream:
+        for camera in cameras:
+            annotations = []
+            for box, corners in cuboids:
+                bounds = project_image_box(corners, camera)
+                if bounds is not None:
+                    annotations.append({"id": box["id"], "class_name": box["class_name"],
+                                        "bbox_xyxy": bounds.tolist(), "source_3d": box["source"],
+                                        "confidence": box.get("confidence")})
+            row = {"type": "CameraImageLabelProjection", "schema_version": 1, "scene": frame["scene"],
+                   "frame": frame["frame"], "image": camera["image"], "image_size": camera["image_size"],
+                   "review_state": "unreviewed",
+                   "lidar_timestamp_ns": frame.get("timestamp_ns"), "lidar_timestamp_domain": frame.get("timestamp_domain"),
+                   **camera_receipt(frame, camera), "source_labels": label_path.as_posix(), "boxes": annotations}
+            stream.write(json.dumps(row, ensure_ascii=False, allow_nan=False, separators=(",", ":")) + "\n")
+
+
+def record_projection_file(stage, digests, receipt):
+    path = stage / PROJECTED_LABELS
+    if path.is_file():
+        digests[PROJECTED_LABELS] = sha256(path)
+        receipt["projected_labels"] = PROJECTED_LABELS
+
+
 def write_capture(manifest, frame, cameras, stage, digests, *, all_cameras, folder=Path()):
     original_scan = sensor_path(manifest, frame.get("lidar") or frame["cloud"])
     scan_file = folder / ("scan" + "".join(original_scan.suffixes))
     copy_asset(original_scan, scan_file, stage, digests)
-    labels, labels_relative = capture_labels(manifest, frame, original_scan)
+    labels, labels_relative, annotations = capture_labels(manifest, frame, original_scan)
     if labels:
         copy_asset(labels, labels_relative, stage, digests)
     portable = {k: v for k, v in frame.items() if k != "original_lidar_feather"}
@@ -161,6 +196,8 @@ def write_capture(manifest, frame, cameras, stage, digests, *, all_cameras, fold
         image_file = folder / ((f"cameras/{name}" if all_cameras else "image") + original_image.suffix)
         copy_asset(original_image, image_file, stage, digests)
         portable["cameras"].append({**view, "image": image_file.as_posix()})
+    if annotations is not None:
+        write_projected_labels(stage,portable,annotations,labels_relative)
     return portable
 
 
@@ -193,6 +230,7 @@ def export_capture(manifest, scene, token, channel, output, comparison=None, *, 
             **camera_receipt(frame, camera), "camera_captures": [camera_receipt(frame, view) for view, _ in cameras],
             "files_sha256": digests,
         }
+        record_projection_file(stage,digests,report)
         write_json(stage / "report.json", report)
         stage.rename(output)
         return report
@@ -272,6 +310,7 @@ def export_clip(manifest, scene, first, last, channel, output, comparison=None, 
                    "first_frame": first, "last_frame": last, "requested_camera": channel, "all_cameras": all_cameras,
                    "source_manifest_sha256": manifest_checksum, "captures": captures, "skipped": skipped,
                    "comparison_frames": len(comparison_rows), "files_sha256": digests}
+        record_projection_file(stage,digests,receipt)
         write_json(stage / "report.json", receipt)
         stage.rename(output)
         return receipt

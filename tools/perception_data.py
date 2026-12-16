@@ -21,7 +21,7 @@ import nuscenes_benchmark_data as nusc
 from fetch_examples import Budget, HTTPRange, extract_zip, kitti_member, kitti_timestamp_ns, parse_calibration
 from studio_sample_tools import _prefetch_stereo_groups, _reuse_stereo_file, _stereo_zip_groups
 from studio_scene_io import (
-    _rotation_quaternion, project_teacher_boxes_to_camera, rigid_transform,
+    _rotation_quaternion, box_corners, project_teacher_boxes_to_camera, rigid_transform,
     rotation_xyzw, save_review, save_scene, validate_scene,
 )
 
