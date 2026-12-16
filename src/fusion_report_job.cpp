@@ -362,6 +362,15 @@ void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs
               "camera_confirmation.py");
 }
 
+void FusionReportJob::StartCameraFrameExport(const fs::path& manifest, const fs::path& reports_root,
+                                             const std::string& scene, const std::string& frame,
+                                             const std::string& camera, const fs::path& comparison)
+{
+  std::vector<std::string> options{"--scene",scene,"--frame",frame,"--camera",camera};
+  if (!comparison.empty()) options.insert(options.end(),{"--comparison",comparison.u8string()});
+  StartReport(manifest,reports_root / "frame-exports",options,"camera_lidar_frame_export.py");
+}
+
 void FusionReportJob::StartSensorFeedback(const fs::path& manifest, const fs::path& reports_root,
                                           const fs::path& comparison, bool neural, const fs::path& cuda_environment)
 {

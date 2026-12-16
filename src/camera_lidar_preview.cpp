@@ -149,6 +149,7 @@ struct CameraLidarPreview {
   std::vector<ProjectedBox> boxes;
   std::optional<BoxActions> box_actions;
   std::filesystem::path saved_crop;
+  std::filesystem::path saved_frame;
   std::filesystem::path dataset_tracks;
   std::filesystem::path results_file;
   std::filesystem::path road_file;
@@ -168,6 +169,7 @@ struct CameraLidarPreview {
   ComparisonSource source = ComparisonSource::Dataset;
   bool open = true;
   bool can_build_report = false;
+  bool can_detect_av2 = false;
   bool pick_comparison = false;
   bool load_camera = true;
   bool show_points = true;
@@ -181,6 +183,7 @@ struct CameraLidarPreview {
   bool show_bev = false;
   bool show_ego_path = false;
   bool opening_track = false;
+  bool exporting_frame = false;
 };
 
 struct CameraReturn {
@@ -720,6 +723,7 @@ void PollPreviewReport()
   try {
     if (const auto file = report_job.Poll(); file && preview) {
       if (!preview->road_job_scene.empty()) LoadRoadReport(*preview, *file);
+      else if (preview->exporting_frame) preview->saved_frame = file->parent_path();
       else if (preview->av2_detection.running) {
         LoadPreviewReport(*preview,*file,true);
         preview->show_road = false;
@@ -746,6 +750,7 @@ void PollPreviewReport()
     preview->road_job_scene.clear();
     preview->confirming = false;
     preview->av2_detection.running = false;
+    preview->exporting_frame = false;
   }
 }
 
@@ -808,6 +813,10 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
       ImGui::TextDisabled("%s",status.empty() ? "Starting LiDAR detection…" : status.c_str());
       SameLineIfFits("Stop");
       if (ImGui::Button("Stop")) report_job.Cancel();
+    } else if (state.exporting_frame) {
+      ImGui::TextDisabled("Saving current camera and LiDAR capture…");
+      SameLineIfFits("Stop");
+      if (ImGui::Button("Stop")) report_job.Cancel();
     } else if (state.road_job_scene.empty()) ImGui::TextDisabled("Preparing report...");
     else {
       const auto status = report_job.SurroundProgress();
@@ -837,7 +846,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     if (!state.results_file.empty()) ImGui::Text("Loaded %s", state.results_file.filename().u8string().c_str());
     ImGui::EndTooltip();
   }
-  if (av2 && !reports_root.empty()) {
+  if (av2 && state.can_detect_av2 && !reports_root.empty()) {
     DrawArgoverse2DetectionSetup(state.av2_detection,state.session->manifest,reports_root / "av2-detection",
                                 report_job,state.results_error);
     if (state.rescore_threshold) {
@@ -858,7 +867,7 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     }
     ImGui::SetItemTooltip("Compare another model or checkpoint on the same recorded frames.");
   }
-  const bool av2_can_confirm = av2 && !reports_root.empty();
+  const bool av2_can_confirm = av2 && state.can_detect_av2 && !reports_root.empty();
   if ((can_build || av2_can_confirm) && state.results && state.results->lidar && !state.results->fusion &&
       !state.results->camera && (av2_can_confirm || !state.results->candidate) && !state.results_file.empty()) {
     SameLineIfFits("Check with cameras");
@@ -1646,6 +1655,12 @@ void OpenCameraLidarPreview(std::shared_ptr<const PreparedSession> session, std:
     ReadPreviewFrameResults(next);
   }
   const auto saved = next.session->manifest.parent_path();
+  next.can_detect_av2 = std::filesystem::is_regular_file(saved / "import.json",status);
+  const auto capture_comparison = saved / "frame-comparison.json";
+  if (!next.report && road_labels.empty() && std::filesystem::is_regular_file(capture_comparison,status)) {
+    try { LoadPreviewReport(next,capture_comparison,false); }
+    catch (const std::exception& problem) { next.results_error = problem.what(); }
+  }
   if (!next.report && road_labels.empty() && std::filesystem::is_regular_file(saved / "camera_matches.json", status)
       && std::filesystem::is_regular_file(saved / "report.json", status)) {
     try {
@@ -1779,6 +1794,27 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
       camera.timestamp_domain == state.frame.timestamp_domain) {
     const auto delta_ms = (static_cast<long double>(*camera.timestamp_ns) - *state.frame.timestamp_ns) / 1.e6L;
     ImGui::TextWrapped("Camera - LiDAR time %+.1f ms", static_cast<double>(delta_ms));
+  }
+  if (!reports_root.empty() && state.texture.handle && state.scan && !state.scan->empty()) {
+    constexpr char export_label[] = "Export frame";
+    SameLineIfFits(export_label);
+    ImGui::BeginDisabled(report_job.Active() || results_picker.Active());
+    if (ImGui::SmallButton(export_label)) {
+      try {
+        const auto comparison = state.results ? state.results_file : std::filesystem::path{};
+        report_job.StartCameraFrameExport(state.session->manifest,reports_root,state.frame.scene,state.frame.token,
+                                          camera.channel,comparison);
+        state.exporting_frame = true;
+        state.results_error.clear();
+      } catch (const std::exception& error) { state.results_error = error.what(); }
+    }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Save the source image, LiDAR scan, calibration and available 3D labels for this frame.");
+    if (!state.saved_frame.empty()) {
+      constexpr char export_path[] = "Copy frame export path";
+      SameLineIfFits(export_path);
+      if (ImGui::SmallButton(export_path)) ImGui::SetClipboardText(state.saved_frame.u8string().c_str());
+    }
   }
   if (!state.error.empty() && state.error != state.transition_error) ImGui::TextWrapped("%s", state.error.c_str());
   if (!state.saved_crop.empty()) {

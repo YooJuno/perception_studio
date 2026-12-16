@@ -82,6 +82,9 @@ public:
   void StartSurroundTracking(const std::filesystem::path& home);
   void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                                const std::filesystem::path& report, bool av2);
+  void StartCameraFrameExport(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
+                              const std::string& scene, const std::string& frame, const std::string& camera,
+                              const std::filesystem::path& comparison);
   void StartSensorFeedback(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                            const std::filesystem::path& comparison, bool neural,
                            const std::filesystem::path& cuda_environment);
