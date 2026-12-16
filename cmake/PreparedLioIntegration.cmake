@@ -63,14 +63,13 @@ function(perception_prepared_lio)
   file(READ "${CMAKE_CURRENT_SOURCE_DIR}/tools/rko_lio/main.cpp" contents)
   perception_change(contents "#include \"../common/livox_replay_scan.hpp\""
     "#include \"../common/livox_replay_scan.hpp\"\n#include \"prepared_rko_replay.hpp\"")
-  perception_change(contents "  const auto imu=ReadImu(fs::path(std::u8string(imu_file.begin(),imu_file.end())));"
-    [=[  const auto imu_path=fs::path(std::u8string(imu_file.begin(),imu_file.end()));
-  const bool prepared=imu_path.filename()==perception::kPreparedImuFile;
+  perception_change(contents "  const auto imu=ReadImu(imu_path);"
+    [=[  const bool prepared=imu_path.filename()==perception::kPreparedImuFile;
   const auto imu=ReadImu(imu_path);]=])
   perception_change(contents
-    "  const Sophus::SE3s imu_from_lidar(Eigen::Matrix3s::Identity(),Eigen::Vector3s(-.011,-.02329,.04412));"
+    "  const Sophus::SE3s imu_from_lidar(Eigen::Matrix3s::Identity(),translation);"
     [=[  const Sophus::SE3s imu_from_lidar=prepared ? perception::PreparedRkoMount(imu_path) :
-    Sophus::SE3s(Eigen::Matrix3s::Identity(),Eigen::Vector3s(-.011,-.02329,.04412));]=])
+    Sophus::SE3s(Eigen::Matrix3s::Identity(),translation);]=])
   perception_change(contents [=[    raw_scan.Read(fs::path(std::u8string(path.begin(),path.end())));
     auto scan=DecodeScan(raw_scan);]=]
     [=[    const auto scan_path=fs::path(std::u8string(path.begin(),path.end()));
