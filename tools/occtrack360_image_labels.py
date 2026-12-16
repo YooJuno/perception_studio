@@ -76,13 +76,40 @@ def save_ego_motion(stage, cache, drive, capture):
                 max_bracket_interval_ms=MAX_POSE_INTERVAL_NS/1e6)
 
 
-def run(home, output, destination, drive, frame):
+def write_sample(stage, home, drive, frame):
     catalog,group,cache,paths = acquire_group(home,drive,frame)
     volume,class_info,label_hash = image_label_source(cache,frame,drive)
-    if not destination.is_dir():
-        raise ValueError("Choose an existing training sample folder")
     calibration = matrix_rows(cache / "calib_cam_to_pose.txt",("image_00","image_02","image_03"))
     lidar = read_lidar(group,paths)
+    refs = stage / "calibration"
+    refs.mkdir()
+    for asset in catalog["calibration"]:
+        copyfile(paths[asset["file"]],refs/asset["file"])
+    views = [write_view(stage,camera,group,paths,cache,calibration,volume,lidar)
+             for camera in CAMERA_STREAMS if camera in group]
+    capture = catalog["capture_indices"][str(frame)]
+    lidar_asset = group.get("lidar")
+    lidar_name = None
+    if lidar_asset:
+        lidar_name = "lidar.bin"
+        copyfile(paths[lidar_asset["file"]],stage/lidar_name)
+    report = dict(type="OccTrack360ImageLabels",schema_version=1,dataset=catalog["dataset"],
+                  revision=catalog["revision"],scene=catalog["scene"],drive=drive,recorded_frame=frame,
+                  capture_frame=capture,voxel_label_sha256=label_hash,lidar_file=lidar_name,
+                  lidar_sha256=group.get("lidar",{}).get("sha256"),calibration=catalog["calibration"],
+                  ego_motion=save_ego_motion(stage,cache.parent,drive,capture),
+                  classes=class_info["labels"],
+                  label_method="Published camera-visible voxel centers projected using the KITTI-360 calibration",
+                  projected_cell_px=CELL_PIXELS,occlusion_tolerance_m=OCCLUSION_TOLERANCE_M,max_range_m=MAX_RANGE,
+                  bounding_boxes="Bounds of projected samples, xyxy with exclusive maximum",
+                  labelled_pixels=sum(view["labelled_pixels"] for view in views),views=views)
+    (stage / "report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+    return report
+
+
+def run(home, output, destination, drive, frame):
+    if not destination.is_dir():
+        raise ValueError("Choose an existing training sample folder")
     output.parent.mkdir(parents=True,exist_ok=True)
     target = destination / f"OccTrack360-sample-{drive:02}-{frame:06}-{uuid4().hex[:8]}"
     with (
@@ -90,29 +117,7 @@ def run(home, output, destination, drive, frame):
         TemporaryDirectory(prefix=".occtrack360-report-",dir=output.parent) as temporary_report,
     ):
         stage = Path(temporary)
-        refs = stage / "calibration"
-        refs.mkdir()
-        for asset in catalog["calibration"]:
-            copyfile(paths[asset["file"]],refs/asset["file"])
-        views = [write_view(stage,camera,group,paths,cache,calibration,volume,lidar)
-                 for camera in CAMERA_STREAMS if camera in group]
-        capture = catalog["capture_indices"][str(frame)]
-        lidar_asset = group.get("lidar")
-        lidar_name = None
-        if lidar_asset:
-            lidar_name = "lidar.bin"
-            copyfile(paths[lidar_asset["file"]],stage/lidar_name)
-        report = dict(type="OccTrack360ImageLabels",schema_version=1,dataset=catalog["dataset"],
-                      revision=catalog["revision"],scene=catalog["scene"],drive=drive,recorded_frame=frame,
-                      capture_frame=capture,voxel_label_sha256=label_hash,lidar_file=lidar_name,
-                      lidar_sha256=group.get("lidar",{}).get("sha256"),calibration=catalog["calibration"],
-                      ego_motion=save_ego_motion(stage,cache.parent,drive,capture),
-                      classes=class_info["labels"],
-                      label_method="Published camera-visible voxel centers projected using the KITTI-360 calibration",
-                      projected_cell_px=CELL_PIXELS,occlusion_tolerance_m=OCCLUSION_TOLERANCE_M,max_range_m=MAX_RANGE,
-                      bounding_boxes="Bounds of projected samples, xyxy with exclusive maximum",
-                      labelled_pixels=sum(view["labelled_pixels"] for view in views),views=views)
-        (stage / "report.json").write_text(json.dumps(report,indent=2,allow_nan=False)+"\n",encoding="utf-8")
+        report = write_sample(stage,home,drive,frame)
         local = Path(temporary_report)
         (local / "report.json").write_text(json.dumps(report | {"export_path":str(target)},indent=2,allow_nan=False)+"\n",
                                           encoding="utf-8")

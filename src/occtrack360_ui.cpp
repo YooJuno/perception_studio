@@ -68,7 +68,7 @@ struct Recording {
   std::vector<Track> tracks;
   std::unordered_map<unsigned,Class> classes;
   std::unordered_set<std::uint32_t> trackIds;
-  std::vector<int> rawFrames;
+  std::vector<int> rawFrames, cameraLidarFrames;
   std::vector<OccTrack360CameraFrame> cameraFrames;
   bool hasWorldPoses{};
 };
@@ -169,8 +169,10 @@ Recording ReadRecording(const fs::path& file, const Drive& drive)
       const int ordinal = static_cast<int>(result.frames.size())-1;
       const bool raw = assets->contains("lidar");
       if (raw) result.rawFrames.push_back(ordinal+1);
-      if (assets->contains("front") || assets->contains("left") || assets->contains("right"))
+      if (assets->contains("front") || assets->contains("left") || assets->contains("right")) {
         result.cameraFrames.push_back({ordinal,scan,raw});
+        if (raw) result.cameraLidarFrames.push_back(ordinal+1);
+      }
     }
     previous = time;
   }
@@ -528,7 +530,8 @@ std::optional<OccTrack360OdometrySelection> DrawRecording(const Recording& data,
   DrawOccTrack360Sensors(home,drives[chosenDrive].id,frame,data.cameraFrames,track);
   ImGui::EndDisabled();
   if (data.hasWorldPoses)
-    DrawOccTrack360PointExport(home,data.folder / "report.json",frame+1,static_cast<int>(data.frames.size()),data.rawFrames);
+    DrawOccTrack360PointExport(home,data.folder / "report.json",frame+1,static_cast<int>(data.frames.size()),
+                               data.rawFrames,data.cameraLidarFrames);
   if (mode == ViewMode::StaticMap) {
     if (staticMap.Active()) ImGui::TextDisabled("Building the static map…");
     else if (!staticMap.Error().empty()) {

@@ -369,7 +369,9 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Static map → 2D map…**에서 도로의 지역별 높이를 기준으로 장애물 높이 범위를 지정. 흰색은 라벨로 확인한 도로·주차면, 검은색은 높이 범위에 들어온 고정 장애물, 회색은 도로 근거가 부족하거나 높이가 겹친 셀. 기본 장애물 높이 0.20–1.65m. **Save map…**으로 40cm 격자 PGM과 ROS 2 Nav2용 YAML을 저장. [Nav2 지도 모드와 임계값](https://docs.nav2.org/rolling/tutorials/general_tutorials/navigation2_with_keepout_filter/navigation2_with_keepout_filter/)
 
-**Export labels…**에서 프레임 범위와 저장 폴더를 선택. 원본 Velodyne의 XYZI를 그대로 저장하고, 해당 점이 들어간 공식 복셀의 클래스·인스턴스 ID와 카메라 마스크를 NPZ에 기록. 라벨 유효 여부, 원본 촬영 번호, 재생 시각, LiDAR 자세도 함께 저장. 원본 스캔이 공개된 프레임만 내보내며, 빠진 스캔 번호는 결과의 `report.json`에 기록.
+**Export dataset… → LiDAR point labels**에서 프레임 범위와 저장 폴더를 선택. 원본 Velodyne의 XYZI를 그대로 저장하고, 해당 점이 들어간 공식 복셀의 클래스·인스턴스 ID와 카메라 마스크를 NPZ에 기록. 라벨 유효 여부, 원본 촬영 번호, 재생 시각, LiDAR 자세도 함께 저장. 원본 스캔이 공개된 프레임을 내보내고, 빠진 스캔 번호는 결과의 `report.json`에 기록.
+
+**Export dataset… → Camera + LiDAR samples**에서 같은 범위의 학습 샘플을 일괄 저장. 원본 영상과 LiDAR가 모두 공개된 프레임을 모아 투영 라벨과 자차 자세를 저장하고, `samples.jsonl`에 촬영 번호·시각·카메라·샘플 경로를 기록.
 
 **Fill static labels from adjacent scans**를 켜면 바로 앞뒤 프레임을 공식 자세로 정합해, 두 프레임에서 같은 정적 클래스가 확인되는 미라벨 점을 채움. 차량·보행자 주변은 보완 대상에서 제외. NPZ의 `semantic_evidence`에서 미라벨(0), 현재 프레임 원본 라벨(1), 앞뒤 프레임으로 보완한 라벨(2)을 구분.
 

@@ -1,6 +1,7 @@
 """Sample the published KITTI-360 trajectory in the current Velodyne frame."""
 
 import json
+from functools import lru_cache
 from urllib.parse import quote
 
 import cv2
@@ -83,7 +84,8 @@ def preview_ego_path(motion):
     ])
 
 
-def recorded_ego_path(folder, drive, anchor):
+@lru_cache(maxsize=2)
+def recorded_poses(folder, drive):
     catalog = json.loads(catalog_path(drive).read_bytes())
     base = f"https://huggingface.co/datasets/{catalog['dataset']}/resolve/{catalog['revision']}/"
     artifacts = {row["file"]:(base+quote(row["member"],safe="/"),None,row["bytes"],row["sha256"])
@@ -101,4 +103,8 @@ def recorded_ego_path(folder, drive, anchor):
     if (np.diff(stamps) <= 0).any():
         raise ValueError("The KITTI-360 pose clock is not ordered")
     poses = rows[:,1:].reshape(-1,4,4) @ rectified_camera_from_velodyne(folder)
-    return sample_path(stamps,captures,poses,anchor)
+    return stamps,captures,poses
+
+
+def recorded_ego_path(folder, drive, anchor):
+    return sample_path(*recorded_poses(folder,drive),anchor)

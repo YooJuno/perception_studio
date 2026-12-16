@@ -17,10 +17,12 @@ namespace perception {
 namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
+enum class ExportKind { PointLabels, TrainingSamples };
 struct ExportRequest {
   fs::path home,source;
   std::array<int,3> range;
   bool adjacent;
+  ExportKind kind;
 };
 FusionReportJob job;
 lidar_viewer::FileDialog picker;
@@ -30,6 +32,7 @@ Json result;
 std::string error;
 int suggestedFrame{};
 bool adjacent{};
+ExportKind kind = ExportKind::PointLabels;
 }
 
 void PollOccTrack360PointExport()
@@ -39,7 +42,9 @@ void PollOccTrack360PointExport()
       const auto request = std::exchange(pending,std::nullopt);
       if (!picked->error.empty()) throw std::runtime_error(picked->error);
       if (request && !picked->path.empty()) {
-        job.StartOccTrack360PointExport(request->home,request->source,picked->path,request->range,request->adjacent);
+        if (request->kind == ExportKind::TrainingSamples)
+          job.StartOccTrack360TrainingExport(request->home,request->source,picked->path,request->range);
+        else job.StartOccTrack360PointExport(request->home,request->source,picked->path,request->range,request->adjacent);
         result = nullptr;
         error.clear();
       }
@@ -47,7 +52,8 @@ void PollOccTrack360PointExport()
     if (const auto report = job.Poll()) {
       std::ifstream stream(*report);
       auto parsed = Json::parse(stream);
-      if (parsed.at("type") != "OccTrack360PointLabels" || parsed.at("schema_version") != 1)
+      const auto& type = parsed.at("type");
+      if ((type != "OccTrack360PointLabels" && type != "OccTrack360TrainingSet") || parsed.at("schema_version") != 1)
         throw std::runtime_error("Invalid OccTrack360 export report");
       result = std::move(parsed);
     }
@@ -55,15 +61,17 @@ void PollOccTrack360PointExport()
 }
 
 void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, int frame, int frameCount,
-                               const std::vector<int>& rawFrames)
+                               const std::vector<int>& rawFrames, const std::vector<int>& pairs)
 {
-  constexpr auto title = "Export OccTrack360 point labels";
-  SameLineIfFits("Export labels…");
+  constexpr auto title = "Export OccTrack360 dataset";
+  SameLineIfFits("Export dataset…");
   ImGui::BeginDisabled(home.empty() || rawFrames.empty());
-  if (ImGui::Button("Export labels…")) {
+  if (ImGui::Button("Export dataset…")) {
     if (!job.Active()) {
-      auto nearest = std::lower_bound(rawFrames.begin(),rawFrames.end(),frame);
-      if (nearest != rawFrames.begin() && (nearest == rawFrames.end() || frame-*(nearest-1) < *nearest-frame)) --nearest;
+      if (pairs.empty()) kind = ExportKind::PointLabels;
+      const auto& candidates = kind == ExportKind::TrainingSamples ? pairs : rawFrames;
+      auto nearest = std::lower_bound(candidates.begin(),candidates.end(),frame);
+      if (nearest != candidates.begin() && (nearest == candidates.end() || frame-*(nearest-1) < *nearest-frame)) --nearest;
       const int available = *nearest;
       range = {available,available,1};
       suggestedFrame = available == frame ? 0 : available;
@@ -83,8 +91,20 @@ void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, in
     if (ImGui::Button("Cancel export")) job.Cancel();
   } else {
     ImGui::BeginDisabled(picker.Active());
+    if (ImGui::RadioButton("LiDAR point labels",kind == ExportKind::PointLabels)) {
+      kind = ExportKind::PointLabels;
+      suggestedFrame = 0;
+    }
+    SameLineIfFits("Camera + LiDAR samples");
+    ImGui::BeginDisabled(pairs.empty());
+    if (ImGui::RadioButton("Camera + LiDAR samples",kind == ExportKind::TrainingSamples)) {
+      kind = ExportKind::TrainingSamples;
+      suggestedFrame = 0;
+    }
+    ImGui::EndDisabled();
+    const bool training = kind == ExportKind::TrainingSamples;
     if (suggestedFrame && range[0] == suggestedFrame && range[1] == suggestedFrame)
-      ImGui::TextDisabled("Frame %d has raw LiDAR closest to the current selection.",suggestedFrame);
+      ImGui::TextDisabled("Nearest available frame %d",suggestedFrame);
     constexpr const char* labels[]{"First frame","Last frame","Step"};
     for (std::size_t index = 0; index < range.size(); ++index) {
       if (index) SameLineIfFits("000000000000000");
@@ -92,19 +112,23 @@ void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, in
       ImGui::InputInt(labels[index],&range[index],0,0);
     }
     const bool valid = range[0] >= 1 && range[1] >= range[0] && range[1] <= frameCount && range[2] >= 1;
-    const auto available = valid ? std::count_if(rawFrames.begin(),rawFrames.end(),[](int candidate) {
+    const auto& candidates = training ? pairs : rawFrames;
+    const auto available = valid ? std::count_if(candidates.begin(),candidates.end(),[](int candidate) {
       return candidate >= range[0] && candidate <= range[1] && (candidate-range[0])%range[2] == 0;
     }) : 0;
     const int requested = valid ? (range[1]-range[0])/range[2]+1 : 0;
-    if (valid) ImGui::TextDisabled("%td / %d selected frames have raw LiDAR",available,requested);
+    if (valid) ImGui::TextDisabled("%td / %d selected frames have %s",available,requested,
+                                  training ? "camera and LiDAR" : "raw LiDAR");
     else ImGui::TextDisabled("Use frame numbers from 1 to %d",frameCount);
-    ImGui::Checkbox("Fill static labels from adjacent scans",&adjacent);
-    ImGui::SetItemTooltip("Fill an unlabelled return when both nearby scans agree on its static class.");
+    if (!training) {
+      ImGui::Checkbox("Fill static labels from adjacent scans",&adjacent);
+      ImGui::SetItemTooltip("Fill an unlabelled return when both nearby scans agree on its static class.");
+    }
     ImGui::BeginDisabled(available == 0);
     if (ImGui::Button("Choose folder and export…")) {
       try {
         picker.OpenDirectory(home);
-        pending = ExportRequest{home,source,range,adjacent};
+        pending = ExportRequest{home,source,range,adjacent,kind};
         error.clear();
       } catch (const std::exception& problem) { error = problem.what(); }
     }
@@ -113,10 +137,16 @@ void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, in
   }
   std::error_code comparison;
   if (!result.is_null() && fs::equivalent(fs::u8path(result.at("source_recording").get<std::string>()),source,comparison)) {
-    ImGui::Text("Exported frames %zu  ·  Labelled returns %zu",result.at("frames").size(),result.at("labelled_count").get<std::size_t>());
-    if (result.value("adjacent_static_labels",false))
-      ImGui::TextDisabled("%zu original labels  ·  %zu filled from adjacent scans",
-                          result.at("direct_labelled_count").get<std::size_t>(),result.at("recovered_static_count").get<std::size_t>());
+    if (result.at("type") == "OccTrack360TrainingSet") {
+      ImGui::Text("Saved %d samples  ·  %d camera views",result.at("samples").get<int>(),result.at("camera_views").get<int>());
+      ImGui::TextDisabled("%d complete future paths  ·  %zu unavailable pairs",
+                          result.at("complete_future_paths").get<int>(),result.at("skipped_scans").size());
+    } else {
+      ImGui::Text("Exported frames %zu  ·  Labelled returns %zu",result.at("frames").size(),result.at("labelled_count").get<std::size_t>());
+      if (result.value("adjacent_static_labels",false))
+        ImGui::TextDisabled("%zu original labels  ·  %zu filled from adjacent scans",
+                            result.at("direct_labelled_count").get<std::size_t>(),result.at("recovered_static_count").get<std::size_t>());
+    }
     ImGui::TextWrapped("%s",result.at("export_path").get_ref<const std::string&>().c_str());
     if (ImGui::SmallButton("Copy dataset folder"))
       ImGui::SetClipboardText(result.at("export_path").get_ref<const std::string&>().c_str());

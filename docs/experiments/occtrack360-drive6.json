@@ -37,5 +37,7 @@
   "training_sample_scan_385": {"sample_interval_s":0.25,"valid_past_poses":4,"valid_future_poses":12,
                                "position_at_3s_in_anchor_lidar_m":[7.074,4.116,0.326],
                                "exported_original_velodyne_file":true},
+  "training_set_export": {"requested_frame_ordinals":[50,59],"saved_samples":7,"camera_views":16,
+                           "labelled_pixels":74749,"complete_future_paths":7,"unavailable_pairs":[360,365,375]},
   "sensor_projection_scan_100": {"available_views":["left","right"],"lidar_points":0}
 }

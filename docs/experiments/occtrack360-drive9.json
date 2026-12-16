@@ -30,6 +30,9 @@
                                "unavailable_offsets_s":[0.25,0.5,0.75],
                                "position_at_3s_in_anchor_lidar_m":[9.627,0.275,0.069],
                                "exported_original_velodyne_file":true},
+  "training_set_export_in_app": {"requested_frame_ordinals":[166,172],"saved_samples":2,"camera_views":3,
+                                  "labelled_pixels":8629,"complete_future_paths":1,
+                                  "unavailable_pairs":[910,915,920,925,930]},
   "verified_sensor_frames": [
     {"label_scan": 905, "original_capture": 991, "lidar_points": 119793, "track": 26061, "front_label_cells": 672, "left_label_cells": 499},
     {"label_scan": 1245, "original_capture": 1335, "lidar_points": 121014, "track": 24001, "front_label_cells": 5, "left_label_cells": 5}
