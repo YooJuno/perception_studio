@@ -39,6 +39,7 @@ public:
   void StartParkOccAvm(const std::filesystem::path& home);
   void StartParkOccOdometry(const std::filesystem::path& home, const std::filesystem::path& runs);
   void StartOccTrack360(const std::filesystem::path& home);
+  void StartOccTrack360StaticMap(const std::filesystem::path& source, const std::filesystem::path& runs);
   void StartOccTrack360Sensors(const std::filesystem::path& home, int frame, std::uint32_t track);
   void StartParkOccCameraProjection(const std::filesystem::path& home, const std::filesystem::path& manifest,
                                    int frame, const std::string& digest);

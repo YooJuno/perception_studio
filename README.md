@@ -359,7 +359,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 고른 인스턴스를 카메라에서 확인하려면 **Camera + LiDAR… → Selected track label**에서 원본 가시 영역 라벨을 표시. **Track LiDAR returns**에서 같은 ID의 라벨 복셀에 들어온 해당 스캔의 반사점을 표시.
 
-**Fixed frame**을 켜면 첫 스캔의 LiDAR 위치를 원점으로 사용해 KITTI-360의 세계 좌표계에서 주행을 재생. 스캔과 인스턴스 관측이 같은 지도 좌표계에 놓이고, LiDAR 위치·방향과 지금까지 이동한 경로를 표시.
+재생 화면의 좌표계 메뉴에서 **Fixed frame**을 고르면 첫 스캔의 LiDAR 위치를 원점으로 고정. 스캔과 인스턴스 관측을 KITTI-360 세계 좌표계에 정렬하고, LiDAR 위치·방향과 이동 경로를 표시. **Static map**에서 두 프레임 이상에 등장한 도로·건물·식생 라벨을 40cm 셀로 모아 고정 배경으로 표시. 차량과 보행자는 현재 프레임의 인스턴스 라벨을 사용.
 
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 

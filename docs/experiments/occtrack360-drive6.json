@@ -16,6 +16,8 @@
                   "checked_instance_id":26024,"checked_scan":480,"observed_positions_through_scan":38},
   "fixed_frame": {"origin_scan":100,"axes":"KITTI-360 world","lidar_path_length_m":291.777,
                   "position_at_scan_385_m":[-91.952,145.176,18.537],"heading_at_scan_385_deg":135.520},
+  "static_map": {"input_label_frames":96,"resolution_m":0.4,"minimum_label_frames":2,"static_cells":517451,
+                 "road_cells":78608,"building_cells":188495,"vegetation_cells":218619,"tracked_voxels_at_scan_385":6008},
   "checked_original_volumes": [100, 205, 575],
   "original_capture_indices": [197, 724],
   "capture_index_source": "Published kitti_360_match.txt; all 96 voxel ego2global matrices matched the aligned KITTI-360 camera pose rows",

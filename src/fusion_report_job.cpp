@@ -168,6 +168,11 @@ void FusionReportJob::StartOccTrack360(const fs::path& home)
   StartReport(home, home / "occtrack360/runs", {}, "occtrack360_sequence.py");
 }
 
+void FusionReportJob::StartOccTrack360StaticMap(const fs::path& source, const fs::path& runs)
+{
+  StartReport(source,runs,{},"occtrack360_static_map.py");
+}
+
 void FusionReportJob::StartOccTrack360Sensors(const fs::path& home, int frame, std::uint32_t track)
 {
   StartReport(home, home / "occtrack360/sensor-runs", {"--frame", std::to_string(frame), "--track", std::to_string(track)},

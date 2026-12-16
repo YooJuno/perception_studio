@@ -1,5 +1,6 @@
 #include "occtrack360_ui.hpp"
 #include "occtrack360_sensor_ui.hpp"
+#include "occtrack360_static_map.hpp"
 
 #include "fusion_report_job.hpp"
 #include "label_scene_viewport.hpp"
@@ -14,6 +15,7 @@
 #include <nlohmann/json.hpp>
 #include <stdexcept>
 #include <unordered_map>
+#include <unordered_set>
 #include <utility>
 
 namespace perception {
@@ -52,6 +54,7 @@ struct Recording {
   std::vector<Frame> frames;
   std::vector<Track> tracks;
   std::unordered_map<unsigned,Class> classes;
+  std::unordered_set<std::uint32_t> trackIds;
   bool hasWorldPoses{};
 };
 
@@ -62,14 +65,17 @@ struct Voxel {
 };
 
 FusionReportJob job;
+OccTrack360StaticMap staticMap;
 std::optional<Recording> recording;
 std::string error;
-bool show{}, playing{}, onlyTrack{}, trail{true}, fixedFrame{};
+enum class ViewMode { Lidar, Fixed, StaticMap };
+ViewMode mode = ViewMode::Lidar;
+bool show{}, playing{}, onlyTrack{}, trail{true};
 int frame{}, loadedFrame{-1}, selectedTrack{-1}, visibility{};
 double playClock{}, playTime{};
 ImGuiTextFilter trackFilter;
 std::vector<Voxel> voxels;
-std::size_t visibleVoxels{}, shownPositions{};
+std::size_t visibleVoxels{}, shownPositions{}, shownMapCells{};
 render::Scene scene;
 render::Camera camera = initial;
 render::Camera fixedCamera;
@@ -154,6 +160,7 @@ Recording ReadRecording(const fs::path& file)
       if (positions.size() != frames.size()) throw std::runtime_error("OccTrack360 trajectory length differs from the track interval");
     }
     result.tracks.push_back({id,type.name + " #" + std::to_string(id),std::move(frames),std::move(positions)});
+    result.trackIds.insert(id);
   }
   return result;
 }
@@ -161,9 +168,11 @@ Recording ReadRecording(const fs::path& file)
 void LoadRecording(const fs::path& file)
 {
   recording = ReadRecording(file);
+  staticMap.Reset(file);
   frame = 0;
   loadedFrame = selectedTrack = -1;
-  playing = onlyTrack = fixedFrame = false;
+  playing = onlyTrack = false;
+  mode = ViewMode::Lidar;
   visibility = 0;
   camera = initial;
   if (recording->hasWorldPoses) fixedCamera = FitFixedView(*recording);
@@ -220,7 +229,7 @@ studio::Vec3 InSensorFrame(const std::array<double,16>& pose, const std::array<d
   return {pose[0]*x+pose[4]*y+pose[8]*z,pose[1]*x+pose[5]*y+pose[9]*z,pose[2]*x+pose[6]*y+pose[10]*z};
 }
 
-void AddTrail(const Recording& input, const Track& track)
+void AddTrail(const Recording& input, const Track& track, bool fixedFrame)
 {
   const auto& current = input.frames.at(frame);
   if (!current.worldFromVelodyne || track.worldPositions.empty()) return;
@@ -256,19 +265,74 @@ void AddSensorPath(const Recording& input, studio::Vec3 origin, const std::array
                    TransformPoint(pose,{-1.4,-1.65,.35}),sensorColor);
 }
 
+void DrawTopViewPath(const Recording& input, const render::Camera& view)
+{
+  const auto low = ImGui::GetItemRectMin();
+  const auto high = ImGui::GetItemRectMax();
+  const ImVec2 center{.5f*(low.x+high.x),.5f*(low.y+high.y)};
+  const double scale = (high.y-low.y)/(2.*view.distance*render::TopViewHalfHeightScale);
+  const auto origin = SensorPosition(*input.frames.front().worldFromVelodyne);
+  const auto project = [&](studio::Vec3 world) {
+    const auto point = render::Sub(render::Sub(world,origin),view.target);
+    return ImVec2{center.x-static_cast<float>(point.y*scale),center.y-static_cast<float>(point.x*scale)};
+  };
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->PushClipRect(low,high,true);
+  std::vector<ImVec2> path;
+  path.reserve(frame+1);
+  for (int index = 0; index <= frame; ++index)
+    path.push_back(project(SensorPosition(*input.frames[index].worldFromVelodyne)));
+  if (path.size() > 1) {
+    draw->AddPolyline(path.data(),static_cast<int>(path.size()),IM_COL32(10,17,26,230),ImDrawFlags_None,4.f);
+    draw->AddPolyline(path.data(),static_cast<int>(path.size()),IM_COL32(126,215,255,255),ImDrawFlags_None,1.8f);
+  }
+  if (trail && selectedTrack >= 0) {
+    const auto& selected = input.tracks.at(selectedTrack);
+    int previous = -1;
+    ImVec2 last{};
+    for (std::size_t index = 0; index < selected.worldPositions.size() && selected.frames[index] <= frame; ++index) {
+      const auto& position = selected.worldPositions[index];
+      const auto point = project({position[0],position[1],position[2]});
+      const int observed = selected.frames[index];
+      if (previous >= 0 && observed == previous+1 && input.frames[observed].time-input.frames[previous].time <= 1.2)
+        draw->AddLine(last,point,IM_COL32(255,235,111,255),1.8f);
+      draw->AddCircleFilled(point,2.2f,IM_COL32(255,235,111,255));
+      previous = observed;
+      last = point;
+    }
+  }
+  const auto& pose = *input.frames[frame].worldFromVelodyne;
+  const double planar = std::hypot(pose[0],pose[4]);
+  const auto position = path.back();
+  if (planar > 1e-6) {
+    const ImVec2 dir{static_cast<float>(-pose[4]/planar),static_cast<float>(-pose[0]/planar)};
+    const ImVec2 tip{position.x+9.f*dir.x,position.y+9.f*dir.y};
+    const ImVec2 left{position.x-5.f*dir.x-5.f*dir.y,position.y-5.f*dir.y+5.f*dir.x};
+    const ImVec2 right{position.x-5.f*dir.x+5.f*dir.y,position.y-5.f*dir.y-5.f*dir.x};
+    draw->AddTriangleFilled(tip,left,right,IM_COL32(79,220,255,255));
+    draw->AddTriangle(tip,left,right,IM_COL32(8,25,38,255),1.25f);
+  } else draw->AddCircleFilled(position,4.f,IM_COL32(79,220,255,255));
+  draw->PopClipRect();
+}
+
 void UpdateScene(const Recording& input)
 {
   static int prevTrack{-2}, prevVisibility{-1};
-  static bool prevOnly{}, prevTrail{}, prevFixed{};
+  static bool prevOnly{}, prevTrail{}, prevStatic{};
+  static ViewMode prevMode = ViewMode::Lidar;
+  const auto& background = staticMap.Background();
+  const bool fixedFrame = mode != ViewMode::Lidar;
+  const bool hasStatic = mode == ViewMode::StaticMap && !background.empty();
   if (loadedFrame == frame && prevTrack == selectedTrack && prevVisibility == visibility &&
-      prevOnly == onlyTrack && prevTrail == trail && prevFixed == fixedFrame) return;
+      prevOnly == onlyTrack && prevTrail == trail && prevMode == mode && prevStatic == hasStatic) return;
   if (loadedFrame != frame) ReadVoxels(input,frame);
   prevTrack = selectedTrack;
   prevVisibility = visibility;
   prevOnly = onlyTrack;
   prevTrail = trail;
-  prevFixed = fixedFrame;
-  const unsigned mask = visibility > 0 ? 1U << (visibility-1) : 0;
+  prevMode = mode;
+  prevStatic = hasStatic;
+  const unsigned mask = mode != ViewMode::StaticMap && visibility > 0 ? 1U << (visibility-1) : 0;
   const auto focused = selectedTrack < 0 ? 0 : input.tracks.at(selectedTrack).id;
   studio::Vec3 origin{};
   std::array<double,16> pose{};
@@ -282,10 +346,13 @@ void UpdateScene(const Recording& input)
   scene.points.clear();
   scene.lines.clear();
   scene.triangles.clear();
-  scene.points.reserve(voxels.size());
+  if (hasStatic && !(onlyTrack && focused)) scene.points.assign(background.begin(),background.end());
+  shownMapCells = scene.points.size();
+  scene.points.reserve(shownMapCells+voxels.size());
   for (const auto& voxel : voxels) {
     const bool chosen = focused && voxel.track == focused;
     if ((mask && !(voxel.flags & mask)) || (onlyTrack && focused && !chosen)) continue;
+    if (hasStatic && !input.trackIds.count(voxel.track)) continue;
     const auto position = studio::Vec3{input.origin[0]+(voxel.x+.5f)*input.voxel,
                                        input.origin[1]+(voxel.y+.5f)*input.voxel,
                                        input.origin[2]+(voxel.z+.5f)*input.voxel};
@@ -294,12 +361,18 @@ void UpdateScene(const Recording& input)
     else if (focused) color = {.3f*color.r,.3f*color.g,.3f*color.b,1.f};
     scene.points.push_back(render::V(fixedFrame ? TransformPoint(pose,position) : position,color));
   }
-  visibleVoxels = scene.points.size();
+  visibleVoxels = scene.points.size()-shownMapCells;
   shownPositions = 0;
-  if (trail && selectedTrack >= 0) AddTrail(input,input.tracks.at(selectedTrack));
+  if (trail && selectedTrack >= 0) AddTrail(input,input.tracks.at(selectedTrack),fixedFrame);
   if (fixedFrame) AddSensorPath(input,origin,pose);
   else render::Line(scene,{0,0,0},{3,0,0},{.96f,.36f,.32f,1});
   ++scene.revision;
+}
+
+void OpenStaticMap(const Recording& data, const fs::path& home)
+{
+  const auto runs = home / "occtrack360/static-map-runs" / data.folder.parent_path().filename();
+  staticMap.Open(runs,Latest(runs));
 }
 
 void SeekTrack(const Recording& data)
@@ -369,28 +442,50 @@ void DrawRecording(const Recording& data, ImGuiViewport* viewport, const fs::pat
   ImGui::Text("Drive 06 · Scan %06d · %.1f s",data.frames.at(frame).source,data.frames.at(frame).time);
   ImGui::SetItemTooltip("Original KITTI-360 capture %010d", data.frames.at(frame).capture);
   if (data.hasWorldPoses) {
-    SameLineIfFits("Fixed frame");
-    ImGui::Checkbox("Fixed frame",&fixedFrame);
-    ImGui::SetItemTooltip("Keep the scene in KITTI-360 world coordinates and move the LiDAR pose.");
+    SameLineIfFits("000000000000000");
+    ImGui::SetNextItemWidth(132.f);
+    constexpr const char* modes[]{"LiDAR frame","Fixed frame","Static map"};
+    if (ImGui::BeginCombo("##OccTrack360 map view",modes[static_cast<int>(mode)])) {
+      if (ImGui::Selectable(modes[0],mode == ViewMode::Lidar)) mode = ViewMode::Lidar;
+      if (ImGui::Selectable(modes[1],mode == ViewMode::Fixed)) mode = ViewMode::Fixed;
+      ImGui::BeginDisabled(home.empty());
+      if (ImGui::Selectable(modes[2],mode == ViewMode::StaticMap)) {
+        mode = ViewMode::StaticMap;
+        OpenStaticMap(data,home);
+      }
+      ImGui::EndDisabled();
+      ImGui::EndCombo();
+    }
   }
-  constexpr const char* views[]{"All labelled voxels", "Camera-visible voxels", "Left fisheye frustum", "Right fisheye frustum", "Front camera frustum"};
-  ImGui::SetNextItemWidth(174.f);
-  ImGui::Combo("##OccTrack360 visibility",&visibility,views,IM_ARRAYSIZE(views));
-  SameLineIfFits("00000000000000000000");
+  if (mode != ViewMode::StaticMap) {
+    constexpr const char* views[]{"All labelled voxels", "Camera-visible voxels", "Left fisheye frustum", "Right fisheye frustum", "Front camera frustum"};
+    ImGui::SetNextItemWidth(174.f);
+    ImGui::Combo("##OccTrack360 visibility",&visibility,views,IM_ARRAYSIZE(views));
+    SameLineIfFits("00000000000000000000");
+  }
   SeekTrack(data);
   SameLineIfFits("Top view");
-  auto& viewCamera = fixedFrame ? fixedCamera : camera;
+  auto& viewCamera = mode == ViewMode::Lidar ? camera : fixedCamera;
   ImGui::Checkbox("Top view",&viewCamera.top);
   UpdateScene(data);
   if (!renderer) renderer = render::CreateOpenGLRenderer();
   DrawLabelSceneViewport(*renderer,scene,viewCamera,{ImGui::GetContentRegionAvail().x,viewport->WorkSize.y*.57f});
-  if (shownPositions) ImGui::TextDisabled("%zu voxels shown  ·  %zu observed positions",visibleVoxels,shownPositions);
+  if (mode != ViewMode::Lidar && viewCamera.top && ImGui::IsItemVisible()) DrawTopViewPath(data,viewCamera);
+  if (shownMapCells) ImGui::TextDisabled("%zu static cells  ·  %zu tracked voxels",shownMapCells,visibleVoxels);
+  else if (shownPositions) ImGui::TextDisabled("%zu voxels shown  ·  %zu observed positions",visibleVoxels,shownPositions);
   else ImGui::TextDisabled("%zu voxels shown  ·  20 cm cells",visibleVoxels);
   SameLineIfFits("Camera + LiDAR…");
   ImGui::BeginDisabled(playing || home.empty());
   const auto track = selectedTrack < 0 ? 0U : data.tracks.at(selectedTrack).id;
   DrawOccTrack360Sensors(home,data.frames.at(frame).source,track);
   ImGui::EndDisabled();
+  if (mode == ViewMode::StaticMap) {
+    if (staticMap.Active()) ImGui::TextDisabled("Building the static map…");
+    else if (!staticMap.Error().empty()) {
+      ImGui::TextWrapped("%s",staticMap.Error().c_str());
+      if (ImGui::SmallButton("Retry static map")) OpenStaticMap(data,home);
+    }
+  }
 }
 }
 
@@ -399,6 +494,7 @@ void OpenOccTrack360() { show = true; }
 void DrawOccTrack360(const fs::path& home)
 {
   PollOccTrack360Sensors();
+  staticMap.Poll();
   constexpr auto title = "OccTrack360 occupancy tracking";
   try {
     if (const auto file = job.Poll()) LoadRecording(*file);
@@ -442,6 +538,7 @@ void DrawOccTrack360(const fs::path& home)
 void ReleaseOccTrack360()
 {
   job.Cancel();
+  staticMap.Reset();
   ReleaseOccTrack360Sensors();
   renderer.reset();
   voxels.clear();
