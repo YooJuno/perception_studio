@@ -335,6 +335,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 **Occupancy labels**는 선택한 ParkOcc 프레임의 공식 차량·벽·도로·주차·보행자 복셀을 내려받아 10cm 탑뷰로 표시. 지정한 바닥 상대 높이 안에서 장애물 라벨과 같은 셀 또는 수평 20cm 이내에 들어온 단일 LiDAR 스캔 반사점을 비교. 라벨 바깥의 반사점은 회색으로 표시하고 비교 분모는 라벨이 있는 셀로 한정. [ParkOcc 원본 규격](https://github.com/yty-sky/ParkOcc/blob/15f15ad3df2ce50879b1e2c72819de309c0a2da2/projects/mmdet3d_plugin/datasets/pipelines/loading.py) · [높이 조건별 실측](docs/experiments/parkocc-surround-alignment.json)
 
+같은 창의 **3D ray evidence**에서 LiDAR 원점부터 각 반사점까지 지나간 10cm 복셀을 계산. 차량·벽·보행자의 라벨 복셀을 직접 반사, 반사점 도달 전 통과, 광선 미통과로 표시. 탑뷰는 위에서 겹쳐 보이는 복셀을 열 단위로 표시하며 표는 원본 3D 복셀을 집계. [Amanatides–Woo 복셀 순회](https://www.eecs.yorku.ca/~amana/research/grid.pdf)
+
 **주차 사진** · [Tongji PS2.0](https://cslinzhang.github.io/deepps/)의 어안 카메라 4대 합성 영상. 최초 실행 때 모델 소스, 가중치, 테스트 자료를 해시로 검증. 약 733 MB 이내, 실행 환경 별도. Quick test는 조건별 2장씩 12장. 모델 원본은 별도 폴더에 설치. 같은 2,338장, 정답 2,168개에서 입구 양 끝점을 각각 10 px 이내로 일대일 대응한 Studio 측정값.
 
 | 검출기 | 정밀도 | 재현율 | 사선 구획 | 점유 상태 일치 | 빈자리 오판 |

@@ -16,9 +16,11 @@ from studio_surround import local_file
 if __package__:
     from .nuscenes_download import install_lock
     from .parking_parkocc import ROOT, REPOSITORY, acquire_members, floor_from_lidar, lidar_points
+    from .parkocc_ray_evidence import trace_voxels
 else:
     from nuscenes_download import install_lock
     from parking_parkocc import ROOT, REPOSITORY, acquire_members, floor_from_lidar, lidar_points
+    from parkocc_ray_evidence import trace_voxels
 
 CLASSES = {1: "Car", 2: "Wall", 3: "Road", 4: "Parking", 5: "Person"}
 OBSTACLES = (1, 2, 5)
@@ -41,13 +43,23 @@ def read_labels(path):
     return arr.astype(np.int32)
 
 
+def outside_vehicle(points):
+    x, y = points[:, :2].T
+    return (abs(x) > 1.1) | (y < -2.7) | (y > 2.3)
+
+
+def within_height(points, plane, heights):
+    x, y, z = points.T
+    relative = z - (x*plane[0]+y*plane[1]+plane[2])
+    return (relative >= heights[0]) & (relative <= heights[1])
+
+
 def compare(labels, xyz, plane, heights):
     # View forward is up and vehicle right is to the right. ParkOcc uses +x left and +y rear.
-    lx, ly, lz = (LOWER + (labels[:, :3]+.5)*VOXEL).T
-    relative = lz - (lx*plane[0]+ly*plane[1]+plane[2])
+    centers = LOWER + (labels[:, :3]+.5)*VOXEL
     rows, cols, classes = labels[:, 1], GRID[0]-1-labels[:, 0], labels[:, 3]
-    outside = (abs(lx) > 1.1) | (ly < -2.7) | (ly > 2.3)
-    band = (relative >= heights[0]) & (relative <= heights[1]) & outside
+    outside = outside_vehicle(centers)
+    band = within_height(centers, plane, heights) & outside
     by_class = np.zeros((len(CLASSES)+1, GRID[1], GRID[0]), dtype=bool)
     by_class[classes[band], rows[band], cols[band]] = True
     # Draw ground class beneath the highest obstacle in an annotated column.
@@ -58,12 +70,8 @@ def compare(labels, xyz, plane, heights):
     np.maximum.at(layer, (rows[upper], cols[upper]), (labels[upper, 2]+1)*8+classes[upper])
     layer %= 8
 
-    x, y, z = xyz.T
-    relative = z - (x*plane[0]+y*plane[1]+plane[2])
-    xy_valid = ((xyz[:, :2] >= LOWER[:2]) & (xyz[:, :2] < LOWER[:2]+np.array(GRID[:2])*VOXEL)).all(axis=1)
-    obstacle = (xy_valid & (z >= LOWER[2]) & (z < LOWER[2] + GRID[2]*VOXEL) &
-                ((abs(x) > 1.1) | (y < -2.7) | (y > 2.3)) &
-                (relative >= heights[0]) & (relative <= heights[1]))
+    inside_grid = ((xyz >= LOWER) & (xyz < LOWER+np.array(GRID)*VOXEL)).all(axis=1)
+    obstacle = inside_grid & outside_vehicle(xyz) & within_height(xyz, plane, heights)
     col, row = np.floor((xyz[obstacle, :2].astype(np.float64)-LOWER[:2])/VOXEL).astype(int).T
     lidar = np.zeros(GRID[:2], dtype=bool)
     lidar[row, GRID[0]-1-col] = True
@@ -89,6 +97,30 @@ def compare(labels, xyz, plane, heights):
     coverage[annotated & ~near] = (139, 155, 244)
     coverage[annotated & near] = (197, 200, 83)
     return semantic, coverage, totals, scores
+
+
+def ray_review(labels, xyz, plane, heights):
+    centers = LOWER + (labels[:, :3]+.5)*VOXEL
+    obstacle = outside_vehicle(centers) & within_height(centers, plane, heights) & np.isin(labels[:, 3], OBSTACLES)
+    cells = labels[obstacle, :3]
+    classes = labels[obstacle, 3]
+    crossed, occupied = trace_voxels(xyz[outside_vehicle(xyz)], LOWER, GRID, VOXEL)
+    traced = crossed[tuple(cells.T)]
+    hit = occupied[tuple(cells.T)]
+
+    counts = []
+    for class_id in (*OBSTACLES, None):
+        mask = classes == class_id if class_id is not None else np.ones(len(classes), dtype=bool)
+        size = int(mask.sum())
+        returns = int((mask & hit).sum())
+        traversed = int((mask & traced).sum())
+        counts.append(dict(name=CLASSES.get(class_id, "Any obstacle"), annotated=size,
+                           hit=returns, crossed=traversed, untraced=size-returns-traversed))
+
+    layer = np.zeros(GRID[:2], dtype=np.uint8)
+    np.maximum.at(layer, (cells[:, 1], GRID[0]-1-cells[:, 0]), 1 + traced.astype(np.uint8) + 2*hit.astype(np.uint8))
+    palette = np.array([BACKGROUND, (101, 84, 70), (87, 169, 248), (197, 200, 83)], dtype=np.uint8)
+    return palette[layer], counts
 
 
 def review(manifest, home, output, frame, expected_digest, heights):
@@ -119,15 +151,16 @@ def review(manifest, home, output, frame, expected_digest, heights):
     xyz = lidar_points(lidar)
     plane, method = floor_from_lidar(xyz)
     semantic, coverage, totals, scores = compare(labels, xyz, plane, heights)
+    ray_view, rays = ray_review(labels, xyz, plane, heights)
     report = dict(type="ParkOccOccupancy", schema_version=1, frame=frame, recorded_frame=sample,
                   source=str(manifest.resolve()), input_digest=digest, dataset_version=catalog["version"],
                   dataset_source=REPOSITORY, annotated_voxels=len(labels), totals=totals, classes=scores,
                   cell_m=VOXEL, near_m=NEAR_METERS, obstacle_height_m=heights, floor_source=method,
-                  floor_plane=plane.tolist(), timestamp_ns=row["time_ns"])
+                  floor_plane=plane.tolist(), timestamp_ns=row["time_ns"], rays=rays)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".parkocc-labels-", dir=output.parent) as directory:
         staging = Path(directory)
-        for panel, image in (("labels", semantic), ("returns", coverage)):
+        for panel, image in (("labels", semantic), ("returns", coverage), ("rays", ray_view)):
             if not cv2.imwrite(str(staging / f"{panel}.png"), image):
                 raise OSError(f"Could not write {panel} image")
         (staging / "report.json").write_text(json.dumps(report, indent=2, allow_nan=False) + "\n", encoding="utf-8")
