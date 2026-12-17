@@ -4665,5 +4665,27 @@
         "map_points": 7303
       }
     }
+  },
+  "interactive_playback": {
+    "scene": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+    "manifest_sha256": "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
+    "frames": 157,
+    "rate": 2,
+    "configuration": "Ubuntu Xvfb. Front-right camera with LiDAR projection. Background inference disabled.",
+    "scope": "One native GUI replay per build. OpenGL uploads were sampled with a monotonic clock; the starting frame was already visible.",
+    "baseline": {
+      "camera_uploads_after_initial_frame": 156,
+      "seconds_first_to_last_playback_upload": 14.41,
+      "median_upload_interval_ms": 85.6,
+      "p95_upload_interval_ms": 132.8,
+      "max_upload_interval_ms": 361.0
+    },
+    "prefetch_and_recorded_clock": {
+      "camera_uploads_after_initial_frame": 156,
+      "seconds_first_to_last_playback_upload": 10.45,
+      "median_upload_interval_ms": 61.0,
+      "p95_upload_interval_ms": 63.8,
+      "max_upload_interval_ms": 461.7
+    }
   }
 }

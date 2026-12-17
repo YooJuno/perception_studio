@@ -1339,17 +1339,21 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
             const auto& style = ImGui::GetStyle();
             const float transport_rows = ImGui::GetContentRegionAvail().x < 430.f ? 3.f : 2.f;
             const float transport_height = transport_rows * ImGui::GetFrameHeightWithSpacing() + style.WindowPadding.y * 2.f;
-            if (ImGui::BeginChild("##PerceptionBody", {0.f, -transport_height - style.ItemSpacing.y})) {
-              DrawControls(datasets);
-              const auto& frame = FrameAt(state.cursor);
-              state.sensors.Draw(frame, state.result ? &*state.result : nullptr, state.selected,
-                                 state.show_reference && state.reference ? &*state.reference : nullptr,
-                                 state.comparison_result ? &*state.comparison_result : nullptr);
+            struct EndChild { ~EndChild() { ImGui::EndChild(); } };
+            {
+              const bool visible = ImGui::BeginChild("##PerceptionBody", {0.f, -transport_height - style.ItemSpacing.y});
+              EndChild end;
+              if (visible) {
+                DrawControls(datasets);
+                const auto& frame = FrameAt(state.cursor);
+                state.sensors.Draw(frame, state.result ? &*state.result : nullptr, state.selected,
+                                   state.show_reference && state.reference ? &*state.reference : nullptr,
+                                   state.comparison_result ? &*state.comparison_result : nullptr);
+              }
             }
-            ImGui::EndChild();
-            if (ImGui::BeginChild("##PlaybackTransport", {0.f, transport_height}, ImGuiChildFlags_Borders))
-              DrawPlaybackTransport();
-            ImGui::EndChild();
+            const bool visible = ImGui::BeginChild("##PlaybackTransport", {0.f, transport_height}, ImGuiChildFlags_Borders);
+            EndChild end;
+            if (visible) DrawPlaybackTransport();
           } else ChooseRecordingButton();
         } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
         ImGui::EndTabItem();
