@@ -4671,7 +4671,7 @@
     "manifest_sha256": "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
     "frames": 157,
     "rate": 2,
-    "configuration": "Ubuntu Xvfb. Front-right camera with LiDAR projection. Background inference disabled.",
+    "configuration": "Ubuntu Xvfb. Automatic forward-facing camera selection with LiDAR projection. Background inference disabled.",
     "scope": "One native GUI replay per build. OpenGL uploads were sampled with a monotonic clock; the starting frame was already visible.",
     "baseline": {
       "camera_uploads_after_initial_frame": 156,
