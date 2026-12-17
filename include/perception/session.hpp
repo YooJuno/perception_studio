@@ -27,6 +27,7 @@ struct SessionCamera {
   std::string timestamp_domain;
   MetadataState calibration = MetadataState::Missing;
   std::optional<SessionCameraGeometry> geometry;
+  std::string calibration_id;
 };
 
 struct SessionFrame {
@@ -43,6 +44,7 @@ struct SessionFrame {
   MetadataState lidar_pose = MetadataState::Missing;
   std::optional<std::array<double, 16>> world_from_lidar;
   std::optional<std::array<double, 16>> world_from_ego;
+  std::optional<std::array<double, 16>> detector_from_lidar;
 };
 
 struct PreparedSession {

@@ -144,7 +144,9 @@ def fill_annotation_gaps(labelled, scan_times):
     return selected
 
 
-def prepare(window, cache, output, max_frames=None, *, continuous=False):
+def prepare(window, cache, output, max_frames=None, *, continuous=False, detector_height=None):
+    if detector_height is not None and not 0 < detector_height < 10:
+        raise ValueError("Use a detector mount height between 0 and 10 meters.")
     local = cache / SEQUENCE
 
     def fetch(relative):
@@ -195,6 +197,8 @@ def prepare(window, cache, output, max_frames=None, *, continuous=False):
                  "world_from_ego": (world_from_scan @ lidar_from_ego).tolist(),
                  "cameras": [rectified_camera("CAM_FRONT", f"{SEQUENCE}/P_camera", image,
                                               exposure * 1000, CLOCK, intrinsic, image_size(image), camera_from_scan)]}
+        if detector_height is not None:
+            frame["detector_from_lidar"] = transform(np.eye(3), (0, 0, detector_height)).tolist()
         if stamp in labelled:
             label = fetch(f"labels_detection/{stamp}.txt")
             save_scene(staging / "labels" / scene / str(stamp) / "scene.json", {
@@ -215,6 +219,8 @@ def prepare(window, cache, output, max_frames=None, *, continuous=False):
         summary = {"dataset": SEQUENCE, "window_us": list(WINDOWS[window]), "frames": len(times),
                    "labeled_frames": sum(stamp in labelled for stamp in times), "source": BASE + SEQUENCE,
                    "duration_seconds": (times[-1]-times[0])/1e6}
+        if detector_height is not None:
+            summary["detector_mount_height_m"] = detector_height
         (staging / "source.json").write_text(json.dumps(summary, indent=2) + "\n")
         staging.rename(output)
     finally:
@@ -230,12 +236,13 @@ def main():
     parser.add_argument("--output", required=True, type=Path)
     parser.add_argument("--max-frames", type=int)
     parser.add_argument("--continuous", action="store_true", help="Fill annotation gaps with unlabeled sensor frames")
+    parser.add_argument("--detector-height", type=float, help="Mount height in meters used for CenterPoint research runs")
     args = parser.parse_args()
     if args.max_frames is not None and args.max_frames < 1:
         parser.error("--max-frames must be positive")
     try:
         print(json.dumps(prepare(args.window, args.cache.resolve(), args.output.resolve(),
-                                 args.max_frames, continuous=args.continuous)))
+                                 args.max_frames, continuous=args.continuous, detector_height=args.detector_height)))
     except (OSError, ValueError, KeyError) as error:
         parser.exit(1, f"Perception Studio: {error}\n")
 

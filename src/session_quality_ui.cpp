@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "perception/session_quality.hpp"
 
 #include "camera_lidar_preview.hpp"
@@ -84,7 +86,7 @@ void OpenQualityOverlay(std::size_t frame, std::string_view camera)
 {
   try {
     OpenCameraLidarTimingReview(review->session,frame,camera);
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   } catch (const std::exception& problem) {
     error = problem.what();
   }
@@ -198,7 +200,7 @@ std::optional<Workspace> DrawIssues(const SessionSceneQuality& scene, bool busy,
         try {
           navigate(review->session, issue.frame, workspace, open_image ? std::string_view(issue.camera) : "");
           target = workspace;
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
         } catch (const std::exception& problem) {
           error = problem.what();
         }
@@ -249,13 +251,8 @@ std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& 
 {
   PollQuality();
   PollQualityExport();
-  if (std::exchange(show_review, false)) ImGui::OpenPopup("Session quality");
-  const auto* viewport = ImGui::GetMainViewport();
-  const auto width = std::clamp(viewport->WorkSize.x - 24.f,1.f,760.f);
-  const auto height = std::max(1.f,viewport->WorkSize.y - 24.f);
-  ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Always,{.5f,.5f});
-  ImGui::SetNextWindowSizeConstraints({width,0.f},{width,height});
-  if (!ImGui::BeginPopupModal("Session quality", nullptr, ImGuiWindowFlags_AlwaysAutoResize | ImGuiWindowFlags_NoMove)) {
+  if (std::exchange(show_review, false)) OpenWorkspacePage("Session quality");
+  if (!BeginWorkspacePage("Session quality")) {
     return std::nullopt;
   }
 
@@ -293,7 +290,7 @@ std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& 
     ImGui::TextUnformatted(error.c_str());
     ImGui::PopTextWrapPos();
   }
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (ImGui::Button("Close")) CloseWorkspacePage();
   if (review && !reports.empty()) {
     ImGui::SameLine();
     ImGui::BeginDisabled(SessionQualityBusy());
@@ -307,7 +304,7 @@ std::optional<Workspace> DrawSessionQuality(bool busy, const QualityNavigation& 
       if (ImGui::SmallButton("Copy report path")) ImGui::SetClipboardText(review->saved_report.u8string().c_str());
     }
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return target;
 }
 }

@@ -1,4 +1,5 @@
 #include "nuscenes_track_review_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "session_labels.hpp"
 #include "session_review_bundle_ui.hpp"
 #include "static_map_ui.hpp"
@@ -165,13 +166,8 @@ void LoadCoverage()
 
 void Start(Job task)
 {
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "nuscenes_track_review.py";
+  const auto python = perception::PythonExecutable();
+  const auto script = perception::ToolsDirectory() / "nuscenes_track_review.py";
   std::vector<std::string> command{python.u8string(), "-u", script.u8string(),
       dialog.session->manifest.parent_path().u8string(), "--run", dialog.run.u8string()};
   if (task == Job::Compare) command.insert(command.end(), {"--revision", dialog.revision.u8string()});
@@ -344,7 +340,7 @@ void DrawNuScenesTrackReview(const fs::path& static_runs)
   const bool was_ready = dialog.ready;
   try {
     if (opening) {
-      ImGui::OpenPopup(Title);
+      OpenWorkspacePage(Title);
       if (!dialog.ready && dialog.task == Job::None) Start(Job::Prepare);
       else if (dialog.ready) LoadComparison();
     }
@@ -352,20 +348,7 @@ void DrawNuScenesTrackReview(const fs::path& static_runs)
   } catch (const std::exception& error) {
     dialog.error = error.what();
   }
-  if (!ImGui::IsPopupOpen(Title)) return;
-  const auto* viewport = ImGui::GetMainViewport();
-  const float available_width = std::max(1.f, viewport->WorkSize.x - 24.f);
-  const float available_height = std::max(1.f, viewport->WorkSize.y - 24.f);
-  const bool viewport_changed = dialog.viewport_size.x != viewport->WorkSize.x ||
-                                dialog.viewport_size.y != viewport->WorkSize.y;
-  dialog.viewport_size = viewport->WorkSize;
-  // Auto-size uses the previous frame's content size, so center again after drawing the loaded results.
-  const bool center = std::exchange(dialog.center_after_layout, false) || opening || viewport_changed;
-  if (!was_ready && dialog.ready) dialog.center_after_layout = true;
-  if (center) ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
-  ImGui::SetNextWindowSizeConstraints({std::min(460.f, available_width), 0.f},
-                                      {std::min(690.f, available_width), available_height});
-  if (!ImGui::BeginPopupModal(Title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!BeginWorkspacePage(Title)) return;
   ImGui::TextUnformatted(Scene().c_str());
   const bool busy = dialog.task != Job::None || TrackReviewBusy();
   try {
@@ -391,7 +374,7 @@ void DrawNuScenesTrackReview(const fs::path& static_runs)
       if (audit) Start(Job::Coverage);
       if (frame) {
         OpenLabelReview(dialog.session, *frame, dialog.run / "labels", LocalSessionLabels(*dialog.session));
-        ImGui::CloseCurrentPopup();
+        CloseWorkspacePage();
       }
     } else if (dialog.ready) {
       ImGui::BeginDisabled(busy);
@@ -419,7 +402,7 @@ void DrawNuScenesTrackReview(const fs::path& static_runs)
         else if (focus) OpenTrackSwitchReview(dialog.session, Tracklets(), Revisions(), *focus, ReturnToReport);
         else if (export_tracks) OpenReviewedSceneExport(dialog.session, dialog.run / "labels", Scene(), dialog.revision);
         else OpenStaticMap(Scene(), dialog.revision.empty() ? Tracklets() : dialog.revision, "studio", static_runs);
-        ImGui::CloseCurrentPopup();
+        CloseWorkspacePage();
       } else if (compare) {
         Start(Job::Compare);
       }
@@ -431,9 +414,9 @@ void DrawNuScenesTrackReview(const fs::path& static_runs)
   ImGui::BeginDisabled(busy);
   if (ImGui::Button("Close")) {
     dialog = {};
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   ImGui::EndDisabled();
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

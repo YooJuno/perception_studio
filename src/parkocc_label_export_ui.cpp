@@ -70,10 +70,12 @@ void DrawParkOccLabelExport(const fs::path& home, const Json& recording)
     currentDigest = digest;
     range = {1, count, 1};
   }
+  static bool expanded = false;
   SameLineIfFits("Export sequence…");
-  if (ImGui::Button("Export sequence…")) ImGui::OpenPopup(title);
-  ImGui::SetNextWindowPos(ImGui::GetMainViewport()->GetCenter(), ImGuiCond_Appearing, {.5f,.5f});
-  if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (ImGui::Button("Export sequence…")) expanded = !expanded;
+  if (!expanded) return;
+  ImGui::PushID(title);
+  ImGui::SeparatorText(title);
   if (job.Active()) {
     const auto status = job.SurroundProgress();
     ImGui::TextUnformatted(status.empty() ? "Preparing point labels…" : status.c_str());
@@ -111,7 +113,7 @@ void DrawParkOccLabelExport(const fs::path& home, const Json& recording)
       ImGui::SetClipboardText(result.at("export_path").get_ref<const std::string&>().c_str());
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+  if (ImGui::Button("Close")) expanded = false;
+  ImGui::PopID();
 }
 }

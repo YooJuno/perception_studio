@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "session_labels.hpp"
 #include "scene.hpp"
 
@@ -337,10 +339,8 @@ void OpenProjectedLabelReview(std::shared_ptr<const PreparedSession> source, std
 
 void DrawLabelReview()
 {
-  if (std::exchange(show_review, false)) ImGui::OpenPopup("Review 3D labels");
-  const auto size = ImGui::GetMainViewport()->Size;
-  ImGui::SetNextWindowSize({std::min(1060.f, size.x - 28.f), std::min(710.f, size.y - 28.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal("Review 3D labels")) return;
+  if (std::exchange(show_review, false)) OpenWorkspacePage("Review 3D labels");
+  if (!BeginWorkspacePage("Review 3D labels")) return;
 
   if (review) {
     ImGui::Text("%s  |  Frame %zu / %zu", review->frame.scene.c_str(), frame_index + 1, session->frames.size());
@@ -403,7 +403,7 @@ void DrawLabelReview()
       review.reset();
       session.reset();
       ReleaseLabelReviewImages();
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
     } catch (const std::exception& problem) {
       error = problem.what();
     }
@@ -413,7 +413,7 @@ void DrawLabelReview()
     if (ImGui::SmallButton("Copy export path")) ImGui::SetClipboardText(saved_path.c_str());
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 void ReleaseLabelReviewImages()

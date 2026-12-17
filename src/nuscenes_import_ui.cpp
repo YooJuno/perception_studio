@@ -1,4 +1,7 @@
+#include "perception/workspace.hpp"
+
 #include "nuscenes_import_ui.hpp"
+#include "perception/runtime_paths.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/training_job.hpp>
@@ -69,22 +72,12 @@ Json ReadCatalog(const fs::path& file)
   return Json::parse(input);
 }
 
-fs::path Python()
-{
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-}
-
 void StartImport(const fs::path& cache)
 {
   const auto& release = dialog.releases.at(dialog.release);
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "nuscenes_import.py";
+  const auto script = perception::ToolsDirectory() / "nuscenes_import.py";
   if (!fs::is_regular_file(script)) throw std::runtime_error("The nuScenes import helper is missing from this build.");
-  std::vector<std::string> command{Python().u8string(), "-u", script.u8string(), dialog.dataset.u8string(),
+  std::vector<std::string> command{perception::PythonExecutable().u8string(), "-u", script.u8string(), dialog.dataset.u8string(),
                                    "--version", release.name, "--cache", cache.u8string()};
   const auto selected = std::count_if(release.scenes.begin(), release.scenes.end(), [](const auto& scene){return scene.selected;});
   if (!selected) throw std::runtime_error("Select at least one scene to import.");
@@ -144,15 +137,15 @@ void DrawMiniDownload(const fs::path& cache)
 {
   const auto target = cache.parent_path() / "nuscenes-mini";
   const auto raw = target / "raw";
-  if (std::exchange(show_download, false)) ImGui::OpenPopup("nuScenes Mini download");
-  if (!ImGui::BeginPopupModal("nuScenes Mini download", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (std::exchange(show_download, false)) OpenWorkspacePage("nuScenes Mini download");
+  if (!BeginWorkspacePage("nuScenes Mini download")) return;
   if (download_active) {
     download_worker.Poll();
     if (!download_worker.Running()) {
       download_active = false;
       if (!download_cancelled && download_worker.ExitCode().value_or(1) == 0) {
         OpenNuScenesImport(raw, false, "v1.0-mini", {"scene-0103", "scene-0916"});
-        ImGui::CloseCurrentPopup();
+        CloseWorkspacePage();
       } else if (!download_cancelled) {
         download_error = LastLine(download_worker.LogTail(2000));
       }
@@ -165,20 +158,20 @@ void DrawMiniDownload(const fs::path& cache)
       if (ImGui::Button(fs::is_regular_file(raw / "download.json") ? "Choose installed scenes" : "Download and extract")) {
         if (fs::is_regular_file(raw / "download.json")) {
           OpenNuScenesImport(raw, false, "v1.0-mini", {"scene-0103", "scene-0916"});
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
         } else {
           fs::create_directories(target);
           download_error.clear();
           download_progress.clear();
           download_cancelled = false;
-          download_worker.StartCommand({Python().u8string(), "-u",
-            (fs::u8path(PERCEPTION_TOOLS) / "nuscenes_download.py").u8string(), "--cache", target.u8string()},
+          download_worker.StartCommand({perception::PythonExecutable().u8string(), "-u",
+            (perception::ToolsDirectory() / "nuscenes_download.py").u8string(), "--cache", target.u8string()},
             target / "download.log");
           download_active = true;
         }
       }
       ImGui::SameLine();
-      if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+      if (ImGui::Button("Close")) CloseWorkspacePage();
     } else {
       if (download_poll <= ImGui::GetTime()) {
         download_progress = LastLine(download_worker.LogTail(1200));
@@ -196,7 +189,7 @@ void DrawMiniDownload(const fs::path& cache)
     download_error = error.what();
   }
   if (!download_error.empty()) ImGui::TextWrapped("%s", download_error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 void DrawSceneSelection(Release& release)
@@ -282,13 +275,12 @@ void OpenNuScenesImport(const fs::path& folder, bool start, const std::string& r
 std::optional<fs::path> DrawNuScenesImport(const fs::path& cache, bool busy)
 {
   DrawMiniDownload(cache);
-  if (std::exchange(dialog.show, false)) ImGui::OpenPopup("Import nuScenes");
-  ImGui::SetNextWindowSize({std::min(760.f, ImGui::GetMainViewport()->WorkSize.x - 28.f), 0.f}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal("Import nuScenes", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
+  if (std::exchange(dialog.show, false)) OpenWorkspacePage("Import nuScenes");
+  if (!BeginWorkspacePage("Import nuScenes")) return std::nullopt;
   std::optional<fs::path> opened;
   try {
     opened = FinishedImport(cache);
-    if (opened) ImGui::CloseCurrentPopup();
+    if (opened) CloseWorkspacePage();
     if (!opened && !dialog.releases.empty()) {
       ImGui::TextWrapped("%s", dialog.dataset.u8string().c_str());
       ImGui::BeginDisabled(dialog.running);
@@ -330,11 +322,11 @@ std::optional<fs::path> DrawNuScenesImport(const fs::path& cache, bool busy)
       ImGui::TextDisabled("%s", dialog.cancelled ? "Cancelling…" : dialog.progress.empty() ?
                           "Preparing sensors and annotations…" : dialog.progress.c_str());
     } else if (ImGui::Button("Close")) {
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
     }
     if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return opened;
 }
 

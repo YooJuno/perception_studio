@@ -1,4 +1,5 @@
 #include "lidar_research_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "content_digest.hpp"
 #include "perception/loop_review.hpp"
 #include "perception/workspace.hpp"
@@ -74,10 +75,9 @@ void Start(bool prepare)
 {
   const auto run = NewRun();
   const auto result = run / "result";
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-  const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
+  const auto python = perception::PythonExecutable();
   const bool inlier = dialog.method == 2;
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / (inlier ? "inlier_workflow.py" : "lidar_research_workflow.py");
+  const auto script = perception::ToolsDirectory() / (inlier ? "inlier_workflow.py" : "lidar_research_workflow.py");
   std::vector<std::string> command{python.u8string(), "-u", script.u8string(), prepare ? "prepare" : "run",
                                     "--cache", (dialog.directory / "models").u8string()};
   if (!inlier) command.insert(command.end(), {"--method", kMethods[dialog.method]});
@@ -191,15 +191,12 @@ void OpenLidarResearch(std::shared_ptr<const PreparedSession> session, std::size
 void DrawLidarResearch(bool busy)
 {
   const auto* kTitle = dialog.supports_kiss ? "Align scans or find revisits" : "Find revisits";
-  if (std::exchange(dialog.show, false)) ImGui::OpenPopup(kTitle);
-  const auto area = ImGui::GetMainViewport()->WorkSize;
-  const float width = std::clamp(area.x - 24.f, 1.f, 480.f);
-  ImGui::SetNextWindowSizeConstraints({width, 0.f}, {width, std::max(1.f, area.y - 24.f)});
-  if (!ImGui::BeginPopupModal(kTitle, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (std::exchange(dialog.show, false)) OpenWorkspacePage(kTitle);
+  if (!BeginWorkspacePage(kTitle)) return;
   try {
     if (Poll()) {
-      ImGui::CloseCurrentPopup();
-      ImGui::EndPopup();
+      CloseWorkspacePage();
+      EndWorkspacePage();
       return;
     }
     ImGui::Text("%s · %zu scans", dialog.scene.c_str(), dialog.frames.size());
@@ -267,7 +264,7 @@ void DrawLidarResearch(bool busy)
     ImGui::EndDisabled();
     if (open_recent) {
       OpenLoopReview(dialog.recent);
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
     }
     if (!worker.Running() && !busy && inlier && installed && !dialog.error.empty()) {
       SameLineIfFits("Reinstall");
@@ -301,8 +298,8 @@ void DrawLidarResearch(bool busy)
   }
   if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());
   ImGui::BeginDisabled(worker.Running());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (ImGui::Button("Close")) CloseWorkspacePage();
   ImGui::EndDisabled();
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

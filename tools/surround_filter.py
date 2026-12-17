@@ -42,9 +42,11 @@ class Track:
         self.id, self.kind = ident, obj["kind"]
         self.last = self.seen = now
         self.views = obj["views"]
+        self.observation_id = obj.get("observation_id")
         self.appearance = obj.get("appearance")
         self.trail = [obj["xy"].tolist()]
         self.hits = 1
+        self.tentative_birth = obj.get("tentative_birth", False)
         self.stop_mode = stop_mode and self.kind == "car"
         self.slow = False
         self.recent = [(now,obj["xy"])] if self.stop_mode else []
@@ -115,14 +117,21 @@ class Track:
             k.errorCovPost = cov - gain @ proj @ cov
         self.seen = self.last
         self.views = obj["views"]
+        self.observation_id = obj.get("observation_id")
         self.appearance = obj.get("appearance")
         self.hits += 1
         self.trail = (self.trail + [k.statePost[:2, 0].tolist()])[-10:]
 
-    def result(self):
+    def result(self, *, include_covariance=False):
         state = self.kf.statePost[:, 0]
-        return dict(id=self.id, kind=self.kind, xy=state[:2].tolist(), velocity=state[2:4].tolist(),
-                    hits=self.hits, views=self.views, trail=self.trail, coasting=not self.views)
+        result = dict(id=self.id, kind=self.kind, xy=state[:2].tolist(), velocity=state[2:4].tolist(),
+                      hits=self.hits, views=self.views, trail=self.trail, coasting=self.seen != self.last)
+        if self.observation_id is not None and not result["coasting"]:
+            result["observation_id"] = self.observation_id
+        if include_covariance:
+            cov = self.kf.errorCovPost
+            result["position_covariance"] = [float(cov[0, 0]), float((cov[0, 1] + cov[1, 0]) / 2), float(cov[1, 1])]
+        return result
 
 
 class Tracker:
@@ -135,7 +144,7 @@ class Tracker:
         self.next_id = 1
         self.last = None
 
-    def step(self, now, measurements):
+    def step(self, now, measurements, *, include_covariance=False):
         if not math.isfinite(now) or (self.last is not None and now <= self.last):
             raise ValueError("Expected increasing camera group times")
         self.last = now
@@ -165,4 +174,5 @@ class Tracker:
             if j not in used:
                 self.live.append(Track(self.next_id, obj, now, self.turning, self.stop_mode))
                 self.next_id += 1
-        return [t.result() for t in self.live if t.views or t.hits >= 2]
+        return [t.result(include_covariance=include_covariance) for t in self.live
+                if t.hits >= 2 or (t.seen == now and not t.tentative_birth)]

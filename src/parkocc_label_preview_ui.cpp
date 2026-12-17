@@ -57,12 +57,13 @@ void PrepareScene(const fs::path& file)
 void DrawParkOccLabelPreview(const fs::path& folder)
 {
   constexpr auto title = "ParkOcc 3D labels";
+  static bool expanded = false;
   SameLineIfFits("3D labels…");
-  if (ImGui::Button("3D labels…")) ImGui::OpenPopup(title);
+  if (ImGui::Button("3D labels…")) expanded = !expanded;
+  if (!expanded) return;
   const auto viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,{.5f,.5f});
-  ImGui::SetNextWindowSize({std::min(viewport->WorkSize.x-28,900.f),0},ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  ImGui::PushID(title);
+  ImGui::SeparatorText(title);
   if (currentFolder != folder) {
     currentFolder = folder;
     camera = initial;
@@ -91,8 +92,8 @@ void DrawParkOccLabelPreview(const fs::path& folder)
     }
     ImGui::TextDisabled("%zu %s  ·  20 × 20 m around the LiDAR", scene.points.size(), voxels ? "voxels" : "returns");
   } catch (const std::exception& problem) { ImGui::TextWrapped("%s",problem.what()); }
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+  if (ImGui::Button("Close")) expanded = false;
+  ImGui::PopID();
 }
 
 void ReleaseParkOccLabelPreview()

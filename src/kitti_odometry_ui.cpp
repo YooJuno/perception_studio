@@ -1,4 +1,5 @@
 #include "kitti_odometry_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "perception/workspace.hpp"
 
 #include <imgui.h>
@@ -38,16 +39,6 @@ struct Installer {
   bool open{}, running{}, cancelled{};
   std::string error;
 } state;
-
-fs::path Python()
-{
-#ifdef _WIN32
-  const auto *configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto *configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-}
 
 fs::path Recording(const fs::path &root, const Drive &drive)
 {
@@ -89,9 +80,9 @@ void Start(const fs::path &datasets)
   state.error.clear();
   try {
     fs::create_directories(datasets);
-    const auto script = fs::u8path(PERCEPTION_TOOLS) / "kitti_odometry.py";
+    const auto script = perception::ToolsDirectory() / "kitti_odometry.py";
     state.worker.StartCommand(
-        {Python().u8string(), "-u", script.u8string(), datasets.u8string(), drives[state.choice].number},
+        {perception::PythonExecutable().u8string(), "-u", script.u8string(), datasets.u8string(), drives[state.choice].number},
         datasets / "kitti-odometry.log");
     state.running = true;
   } catch (const std::exception &e) {
@@ -107,8 +98,8 @@ std::optional<fs::path> DrawKittiOdometry(const fs::path &datasets, bool busy)
   Poll();
   constexpr auto title = "KITTI Odometry";
   if (std::exchange(state.open, false))
-    ImGui::OpenPopup(title);
-  if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize))
+    OpenWorkspacePage(title);
+  if (!BeginWorkspacePage(title))
     return {};
   std::optional<fs::path> selected;
   std::error_code ec;
@@ -150,7 +141,7 @@ std::optional<fs::path> DrawKittiOdometry(const fs::path &datasets, bool busy)
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Run in background"))
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
   } else {
     if (!state.error.empty()) {
       ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 370.f);
@@ -164,7 +155,7 @@ std::optional<fs::path> DrawKittiOdometry(const fs::path &datasets, bool busy)
     if (PrimaryAction(installed ? "Open recording" : partial ? "Resume download" : "Download")) {
       if (installed) {
         selected = manifest;
-        ImGui::CloseCurrentPopup();
+        CloseWorkspacePage();
       } else
         Start(datasets);
     }
@@ -178,9 +169,9 @@ std::optional<fs::path> DrawKittiOdometry(const fs::path &datasets, bool busy)
     ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Close"))
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return selected;
 }
 } // namespace perception

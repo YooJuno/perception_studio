@@ -185,6 +185,7 @@ std::vector<FusionBox> ReadBoxes(const Json& rows, bool predictions)
         throw std::runtime_error("A prediction confidence is outside 0 to 1.");
       item.score = score;
       item.false_positive = row.at("false_positive").get<bool>();
+      item.camera_recovered = row.value("camera_recovered", false);
       if (row.contains("matched_label_id") || row.contains("center_error_m")) {
         FusionBoxMatch match{row.at("matched_label_id").get<std::string>(),row.at("center_error_m").get<double>()};
         if (item.false_positive || match.label_id.empty() || !std::isfinite(match.center_error_m) ||
@@ -341,6 +342,13 @@ std::optional<float> Argoverse2RescoreThreshold(const FusionReport& report, cons
   const auto threshold = score->get<float>();
   if (threshold >= .1f && threshold <= 1.f) return threshold;
   return {};
+}
+
+bool HasCameraRecoveryCandidates(const FusionReport& report)
+{
+  const auto score = report.data.find("score_threshold");
+  return report.data.at("dataset") == "nuscenes" && score != report.data.end() && score->is_number() &&
+         score->get<double>() >= 0. && score->get<double>() <= .15;
 }
 
 std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame)

@@ -215,10 +215,7 @@ std::optional<int> DrawLoopOptimizer(const std::filesystem::path& saved_review, 
     impact.reset();
     result = std::move(fused);
   }
-  if (!ImGui::CollapsingHeader("Pose graph")) {
-    DrawLoopMapDialog();
-    return std::nullopt;
-  }
+  if (!ImGui::CollapsingHeader("Pose graph")) return std::nullopt;
   ImGui::BeginDisabled(LoopOptimizerBusy());
   if (ImGui::Button("Add trajectory…")) {
     try {
@@ -309,7 +306,6 @@ std::optional<int> DrawLoopOptimizer(const std::filesystem::path& saved_review, 
     DrawLoopMapControls(result->directory, stale);
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  DrawLoopMapDialog();
   return inspect;
 }
 }

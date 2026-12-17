@@ -1,0 +1,331 @@
+#include "driving_perception_results.hpp"
+
+#include "perception/runtime_paths.hpp"
+
+#include <Eigen/Geometry>
+#include <lidar_viewer/config.hpp>
+#include <lidar_viewer/platform.hpp>
+#include <openssl/evp.h>
+
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <memory>
+#include <set>
+#include <stdexcept>
+
+namespace perception {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+
+fs::path FrameFile(const fs::path& root, std::size_t index)
+{
+  return root / "frames" / (std::to_string(index) + ".json");
+}
+
+bool IsFile(const fs::path& file)
+{
+  std::error_code status;
+  return fs::is_regular_file(file, status);
+}
+
+Json ReadFile(const fs::path& file, std::uintmax_t limit)
+{
+  if (!IsFile(file) || fs::file_size(file) > limit) throw std::runtime_error("Invalid driving perception result.");
+  std::ifstream input(file, std::ios::binary);
+  return Json::parse(input);
+}
+
+std::string Fingerprint(const fs::path& manifest, std::string_view suffix = {})
+{
+  std::ifstream input(manifest, std::ios::binary);
+  auto digest = std::unique_ptr<EVP_MD_CTX, decltype(&EVP_MD_CTX_free)>(EVP_MD_CTX_new(), EVP_MD_CTX_free);
+  if (!input || !digest || EVP_DigestInit_ex(digest.get(), EVP_sha256(), nullptr) != 1)
+    throw std::runtime_error("Unable to read the driving recording.");
+  std::array<char, 32 * 1024> buffer{};
+  while (input.read(buffer.data(), buffer.size()) || input.gcount() > 0) {
+    if (EVP_DigestUpdate(digest.get(), buffer.data(), static_cast<std::size_t>(input.gcount())) != 1)
+      throw std::runtime_error("Unable to check the driving recording.");
+  }
+  if (input.bad() || (!suffix.empty() && EVP_DigestUpdate(digest.get(), suffix.data(), suffix.size()) != 1))
+    throw std::runtime_error("Unable to check the driving recording.");
+  std::array<unsigned char, 32> bytes{};
+  if (EVP_DigestFinal_ex(digest.get(), bytes.data(), nullptr) != 1)
+    throw std::runtime_error("Unable to check the driving recording.");
+  std::string text;
+  constexpr std::string_view hex = "0123456789abcdef";
+  for (auto byte : bytes) { text += hex[byte >> 4]; text += hex[byte & 15]; }
+  return text;
+}
+
+std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel model)
+{
+  std::string signature = scene.scene;
+  const auto append = [&](const fs::path& path) {
+    std::error_code time_status, size_status;
+    const auto size = fs::file_size(path, size_status);
+    const auto stamp = fs::last_write_time(path, time_status).time_since_epoch().count();
+    signature.push_back('\0');
+    signature += path.u8string();
+    signature.push_back('\0');
+    if (!size_status && !time_status) signature += std::to_string(size) + "/" + std::to_string(stamp);
+  };
+  for (const auto index : scene.frames) {
+    const auto& frame = scene.recording->frames.at(index);
+    append(frame.scan);
+    for (const auto& camera : frame.cameras) append(camera.image);
+  }
+  const bool transfusion = model == DrivingCameraModel::TransFusion;
+  const auto model_key = transfusion ? "transfusion_model_dir" : "model_dir";
+  std::ifstream config(lidar_viewer::UserConfigurationDirectory() / "detector.cfg");
+  for (std::string line; std::getline(config, line);) {
+    if (!line.empty() && line.back() == '\r') line.pop_back();
+    const auto equal = line.find('=');
+    if (equal == std::string::npos) continue;
+    const auto key = line.substr(0, equal);
+    if (key != "python" && key != model_key && key != "provider" && key != "managed_runtime") continue;
+    signature.push_back('\0');
+    signature += line;
+    if (key == model_key) {
+      const auto model_dir = fs::u8path(line.substr(equal + 1));
+      if (transfusion) append(model_dir / "transfusion.onnx");
+      else {
+        append(model_dir / "pts_voxel_encoder.onnx");
+        append(model_dir / "pts_backbone_neck_head.onnx");
+      }
+    }
+  }
+  return signature;
+}
+
+bool FittingRect(const std::array<double,4>& bounds, const SessionCamera& camera)
+{
+  if (!camera.geometry) return false;
+  const auto [width, height] = camera.geometry->image_size;
+  return bounds[0] >= 0 && bounds[1] >= 0 && bounds[0] < bounds[2] && bounds[1] < bounds[3] &&
+         bounds[2] <= width && bounds[3] <= height;
+}
+
+double Number(const Json& object, const char* key, double low, double high)
+{
+  const auto value = object.at(key).get<double>();
+  if (!std::isfinite(value) || value < low || value > high) throw std::runtime_error("Invalid perception measurement.");
+  return value;
+}
+
+std::string LastLine(std::string log)
+{
+  const auto end = log.find_last_not_of("\n\r ");
+  if (end == std::string::npos) return {};
+  log.resize(end + 1);
+  const auto begin = log.find_last_of("\n\r");
+  return begin == std::string::npos ? log : log.substr(begin + 1);
+}
+}
+
+const char* DrivingCameraModelID(DrivingCameraModel model)
+{
+  if (model == DrivingCameraModel::LidarOnly) return "none";
+  if (model == DrivingCameraModel::Frustum) return "yolox_frustum";
+  if (model == DrivingCameraModel::TransFusion) return "transfusion_yolox_s";
+  return model == DrivingCameraModel::YoloX ? "yolox_s" : "nanodet";
+}
+
+const char* DrivingCameraModelLabel(DrivingCameraModel model)
+{
+  if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
+  if (model == DrivingCameraModel::Frustum) return "Fused + LiDAR frustums";
+  if (model == DrivingCameraModel::TransFusion) return "YOLOX-s + TransFusion";
+  return model == DrivingCameraModel::YoloX ? "YOLOX-s + CenterPoint" : "NanoDet + CenterPoint";
+}
+
+const char* DrivingLidarModelID(DrivingCameraModel model)
+{
+  return model == DrivingCameraModel::TransFusion ? "transfusion" : "tiny";
+}
+
+bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model)
+{
+  if (model != DrivingCameraModel::TransFusion) return true;
+  const auto& dataset = scene.recording->frames.at(scene.frames.front()).dataset;
+  return dataset == "argoverse2" || dataset == "nuscenes";
+}
+
+void DrivingPerceptionRun::Select(const DrivingSceneData& scene, const fs::path& root, DrivingCameraModel model,
+                                  const fs::path& exact_run)
+{
+  if (Running()) throw std::runtime_error("Stop the current analysis before changing recordings or models.");
+  if (root.empty()) throw std::runtime_error("The perception results folder is unavailable.");
+  manifest_ = scene.recording->manifest;
+  fingerprint_ = Fingerprint(manifest_);
+  scene_ = scene.scene;
+  model_ = model;
+  indexes_ = scene.frames;
+  cache_ = root / "v2" / (Fingerprint(manifest_, InputSignature(scene, model)).substr(0, 32) + "-" + DrivingCameraModelID(model));
+  inference_cache_ = root.parent_path() / "driving-inference";
+  ready_ = 0;
+  complete_ = false;
+  status_.clear();
+  output_.clear();
+  std::error_code status;
+  std::vector<fs::path> runs;
+  if (!exact_run.empty()) {
+    if (!fs::equivalent(exact_run.parent_path().parent_path(), cache_, status))
+      throw std::runtime_error("The evaluated run uses older recording assets or a different model configuration.");
+    runs.push_back(exact_run);
+  } else {
+    for (const auto& entry : fs::directory_iterator(cache_, status)) runs.push_back(entry.path() / "result");
+  }
+  std::sort(runs.rbegin(), runs.rend());
+  for (const auto& run : runs) {
+    if (!VerifyCompletion(run)) continue;
+    output_ = run;
+    AdvanceCount();
+    if (ready_ == indexes_.size()) { complete_ = true; return; }
+    output_.clear();
+    ready_ = 0;
+  }
+  if (!exact_run.empty()) throw std::runtime_error("The exact evaluated run is incomplete.");
+}
+
+void DrivingPerceptionRun::Start(const DrivingSceneData& scene, bool use_inference_cache)
+{
+  if (Running() || scene.scene != scene_ || scene.recording->manifest != manifest_ || cache_.empty())
+    throw std::runtime_error("Select a driving recording before starting analysis.");
+  const auto current = Fingerprint(manifest_, InputSignature(scene, model_)).substr(0, 32) + "-" + DrivingCameraModelID(model_);
+  if (Fingerprint(manifest_) != fingerprint_ || cache_.filename().u8string() != current)
+    throw std::runtime_error("The recording or model setup changed. Reopen the scene before analyzing it.");
+  fs::create_directories(cache_);
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto job = cache_ / (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+  if (!fs::create_directory(job)) throw std::runtime_error("Unable to create an analysis folder.");
+  const auto result = job / "result";
+  const auto script = ToolsDirectory() / "driving_perception.py";
+  const auto lidar_python = lidar_viewer::ProjectResourcePath("python");
+  std::vector<std::string> command{PythonExecutable().u8string(), "-u", script.u8string(), manifest_.u8string(),
+      "--scene", scene_, "--output", result.u8string(), "--python-root", lidar_python.u8string(),
+      "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string(),
+      "--native-dir", lidar_viewer::ExecutablePath().parent_path().u8string(), "--camera-model", DrivingCameraModelID(model_),
+      "--lidar-threads", "1", "--camera-workers", "3"};
+  if (use_inference_cache) command.insert(command.end(), {"--inference-cache", inference_cache_.u8string()});
+  worker_.StartCommand(command, job / "run.log");
+  output_ = result;
+  complete_ = false;
+  ready_ = 0;
+  status_ = "Starting camera and LiDAR models…";
+}
+
+bool DrivingPerceptionRun::VerifyCompletion(const fs::path& folder) const
+{
+  const auto path = folder / "report.json";
+  if (!IsFile(path)) return false;
+  try {
+    const auto report = ReadFile(path, 1024 * 1024);
+    return report.at("type") == "DrivingPerception" && report.at("schema_version") == 1 &&
+           report.at("scene") == scene_ && report.at("manifest_sha256") == fingerprint_ &&
+           report.at("camera_model") == DrivingCameraModelID(model_) && report.at("frames") == indexes_.size();
+  } catch (const std::exception&) { return false; }
+}
+
+void DrivingPerceptionRun::AdvanceCount()
+{
+  while (ready_ < indexes_.size() && HasFrame(indexes_[ready_])) ++ready_;
+}
+
+void DrivingPerceptionRun::Poll()
+{
+  if (!Running()) return;
+  const bool cancelled = worker_.Stopping();
+  worker_.Poll();
+  AdvanceCount();
+  if (worker_.Running()) return;
+  complete_ = !cancelled && ready_ == indexes_.size() && worker_.ExitCode().value_or(1) == 0 && VerifyCompletion(output_);
+  if (complete_) status_.clear();
+  else if (cancelled) status_ = "Analysis stopped";
+  else {
+    status_ = LastLine(worker_.LogTail(1600));
+    if (status_.empty()) status_ = "The perception helper stopped before completing the scene.";
+  }
+}
+
+void DrivingPerceptionRun::Cancel()
+{
+  if (Running()) {
+    worker_.Cancel();
+    status_ = "Stopping analysis…";
+  }
+}
+
+bool DrivingPerceptionRun::HasFrame(std::size_t index) const
+{
+  return !output_.empty() && IsFile(FrameFile(output_, index));
+}
+
+std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame& frame, std::size_t index) const
+{
+  if (!HasFrame(index)) return {};
+  const auto data = ReadFile(FrameFile(output_, index), 8 * 1024 * 1024);
+  if (data.at("type") != "DrivingPerceptionFrame" || data.at("schema_version") != 1 ||
+      data.at("scene") != frame.scene || data.at("scene") != scene_ || data.at("frame") != frame.token ||
+      !frame.timestamp_ns || data.at("timestamp_ns") != *frame.timestamp_ns || data.at("frame_index") != index ||
+      !data.at("objects").is_array()) throw std::runtime_error("Perception result does not match the selected sensor frame.");
+  DrivingFrameResult result;
+  result.lidar_points = data.at("lidar_points").get<std::size_t>();
+  result.camera_views = data.at("camera_views").get<std::size_t>();
+  result.camera_cache_hits = data.value("camera_cache_hits", std::size_t{0});
+  result.lidar_cached = data.value("lidar_cached", false);
+  if (result.camera_cache_hits > result.camera_views) throw std::runtime_error("Invalid cached camera count.");
+  result.lidar_ms = Number(data, "lidar_ms", 0, 1.e8);
+  result.processing_ms = Number(data, "processing_ms", 0, 1.e8);
+  std::set<std::string> ids;
+  for (const auto& row : data.at("objects")) {
+    DrivingObject track;
+    track.box.id = row.at("id").get<std::string>();
+    track.box.label = row.at("class_name").get<std::string>();
+    track.box.center = row.at("center").get<std::array<double,3>>();
+    track.box.size = row.at("size").get<std::array<double,3>>();
+    track.box.source_rotation = row.at("orientation_xyzw").get<std::array<double,4>>();
+    const auto& q = track.box.source_rotation;
+    const Eigen::Quaterniond orientation(q[3], q[0], q[1], q[2]);
+    if (!std::isfinite(orientation.norm()) || std::abs(orientation.norm() - 1.) > 1.e-5)
+      throw std::runtime_error("Invalid object orientation in perception result.");
+    const auto direction = orientation * Eigen::Vector3d::UnitX();
+    track.box.yaw_deg = std::atan2(direction.y(), direction.x()) * 57.29577951308232;
+    track.ego_xy = row.at("ego_xy").get<std::array<double,2>>();
+    track.distance = Number(row, "range_m", 0, 200);
+    track.confidence = Number(row, "confidence", 0, 1);
+    track.heading = Number(row, "heading_rad", -3.15, 3.15);
+    track.coasting = row.at("coasting").get<bool>();
+    track.recovered = row.at("camera_recovered").get<bool>();
+    track.frustum = row.value("frustum", false);
+    track.frustum_returns = row.value("lidar_returns", std::size_t{0});
+    if (!row.at("velocity_ego").is_null()) track.velocity = row.at("velocity_ego").get<std::array<double,2>>();
+    if (row.contains("position_covariance_ego")) {
+      const auto covariance = row.at("position_covariance_ego").get<std::array<double,3>>();
+      const auto& [xx, xy, yy] = covariance;
+      if (!std::isfinite(xx) || !std::isfinite(xy) || !std::isfinite(yy) || xx < 0. || yy < 0. || xx > 1.e5 || yy > 1.e5 ||
+          std::abs(xy) > std::sqrt(xx * yy) + 1.e-8)
+        throw std::runtime_error("Invalid track position covariance.");
+      track.position_covariance = covariance;
+    }
+    track.trail = row.at("trail_ego").get<std::vector<std::array<double,2>>>();
+    if (!ValidReviewBox(track.box) || !ids.insert(track.box.id).second || track.trail.size() > 10 ||
+        !std::isfinite(track.ego_xy[0]) || !std::isfinite(track.ego_xy[1]))
+      throw std::runtime_error("Invalid object in perception result.");
+    for (const auto& evidence : row.at("camera_evidence")) {
+      const auto channel = evidence.at("camera").get<std::string>();
+      const auto found = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
+        return camera.channel == channel;
+      });
+      const auto bounds = evidence.at("bounds").get<std::array<double,4>>();
+      if (found == frame.cameras.end() || !FittingRect(bounds, *found) || track.coasting)
+        throw std::runtime_error("Invalid supporting camera detection.");
+      track.evidence.push_back({channel, bounds, Number(evidence, "iou", 0, 1), Number(evidence, "score", 0, 1)});
+    }
+    result.objects.push_back(std::move(track));
+  }
+  return result;
+}
+}

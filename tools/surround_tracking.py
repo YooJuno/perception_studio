@@ -65,7 +65,8 @@ def _track(frames, root, fusion, workers):
                     row["stop_filter_ms"] = (clock.perf_counter() - start)*1000
                     start = clock.perf_counter()
                     objects = describe(objects, frame["cameras"], workers)
-                row[name] = model.step(elapsed, objects)
+                row[name] = model.step(elapsed, objects,
+                                       include_covariance=name in ("kf", "ekf", "depth_kf", "depth_ekf"))
             if fusion:
                 row["visual_filter_ms"] = (clock.perf_counter() - start)*1000
             output.append(row)

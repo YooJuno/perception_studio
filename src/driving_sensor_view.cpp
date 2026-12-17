@@ -1,0 +1,662 @@
+#include "driving_sensor_view.hpp"
+
+#include "perception/lidar_session.hpp"
+#include "session_labels.hpp"
+
+#include <Eigen/Geometry>
+#include <imgui.h>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <cstdio>
+#include <limits>
+#include <utility>
+
+namespace perception {
+namespace {
+constexpr ImU32 Fused = IM_COL32(76, 237, 203, 255);
+constexpr ImU32 Lidar = IM_COL32(255, 183, 88, 255);
+constexpr ImU32 Predicted = IM_COL32(151, 167, 189, 255);
+constexpr ImU32 Selected = IM_COL32(130, 192, 255, 255);
+constexpr ImU32 Frustum = IM_COL32(194, 161, 255, 255);
+constexpr ImU32 Reference = IM_COL32(245, 248, 252, 150);
+constexpr ImU32 Comparison = IM_COL32(250, 111, 201, 245);
+
+void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
+{
+  const float dx = end.x - start.x, dy = end.y - start.y;
+  const float length = std::hypot(dx, dy);
+  if (!std::isfinite(length) || length < .5f) return;
+  const int pieces = std::clamp(static_cast<int>(std::min(length, 420.f) / 7.f), 1, 60);
+  for (int i = 0; i < pieces; ++i) {
+    const float a = float(i) / float(pieces), b = (float(i) + .63f) / float(pieces);
+    draw.AddLine({start.x + a * dx, start.y + a * dy}, {start.x + b * dx, start.y + b * dy}, Comparison, 1.7f);
+  }
+}
+
+const char* EvidenceLabel(const DrivingObject& object)
+{
+  return object.coasting ? "Predicted" : object.frustum ? "Frustum" : object.evidence.empty() ? "LiDAR" : "Fused";
+}
+
+ImU32 EvidenceColor(const DrivingObject& object)
+{
+  return object.coasting ? Predicted : object.frustum ? Frustum : object.evidence.empty() ? Lidar : Fused;
+}
+
+const char* CameraName(const SessionCamera& camera)
+{
+  const std::string_view name = camera.channel;
+  if (name == "CAM_FRONT" || name == "ring_front_center" || name == "image_02" || name == "front_center") return "Front";
+  if (name == "CAM_FRONT_LEFT" || name == "ring_front_left" || name == "front_left") return "Front left";
+  if (name == "CAM_FRONT_RIGHT" || name == "ring_front_right" || name == "front_right") return "Front right";
+  if (name == "ring_side_left" || name == "side_left") return "Side left";
+  if (name == "ring_side_right" || name == "side_right") return "Side right";
+  if (name == "CAM_BACK" || name == "ring_rear_center" || name == "rear_center") return "Rear";
+  if (name == "CAM_BACK_LEFT" || name == "ring_rear_left") return "Rear left";
+  if (name == "CAM_BACK_RIGHT" || name == "ring_rear_right") return "Rear right";
+  return camera.channel.c_str();
+}
+
+bool Readable(const SessionCamera& camera)
+{
+  std::error_code status;
+  return camera.geometry && std::filesystem::is_regular_file(camera.image, status);
+}
+
+Eigen::Matrix4d EgoFromLidar(const SessionFrame& frame)
+{
+  using Matrix = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
+  if (!frame.world_from_ego || !frame.world_from_lidar) return Eigen::Matrix4d::Identity();
+  return Eigen::Map<const Matrix>(frame.world_from_ego->data()).inverse() *
+         Eigen::Map<const Matrix>(frame.world_from_lidar->data());
+}
+
+bool Within(ImVec2 p, ImVec2 low, ImVec2 high)
+{
+  return p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y;
+}
+
+std::array<double, 3> PositionContour(const std::array<double, 3>& covariance)
+{
+  const auto& [xx, xy, yy] = covariance;
+  const double half_gap = std::hypot((xx - yy) * .5, xy);
+  const double average = (xx + yy) * .5;
+  constexpr double Gaussian95 = 5.991464547;
+  return {std::sqrt(Gaussian95 * (average + half_gap)), std::sqrt(Gaussian95 * std::max(0., average - half_gap)),
+          .5 * std::atan2(2. * xy, xx - yy)};
+}
+
+ImU32 RoadColor(RoadLayer layer)
+{
+  switch (layer) {
+    case RoadLayer::LaneDivider: return IM_COL32(140, 174, 198, 150);
+    case RoadLayer::RoadDivider: return IM_COL32(246, 209, 116, 200);
+    case RoadLayer::Crossing: return IM_COL32(82, 210, 187, 210);
+    case RoadLayer::DrivableBoundary: return IM_COL32(108, 144, 236, 190);
+  }
+  return IM_COL32_WHITE;
+}
+}
+
+const SessionCamera* DrivingSensorView::FindCamera(const SessionFrame& frame) const
+{
+  auto camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& item) {
+    return item.channel == preferred_ && Readable(item);
+  });
+  if (camera == frame.cameras.end()) camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), [](const auto& item) {
+    return std::string_view(CameraName(item)) == "Front" && Readable(item);
+  });
+  if (camera == frame.cameras.end()) camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), Readable);
+  return camera == frame.cameras.end() ? nullptr : &*camera;
+}
+
+std::uint64_t DrivingSensorView::RequestFrame(CameraFrameLoader& loader, const SessionFrame& frame,
+                                             const SessionCamera& camera, const PreviewScan& scan) const
+{
+  const auto lidar = scan ? std::optional<FrameHandle>{} : std::optional<FrameHandle>{MakeLidarFrame(frame)};
+  const auto overlay = mount_only_ && MountCalibration(frame, camera) ? CameraPointOverlay::MountOnly
+                                                                    : CameraPointOverlay::CaptureAligned;
+  return loader.Request(camera.image, camera.geometry->image_size, lidar, scan, CameraImageResolution::Playback,
+                        image_points_ ? camera.geometry : std::nullopt, overlay);
+}
+
+void DrivingSensorView::Prefetch(const SessionFrame& frame)
+{
+  if (prefetch_ && prefetch_->frame == &frame && prefetch_->points == image_points_ && prefetch_->mount == mount_only_)
+    return;
+  const auto* camera = FindCamera(frame);
+  if (prefetch_loader_) prefetch_loader_->Cancel();
+  prefetch_ = PrefetchedFrame{&frame, camera, image_points_, mount_only_, {}};
+  if (!camera) return;
+  try {
+    if (!prefetch_loader_) prefetch_loader_ = std::make_unique<CameraFrameLoader>();
+    prefetch_->request = RequestFrame(*prefetch_loader_, frame, *camera);
+  } catch (const std::exception&) {
+    // The foreground request reports decode errors if this frame is selected.
+  }
+}
+
+void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wanted)
+{
+  if (!wanted.empty()) preferred_ = wanted;
+  if (frame.scene != scene_ || frame.token != token_) {
+    scan_.reset();
+    scan_ego_points_.reset();
+  }
+  scene_ = frame.scene;
+  token_ = frame.token;
+  texture_ = {};
+  projection_.clear();
+  projection_shift_.reset();
+  request_.reset();
+  error_.clear();
+  if (loader_) loader_->Cancel();
+  const auto* camera = FindCamera(frame);
+  auto prefetched = std::exchange(prefetch_, {});
+  if (!camera) {
+    if (prefetch_loader_) prefetch_loader_->Cancel();
+    camera_ = frame.cameras.size();
+    shown_channel_.clear();
+    error_ = "Camera unavailable for this frame";
+    return;
+  }
+  if (shown_channel_ != camera->channel) viewport_.Reset();
+  shown_channel_ = camera->channel;
+  camera_ = static_cast<std::size_t>(camera - frame.cameras.data());
+  if (prefetched && prefetched->frame == &frame && prefetched->camera == camera && prefetched->request &&
+      prefetched->points == image_points_ && prefetched->mount == mount_only_) {
+    loader_.swap(prefetch_loader_);
+    request_ = prefetched->request;
+    Poll();
+    return;
+  }
+  if (prefetch_loader_) prefetch_loader_->Cancel();
+  try {
+    if (!loader_) loader_ = std::make_unique<CameraFrameLoader>();
+    request_ = RequestFrame(*loader_, frame, *camera, scan_);
+  } catch (const std::exception& error) { error_ = error.what(); }
+}
+
+void DrivingSensorView::Reset()
+{
+  if (loader_) loader_->Cancel();
+  if (prefetch_loader_) prefetch_loader_->Cancel();
+  prefetch_.reset();
+  viewport_.Reset();
+  request_.reset();
+  texture_ = {};
+  renderer_.reset();
+  scan_.reset();
+  scan_ego_points_.reset();
+  projection_.clear();
+  projection_shift_.reset();
+  mount_only_ = false;
+  preferred_.clear();
+  shown_channel_.clear();
+  token_.clear();
+  scene_.clear();
+  error_.clear();
+}
+
+void DrivingSensorView::Poll()
+{
+  if (map_load_.valid() && map_load_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    try {
+      auto map = map_load_.get();
+      if (loading_map_ == map_file_) road_map_ = std::move(map);
+    } catch (const std::exception& error) {
+      if (loading_map_ == map_file_) map_error_ = error.what();
+    }
+  }
+  if (show_road_map_ && !map_file_.empty() && !road_map_ && map_error_.empty() && !map_load_.valid()) {
+    loading_map_ = map_file_;
+    map_load_ = std::async(std::launch::async, [file = loading_map_] { return ReadDrivingRoadMap(file); });
+  }
+  if (!request_) return;
+  auto result = loader_->Poll(*request_);
+  if (!result) return;
+  request_.reset();
+  if (scan_ != result->scan) scan_ego_points_.reset();
+  scan_ = std::move(result->scan);
+  projection_ = std::move(result->projection);
+  projection_shift_ = result->projection_shift;
+  error_ = std::move(result->error);
+  if (result->rgba.empty()) return;
+  try {
+    const auto& rgb = result->rgba;
+    if (!renderer_) renderer_ = studio::render::CreateOpenGLRenderer();
+    texture_ = renderer_->UploadImage({rgb.datastart, rgb.dataend}, rgb.cols, rgb.rows);
+  } catch (const std::exception& error) { error_ = error.what(); }
+}
+
+void DrivingSensorView::SetRoadMap(const std::filesystem::path& file)
+{
+  if (file == map_file_) return;
+  map_file_ = file;
+  road_map_.reset();
+  map_error_.clear();
+}
+
+void DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame)
+{
+  std::string unselected;
+  Poll();
+  DrawCamera(frame, nullptr, unselected, nullptr, nullptr, false);
+}
+
+void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+                                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls)
+{
+  if (camera_ >= frame.cameras.size() || !frame.cameras[camera_].geometry) {
+    ImGui::TextWrapped("%s", error_.c_str());
+    return;
+  }
+  if (controls) {
+    ImGui::SetNextItemWidth(150.f);
+    if (ImGui::BeginCombo("##CameraChannel", CameraName(frame.cameras[camera_]))) {
+      for (std::size_t i = 0; i < frame.cameras.size(); ++i) {
+        ImGui::PushID(static_cast<int>(i));
+        const auto& view = frame.cameras[i];
+        if (ImGui::Selectable(CameraName(view), i == camera_, Readable(view) ? 0 : ImGuiSelectableFlags_Disabled))
+          Select(frame, view.channel);
+        ImGui::PopID();
+      }
+      ImGui::EndCombo();
+    }
+  } else ImGui::TextUnformatted(CameraName(frame.cameras[camera_]));
+  const auto& camera = frame.cameras[camera_];
+  if (const auto offset = DrivingCameraOffsetMs(frame, camera)) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("Camera %+.1f ms", *offset);
+  }
+  SameLineIfFits("LiDAR on image");
+  bool reload = ImGui::Checkbox("LiDAR on image", &image_points_) && image_points_;
+  ImGui::SetItemTooltip("Show projected LiDAR returns. Colors encode range from the LiDAR origin.");
+  if (controls) {
+    SameLineIfFits("Model boxes");
+    ImGui::Checkbox("Model boxes", &image_boxes_);
+  }
+  if (image_points_) {
+    const bool mount_available = MountCalibration(frame, camera) != nullptr;
+    SameLineIfFits("Mount TF only");
+    ImGui::BeginDisabled(!mount_available);
+    bool mount = mount_available && mount_only_;
+    if (ImGui::Checkbox("Mount TF only", &mount)) { mount_only_ = mount; reload = true; }
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Compare mounting calibration with motion-aligned projection. Only the LiDAR points change.");
+    if (reload) Select(frame);
+    ImGui::TextColored({1.f, .67f, .22f, 1.f}, "Near");
+    ImGui::SameLine(); ImGui::TextColored({.40f, .88f, .98f, 1.f}, "%.0f m", range_);
+    ImGui::SameLine(); ImGui::TextDisabled("%zu projected cells", projection_.size());
+    if (projection_shift_ && projection_shift_->common_returns) {
+      SameLineIfFits("Motion shift");
+      ImGui::TextDisabled("Motion shift p95 %.1f px", projection_shift_->p95_px);
+      ImGui::SetItemTooltip("%zu common LiDAR returns · original image pixels", projection_shift_->common_returns);
+    }
+  }
+  if (!texture_.handle) {
+    ImGui::TextWrapped("%s", request_ ? "Decoding camera and LiDAR…" : error_.c_str());
+    return;
+  }
+  const auto [width, height] = camera.geometry->image_size;
+  const auto area = ImGui::GetContentRegionAvail();
+  const auto placement = viewport_.Draw(texture_, area, ImGuiButtonFlags_MouseButtonLeft, ImVec2{float(width), float(height)});
+  if (!placement) return;
+  const auto [origin, scale] = *placement;
+  const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+  const auto screen = [&](double x, double y) { return ImVec2{origin.x + float(x) * scale, origin.y + float(y) * scale}; };
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->PushClipRect(low, high, true);
+  if (image_points_) {
+    const float radius = std::clamp(area.x / 950.f, 1.f, 1.7f);
+    for (const auto& point : projection_) {
+      if (point.range > range_) continue;
+      const auto p = screen(point.x, point.y);
+      if (!Within(p, low, high)) continue;
+      const double blend = point.range / range_;
+      const auto color = IM_COL32(255 - int(153 * blend), 169 + int(57 * blend), 58 + int(189 * blend), 238);
+      draw->AddRectFilled({p.x - radius, p.y - radius}, {p.x + radius, p.y + radius}, color);
+    }
+  }
+  const ReviewCamera calibrated{camera, *camera.geometry, "recording"};
+  if (reference) {
+    for (const auto& label : *reference) {
+      if (std::hypot(label.center[0], label.center[1]) > range_) continue;
+      const auto projected = ProjectReviewBox(label, calibrated);
+      if (!projected) continue;
+      for (const auto& edge : projected->edges)
+        draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), Reference, 1.f);
+    }
+  }
+  const auto draw_comparison = [&] {
+    if (!comparison || !image_boxes_) return;
+    for (const auto& object : comparison->objects) {
+      if (object.distance > range_ || (!object_class_.empty() && object.box.label != object_class_)) continue;
+      const auto projected = ProjectReviewBox(object.box, calibrated);
+      if (!projected) continue;
+      for (const auto& edge : projected->edges)
+        ComparisonEdge(*draw, screen(edge[0], edge[1]), screen(edge[2], edge[3]));
+    }
+  };
+  if (!prediction || !image_boxes_) { draw_comparison(); draw->PopClipRect(); return; }
+  const auto mouse = ImGui::GetIO().MousePos;
+  const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  std::vector<std::array<float, 4>> captions;
+  for (const auto& object : prediction->objects) {
+    if (!object_class_.empty() && object.box.label != object_class_) continue;
+    const auto projected = ProjectReviewBox(object.box, calibrated);
+    if (!projected || projected->edges.empty()) continue;
+    const bool focused = object.box.id == selected;
+    const auto color = focused ? Selected : EvidenceColor(object);
+    for (const auto& edge : projected->edges)
+      draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), color, focused ? 2.6f : 1.5f);
+    const auto& bounds = projected->bounds;
+    const auto first = screen(bounds[0], bounds[1]), last = screen(bounds[2], bounds[3]);
+    if (click && Within(mouse, first, last)) selected = object.box.id;
+    if (focused) {
+      for (const auto& hit : object.evidence) if (hit.channel == camera.channel) {
+        const auto& b = hit.bounds;
+        draw->AddRect(screen(b[0], b[1]), screen(b[2], b[3]), Fused, 2.f, 0, 1.5f);
+      }
+    }
+    if (last.x - first.x < 14.f || last.y - first.y < 11.f || !Within(first, low, high)) continue;
+    char label[96];
+    std::snprintf(label, sizeof(label), "%s #%s  %.1f m", object.box.label.c_str(), object.box.id.c_str(), object.distance);
+    const auto size = ImGui::CalcTextSize(label);
+    if (high.x - low.x < size.x + 8.f || high.y - low.y < size.y + 4.f) continue;
+    const ImVec2 pos{std::min(first.x + 3.f, high.x - size.x - 4.f),
+                     std::clamp(first.y - size.y - 3.f, low.y + 2.f, high.y - size.y - 2.f)};
+    const std::array caption{pos.x - 3.f, pos.y - 1.f, pos.x + size.x + 3.f, pos.y + size.y + 1.f};
+    if (!focused && std::any_of(captions.begin(), captions.end(), [&](const auto& other) {
+      return caption[0] < other[2] && caption[2] > other[0] && caption[1] < other[3] && caption[3] > other[1];
+    })) continue;
+    captions.push_back(caption);
+    draw->AddRectFilled({caption[0], caption[1]}, {caption[2], caption[3]}, IM_COL32(13, 22, 31, 232), 2);
+    draw->AddText(pos, color, label);
+  }
+  draw_comparison();
+  draw->PopClipRect();
+}
+
+void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+                                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison)
+{
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted("LiDAR top view");
+  ImGui::SetItemTooltip("Ego coordinates in meters. Forward is up and positive left is on the left.");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(82.f);
+  const char* range = range_ == 25.f ? "25 m" : range_ == 50.f ? "50 m" : "70 m";
+  if (ImGui::BeginCombo("##Range", range)) {
+    if (ImGui::Selectable("25 m", range_ == 25.f)) range_ = 25.f;
+    if (ImGui::Selectable("50 m", range_ == 50.f)) range_ = 50.f;
+    if (ImGui::Selectable("70 m", range_ == 70.f)) range_ = 70.f;
+    ImGui::EndCombo();
+  }
+  ImGui::SameLine();
+  ImGui::Checkbox("Points", &points_);
+  if (!map_file_.empty()) {
+    SameLineIfFits("HD map");
+    ImGui::Checkbox("HD map", &show_road_map_);
+    if (ImGui::BeginItemTooltip()) {
+      ImGui::TextWrapped("Official map · %s", map_file_.filename().u8string().c_str());
+      for (const auto& [layer, name] : {std::pair{RoadLayer::LaneDivider, "Lane edges"},
+          {RoadLayer::RoadDivider, "Road divider"}, {RoadLayer::Crossing, "Crossing"},
+          {RoadLayer::DrivableBoundary, "Drivable boundary"}})
+        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(RoadColor(layer)), "%s", name);
+      ImGui::EndTooltip();
+    }
+    if (show_road_map_ && (!map_error_.empty() || !road_map_ || !frame.world_from_ego))
+      ImGui::TextDisabled("%s", !map_error_.empty() ? map_error_.c_str() : !road_map_ ? "Loading HD map…" : "No ego pose for map alignment");
+  }
+  const auto area = ImGui::GetContentRegionAvail();
+  if (area.x < 1 || area.y < 1) return;
+  ImGui::InvisibleButton("##LidarMap", area);
+  const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+  const ImVec2 center{(low.x + high.x) * .5f, (low.y + high.y) * .5f};
+  const float half_extent = std::min(area.x, area.y) * .458f;
+  const float factor = half_extent / range_;
+  const ImVec2 grid_low{center.x - half_extent, center.y - half_extent};
+  const ImVec2 grid_high{center.x + half_extent, center.y + half_extent};
+  const auto screen = [&](double forward, double left) {
+    return ImVec2{center.x - float(left) * factor, center.y - float(forward) * factor};
+  };
+  const auto visible = [&](double forward, double left) {
+    return std::abs(forward) <= range_ && std::abs(left) <= range_;
+  };
+  const auto footprint = [&](double x, double y, double heading, double length, double width) {
+    const double c = std::cos(heading), s = std::sin(heading);
+    const auto corner = [&](double u, double v) { return screen(x + u*c - v*s, y + u*s + v*c); };
+    return std::array{corner(length, width), corner(length, -width), corner(-length, -width), corner(-length, width)};
+  };
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->PushClipRect(low, high, true);
+  draw->AddRectFilled(low, high, IM_COL32(12, 22, 33, 255), 5.f);
+  const int minor_step = range_ <= 25.f ? 5 : 10;
+  const int major_step = minor_step * 2;
+  const auto axis = IM_COL32(80, 111, 130, 255);
+  const auto tick_text = IM_COL32(153, 179, 197, 255);
+  draw->AddRect(grid_low, grid_high, IM_COL32(59, 83, 101, 255));
+  for (int meters = -static_cast<int>(range_); meters <= static_cast<int>(range_); meters += minor_step) {
+    const bool major = meters % major_step == 0;
+    const auto color = meters == 0 ? axis : major ? IM_COL32(51, 73, 90, 255) : IM_COL32(32, 48, 64, 255);
+    const auto along = screen(meters, meters);
+    draw->AddLine({grid_low.x, along.y}, {grid_high.x, along.y}, color);
+    draw->AddLine({along.x, grid_low.y}, {along.x, grid_high.y}, color);
+    if (!meters || !major || float(major_step) * factor < 23.f) continue;
+    char tick[16];
+    std::snprintf(tick, sizeof(tick), "%+d", meters);
+    const auto tick_size = ImGui::CalcTextSize(tick);
+    const float tick_left = grid_low.x - tick_size.x - 5.f;
+    const ImVec2 forward_label = tick_left >= low.x + 3.f
+      ? ImVec2{tick_left, along.y - tick_size.y * .5f} : ImVec2{grid_low.x + 3.f, along.y - tick_size.y - 1.f};
+    draw->AddText(forward_label, tick_text, tick);
+    draw->AddText({along.x - tick_size.x * .5f, grid_high.y - tick_size.y - 2.f}, tick_text, tick);
+  }
+  const auto grid_label = std::to_string(minor_step) + " m grid";
+  draw->AddText({low.x + 9, low.y + 8}, tick_text, "Forward up");
+  const auto label_width = ImGui::CalcTextSize(grid_label.c_str()).x;
+  draw->AddText({high.x - label_width - 9.f, low.y + 8.f}, tick_text, grid_label.c_str());
+  draw->PushClipRect(grid_low, grid_high, true);
+  if (show_road_map_ && road_map_ && frame.world_from_ego) {
+    const auto& pose = *frame.world_from_ego;
+    const double x = pose[3], y = pose[7], forward = std::hypot(pose[0], pose[4]);
+    if (forward > 1.e-8 && std::abs(x) <= 1.e6 && std::abs(y) <= 1.e6) {
+      const double fx = pose[0] / forward, fy = pose[4] / forward;
+      const double extent = std::sqrt(2.) * range_ + .5 * DrivingRoadMap::CellMeters;
+      const auto cell = [](double q) { return static_cast<int>(std::floor(q / DrivingRoadMap::CellMeters)); };
+      const auto place = [&](const std::array<double, 2>& point) {
+        const double dx = point[0] - x, dy = point[1] - y;
+        return screen(fx * dx + fy * dy, fx * dy - fy * dx);
+      };
+      for (int bx = cell(x - extent); bx <= cell(x + extent); ++bx) {
+        for (int by = cell(y - extent); by <= cell(y + extent); ++by) {
+          const auto found = road_map_->cells.find({bx, by});
+          if (found == road_map_->cells.end()) continue;
+          for (const auto& edge : found->second) draw->AddLine(place(edge.from), place(edge.to), RoadColor(edge.layer), 1.2f);
+        }
+      }
+    }
+  }
+  const auto ego = EgoFromLidar(frame);
+  if (points_ && scan_) {
+    if (!scan_ego_points_) {
+      auto& samples = scan_ego_points_.emplace();
+      const auto stride = std::max<std::size_t>(1, (scan_->size() + 4999) / 5000);
+      samples.reserve((scan_->size() + stride - 1) / stride);
+      for (std::size_t i = 0; i < scan_->size(); i += stride) {
+        const auto& point = (*scan_)[i];
+        const Eigen::Vector4d q = ego * Eigen::Vector4d(point.x, point.y, point.z, 1.);
+        if (q.allFinite()) samples.push_back({q.x(), q.y()});
+      }
+    }
+    for (const auto& [forward, left] : *scan_ego_points_) {
+      if (!visible(forward, left)) continue;
+      const auto p = screen(forward, left);
+      draw->AddRectFilled(p, {p.x + 1.f, p.y + 1.f}, IM_COL32(156, 184, 206, 100));
+    }
+  }
+  draw->AddTriangleFilled({center.x, center.y - 10}, {center.x - 5, center.y + 5}, {center.x + 5, center.y + 5}, IM_COL32_WHITE);
+  if (reference) {
+    for (const auto& label : *reference) {
+      const auto& [x, y, z] = label.center;
+      const Eigen::Vector4d point = ego * Eigen::Vector4d(x, y, z, 1.);
+      if (!visible(point.x(), point.y())) continue;
+      const auto q = ReviewBoxOrientation(label);
+      const auto rotation = Eigen::Quaterniond(q[3], q[0], q[1], q[2]);
+      const Eigen::Vector3d direction = ego.topLeftCorner<3,3>() * (rotation * Eigen::Vector3d::UnitX());
+      const auto corners = footprint(point.x(), point.y(), std::atan2(direction.y(), direction.x()),
+                                     label.size[0] * .5, label.size[1] * .5);
+      draw->AddPolyline(corners.data(), corners.size(), Reference, ImDrawFlags_Closed, 1.f);
+    }
+  }
+  if (prediction) {
+    const auto mouse = ImGui::GetIO().MousePos;
+    const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    double best = 14.0;
+    for (const auto& object : prediction->objects) {
+      if (!object_class_.empty() && object.box.label != object_class_) continue;
+      const auto& [x, y] = object.ego_xy;
+      if (!visible(x, y)) continue;
+      const auto p = screen(x, y);
+      const auto distance = std::hypot(p.x - mouse.x, p.y - mouse.y);
+      if (click && distance < best) { selected = object.box.id; best = distance; }
+      const bool focused = object.box.id == selected;
+      const auto color = focused ? Selected : EvidenceColor(object);
+      for (std::size_t i = 1; i < object.trail.size(); ++i) {
+        const auto& a = object.trail[i - 1];
+        const auto& b = object.trail[i];
+        draw->AddLine(screen(a[0], a[1]), screen(b[0], b[1]), color, focused ? 2.f : 1.f);
+      }
+      const auto length = std::max(0.7, object.box.size[0] * .5);
+      const auto width = std::max(0.5, object.box.size[1] * .5);
+      const auto corners = footprint(x, y, object.heading, length, width);
+      draw->AddPolyline(corners.data(), corners.size(), color, ImDrawFlags_Closed, focused ? 3.f : 1.5f);
+      if (focused && object.position_covariance) {
+        const auto [major, minor, angle] = PositionContour(*object.position_covariance);
+        draw->AddEllipse(p, {float(major) * factor, float(minor) * factor}, IM_COL32(130, 192, 255, 155),
+                         -1.5707963268 - angle, 40, 1.3f);
+      }
+      if (object.velocity && focused) {
+        const auto [vx, vy] = *object.velocity;
+        draw->AddLine(p, screen(x + vx, y + vy), Selected, 2.f);
+      }
+      if (focused) draw->AddText({p.x + 6, p.y - 10}, Selected, object.box.id.c_str());
+    }
+  }
+  if (comparison) {
+    for (const auto& object : comparison->objects) {
+      if (!object_class_.empty() && object.box.label != object_class_) continue;
+      const auto& [x, y] = object.ego_xy;
+      if (!visible(x, y)) continue;
+      const auto corners = footprint(x, y, object.heading, std::max(.7, object.box.size[0] * .5),
+                                     std::max(.5, object.box.size[1] * .5));
+      for (std::size_t i = 0; i < corners.size(); ++i)
+        ComparisonEdge(*draw, corners[i], corners[(i + 1) % corners.size()]);
+    }
+  }
+  draw->PopClipRect();
+  draw->PopClipRect();
+}
+
+void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected)
+{
+  if (!prediction) { ImGui::TextDisabled("Object list updates after analysis"); return; }
+  const auto visible = std::count_if(prediction->objects.begin(), prediction->objects.end(), [&](const auto& object) {
+    return object_class_.empty() || object.box.label == object_class_;
+  });
+  ImGui::AlignTextToFramePadding(); ImGui::Text("Objects (%td)", visible);
+  SameLineIfFits("All classes");
+  ImGui::SetNextItemWidth(125.f);
+  if (ImGui::BeginCombo("##VisibleObjectClass", object_class_.empty() ? "All classes" : object_class_.c_str())) {
+    if (ImGui::Selectable("All classes", object_class_.empty())) object_class_.clear();
+    for (const auto* category : {"car", "truck", "bus", "bicycle", "pedestrian"}) {
+      if (ImGui::Selectable(category, object_class_ == category)) { object_class_ = category; selected.clear(); }
+    }
+    ImGui::EndCombo();
+  }
+  const auto found = std::find_if(prediction->objects.begin(), prediction->objects.end(), [&](const auto& object) {
+    return object.box.id == selected;
+  });
+  if (found != prediction->objects.end()) {
+    const auto& object = *found;
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
+                       object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
+    if (object.velocity) ImGui::TextDisabled("%.1f m  ·  %.1f km/h", object.distance,
+          std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6);
+    else ImGui::TextDisabled("%.1f m", object.distance);
+    if (object.position_covariance) {
+      const auto contour = PositionContour(*object.position_covariance);
+      SameLineIfFits("EKF 95%");
+      ImGui::TextDisabled("EKF 95%% · %.2f × %.2f m", 2. * contour[0], 2. * contour[1]);
+      ImGui::SetItemTooltip("Full axis lengths of the horizontal Gaussian confidence contour.");
+    }
+    const auto& evidence = object.evidence;
+    if (!evidence.empty()) {
+      for (const auto& hit : evidence) {
+        const auto camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& stream) {
+          return stream.channel == hit.channel;
+        });
+        if (camera == frame.cameras.end()) continue;
+        ImGui::PushID(hit.channel.c_str());
+        if (ImGui::SmallButton(CameraName(*camera))) Select(frame, hit.channel);
+        if (object.frustum) ImGui::SetItemTooltip("Camera confidence %.0f%% · estimated 3D extent from %zu LiDAR returns",
+                                                hit.confidence * 100., object.frustum_returns);
+        else ImGui::SetItemTooltip("Camera confidence %.0f%% · projected IoU %.2f", hit.confidence * 100., hit.overlap);
+        ImGui::PopID();
+        ImGui::SameLine();
+      }
+      ImGui::Dummy({0.f, ImGui::GetTextLineHeight()});
+    }
+  } else if (!selected.empty()) {
+    ImGui::TextDisabled("Track #%s is outside this frame", selected.c_str());
+  }
+  if (!ImGui::BeginTable("##DrivingObjects", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                        ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchSame)) return;
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableSetupColumn("Object", ImGuiTableColumnFlags_WidthStretch, 1.3f);
+  ImGui::TableSetupColumn("Range", ImGuiTableColumnFlags_WidthStretch, .8f);
+  ImGui::TableSetupColumn("Evidence", ImGuiTableColumnFlags_WidthStretch, 1.f);
+  ImGui::TableHeadersRow();
+  for (const auto& object : prediction->objects) {
+    if (!object_class_.empty() && object.box.label != object_class_) continue;
+    ImGui::PushID(object.box.id.c_str());
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    const auto label = object.box.label + " #" + object.box.id;
+    if (ImGui::Selectable(label.c_str(), selected == object.box.id, ImGuiSelectableFlags_SpanAllColumns)) selected = object.box.id;
+    ImGui::TableNextColumn(); ImGui::Text("%.1f m", object.distance);
+    ImGui::TableNextColumn();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s", EvidenceLabel(object));
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+}
+
+void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison)
+{
+  const auto area = ImGui::GetContentRegionAvail();
+  if (area.x >= 800.f) {
+    const float camera_width = std::max(area.x * .61f, area.x - 500.f);
+    ImGui::BeginChild("##DrivingCamera", {camera_width, 0.f}, ImGuiChildFlags_Borders);
+    DrawCamera(frame, prediction, selected, reference, comparison);
+    ImGui::EndChild();
+    ImGui::SameLine();
+    ImGui::BeginGroup();
+    ImGui::BeginChild("##DrivingTop", {0.f, std::max(1.f, area.y * .58f)}, ImGuiChildFlags_Borders);
+    DrawMap(frame, prediction, selected, reference, comparison);
+    ImGui::EndChild();
+    ImGui::BeginChild("##DrivingList", {0.f, 0.f}, ImGuiChildFlags_Borders);
+    DrawObjects(frame, prediction, selected);
+    ImGui::EndChild();
+    ImGui::EndGroup();
+  } else if (ImGui::BeginTabBar("##SensorViews")) {
+    if (ImGui::BeginTabItem("Camera")) { DrawCamera(frame, prediction, selected, reference, comparison); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("LiDAR")) { DrawMap(frame, prediction, selected, reference, comparison); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Objects")) { DrawObjects(frame, prediction, selected); ImGui::EndTabItem(); }
+    ImGui::EndTabBar();
+  }
+}
+}

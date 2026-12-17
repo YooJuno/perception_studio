@@ -1,0 +1,12 @@
+{
+  "schema_version": 1,
+  "scenes": {
+    "intersection": {"id": "04994d08-156c-3018-9717-ba0e29be8153", "title": "Busy intersection"},
+    "street": {"id": "02678d04-cc9f-3148-9f95-1ba66347dff9", "title": "Street with cyclists"},
+    "austin": {"id": "b5a7ff7e-d74a-3be6-b95d-3fc0042215f6", "title": "Austin"},
+    "detroit": {"id": "20dd185d-b4eb-3024-a17a-b4e5d8b15b65", "title": "Detroit"},
+    "miami": {"id": "5f278cdd-ca28-3c53-8f5c-04e62308811d", "title": "Miami"},
+    "palo-alto": {"id": "25e5c600-36fe-3245-9cc0-40ef91620c22", "title": "Palo Alto"},
+    "washington": {"id": "bdb9d309-f14b-3ff6-ad1f-5d3f3f95a13e", "title": "Washington, D.C."}
+  }
+}

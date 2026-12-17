@@ -177,23 +177,22 @@ void PollOccTrack360Sensors()
 }
 
 void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
-                            const std::vector<OccTrack360CameraFrame>& frames, std::uint32_t track)
+                            const std::vector<OccTrack360CameraFrame>& frames, std::uint32_t track, bool show_launcher)
 {
   constexpr auto title = "OccTrack360 camera and LiDAR";
   const bool hasPairs = std::any_of(frames.begin(),frames.end(),[](const auto& item) { return item.lidar; });
   if (!hasPairs) pairsOnly = false;
   const auto neighbours = Neighbours(frames,frame);
-  if (ImGui::Button("Camera + LiDAR…") && neighbours.nearest) {
-    preferredLayer.reset();
-    preferredCamera.clear();
-    SelectFrame(*neighbours.nearest,drive,track,frame,false);
-    ImGui::OpenPopup(title);
+  if (show_launcher) {
+    if (ImGui::Button("Camera + LiDAR…") && neighbours.nearest) {
+      preferredLayer.reset();
+      preferredCamera.clear();
+      SelectFrame(*neighbours.nearest,drive,track,frame,false);
+      OpenWorkspacePage(title);
+    }
   }
-  const auto viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Always,{.5f,.5f});
-  const auto width = std::min(viewport->WorkSize.x-26,940.f);
-  ImGui::SetNextWindowSizeConstraints({width,0},{width,viewport->WorkSize.y-26});
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!BeginWorkspacePage(title)) return;
+  const auto* viewport = ImGui::GetMainViewport();
   if (pendingLoad && !job.Active()) Start(home);
   ImGui::BeginDisabled(job.Active());
   ImGui::BeginDisabled(!neighbours.before);
@@ -313,9 +312,9 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
   if (ImGui::Button("Close")) {
     pendingLoad = false;
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 void ReleaseOccTrack360Sensors()

@@ -3,6 +3,8 @@ import unittest
 import numpy as np
 
 from tools.surround_filter import motion, Tracker
+from tools.surround_detection_tracking import measurements
+from tools.surround_metrics import CHI_SQUARE_95_POSITION, position_uncertainty
 from tools.surround_observations import ground_point, observations
 
 
@@ -11,6 +13,31 @@ def measurement(x, camera=0, kind="car"):
 
 
 class SurroundTrackingTests(unittest.TestCase):
+    def test_camera_recovered_birth_requires_a_second_measurement(self):
+        tracker = Tracker(False)
+        weak = dict(measurement(0), views=[], tentative_birth=True)
+        self.assertEqual(tracker.step(0., [weak]), [])
+        self.assertEqual(tracker.step(.25, []), [])
+        confirmed = tracker.step(.5, [dict(weak, xy=np.array([.1, 0.]))])
+        self.assertEqual([track["id"] for track in confirmed], [1])
+        self.assertFalse(confirmed[0]["coasting"])
+        self.assertTrue(tracker.step(1., [])[0]["coasting"])
+
+    def test_3d_box_geometry_is_world_aligned_and_camera_evidence_is_optional(self):
+        pose = np.eye(4)
+        pose[:3, 3] = [10, 20, 2]
+        frame = dict(world_from_lidar=pose, cameras=[dict(camera_id="CAM_FRONT")])
+        box = dict(center=[1, 3, 8], class_name="pedestrian")
+        observed = measurements(frame, [box], confirm_birth=True)[0]
+        np.testing.assert_allclose(observed["xy"], [11, 23])
+        self.assertEqual(observed["views"], [])
+        self.assertFalse(observed["tentative_birth"])
+        actual = dict(box, camera_recovered=True,
+                      camera_evidence=[dict(camera="CAM_FRONT", bounds=[1, 2, 3, 4], score=.9)])
+        recovered = measurements(frame, [actual], confirm_birth=True)[0]
+        self.assertEqual(recovered["views"], [dict(camera=0, box=[1, 2, 3, 4], score=.9)])
+        self.assertTrue(recovered["tentative_birth"])
+
     def test_turn_jacobian_and_straight_limit(self):
         for rate in [0., 1.e-7, .3, -.4]:
             x = np.array([8., 3., 2., -3., rate])
@@ -38,6 +65,25 @@ class SurroundTrackingTests(unittest.TestCase):
             self.assertEqual(tracker.step(3., [measurement(6)])[0]["id"], 3)
             with self.assertRaises(ValueError):
                 tracker.step(3., [])
+
+    def test_position_covariance_for_updates_and_predictions(self):
+        for turning in (False, True):
+            tracker = Tracker(turning)
+            self.assertNotIn("position_covariance", tracker.step(0., [measurement(0)])[0])
+            observed = tracker.step(.5, [measurement(1)], include_covariance=True)[0]
+            coast = tracker.step(1., [], include_covariance=True)[0]
+            self.assertFalse(observed["coasting"])
+            self.assertTrue(coast["coasting"])
+            self.assertGreater(coast["position_covariance"][0], observed["position_covariance"][0])
+
+    def test_position_error_uses_covariance_orientation(self):
+        track = dict(xy=[0., 0.], position_covariance=[.5, .45, .5])
+        along, axes, angle = position_uncertainty(track, [1., 1.])
+        across, _, _ = position_uncertainty(track, [1., -1.])
+        self.assertLess(along, CHI_SQUARE_95_POSITION)
+        self.assertGreater(across, CHI_SQUARE_95_POSITION)
+        np.testing.assert_allclose(np.square(axes), CHI_SQUARE_95_POSITION * np.array([.95, .05]))
+        self.assertAlmostEqual(abs(np.cos(angle - np.pi/4)), 1.)
 
     def test_geometry_and_duplicate_views(self):
         # A calibrated camera looking forward, down is -Z.
@@ -68,6 +114,8 @@ class SurroundTrackingTests(unittest.TestCase):
             rows = track([first, second], Path("/raw"))
             for model in ("kf", "ekf"):
                 self.assertEqual([r[model][0]["hits"] for r in rows], [1, 1])
+                for row in rows:
+                    np.testing.assert_allclose(row[model][0]["position_covariance"], [.16, 0., .16])
             for invalid in (dict(camera_id="0"), dict(timestamp_ns=100_000_001)):
                 bad = dict(first, cameras=cameras[:-1] + [dict(cameras[-1], **invalid)])
                 with self.assertRaisesRegex(ValueError, "six distinct"):

@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Perception Studio
+Exec=perception_studio --driving-perception
+Terminal=false
+Categories=Science;

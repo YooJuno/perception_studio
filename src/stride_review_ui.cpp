@@ -1,4 +1,7 @@
+#include "perception/workspace.hpp"
+
 #include "stride_review_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "scene.hpp"
 
 #include <imgui.h>
@@ -74,17 +77,12 @@ void Start(const fs::path& cache, Job job, const fs::path& predictions = {})
   if (cache.empty()) throw std::runtime_error("The app data directory is unavailable");
   fs::create_directories(cache);
   const auto runtime = ReadRuntime(cache);
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  const auto bootstrap = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
+  const auto bootstrap = perception::PythonExecutable();
   const auto python = job == Job::Prepare || job == Job::Download ? bootstrap : runtime.python;
   if (python.empty()) throw std::runtime_error("Prepare the STRIDE-QA runtime first");
   fs::path log;
   const auto data = cache / "data";
-  std::vector<std::string> command{python.u8string(), "-u", (fs::u8path(PERCEPTION_TOOLS) / "stride_qa_review.py").u8string()};
+  std::vector<std::string> command{python.u8string(), "-u", (perception::ToolsDirectory() / "stride_qa_review.py").u8string()};
   if (job == Job::Prepare) {
     command.insert(command.end(), {"prepare", "--cache", cache.u8string()});
     log = cache / "setup.log";
@@ -302,13 +300,10 @@ void DrawStrideReview(const fs::path& default_cache)
   const auto& cache = example_cache.empty() ? default_cache : example_cache;
   try { Poll(cache); }
   catch (const std::exception& issue) { error = issue.what(); }
-  if (std::exchange(open, false)) ImGui::OpenPopup(kTitle);
-  if (!ImGui::IsPopupOpen(kTitle)) return;
-  const auto room = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(1050.f, room.x - 24.f), std::min(780.f, room.y - 24.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle)) return;
+  if (std::exchange(open, false)) OpenWorkspacePage(kTitle);
+  if (!BeginWorkspacePage(kTitle)) return;
   ImGui::BeginDisabled(worker.Running() || picker.Active());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (ImGui::Button("Close")) CloseWorkspacePage();
   ImGui::SameLine();
   const auto choose = [&](bool report_file) {
     choosing_result = report_file;
@@ -348,7 +343,7 @@ void DrawStrideReview(const fs::path& default_cache)
   try { DrawReport(); }
   catch (const std::exception& issue) { error = issue.what(); }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 void ReleaseStrideReviewImages()

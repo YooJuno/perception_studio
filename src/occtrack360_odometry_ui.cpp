@@ -252,23 +252,21 @@ void PollOccTrack360Odometry()
   } catch (const std::exception& problem) { error = problem.what(); }
 }
 
-std::optional<OccTrack360OdometrySelection> DrawOccTrack360Odometry(const fs::path& home, bool busy)
+std::optional<OccTrack360OdometrySelection> DrawOccTrack360Odometry(const fs::path& home, bool busy, bool show_launcher)
 {
   constexpr auto title = "KITTI-360 LiDAR odometry";
   const auto runs = home / "occtrack360/odometry-runs";
-  SameLineIfFits("Compare odometry…");
-  ImGui::BeginDisabled(home.empty());
-  if (ImGui::SmallButton("Compare odometry…")) {
-    try { if (!result && !job.Active()) LoadLatest(runs); }
-    catch (const std::exception& problem) { error = problem.what(); }
-    ImGui::OpenPopup(title);
+  if (show_launcher) {
+    SameLineIfFits("Compare odometry…");
+    ImGui::BeginDisabled(home.empty());
+    if (ImGui::SmallButton("Compare odometry…")) {
+      try { if (!result && !job.Active()) LoadLatest(runs); }
+      catch (const std::exception& problem) { error = problem.what(); }
+      OpenWorkspacePage(title);
+    }
+    ImGui::EndDisabled();
   }
-  ImGui::EndDisabled();
-  const auto viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Always,{.5f,.5f});
-  const float width = std::min(viewport->WorkSize.x-26,760.f);
-  ImGui::SetNextWindowSizeConstraints({width,0.f},{width,viewport->WorkSize.y-26});
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return {};
+  if (!BeginWorkspacePage(title)) return {};
   std::optional<OccTrack360OdometrySelection> selection;
   if (result) ImGui::TextDisabled("Drive 06  ·  %zu consecutive scans  ·  %.1f s",result->recording.frames.size(),result->duration);
   else ImGui::TextDisabled("Drive 06  ·  141 consecutive scans  ·  Approx. 263 MB download");
@@ -303,8 +301,8 @@ std::optional<OccTrack360OdometrySelection> DrawOccTrack360Odometry(const fs::pa
     ImGui::EndDisabled();
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
-  if (ImGui::Button("Close") || selection) ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+  if (ImGui::Button("Close") || selection) CloseWorkspacePage();
+  EndWorkspacePage();
   return selection;
 }
 

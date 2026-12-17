@@ -1,4 +1,7 @@
+#include "perception/workspace.hpp"
+
 #include "dynamic_map_review_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "background_review.hpp"
 #include "mapping_canvas.hpp"
 
@@ -90,16 +93,11 @@ void Start(const fs::path& cache, const fs::path& data, Job next)
 {
   if (cache.empty()) throw std::runtime_error("The app data directory is unavailable");
   fs::create_directories(cache);
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
+  const auto python = perception::PythonExecutable();
   const bool revisit = local_data.empty() && sequence == boreas;
   const auto* script = revisit ? (next == Job::Download ? "boreas_imu.py" : "boreas_background.py") :
                        next == Job::Recover ? "background_recovery.py" : "dynamic_map_benchmark.py";
-  std::vector<std::string> cmd{python.u8string(), "-u", (fs::u8path(PERCEPTION_TOOLS) / script).u8string()};
+  std::vector<std::string> cmd{python.u8string(), "-u", (perception::ToolsDirectory() / script).u8string()};
   if (next == Job::Prepare) {
     cmd.insert(cmd.end(), {"prepare", "--cache", cache.u8string()});
     log_file = cache / "setup.log";
@@ -218,13 +216,10 @@ void DrawDynamicMapReview(const fs::path& cache)
 {
   try { Poll(); }
   catch (const std::exception& issue) { error = issue.what(); }
-  if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
-  if (!ImGui::IsPopupOpen(kTitle)) return;
-  const auto area = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(1050.f, area.x - 24.f), std::min(750.f, area.y - 24.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle)) return;
+  if (std::exchange(show, false)) OpenWorkspacePage(kTitle);
+  if (!BeginWorkspacePage(kTitle)) return;
   ImGui::BeginDisabled(job.Running() || dialog.Active());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (ImGui::Button("Close")) CloseWorkspacePage();
   ImGui::SameLine();
   const auto choose = [&](bool report) {
     try {
@@ -291,6 +286,6 @@ void DrawDynamicMapReview(const fs::path& cache)
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   try { DrawResult(); }
   catch (const std::exception& issue) { error = issue.what(); }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

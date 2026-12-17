@@ -1,4 +1,7 @@
+#include "perception/workspace.hpp"
+
 #include "loop_maps_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "loop_maps.hpp"
 #include "mapping_canvas.hpp"
 
@@ -141,13 +144,8 @@ void OpenLoopMapUpdate(const fs::path& source, float step, bool standalone)
       throw std::runtime_error("Choose a pose graph summary.json.");
     update_queue = graph / "map-processing";
     fs::create_directories(update_queue);
-#ifdef _WIN32
-    const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-    const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-    const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-    const auto script = fs::u8path(PERCEPTION_TOOLS) / "loop_map_queue.py";
+    const auto python = perception::PythonExecutable();
+    const auto script = perception::ToolsDirectory() / "loop_map_queue.py";
     update.StartCommand({python.u8string(), "-u", script.u8string(), "--runner", lidar_viewer::ExecutablePath().u8string(),
       "--graph", graph.u8string(), "--queue", update_queue.u8string(), "--voxel", std::to_string(step)},
       update_queue / "worker.log");
@@ -179,13 +177,10 @@ void DrawLoopMapDialog(bool standalone)
   if (standalone != separate_dialog) return;
   Poll();
   if (opening) {
-    ImGui::OpenPopup(kTitle);
+    OpenWorkspacePage(kTitle);
     opening = false;
   }
-  if (!ImGui::IsPopupOpen(kTitle)) return;
-  const auto display = ImGui::GetIO().DisplaySize;
-  ImGui::SetNextWindowSize({std::min(1100.f, display.x - 24), std::min(730.f, display.y - 24)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
+  if (!BeginWorkspacePage(kTitle)) return;
   if (update.Running()) {
     ImGui::TextUnformatted(cancelled ? "Stopping map update…" : "Checking or rebuilding 3D maps…");
     ImGui::BeginDisabled(cancelled);
@@ -197,7 +192,7 @@ void DrawLoopMapDialog(bool standalone)
   } else if (running.valid()) {
     ImGui::TextUnformatted("Opening saved 3D maps…");
   } else {
-    if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Close")) CloseWorkspacePage();
     if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
     if (!map_status.empty()) ImGui::TextDisabled("%s", map_status.c_str());
     if (result) {
@@ -223,6 +218,6 @@ void DrawLoopMapDialog(bool standalone)
       ImGui::TextWrapped("%s", path.c_str());
     }
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

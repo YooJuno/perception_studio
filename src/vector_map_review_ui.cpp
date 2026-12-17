@@ -279,13 +279,8 @@ void DrawVectorMapReview(const std::shared_ptr<const PreparedSession>& session, 
       }
     }
   } catch (const std::exception& problem) { view.error = problem.what(); }
-  if (!view.open) return;
-  const auto* viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_FirstUseEver, {.5f, .5f});
-  ImGui::SetNextWindowSize({std::min(1070.f, viewport->WorkSize.x - 24.f), std::min(760.f, viewport->WorkSize.y - 24.f)},
-                           ImGuiCond_FirstUseEver);
-  ImGui::SetNextWindowSizeConstraints({0, 0}, viewport->WorkSize);
-  if (ImGui::Begin("Vector map review", &view.open)) {
+  if (std::exchange(view.open, false)) OpenWorkspacePage("Vector map review");
+  if (BeginWorkspacePage("Vector map review")) {
     const auto pick = [&](const char* label, Pick purpose, const fs::path& current) {
       if (ImGui::Button(label)) {
         try {
@@ -353,9 +348,8 @@ void DrawVectorMapReview(const std::shared_ptr<const PreparedSession>& session, 
         }
       }
     } catch (const std::exception& problem) { view.error = problem.what(); }
+    EndWorkspacePage();
   }
-  ImGui::End();
-  if (!view.open && worker.Active()) worker.Cancel();
 }
 
 void ReleaseVectorMapReview()

@@ -1,4 +1,5 @@
 #include "occupancy_run_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "perception/workspace.hpp"
 
 #include <imgui.h>
@@ -84,9 +85,8 @@ void Start(const fs::path& datasets, bool prepare, bool resume)
   state.prepare = prepare;
   state.opened = false;
   state.phase = "Checking inputs…";
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-  const auto python = configured && *configured ? fs::u8path(configured) : fs::u8path(PERCEPTION_PYTHON);
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "occupancy_workflow.py";
+  const auto python = perception::PythonExecutable();
+  const auto script = perception::ToolsDirectory() / "occupancy_workflow.py";
   std::vector<std::string> args{python.u8string(), "-Bu", script.u8string(),
                                 prepare ? "prepare" : state.Method(), "--datasets", datasets.u8string()};
   fs::create_directories(datasets);

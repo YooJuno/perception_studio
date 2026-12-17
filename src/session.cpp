@@ -117,6 +117,7 @@ SessionFrame ReadFrame(const Json& object, const std::filesystem::path& director
       ego_clock->is_string() ? ego_clock->get<std::string>() : "";
   frame.ego_pose = PoseMetadata(object, "world_from_ego", &frame.world_from_ego);
   frame.lidar_pose = PoseMetadata(object, "world_from_lidar", &frame.world_from_lidar);
+  PoseMetadata(object, "detector_from_lidar", &frame.detector_from_lidar);
   const auto& cameras = object.at("cameras");
   if (!cameras.is_array()) throw std::runtime_error("Frame cameras must be a list");
   for (const auto& camera : cameras) {
@@ -126,6 +127,8 @@ SessionFrame ReadFrame(const Json& object, const std::filesystem::path& director
     stream.timestamp_ns = Timestamp(camera, "timestamp_ns");
     stream.timestamp_domain = camera.value("timestamp_domain", "");
     stream.calibration = CalibrationMetadata(camera, stream.geometry);
+    if (const auto identity = camera.find("calibration_id"); identity != camera.end() && identity->is_string())
+      stream.calibration_id = identity->get<std::string>();
     frame.cameras.push_back(std::move(stream));
   }
   return frame;

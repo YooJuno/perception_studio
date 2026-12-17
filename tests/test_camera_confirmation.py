@@ -2,7 +2,7 @@ import unittest
 
 import numpy as np
 
-from tools.camera_confirmation import associate, image_box, preview_index
+from tools.camera_confirmation import associate, confirm, image_box, preview_index
 
 
 class CameraConfirmationTests(unittest.TestCase):
@@ -31,3 +31,28 @@ class CameraConfirmationTests(unittest.TestCase):
         report = {"frames": {key: {"fusion": {"boxes": [self.person]}} for key in ("a", "b")}}
         matches = {"a": {"p": [{"camera": "CAM_BACK"}]}, "b": {"p": [{"camera": "CAM_FRONT"}]}}
         self.assertEqual(preview_index(frames, report, matches), 1)
+
+    def test_recovery_keeps_lidar_only_and_requires_camera_support(self):
+        strong = dict(self.person, id="strong", center=[6, 0, 11], confidence=.55)
+        weak = dict(self.person, id="weak", confidence=.20)
+        unsupported = dict(self.person, id="unsupported", center=[-6, 0, 11], confidence=.20)
+        too_weak = dict(self.person, id="too_weak", confidence=.14)
+        reference = [dict(strong, id="strong_label"), dict(weak, id="weak_label")]
+        frame = dict(frame="a", cameras=[self.camera], world_from_lidar=np.eye(4), world_from_ego=np.eye(4))
+        row = dict(scene="parking", lidar={"boxes": [strong, weak, unsupported, too_weak]}, dataset=reference)
+        report = dict(dataset="nuscenes", score_threshold=.10, frames={"a": row}, summary={},
+                      sources={"lidar": "CenterPoint"})
+        confirm([frame], report, lambda *_: [self.detection], recover=True)
+        self.assertEqual([box["id"] for box in row["lidar"]["boxes"]], ["strong"])
+        self.assertEqual([box["id"] for box in row["fusion"]["boxes"]], ["strong", "weak"])
+        recovered = row["fusion"]["boxes"][1]
+        self.assertTrue(recovered["camera_recovered"])
+        for key in ("center", "size", "confidence"):
+            self.assertEqual(recovered[key], weak[key])
+        self.assertEqual(report["summary"]["paired_changes"], {"recovered": 1, "newly_missed": 0})
+
+    def test_recovery_prefers_a_baseline_box_when_camera_matches_are_ambiguous(self):
+        strong = dict(self.person, center=[.3, 0, 11], confidence=.5)
+        weak = dict(self.person, confidence=.2)
+        matches = associate([strong, weak], self.camera, [self.detection], prefer_above=.35)
+        self.assertEqual(list(matches), [0])

@@ -48,12 +48,8 @@ const char* Argoverse2RecordingName(std::string_view log)
 std::optional<fs::path> DrawArgoverse2Import(const fs::path& datasets, bool busy)
 {
   constexpr auto title = "Argoverse 2 Sensor recordings";
-  if (std::exchange(show,false)) ImGui::OpenPopup(title);
-  const auto viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,{.5f,.5f});
-  ImGui::SetNextWindowSizeConstraints({std::min(420.f,viewport->WorkSize.x-24.f),0.f},
-                                      {std::min(510.f,viewport->WorkSize.x-24.f),viewport->WorkSize.y-24.f});
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return {};
+  if (std::exchange(show,false)) OpenWorkspacePage(title);
+  if (!BeginWorkspacePage(title)) return {};
   std::optional<fs::path> result;
   try {
     if (const auto file = job.Poll()) {
@@ -66,7 +62,7 @@ std::optional<fs::path> DrawArgoverse2Import(const fs::path& datasets, bool busy
           report.at("log_id") != scene.log || manifest != expected)
         throw std::runtime_error("Invalid Argoverse 2 recording report");
       result = manifest;
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
     }
     ImGui::BeginDisabled(job.Active());
     for (int index = 0; index < static_cast<int>(recordings.size()); ++index) {
@@ -93,15 +89,15 @@ std::optional<fs::path> DrawArgoverse2Import(const fs::path& datasets, bool busy
         error.clear();
         if (available) {
           result = manifest;
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
         } else job.StartArgoverse2Import(datasets,scene.key);
       }
       SameLineIfFits("Close");
-      if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+      if (ImGui::Button("Close")) CloseWorkspacePage();
     }
   } catch (const std::exception& problem) { error = problem.what(); }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return result;
 }
 }

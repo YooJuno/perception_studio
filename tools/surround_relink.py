@@ -137,7 +137,9 @@ def relink(rows, root):
                 ident = obj["id"]
                 while ident in parent:
                     ident = parent[ident]
-                linked.append(dict(obj, id=ident, source_id=obj["id"]))
+                track = dict(obj, id=ident, source_id=obj["id"])
+                track.pop("position_covariance", None)
+                linked.append(track)
             if len({o["id"] for o in linked}) != len(linked):
                 raise ValueError("Overlapping fragment IDs")
             rows[i]["depth_link"] = linked

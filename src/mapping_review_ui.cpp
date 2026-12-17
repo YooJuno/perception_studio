@@ -239,7 +239,7 @@ std::optional<Workspace> DrawWorstFrames(const MappingReview& report, const Prep
         try {
           open_frame(row.index, workspace);
           target = workspace;
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
         } catch (const std::exception& problem) {
           error = problem.what();
         }
@@ -286,8 +286,8 @@ void ShowMappingReportError(std::string message)
 std::optional<Workspace> DrawMappingReview(const std::shared_ptr<const PreparedSession>& session, bool busy,
                                            void (*open_frame)(std::size_t, Workspace))
 {
-  if (std::exchange(pending_popup, false)) ImGui::OpenPopup("Odometry evaluation");
-  if (!ImGui::BeginPopupModal("Odometry evaluation", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
+  if (std::exchange(pending_popup, false)) OpenWorkspacePage("Odometry evaluation");
+  if (!BeginWorkspacePage("Odometry evaluation")) return std::nullopt;
   std::optional<Workspace> target;
   try {
     if (session) Poll(*session);
@@ -335,10 +335,10 @@ std::optional<Workspace> DrawMappingReview(const std::shared_ptr<const PreparedS
   ImGui::BeginDisabled(job.Running());
   if (ImGui::Button("Close")) {
     picker.Cancel();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   ImGui::EndDisabled();
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return target;
 }
 }

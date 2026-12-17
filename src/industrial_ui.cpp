@@ -1,4 +1,7 @@
+#include "perception/workspace.hpp"
+
 #include "industrial_cuda_setup_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "industrial_mask_preview.hpp"
 #include "industrial_consistency.hpp"
 #include "industrial_study.hpp"
@@ -495,7 +498,7 @@ void StartDownload(const char* id)
   try {
     const auto cache = IndustrialCache();
     if (!downloader) downloader = std::make_unique<studio::DatasetDownload>(
-      std::filesystem::u8path(PERCEPTION_INDUSTRIAL_TOOLS), std::filesystem::path{},
+      perception::ToolsDirectory() / "industrial", std::filesystem::path{},
       studio::DatasetDownloadOptions{}, cache);
     error.clear();
     const std::string_view key(id);
@@ -2057,19 +2060,8 @@ void DrawWindow()
   }
   const auto progress = DatasetStudyProgress();
   if (progress) { reviewing_study = true; reviewing_consistency = false; }
-  if (std::exchange(open_window, false)) ImGui::OpenPopup(kTitle);
-  const auto display = ImGui::GetIO().DisplaySize;
-  static ImVec2 last_dialog_viewport{};
-  const bool viewport_changed = display.x != last_dialog_viewport.x || display.y != last_dialog_viewport.y;
-  if (viewport_changed)
-    ImGui::SetNextWindowPos({display.x * .5f, display.y * .5f}, ImGuiCond_Always, {.5f, .5f});
-  const ImVec2 available{std::max(1.f, display.x - 32), std::max(1.f, display.y - 32)};
-  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, available);
-  ImGui::SetNextWindowSize({std::min(1000.f, available.x), std::min(820.f, available.y)},
-                           viewport_changed ? ImGuiCond_Always : ImGuiCond_Appearing);
-  ImGui::SetNextWindowBgAlpha(1.f);
-  if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
-  last_dialog_viewport = display;
+  if (std::exchange(open_window, false)) OpenWorkspacePage(kTitle);
+  if (!BeginWorkspacePage(kTitle)) return;
   ImGui::BeginDisabled(Busy());
   const int page = reviewing_grasps ? 3 : reviewing_study ? 2 : reviewing_consistency ? 1 : 0;
   const char* tasks[]{"Calibration and pose", "Multi-view fusion", "Dataset lab", "Grasp review"};
@@ -2112,12 +2104,12 @@ void DrawWindow()
     if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", saved.c_str());
   }
   ImGui::BeginDisabled(Busy());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (ImGui::Button("Close")) CloseWorkspacePage();
   ImGui::EndDisabled();
   if (reviewing_study && study_result && !opening_job) {
     ImGui::SameLine();
     DrawStudyActions();
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

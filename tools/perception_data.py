@@ -365,6 +365,29 @@ def world_lidar_at_scan(frame, kitti_tracks, max_gap_ns):
     return lidar_pose_at(track, frame["timestamp_ns"], max_gap_ns) if track else None
 
 
+def align_kitti_captures(group, max_gap_ns=250_000_000):
+    """Align recorded ego poses and camera projection to each KITTI LiDAR sweep."""
+    tracks = kitti_pose_tracks(group)
+    for frame in group:
+        track = tracks.get((frame["scene"], frame["timestamp_domain"]))
+        scan_pose = world_lidar_at_scan(frame, tracks, max_gap_ns)
+        if scan_pose is None or track is None:
+            continue
+        lidar_from_ego = np.linalg.solve(rigid_transform(frame["world_from_lidar"]),
+                                        rigid_transform(frame["world_from_ego"]))
+        cameras = []
+        for camera in frame["cameras"]:
+            pose = lidar_pose_at(track, camera["timestamp_ns"], max_gap_ns)
+            if pose is None:
+                continue
+            mount = rigid_transform(camera["T_camera_source"])
+            projection = mount @ np.linalg.solve(pose, scan_pose)
+            cameras.append({**camera, "T_camera_lidar_same_time": mount.tolist(), "T_camera_source": projection.tolist()})
+        if cameras:
+            yield {**frame, "world_from_lidar": scan_pose.tolist(), "world_from_ego": (scan_pose @ lidar_from_ego).tolist(),
+                   "ego_timestamp_ns": frame["timestamp_ns"], "cameras": cameras}
+
+
 def benchmark_transforms(manifest, recording, records, processed):
     with manifest.open(newline="", encoding="utf-8") as source:
         rows = {}
@@ -490,6 +513,7 @@ def main():
     kitti = commands.add_parser("kitti", help="Index synchronized rectified KITTI Raw drives")
     kitti.add_argument("drives", nargs="+", type=Path)
     kitti.add_argument("--lidar-height", type=float, required=True, help="Ground height offset for the teacher in meters")
+    kitti.add_argument("--align-captures", action="store_true", help="Interpolate ego poses at sensor captures and use time-aligned projections")
     nusc_parser = commands.add_parser("nuscenes", help="Index six-camera nuScenes keyframes by scene")
     nusc_parser.add_argument("root", type=Path)
     nusc_parser.add_argument("--version", choices=("v1.0-mini", "v1.0-trainval", "v1.0-test"), default="v1.0-mini")
@@ -530,8 +554,8 @@ def main():
         elif args.command == "kitti":
             if not 0 < args.lidar_height < 10:
                 raise ValueError("Mount height must be between 0 and 10 meters")
-            frames = (frame for drive in args.drives
-                      for frame in kitti_frames(drive.resolve(), args.output, args.max_frames, args.lidar_height))
+            groups = (kitti_frames(drive.resolve(), args.output, args.max_frames, args.lidar_height) for drive in args.drives)
+            frames = (frame for group in groups for frame in (align_kitti_captures(list(group)) if args.align_captures else group))
             report = {"frames": write_recording(args.output, frames)}
         else:
             frames = nusc_frames(args.root.resolve(), args.version, args.scene, args.max_frames)

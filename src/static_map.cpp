@@ -1,4 +1,5 @@
 #include "static_map.hpp"
+#include "perception/runtime_paths.hpp"
 #include "perception/lidar_session.hpp"
 
 #include <Eigen/Geometry>
@@ -20,16 +21,6 @@ namespace fs = std::filesystem;
 namespace mapping = lidar_viewer::mapping;
 using nlohmann::json;
 using Key = std::pair<std::string, std::string>;
-
-fs::path Python()
-{
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-}
 
 std::size_t Count(const json& document, const char* name)
 {
@@ -125,8 +116,8 @@ fs::path StartStaticScene(lidar_viewer::TrainingJob& job, const PreparedSession&
   auto run = fs::absolute(runs) / "run1";
   while (!fs::create_directory(run)) run.replace_filename("run" + std::to_string(++index));
   const auto filtered = run / "filtered";
-  std::vector<std::string> args{Python().u8string(), "-u",
-    (fs::u8path(PERCEPTION_TOOLS) / "static_scene.py").u8string(), session.manifest.u8string(),
+  std::vector<std::string> args{perception::PythonExecutable().u8string(), "-u",
+    (perception::ToolsDirectory() / "static_scene.py").u8string(), session.manifest.u8string(),
     fs::absolute(tracks).u8string(), "--scene=" + std::string(scene), "--profile=" + std::string(profile),
     "--stationary-speed", std::to_string(motion.stationary_m_s), "--moving-speed", std::to_string(motion.moving_m_s),
     "--padding-m", std::to_string(motion.padding_m),
@@ -177,8 +168,8 @@ fs::path StartStaticAnnotationAudit(lidar_viewer::TrainingJob& job, const fs::pa
     const auto run = root / ("run-" + std::to_string(index));
     if (!fs::create_directory(run)) continue;
     const auto output = run / "result";
-    std::vector<std::string> args{Python().u8string(), "-u",
-      (fs::u8path(PERCEPTION_TOOLS) / "static_map_annotation_audit.py").u8string(),
+    std::vector<std::string> args{perception::PythonExecutable().u8string(), "-u",
+      (perception::ToolsDirectory() / "static_map_annotation_audit.py").u8string(),
       fs::absolute(dataset).u8string(), fs::absolute(filtered).u8string(), "--output", output.u8string()};
     if (!release.empty()) args.insert(args.end(), {"--version", release});
     if (fs::is_regular_file(filtered / "objects/index.json"))

@@ -1,0 +1,4669 @@
+{
+  "type": "DrivingPerceptionWorkbenchExperiment",
+  "schema_version": 1,
+  "date_utc": "2026-12-17",
+  "runtime": {
+    "system": "Ubuntu 24.04.5 LTS",
+    "inference_provider": "ONNX Runtime CPUExecutionProvider"
+  },
+  "recording_coverage": {
+    "argoverse2": {
+      "source": "https://argoverse.github.io/user-guide/datasets/sensor.html",
+      "scenes": 7,
+      "manifest_frames": 1136,
+      "paired_frames": 1135,
+      "camera_images": 7941,
+      "manifest_sha256": [
+        "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
+        "3e7889a3c974bdeaeabcc7d0f1b55e64a20baf5b21184c6f36d925e2d388d618",
+        "1b4c84c8b74bb621a4d3bbb00b925c1231ce330158929bba0d3daccb224b016b",
+        "35ac287ec330b323aecb6d9b30392b54de6ba17f777861aa67d9d09f013ddf5a",
+        "5951912d96c5fac0d4df5ab53f9e674fdb07a74165d32b5f022a8234ae5de1dd",
+        "e599b91cb163a372a976a1eca1b4c300e1d0707b0ca40fe84105789610e819d7",
+        "4e508cae1f5ca7521530bc36a58233fc215778fc664c52140ecbb9bcd2de5f32"
+      ]
+    },
+    "nuscenes": {
+      "source": "https://www.nuscenes.org/nuscenes",
+      "scenes": 10,
+      "manifest_frames": 404,
+      "paired_frames": 404,
+      "camera_images": 2424,
+      "manifest_sha256": [
+        "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd"
+      ]
+    },
+    "a2d2-preview": {
+      "source": "https://registry.opendata.aws/aev-a2d2/",
+      "scenes": 3,
+      "manifest_frames": 120,
+      "paired_frames": 120,
+      "camera_images": 720,
+      "manifest_sha256": [
+        "b4ec3084742729a126496b48340a8816f6a31c657cdab7884fcae672c0b8dd26",
+        "4b041626f84bbc531a86199ede91fcaccd504cb62927850b78bbeb8b3d6baf30",
+        "15426c791a37a1e54ff4959a575773062287f628339195421b50bb821770da9d"
+      ]
+    },
+    "kitti-raw": {
+      "source": "https://www.cvlibs.net/datasets/kitti/raw_data.php",
+      "scenes": 1,
+      "manifest_frames": 79,
+      "paired_frames": 79,
+      "camera_images": 314,
+      "manifest_sha256": [
+        "a585a175e787e90977a90dd85f40f8ef8d874019f3d592fb93509d74eb4ebf87"
+      ]
+    },
+    "boreas-objects": {
+      "source": "https://registry.opendata.aws/boreas/",
+      "scenes": 1,
+      "manifest_frames": 120,
+      "paired_frames": 120,
+      "camera_images": 120,
+      "manifest_sha256": [
+        "73bab395af0128e67ca1d9ff15a14424e2b7dee3887122bc156f75adb9a1931d"
+      ]
+    }
+  },
+  "comparison_protocol": {
+    "matching": "Same class and horizontal center distance at most 2 m. Distances are measured from ego.",
+    "ranges_m": [
+      15,
+      30,
+      50
+    ],
+    "reference": "Official public 3D annotations of the recorded frames.",
+    "identity_metrics": "TrackEval 1.3.0. The aggregate sums per-scene identity counts before scoring."
+  },
+  "argoverse2_street": {
+    "type": "DrivingEvaluation",
+    "schema_version": 1,
+    "scene": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+    "dataset": "argoverse2",
+    "manifest_sha256": "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
+    "recording_frames": 157,
+    "reference_frames": 157,
+    "reference_sha256": "3f2e3720056859388cde564c3ff9d37f6e56b0d1ba12424fa149b0e0e02a7b05",
+    "models": {
+      "none": {
+        "label": "CenterPoint only",
+        "provider": "CPUExecutionProvider",
+        "lidar_cache_hits": 0,
+        "camera_cache_hits": 0,
+        "sha256": "ac279235f1151b4f1fb3ac570ce9db10cfd33af308bcae7781c9a926675cf491",
+        "p50_ms": 3138.116209069267,
+        "p95_ms": 4663.525768788531
+      },
+      "yolox_s": {
+        "label": "YOLOX-s + CenterPoint",
+        "provider": "CPUExecutionProvider",
+        "lidar_cache_hits": 0,
+        "camera_cache_hits": 0,
+        "sha256": "601563994e309e555bad40b021e330a1f524de5e0ecbea3192c8f1bf7589b919",
+        "p50_ms": 3928.1684570014477,
+        "p95_ms": 6763.884315919128
+      },
+      "nanodet": {
+        "label": "NanoDet + CenterPoint",
+        "provider": "CPUExecutionProvider",
+        "lidar_cache_hits": 0,
+        "camera_cache_hits": 0,
+        "sha256": "586bac588c66ccaa1126ef6b89a65d4d7890074dbbab238dfdee9c99cdef3d89",
+        "p50_ms": 2906.6474849823862,
+        "p95_ms": 4469.154847552999
+      },
+      "yolox_frustum": {
+        "label": "YOLOX-s + CenterPoint + LiDAR frustums",
+        "provider": "CPUExecutionProvider",
+        "lidar_cache_hits": 0,
+        "camera_cache_hits": 0,
+        "sha256": "8ed7d113b6ec2f169365387049398d6c28efe03e98549b66aa4e8bd5e10c8e7e",
+        "p50_ms": 6713.72445509769,
+        "p95_ms": 19235.166958393525
+      }
+    },
+    "gate_m": 2.0,
+    "trackeval": "1.3.0",
+    "scores": {
+      "15": {
+        "none": {
+          "idf1": 0.8065173116089613,
+          "switches": 1,
+          "matched": 205,
+          "missed": 50,
+          "false_positives": 31,
+          "median_position_m": 0.2379133824071032,
+          "classes": {
+            "car": {
+              "idf1": 0.99375,
+              "switches": 0,
+              "matched": 159,
+              "missed": 2,
+              "false_positives": 0,
+              "median_position_m": 0.27566431068470104
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6666666666666666,
+              "switches": 0,
+              "matched": 23,
+              "missed": 23,
+              "false_positives": 0,
+              "median_position_m": 0.4014012808658815
+            },
+            "pedestrian": {
+              "idf1": 0.3137254901960784,
+              "switches": 1,
+              "matched": 23,
+              "missed": 25,
+              "false_positives": 31,
+              "median_position_m": 0.20716410779841685
+            }
+          },
+          "precision": 0.8686440677966102,
+          "recall": 0.803921568627451
+        },
+        "yolox_s": {
+          "idf1": 0.8396039603960396,
+          "switches": 1,
+          "matched": 219,
+          "missed": 36,
+          "false_positives": 31,
+          "median_position_m": 0.21909365680565326,
+          "classes": {
+            "car": {
+              "idf1": 0.99375,
+              "switches": 0,
+              "matched": 159,
+              "missed": 2,
+              "false_positives": 0,
+              "median_position_m": 0.27566431068470104
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6666666666666666,
+              "switches": 0,
+              "matched": 23,
+              "missed": 23,
+              "false_positives": 0,
+              "median_position_m": 0.4014012808658815
+            },
+            "pedestrian": {
+              "idf1": 0.5172413793103449,
+              "switches": 1,
+              "matched": 37,
+              "missed": 11,
+              "false_positives": 31,
+              "median_position_m": 0.18249118058625063
+            }
+          },
+          "precision": 0.876,
+          "recall": 0.8588235294117647
+        },
+        "nanodet": {
+          "idf1": 0.8396039603960396,
+          "switches": 1,
+          "matched": 219,
+          "missed": 36,
+          "false_positives": 31,
+          "median_position_m": 0.21909365680565326,
+          "classes": {
+            "car": {
+              "idf1": 0.99375,
+              "switches": 0,
+              "matched": 159,
+              "missed": 2,
+              "false_positives": 0,
+              "median_position_m": 0.27566431068470104
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6666666666666666,
+              "switches": 0,
+              "matched": 23,
+              "missed": 23,
+              "false_positives": 0,
+              "median_position_m": 0.4014012808658815
+            },
+            "pedestrian": {
+              "idf1": 0.5172413793103449,
+              "switches": 1,
+              "matched": 37,
+              "missed": 11,
+              "false_positives": 31,
+              "median_position_m": 0.18525864866190814
+            }
+          },
+          "precision": 0.876,
+          "recall": 0.8588235294117647
+        },
+        "yolox_frustum": {
+          "idf1": 0.8257575757575758,
+          "switches": 1,
+          "matched": 225,
+          "missed": 30,
+          "false_positives": 48,
+          "median_position_m": 0.22761224301582877,
+          "classes": {
+            "car": {
+              "idf1": 0.99375,
+              "switches": 0,
+              "matched": 159,
+              "missed": 2,
+              "false_positives": 0,
+              "median_position_m": 0.27566431068470104
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6666666666666666,
+              "switches": 0,
+              "matched": 23,
+              "missed": 23,
+              "false_positives": 0,
+              "median_position_m": 0.37054100552515645
+            },
+            "pedestrian": {
+              "idf1": 0.5179856115107914,
+              "switches": 1,
+              "matched": 43,
+              "missed": 5,
+              "false_positives": 48,
+              "median_position_m": 0.19264198504689922
+            }
+          },
+          "precision": 0.8241758241758241,
+          "recall": 0.8823529411764706
+        }
+      },
+      "30": {
+        "none": {
+          "idf1": 0.8094512195121951,
+          "switches": 3,
+          "matched": 540,
+          "missed": 149,
+          "false_positives": 83,
+          "median_position_m": 0.18646144308803514,
+          "classes": {
+            "car": {
+              "idf1": 0.923728813559322,
+              "switches": 0,
+              "matched": 327,
+              "missed": 43,
+              "false_positives": 11,
+              "median_position_m": 0.21590611899459983
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6625766871165644,
+              "switches": 0,
+              "matched": 54,
+              "missed": 53,
+              "false_positives": 2,
+              "median_position_m": 0.27436619703317605
+            },
+            "pedestrian": {
+              "idf1": 0.6802721088435374,
+              "switches": 3,
+              "matched": 159,
+              "missed": 53,
+              "false_positives": 70,
+              "median_position_m": 0.16634305603500993
+            }
+          },
+          "precision": 0.8667736757624398,
+          "recall": 0.783744557329463
+        },
+        "yolox_s": {
+          "idf1": 0.8143800440205429,
+          "switches": 5,
+          "matched": 578,
+          "missed": 111,
+          "false_positives": 96,
+          "median_position_m": 0.18358149683573616,
+          "classes": {
+            "car": {
+              "idf1": 0.9100817438692098,
+              "switches": 2,
+              "matched": 340,
+              "missed": 30,
+              "false_positives": 24,
+              "median_position_m": 0.21883019835520032
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6625766871165644,
+              "switches": 0,
+              "matched": 54,
+              "missed": 53,
+              "false_positives": 2,
+              "median_position_m": 0.29395058658038764
+            },
+            "pedestrian": {
+              "idf1": 0.7167381974248928,
+              "switches": 3,
+              "matched": 184,
+              "missed": 28,
+              "false_positives": 70,
+              "median_position_m": 0.1589655672167497
+            }
+          },
+          "precision": 0.857566765578635,
+          "recall": 0.8388969521044993
+        },
+        "nanodet": {
+          "idf1": 0.8174305033809166,
+          "switches": 3,
+          "matched": 559,
+          "missed": 130,
+          "false_positives": 83,
+          "median_position_m": 0.1841900035308105,
+          "classes": {
+            "car": {
+              "idf1": 0.923728813559322,
+              "switches": 0,
+              "matched": 327,
+              "missed": 43,
+              "false_positives": 11,
+              "median_position_m": 0.21590611899459983
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6625766871165644,
+              "switches": 0,
+              "matched": 54,
+              "missed": 53,
+              "false_positives": 2,
+              "median_position_m": 0.27436619703317605
+            },
+            "pedestrian": {
+              "idf1": 0.7086956521739131,
+              "switches": 3,
+              "matched": 178,
+              "missed": 34,
+              "false_positives": 70,
+              "median_position_m": 0.16161383827379874
+            }
+          },
+          "precision": 0.8707165109034268,
+          "recall": 0.8113207547169812
+        },
+        "yolox_frustum": {
+          "idf1": 0.8074792243767313,
+          "switches": 4,
+          "matched": 598,
+          "missed": 91,
+          "false_positives": 157,
+          "median_position_m": 0.1873199077099374,
+          "classes": {
+            "car": {
+              "idf1": 0.8808290155440415,
+              "switches": 2,
+              "matched": 346,
+              "missed": 24,
+              "false_positives": 56,
+              "median_position_m": 0.22753307292904285
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.6625766871165644,
+              "switches": 0,
+              "matched": 54,
+              "missed": 53,
+              "false_positives": 2,
+              "median_position_m": 0.2939148333731494
+            },
+            "pedestrian": {
+              "idf1": 0.7426326129666012,
+              "switches": 2,
+              "matched": 198,
+              "missed": 14,
+              "false_positives": 99,
+              "median_position_m": 0.16109125368423444
+            }
+          },
+          "precision": 0.7920529801324503,
+          "recall": 0.8679245283018868
+        }
+      },
+      "50": {
+        "none": {
+          "idf1": 0.7358296118172449,
+          "switches": 7,
+          "matched": 1105,
+          "missed": 322,
+          "false_positives": 379,
+          "median_position_m": 0.18473408555352758,
+          "classes": {
+            "car": {
+              "idf1": 0.8098086124401914,
+              "switches": 3,
+              "matched": 692,
+              "missed": 79,
+              "false_positives": 209,
+              "median_position_m": 0.19621463615431284
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 5,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.5472972972972973,
+              "switches": 0,
+              "matched": 81,
+              "missed": 131,
+              "false_positives": 3,
+              "median_position_m": 0.2893595595919928
+            },
+            "pedestrian": {
+              "idf1": 0.6673773987206824,
+              "switches": 4,
+              "matched": 332,
+              "missed": 112,
+              "false_positives": 162,
+              "median_position_m": 0.16240664754383144
+            }
+          },
+          "precision": 0.7446091644204852,
+          "recall": 0.7743517869656622
+        },
+        "yolox_s": {
+          "idf1": 0.7187708750835003,
+          "switches": 8,
+          "matched": 1143,
+          "missed": 284,
+          "false_positives": 424,
+          "median_position_m": 0.18273642693183337,
+          "classes": {
+            "car": {
+              "idf1": 0.7884393063583816,
+              "switches": 4,
+              "matched": 705,
+              "missed": 66,
+              "false_positives": 254,
+              "median_position_m": 0.19624356352520106
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 5,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.5472972972972973,
+              "switches": 0,
+              "matched": 81,
+              "missed": 131,
+              "false_positives": 3,
+              "median_position_m": 0.2973145215028709
+            },
+            "pedestrian": {
+              "idf1": 0.6500519210799585,
+              "switches": 4,
+              "matched": 357,
+              "missed": 87,
+              "false_positives": 162,
+              "median_position_m": 0.15812098953235426
+            }
+          },
+          "precision": 0.7294192724952138,
+          "recall": 0.8009810791871058
+        },
+        "nanodet": {
+          "idf1": 0.7310580204778157,
+          "switches": 7,
+          "matched": 1124,
+          "missed": 303,
+          "false_positives": 379,
+          "median_position_m": 0.18314791283550363,
+          "classes": {
+            "car": {
+              "idf1": 0.8098086124401914,
+              "switches": 3,
+              "matched": 692,
+              "missed": 79,
+              "false_positives": 209,
+              "median_position_m": 0.19621463615431284
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 5,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.5472972972972973,
+              "switches": 0,
+              "matched": 81,
+              "missed": 131,
+              "false_positives": 3,
+              "median_position_m": 0.2893595595919928
+            },
+            "pedestrian": {
+              "idf1": 0.6541274817136886,
+              "switches": 4,
+              "matched": 351,
+              "missed": 93,
+              "false_positives": 162,
+              "median_position_m": 0.16031975445182745
+            }
+          },
+          "precision": 0.7478376580172987,
+          "recall": 0.7876664330763841
+        },
+        "yolox_frustum": {
+          "idf1": 0.7009043927648578,
+          "switches": 7,
+          "matched": 1164,
+          "missed": 263,
+          "false_positives": 505,
+          "median_position_m": 0.18520934043414028,
+          "classes": {
+            "car": {
+              "idf1": 0.7639821029082774,
+              "switches": 4,
+              "matched": 711,
+              "missed": 60,
+              "false_positives": 306,
+              "median_position_m": 0.20517554949683597
+            },
+            "truck": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 5,
+              "median_position_m": null
+            },
+            "bus": {
+              "idf1": 0.0,
+              "switches": 0,
+              "matched": 0,
+              "missed": 0,
+              "false_positives": 0,
+              "median_position_m": null
+            },
+            "bicycle": {
+              "idf1": 0.5472972972972973,
+              "switches": 0,
+              "matched": 81,
+              "missed": 131,
+              "false_positives": 3,
+              "median_position_m": 0.29822658120067586
+            },
+            "pedestrian": {
+              "idf1": 0.637537239324727,
+              "switches": 3,
+              "matched": 372,
+              "missed": 72,
+              "false_positives": 191,
+              "median_position_m": 0.15999821349944848
+            }
+          },
+          "precision": 0.6974236069502696,
+          "recall": 0.815697266993693
+        }
+      }
+    }
+  },
+  "nuscenes_mini": {
+    "all": {
+      "type": "DrivingBenchmark",
+      "schema_version": 1,
+      "group": "nuScenes Mini",
+      "dataset": "nuscenes",
+      "gate_m": 2.0,
+      "trackeval": "1.3.0",
+      "sources": [
+        {
+          "scene": "scene-0061",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "9c2cfa0dfad1de51a4fd46844ba30d136c598a301dfe3263dee3e914f60a50f7",
+          "sha256": "d62eb8de036aaa0fc71fe403ad9ea6daa46a8d904f5f0297dac1a26ecc6865da"
+        },
+        {
+          "scene": "scene-0103",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "eba7063b61568f01d974d57de8b9d20ec86628a953da8bcce412184811ca984b",
+          "sha256": "715483df2e7dd085d3bacdbb5805dee845039e6b961cd0c86ae237a14c9c5d51"
+        },
+        {
+          "scene": "scene-0553",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "6f00daf7b441cd4d9d55f792a466da2d68eeae665bb82059b6017cb05a6dd7e8",
+          "sha256": "eb7b1ba0921afc208297dd2a7a4c386c5176b266c0082887c1184948a94b1462"
+        },
+        {
+          "scene": "scene-0655",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "d2d01ead5c445758fdc6b9467beb11156dc564bb40d43f082b8e5cd5aaa1ee52",
+          "sha256": "4ab3c3b1cafc54b34e986b1615bb22fbe147e3e9477c4beb802979a7bd4e1ca8"
+        },
+        {
+          "scene": "scene-0757",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "6cb1054601738bd3190f250098c258178d5242b003c1e8dd49894ecb7792ba89",
+          "sha256": "8eaf22a6ed9481c7f3bfeb498b94ba74ad767b2ded81ee0983390246ec397a64"
+        },
+        {
+          "scene": "scene-0796",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "a2a58ebe62d4e20463c9d3577de82dcd68cdbc54fb839ff06d859459a882a8fe",
+          "sha256": "6532834ff93fc282c2408a904f4a849cedf621c4a07480e772895a5c03df7483"
+        },
+        {
+          "scene": "scene-0916",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "db3d925af46a08e2d6dcaebd594c2a2ef07cf1877aa6f9c396b88776bc6b4f78",
+          "sha256": "5af1fc44a33b2a1d402c2d907918be0f8c69fc4b419a0eceb0ed9cbfe3402b42"
+        },
+        {
+          "scene": "scene-1077",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "f2f2d4adf6e881fab591192cf413c724f22b43a33e7cbeb2abca9e8dba3b61b8",
+          "sha256": "f6d65ffb325002fe573028199593f8851a004a0ca355ee6f1dd5bc1ea1ebaf84"
+        },
+        {
+          "scene": "scene-1094",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "55e4126b78da98230b6eaae49d48f55d1bd54eec1cb006dc0bfca58f184f3c88",
+          "sha256": "5420806932e38443436d7de2576db4aa1c54171c4212a10ff19e595c67cf5129"
+        },
+        {
+          "scene": "scene-1100",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "f74b0bb97ac71d65190b57d12944ae9fdf33a5a08ff4bd4a935c910aa111ff81",
+          "sha256": "15f7501bd766e0ef36373a70bea8fd1d0ba3203b8266d88ba94f52c74a8a9ca2"
+        }
+      ],
+      "reference_frames": 404,
+      "scores": {
+        "15": {
+          "none": {
+            "matched": 1511,
+            "missed": 807,
+            "false_positives": 210,
+            "switches": 90,
+            "identity_tp": 1363,
+            "identity_fp": 358,
+            "identity_fn": 955,
+            "idf1": 0.674919534538252,
+            "precision": 0.8779779198140616,
+            "recall": 0.6518550474547024,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 9,
+                "false_positives": 24,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 24,
+                "identity_fn": 9,
+                "idf1": 0.1951219512195122,
+                "precision": 0.14285714285714285,
+                "recall": 0.3076923076923077
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 960,
+                "missed": 65,
+                "false_positives": 78,
+                "switches": 52,
+                "identity_tp": 903,
+                "identity_fp": 135,
+                "identity_fn": 122,
+                "idf1": 0.8754241396025206,
+                "precision": 0.9248554913294798,
+                "recall": 0.9365853658536586
+              },
+              "pedestrian": {
+                "matched": 484,
+                "missed": 660,
+                "false_positives": 28,
+                "switches": 37,
+                "identity_tp": 394,
+                "identity_fp": 118,
+                "identity_fn": 750,
+                "idf1": 0.4758454106280193,
+                "precision": 0.9453125,
+                "recall": 0.4230769230769231
+              },
+              "truck": {
+                "matched": 60,
+                "missed": 61,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 59,
+                "identity_fp": 72,
+                "identity_fn": 62,
+                "idf1": 0.46825396825396826,
+                "precision": 0.4580152671755725,
+                "recall": 0.49586776859504134
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 1703,
+            "missed": 615,
+            "false_positives": 228,
+            "switches": 93,
+            "identity_tp": 1565,
+            "identity_fp": 366,
+            "identity_fn": 753,
+            "idf1": 0.7366439162155801,
+            "precision": 0.8819264629725531,
+            "recall": 0.7346850733390854,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 9,
+                "false_positives": 30,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 30,
+                "identity_fn": 9,
+                "idf1": 0.1702127659574468,
+                "precision": 0.11764705882352941,
+                "recall": 0.3076923076923077
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 967,
+                "missed": 58,
+                "false_positives": 78,
+                "switches": 52,
+                "identity_tp": 911,
+                "identity_fp": 134,
+                "identity_fn": 114,
+                "idf1": 0.8801932367149758,
+                "precision": 0.9253588516746412,
+                "recall": 0.9434146341463414
+              },
+              "pedestrian": {
+                "matched": 669,
+                "missed": 475,
+                "false_positives": 40,
+                "switches": 40,
+                "identity_tp": 588,
+                "identity_fp": 121,
+                "identity_fn": 556,
+                "idf1": 0.634646519158122,
+                "precision": 0.9435825105782792,
+                "recall": 0.5847902097902098
+              },
+              "truck": {
+                "matched": 60,
+                "missed": 61,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 59,
+                "identity_fp": 72,
+                "identity_fn": 62,
+                "idf1": 0.46825396825396826,
+                "precision": 0.4580152671755725,
+                "recall": 0.49586776859504134
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 1624,
+            "missed": 694,
+            "false_positives": 215,
+            "switches": 84,
+            "identity_tp": 1478,
+            "identity_fp": 361,
+            "identity_fn": 840,
+            "idf1": 0.7110897281693529,
+            "precision": 0.8830886351277868,
+            "recall": 0.7006039689387403,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 9,
+                "false_positives": 24,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 24,
+                "identity_fn": 9,
+                "idf1": 0.1951219512195122,
+                "precision": 0.14285714285714285,
+                "recall": 0.3076923076923077
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 963,
+                "missed": 62,
+                "false_positives": 77,
+                "switches": 52,
+                "identity_tp": 906,
+                "identity_fp": 134,
+                "identity_fn": 119,
+                "idf1": 0.8774818401937046,
+                "precision": 0.9259615384615385,
+                "recall": 0.9395121951219512
+              },
+              "pedestrian": {
+                "matched": 594,
+                "missed": 550,
+                "false_positives": 34,
+                "switches": 31,
+                "identity_tp": 506,
+                "identity_fp": 122,
+                "identity_fn": 638,
+                "idf1": 0.5711060948081265,
+                "precision": 0.945859872611465,
+                "recall": 0.5192307692307693
+              },
+              "truck": {
+                "matched": 60,
+                "missed": 61,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 59,
+                "identity_fp": 72,
+                "identity_fn": 62,
+                "idf1": 0.46825396825396826,
+                "precision": 0.4580152671755725,
+                "recall": 0.49586776859504134
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 1843,
+            "missed": 475,
+            "false_positives": 244,
+            "switches": 100,
+            "identity_tp": 1679,
+            "identity_fp": 408,
+            "identity_fn": 639,
+            "idf1": 0.7623155505107831,
+            "precision": 0.8830857690464782,
+            "recall": 0.7950819672131147,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 9,
+                "false_positives": 35,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 35,
+                "identity_fn": 9,
+                "idf1": 0.15384615384615385,
+                "precision": 0.10256410256410256,
+                "recall": 0.3076923076923077
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 967,
+                "missed": 58,
+                "false_positives": 87,
+                "switches": 74,
+                "identity_tp": 888,
+                "identity_fp": 166,
+                "identity_fn": 137,
+                "idf1": 0.8542568542568543,
+                "precision": 0.9174573055028463,
+                "recall": 0.9434146341463414
+              },
+              "pedestrian": {
+                "matched": 809,
+                "missed": 335,
+                "false_positives": 42,
+                "switches": 25,
+                "identity_tp": 725,
+                "identity_fp": 126,
+                "identity_fn": 419,
+                "idf1": 0.7268170426065163,
+                "precision": 0.9506462984723855,
+                "recall": 0.7071678321678322
+              },
+              "truck": {
+                "matched": 60,
+                "missed": 61,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 59,
+                "identity_fp": 72,
+                "identity_fn": 62,
+                "idf1": 0.46825396825396826,
+                "precision": 0.4580152671755725,
+                "recall": 0.49586776859504134
+              }
+            }
+          }
+        },
+        "30": {
+          "none": {
+            "matched": 3055,
+            "missed": 3775,
+            "false_positives": 500,
+            "switches": 206,
+            "identity_tp": 2645,
+            "identity_fp": 910,
+            "identity_fn": 4185,
+            "idf1": 0.509388541165142,
+            "precision": 0.8593530239099859,
+            "recall": 0.4472913616398243,
+            "classes": {
+              "bicycle": {
+                "matched": 10,
+                "missed": 119,
+                "false_positives": 31,
+                "switches": 0,
+                "identity_tp": 10,
+                "identity_fp": 31,
+                "identity_fn": 119,
+                "idf1": 0.11764705882352941,
+                "precision": 0.24390243902439024,
+                "recall": 0.07751937984496124
+              },
+              "bus": {
+                "matched": 86,
+                "missed": 39,
+                "false_positives": 21,
+                "switches": 1,
+                "identity_tp": 76,
+                "identity_fp": 31,
+                "identity_fn": 49,
+                "idf1": 0.6551724137931034,
+                "precision": 0.8037383177570093,
+                "recall": 0.688
+              },
+              "car": {
+                "matched": 2223,
+                "missed": 1129,
+                "false_positives": 320,
+                "switches": 152,
+                "identity_tp": 1953,
+                "identity_fp": 590,
+                "identity_fn": 1399,
+                "idf1": 0.6625954198473283,
+                "precision": 0.8741643727880456,
+                "recall": 0.6631861575178998
+              },
+              "pedestrian": {
+                "matched": 628,
+                "missed": 2295,
+                "false_positives": 36,
+                "switches": 50,
+                "identity_tp": 502,
+                "identity_fp": 162,
+                "identity_fn": 2421,
+                "idf1": 0.2798996375801505,
+                "precision": 0.9457831325301205,
+                "recall": 0.21484775915155663
+              },
+              "truck": {
+                "matched": 108,
+                "missed": 193,
+                "false_positives": 92,
+                "switches": 3,
+                "identity_tp": 104,
+                "identity_fp": 96,
+                "identity_fn": 197,
+                "idf1": 0.4151696606786427,
+                "precision": 0.54,
+                "recall": 0.3588039867109635
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 3529,
+            "missed": 3301,
+            "false_positives": 545,
+            "switches": 181,
+            "identity_tp": 3169,
+            "identity_fp": 905,
+            "identity_fn": 3661,
+            "idf1": 0.5812545854732208,
+            "precision": 0.8662248404516446,
+            "recall": 0.5166910688140557,
+            "classes": {
+              "bicycle": {
+                "matched": 13,
+                "missed": 116,
+                "false_positives": 37,
+                "switches": 0,
+                "identity_tp": 13,
+                "identity_fp": 37,
+                "identity_fn": 116,
+                "idf1": 0.1452513966480447,
+                "precision": 0.26,
+                "recall": 0.10077519379844961
+              },
+              "bus": {
+                "matched": 91,
+                "missed": 34,
+                "false_positives": 21,
+                "switches": 0,
+                "identity_tp": 90,
+                "identity_fp": 22,
+                "identity_fn": 35,
+                "idf1": 0.759493670886076,
+                "precision": 0.8125,
+                "recall": 0.728
+              },
+              "car": {
+                "matched": 2402,
+                "missed": 950,
+                "false_positives": 340,
+                "switches": 125,
+                "identity_tp": 2185,
+                "identity_fp": 557,
+                "identity_fn": 1167,
+                "idf1": 0.7170987856908434,
+                "precision": 0.8760029175784099,
+                "recall": 0.7165871121718377
+              },
+              "pedestrian": {
+                "matched": 915,
+                "missed": 2008,
+                "false_positives": 55,
+                "switches": 53,
+                "identity_tp": 777,
+                "identity_fp": 193,
+                "identity_fn": 2146,
+                "idf1": 0.39917801181608015,
+                "precision": 0.9432989690721649,
+                "recall": 0.31303455354088267
+              },
+              "truck": {
+                "matched": 108,
+                "missed": 193,
+                "false_positives": 92,
+                "switches": 3,
+                "identity_tp": 104,
+                "identity_fp": 96,
+                "identity_fn": 197,
+                "idf1": 0.4151696606786427,
+                "precision": 0.54,
+                "recall": 0.3588039867109635
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 3240,
+            "missed": 3590,
+            "false_positives": 510,
+            "switches": 198,
+            "identity_tp": 2851,
+            "identity_fp": 899,
+            "identity_fn": 3979,
+            "idf1": 0.5389413988657845,
+            "precision": 0.864,
+            "recall": 0.4743777452415813,
+            "classes": {
+              "bicycle": {
+                "matched": 10,
+                "missed": 119,
+                "false_positives": 31,
+                "switches": 0,
+                "identity_tp": 10,
+                "identity_fp": 31,
+                "identity_fn": 119,
+                "idf1": 0.11764705882352941,
+                "precision": 0.24390243902439024,
+                "recall": 0.07751937984496124
+              },
+              "bus": {
+                "matched": 87,
+                "missed": 38,
+                "false_positives": 22,
+                "switches": 0,
+                "identity_tp": 86,
+                "identity_fp": 23,
+                "identity_fn": 39,
+                "idf1": 0.7350427350427351,
+                "precision": 0.7981651376146789,
+                "recall": 0.696
+              },
+              "car": {
+                "matched": 2278,
+                "missed": 1074,
+                "false_positives": 323,
+                "switches": 151,
+                "identity_tp": 2014,
+                "identity_fp": 587,
+                "identity_fn": 1338,
+                "idf1": 0.6766336301024694,
+                "precision": 0.8758169934640523,
+                "recall": 0.6795942720763724
+              },
+              "pedestrian": {
+                "matched": 757,
+                "missed": 2166,
+                "false_positives": 42,
+                "switches": 44,
+                "identity_tp": 637,
+                "identity_fp": 162,
+                "identity_fn": 2286,
+                "idf1": 0.34228909188608275,
+                "precision": 0.9474342928660826,
+                "recall": 0.2589804994868286
+              },
+              "truck": {
+                "matched": 108,
+                "missed": 193,
+                "false_positives": 92,
+                "switches": 3,
+                "identity_tp": 104,
+                "identity_fp": 96,
+                "identity_fn": 197,
+                "idf1": 0.4151696606786427,
+                "precision": 0.54,
+                "recall": 0.3588039867109635
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 3816,
+            "missed": 3014,
+            "false_positives": 590,
+            "switches": 235,
+            "identity_tp": 3378,
+            "identity_fp": 1028,
+            "identity_fn": 3452,
+            "idf1": 0.6012815948736205,
+            "precision": 0.8660916931457104,
+            "recall": 0.5587115666178624,
+            "classes": {
+              "bicycle": {
+                "matched": 18,
+                "missed": 111,
+                "false_positives": 43,
+                "switches": 0,
+                "identity_tp": 18,
+                "identity_fp": 43,
+                "identity_fn": 111,
+                "idf1": 0.18947368421052632,
+                "precision": 0.29508196721311475,
+                "recall": 0.13953488372093023
+              },
+              "bus": {
+                "matched": 91,
+                "missed": 34,
+                "false_positives": 21,
+                "switches": 0,
+                "identity_tp": 90,
+                "identity_fp": 22,
+                "identity_fn": 35,
+                "idf1": 0.759493670886076,
+                "precision": 0.8125,
+                "recall": 0.728
+              },
+              "car": {
+                "matched": 2471,
+                "missed": 881,
+                "false_positives": 367,
+                "switches": 190,
+                "identity_tp": 2186,
+                "identity_fp": 652,
+                "identity_fn": 1166,
+                "idf1": 0.7063004846526656,
+                "precision": 0.8706835799859056,
+                "recall": 0.7371718377088305
+              },
+              "pedestrian": {
+                "matched": 1128,
+                "missed": 1795,
+                "false_positives": 67,
+                "switches": 42,
+                "identity_tp": 980,
+                "identity_fp": 215,
+                "identity_fn": 1943,
+                "idf1": 0.4759592034968431,
+                "precision": 0.9439330543933054,
+                "recall": 0.38590489223400615
+              },
+              "truck": {
+                "matched": 108,
+                "missed": 193,
+                "false_positives": 92,
+                "switches": 3,
+                "identity_tp": 104,
+                "identity_fp": 96,
+                "identity_fn": 197,
+                "idf1": 0.4151696606786427,
+                "precision": 0.54,
+                "recall": 0.3588039867109635
+              }
+            }
+          }
+        },
+        "50": {
+          "none": {
+            "matched": 3253,
+            "missed": 6659,
+            "false_positives": 587,
+            "switches": 226,
+            "identity_tp": 2813,
+            "identity_fp": 1027,
+            "identity_fn": 7099,
+            "idf1": 0.40910413030831877,
+            "precision": 0.8471354166666667,
+            "recall": 0.32818805488297015,
+            "classes": {
+              "bicycle": {
+                "matched": 10,
+                "missed": 167,
+                "false_positives": 31,
+                "switches": 0,
+                "identity_tp": 10,
+                "identity_fp": 31,
+                "identity_fn": 167,
+                "idf1": 0.09174311926605505,
+                "precision": 0.24390243902439024,
+                "recall": 0.05649717514124294
+              },
+              "bus": {
+                "matched": 123,
+                "missed": 103,
+                "false_positives": 28,
+                "switches": 4,
+                "identity_tp": 110,
+                "identity_fp": 41,
+                "identity_fn": 116,
+                "idf1": 0.583554376657825,
+                "precision": 0.8145695364238411,
+                "recall": 0.5442477876106194
+              },
+              "car": {
+                "matched": 2379,
+                "missed": 2730,
+                "false_positives": 393,
+                "switches": 169,
+                "identity_tp": 2082,
+                "identity_fp": 690,
+                "identity_fn": 3027,
+                "idf1": 0.5283593452607537,
+                "precision": 0.8582251082251082,
+                "recall": 0.46564885496183206
+              },
+              "pedestrian": {
+                "matched": 628,
+                "missed": 3319,
+                "false_positives": 36,
+                "switches": 50,
+                "identity_tp": 502,
+                "identity_fp": 162,
+                "identity_fn": 3445,
+                "idf1": 0.21774018651051832,
+                "precision": 0.9457831325301205,
+                "recall": 0.15910818343045352
+              },
+              "truck": {
+                "matched": 113,
+                "missed": 340,
+                "false_positives": 99,
+                "switches": 3,
+                "identity_tp": 109,
+                "identity_fp": 103,
+                "identity_fn": 344,
+                "idf1": 0.32781954887218046,
+                "precision": 0.5330188679245284,
+                "recall": 0.24944812362030905
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 3790,
+            "missed": 6122,
+            "false_positives": 634,
+            "switches": 200,
+            "identity_tp": 3392,
+            "identity_fp": 1032,
+            "identity_fn": 6520,
+            "idf1": 0.4732142857142857,
+            "precision": 0.8566907775768535,
+            "recall": 0.382364810330912,
+            "classes": {
+              "bicycle": {
+                "matched": 13,
+                "missed": 164,
+                "false_positives": 37,
+                "switches": 0,
+                "identity_tp": 13,
+                "identity_fp": 37,
+                "identity_fn": 164,
+                "idf1": 0.1145374449339207,
+                "precision": 0.26,
+                "recall": 0.07344632768361582
+              },
+              "bus": {
+                "matched": 131,
+                "missed": 95,
+                "false_positives": 28,
+                "switches": 2,
+                "identity_tp": 127,
+                "identity_fp": 32,
+                "identity_fn": 99,
+                "idf1": 0.6597402597402597,
+                "precision": 0.8238993710691824,
+                "recall": 0.5796460176991151
+              },
+              "car": {
+                "matched": 2616,
+                "missed": 2493,
+                "false_positives": 415,
+                "switches": 142,
+                "identity_tp": 2364,
+                "identity_fp": 667,
+                "identity_fn": 2745,
+                "idf1": 0.5808353808353809,
+                "precision": 0.8630814912570108,
+                "recall": 0.5120375807398708
+              },
+              "pedestrian": {
+                "matched": 915,
+                "missed": 3032,
+                "false_positives": 55,
+                "switches": 53,
+                "identity_tp": 777,
+                "identity_fp": 193,
+                "identity_fn": 3170,
+                "idf1": 0.3160463697376449,
+                "precision": 0.9432989690721649,
+                "recall": 0.2318216366860907
+              },
+              "truck": {
+                "matched": 115,
+                "missed": 338,
+                "false_positives": 99,
+                "switches": 3,
+                "identity_tp": 111,
+                "identity_fp": 103,
+                "identity_fn": 342,
+                "idf1": 0.3328335832083958,
+                "precision": 0.5373831775700935,
+                "recall": 0.25386313465783666
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 3455,
+            "missed": 6457,
+            "false_positives": 598,
+            "switches": 217,
+            "identity_tp": 3031,
+            "identity_fp": 1022,
+            "identity_fn": 6881,
+            "idf1": 0.43408521303258146,
+            "precision": 0.8524549716259561,
+            "recall": 0.3485673930589185,
+            "classes": {
+              "bicycle": {
+                "matched": 10,
+                "missed": 167,
+                "false_positives": 31,
+                "switches": 0,
+                "identity_tp": 10,
+                "identity_fp": 31,
+                "identity_fn": 167,
+                "idf1": 0.09174311926605505,
+                "precision": 0.24390243902439024,
+                "recall": 0.05649717514124294
+              },
+              "bus": {
+                "matched": 124,
+                "missed": 102,
+                "false_positives": 30,
+                "switches": 3,
+                "identity_tp": 119,
+                "identity_fp": 35,
+                "identity_fn": 107,
+                "idf1": 0.6263157894736842,
+                "precision": 0.8051948051948052,
+                "recall": 0.5486725663716814
+              },
+              "car": {
+                "matched": 2451,
+                "missed": 2658,
+                "false_positives": 396,
+                "switches": 167,
+                "identity_tp": 2156,
+                "identity_fp": 691,
+                "identity_fn": 2953,
+                "idf1": 0.5419808949220714,
+                "precision": 0.8609062170706007,
+                "recall": 0.47974163241338813
+              },
+              "pedestrian": {
+                "matched": 757,
+                "missed": 3190,
+                "false_positives": 42,
+                "switches": 44,
+                "identity_tp": 637,
+                "identity_fp": 162,
+                "identity_fn": 3310,
+                "idf1": 0.26843657817109146,
+                "precision": 0.9474342928660826,
+                "recall": 0.19179123384849253
+              },
+              "truck": {
+                "matched": 113,
+                "missed": 340,
+                "false_positives": 99,
+                "switches": 3,
+                "identity_tp": 109,
+                "identity_fp": 103,
+                "identity_fn": 344,
+                "idf1": 0.32781954887218046,
+                "precision": 0.5330188679245284,
+                "recall": 0.24944812362030905
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 4080,
+            "missed": 5832,
+            "false_positives": 680,
+            "switches": 255,
+            "identity_tp": 3603,
+            "identity_fp": 1157,
+            "identity_fn": 6309,
+            "idf1": 0.49113958560523446,
+            "precision": 0.8571428571428571,
+            "recall": 0.4116222760290557,
+            "classes": {
+              "bicycle": {
+                "matched": 18,
+                "missed": 159,
+                "false_positives": 43,
+                "switches": 0,
+                "identity_tp": 18,
+                "identity_fp": 43,
+                "identity_fn": 159,
+                "idf1": 0.15126050420168066,
+                "precision": 0.29508196721311475,
+                "recall": 0.1016949152542373
+              },
+              "bus": {
+                "matched": 131,
+                "missed": 95,
+                "false_positives": 28,
+                "switches": 2,
+                "identity_tp": 127,
+                "identity_fp": 32,
+                "identity_fn": 99,
+                "idf1": 0.6597402597402597,
+                "precision": 0.8238993710691824,
+                "recall": 0.5796460176991151
+              },
+              "car": {
+                "matched": 2688,
+                "missed": 2421,
+                "false_positives": 443,
+                "switches": 208,
+                "identity_tp": 2367,
+                "identity_fp": 764,
+                "identity_fn": 2742,
+                "idf1": 0.5745145631067962,
+                "precision": 0.8585116576173747,
+                "recall": 0.5261303581914268
+              },
+              "pedestrian": {
+                "matched": 1128,
+                "missed": 2819,
+                "false_positives": 67,
+                "switches": 42,
+                "identity_tp": 980,
+                "identity_fp": 215,
+                "identity_fn": 2967,
+                "idf1": 0.38117464021781405,
+                "precision": 0.9439330543933054,
+                "recall": 0.2857866734228528
+              },
+              "truck": {
+                "matched": 115,
+                "missed": 338,
+                "false_positives": 99,
+                "switches": 3,
+                "identity_tp": 111,
+                "identity_fp": 103,
+                "identity_fn": 342,
+                "idf1": 0.3328335832083958,
+                "precision": 0.5373831775700935,
+                "recall": 0.25386313465783666
+              }
+            }
+          }
+        }
+      }
+    },
+    "train": {
+      "type": "DrivingBenchmark",
+      "schema_version": 1,
+      "group": "nuScenes Mini train",
+      "dataset": "nuscenes",
+      "gate_m": 2.0,
+      "trackeval": "1.3.0",
+      "sources": [
+        {
+          "scene": "scene-0061",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "9c2cfa0dfad1de51a4fd46844ba30d136c598a301dfe3263dee3e914f60a50f7",
+          "sha256": "d62eb8de036aaa0fc71fe403ad9ea6daa46a8d904f5f0297dac1a26ecc6865da"
+        },
+        {
+          "scene": "scene-0553",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "6f00daf7b441cd4d9d55f792a466da2d68eeae665bb82059b6017cb05a6dd7e8",
+          "sha256": "eb7b1ba0921afc208297dd2a7a4c386c5176b266c0082887c1184948a94b1462"
+        },
+        {
+          "scene": "scene-0655",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "d2d01ead5c445758fdc6b9467beb11156dc564bb40d43f082b8e5cd5aaa1ee52",
+          "sha256": "4ab3c3b1cafc54b34e986b1615bb22fbe147e3e9477c4beb802979a7bd4e1ca8"
+        },
+        {
+          "scene": "scene-0757",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "6cb1054601738bd3190f250098c258178d5242b003c1e8dd49894ecb7792ba89",
+          "sha256": "8eaf22a6ed9481c7f3bfeb498b94ba74ad767b2ded81ee0983390246ec397a64"
+        },
+        {
+          "scene": "scene-0796",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "a2a58ebe62d4e20463c9d3577de82dcd68cdbc54fb839ff06d859459a882a8fe",
+          "sha256": "6532834ff93fc282c2408a904f4a849cedf621c4a07480e772895a5c03df7483"
+        },
+        {
+          "scene": "scene-1077",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "f2f2d4adf6e881fab591192cf413c724f22b43a33e7cbeb2abca9e8dba3b61b8",
+          "sha256": "f6d65ffb325002fe573028199593f8851a004a0ca355ee6f1dd5bc1ea1ebaf84"
+        },
+        {
+          "scene": "scene-1094",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "55e4126b78da98230b6eaae49d48f55d1bd54eec1cb006dc0bfca58f184f3c88",
+          "sha256": "5420806932e38443436d7de2576db4aa1c54171c4212a10ff19e595c67cf5129"
+        },
+        {
+          "scene": "scene-1100",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "f74b0bb97ac71d65190b57d12944ae9fdf33a5a08ff4bd4a935c910aa111ff81",
+          "sha256": "15f7501bd766e0ef36373a70bea8fd1d0ba3203b8266d88ba94f52c74a8a9ca2"
+        }
+      ],
+      "reference_frames": 323,
+      "scores": {
+        "15": {
+          "none": {
+            "matched": 978,
+            "missed": 553,
+            "false_positives": 182,
+            "switches": 88,
+            "identity_tp": 838,
+            "identity_fp": 322,
+            "identity_fn": 693,
+            "idf1": 0.6228167967298402,
+            "precision": 0.843103448275862,
+            "recall": 0.6387981711299804,
+            "classes": {
+              "bicycle": {
+                "matched": 0,
+                "missed": 1,
+                "false_positives": 24,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 24,
+                "identity_fn": 1,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 600,
+                "missed": 51,
+                "false_positives": 55,
+                "switches": 52,
+                "identity_tp": 545,
+                "identity_fp": 110,
+                "identity_fn": 106,
+                "idf1": 0.8346094946401225,
+                "precision": 0.916030534351145,
+                "recall": 0.9216589861751152
+              },
+              "pedestrian": {
+                "matched": 334,
+                "missed": 433,
+                "false_positives": 23,
+                "switches": 35,
+                "identity_tp": 250,
+                "identity_fp": 107,
+                "identity_fn": 517,
+                "idf1": 0.44483985765124556,
+                "precision": 0.9355742296918768,
+                "recall": 0.43546284224250326
+              },
+              "truck": {
+                "matched": 41,
+                "missed": 56,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 40,
+                "identity_fp": 72,
+                "identity_fn": 57,
+                "idf1": 0.3827751196172249,
+                "precision": 0.36607142857142855,
+                "recall": 0.422680412371134
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 1121,
+            "missed": 410,
+            "false_positives": 187,
+            "switches": 81,
+            "identity_tp": 997,
+            "identity_fp": 311,
+            "identity_fn": 534,
+            "idf1": 0.7023599859105318,
+            "precision": 0.8570336391437309,
+            "recall": 0.7322011757021555,
+            "classes": {
+              "bicycle": {
+                "matched": 0,
+                "missed": 1,
+                "false_positives": 24,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 24,
+                "identity_fn": 1,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 601,
+                "missed": 50,
+                "false_positives": 53,
+                "switches": 50,
+                "identity_tp": 550,
+                "identity_fp": 104,
+                "identity_fn": 101,
+                "idf1": 0.842911877394636,
+                "precision": 0.918960244648318,
+                "recall": 0.9231950844854071
+              },
+              "pedestrian": {
+                "matched": 476,
+                "missed": 291,
+                "false_positives": 30,
+                "switches": 30,
+                "identity_tp": 404,
+                "identity_fp": 102,
+                "identity_fn": 363,
+                "idf1": 0.6347211311861743,
+                "precision": 0.9407114624505929,
+                "recall": 0.6205997392438071
+              },
+              "truck": {
+                "matched": 41,
+                "missed": 56,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 40,
+                "identity_fp": 72,
+                "identity_fn": 57,
+                "idf1": 0.3827751196172249,
+                "precision": 0.36607142857142855,
+                "recall": 0.422680412371134
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 1062,
+            "missed": 469,
+            "false_positives": 185,
+            "switches": 80,
+            "identity_tp": 927,
+            "identity_fp": 320,
+            "identity_fn": 604,
+            "idf1": 0.6673866090712743,
+            "precision": 0.8516439454691259,
+            "recall": 0.6936642717178315,
+            "classes": {
+              "bicycle": {
+                "matched": 0,
+                "missed": 1,
+                "false_positives": 24,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 24,
+                "identity_fn": 1,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 600,
+                "missed": 51,
+                "false_positives": 54,
+                "switches": 52,
+                "identity_tp": 545,
+                "identity_fp": 109,
+                "identity_fn": 106,
+                "idf1": 0.8352490421455939,
+                "precision": 0.9174311926605505,
+                "recall": 0.9216589861751152
+              },
+              "pedestrian": {
+                "matched": 418,
+                "missed": 349,
+                "false_positives": 27,
+                "switches": 27,
+                "identity_tp": 339,
+                "identity_fp": 106,
+                "identity_fn": 428,
+                "idf1": 0.5594059405940595,
+                "precision": 0.9393258426966292,
+                "recall": 0.5449804432855281
+              },
+              "truck": {
+                "matched": 41,
+                "missed": 56,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 40,
+                "identity_fp": 72,
+                "identity_fn": 57,
+                "idf1": 0.3827751196172249,
+                "precision": 0.36607142857142855,
+                "recall": 0.422680412371134
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 1188,
+            "missed": 343,
+            "false_positives": 195,
+            "switches": 70,
+            "identity_tp": 1067,
+            "identity_fp": 316,
+            "identity_fn": 464,
+            "idf1": 0.7323266986959506,
+            "precision": 0.8590021691973969,
+            "recall": 0.7759634225996082,
+            "classes": {
+              "bicycle": {
+                "matched": 0,
+                "missed": 1,
+                "false_positives": 24,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 24,
+                "identity_fn": 1,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "bus": {
+                "matched": 3,
+                "missed": 12,
+                "false_positives": 9,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 9,
+                "identity_fn": 12,
+                "idf1": 0.2222222222222222,
+                "precision": 0.25,
+                "recall": 0.2
+              },
+              "car": {
+                "matched": 602,
+                "missed": 49,
+                "false_positives": 56,
+                "switches": 50,
+                "identity_tp": 551,
+                "identity_fp": 107,
+                "identity_fn": 100,
+                "idf1": 0.8418640183346066,
+                "precision": 0.9148936170212766,
+                "recall": 0.9247311827956989
+              },
+              "pedestrian": {
+                "matched": 542,
+                "missed": 225,
+                "false_positives": 35,
+                "switches": 19,
+                "identity_tp": 473,
+                "identity_fp": 104,
+                "identity_fn": 294,
+                "idf1": 0.7038690476190477,
+                "precision": 0.9393414211438474,
+                "recall": 0.7066492829204694
+              },
+              "truck": {
+                "matched": 41,
+                "missed": 56,
+                "false_positives": 71,
+                "switches": 1,
+                "identity_tp": 40,
+                "identity_fp": 72,
+                "identity_fn": 57,
+                "idf1": 0.3827751196172249,
+                "precision": 0.36607142857142855,
+                "recall": 0.422680412371134
+              }
+            }
+          }
+        },
+        "30": {
+          "none": {
+            "matched": 2050,
+            "missed": 2415,
+            "false_positives": 444,
+            "switches": 176,
+            "identity_tp": 1732,
+            "identity_fp": 762,
+            "identity_fn": 2733,
+            "idf1": 0.49777266848685153,
+            "precision": 0.8219727345629511,
+            "recall": 0.45912653975363943,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 93,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 26,
+                "identity_fn": 93,
+                "idf1": 0.06299212598425197,
+                "precision": 0.13333333333333333,
+                "recall": 0.041237113402061855
+              },
+              "bus": {
+                "matched": 60,
+                "missed": 39,
+                "false_positives": 21,
+                "switches": 1,
+                "identity_tp": 50,
+                "identity_fp": 31,
+                "identity_fn": 49,
+                "idf1": 0.5555555555555556,
+                "precision": 0.7407407407407407,
+                "recall": 0.6060606060606061
+              },
+              "car": {
+                "matched": 1483,
+                "missed": 533,
+                "false_positives": 276,
+                "switches": 129,
+                "identity_tp": 1285,
+                "identity_fp": 474,
+                "identity_fn": 731,
+                "idf1": 0.680794701986755,
+                "precision": 0.8430926662876634,
+                "recall": 0.7356150793650794
+              },
+              "pedestrian": {
+                "matched": 419,
+                "missed": 1596,
+                "false_positives": 29,
+                "switches": 44,
+                "identity_tp": 312,
+                "identity_fp": 136,
+                "identity_fn": 1703,
+                "idf1": 0.25334957369062117,
+                "precision": 0.9352678571428571,
+                "recall": 0.20794044665012407
+              },
+              "truck": {
+                "matched": 84,
+                "missed": 154,
+                "false_positives": 92,
+                "switches": 2,
+                "identity_tp": 81,
+                "identity_fp": 95,
+                "identity_fn": 157,
+                "idf1": 0.391304347826087,
+                "precision": 0.4772727272727273,
+                "recall": 0.35294117647058826
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 2318,
+            "missed": 2147,
+            "false_positives": 463,
+            "switches": 138,
+            "identity_tp": 2064,
+            "identity_fp": 717,
+            "identity_fn": 2401,
+            "idf1": 0.5696936240684516,
+            "precision": 0.8335131247752607,
+            "recall": 0.5191489361702127,
+            "classes": {
+              "bicycle": {
+                "matched": 7,
+                "missed": 90,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 7,
+                "identity_fp": 26,
+                "identity_fn": 90,
+                "idf1": 0.1076923076923077,
+                "precision": 0.21212121212121213,
+                "recall": 0.07216494845360824
+              },
+              "bus": {
+                "matched": 65,
+                "missed": 34,
+                "false_positives": 21,
+                "switches": 0,
+                "identity_tp": 64,
+                "identity_fp": 22,
+                "identity_fn": 35,
+                "idf1": 0.6918918918918919,
+                "precision": 0.7558139534883721,
+                "recall": 0.6565656565656566
+              },
+              "car": {
+                "matched": 1546,
+                "missed": 470,
+                "false_positives": 283,
+                "switches": 100,
+                "identity_tp": 1394,
+                "identity_fp": 435,
+                "identity_fn": 622,
+                "idf1": 0.7250975292587777,
+                "precision": 0.8452706396938218,
+                "recall": 0.7668650793650794
+              },
+              "pedestrian": {
+                "matched": 616,
+                "missed": 1399,
+                "false_positives": 41,
+                "switches": 36,
+                "identity_tp": 518,
+                "identity_fp": 139,
+                "identity_fn": 1497,
+                "idf1": 0.38772455089820357,
+                "precision": 0.9375951293759512,
+                "recall": 0.3057071960297767
+              },
+              "truck": {
+                "matched": 84,
+                "missed": 154,
+                "false_positives": 92,
+                "switches": 2,
+                "identity_tp": 81,
+                "identity_fp": 95,
+                "identity_fn": 157,
+                "idf1": 0.391304347826087,
+                "precision": 0.4772727272727273,
+                "recall": 0.35294117647058826
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 2164,
+            "missed": 2301,
+            "false_positives": 449,
+            "switches": 159,
+            "identity_tp": 1870,
+            "identity_fp": 743,
+            "identity_fn": 2595,
+            "idf1": 0.5283978525007064,
+            "precision": 0.8281668580176043,
+            "recall": 0.48465845464725643,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 93,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 26,
+                "identity_fn": 93,
+                "idf1": 0.06299212598425197,
+                "precision": 0.13333333333333333,
+                "recall": 0.041237113402061855
+              },
+              "bus": {
+                "matched": 61,
+                "missed": 38,
+                "false_positives": 22,
+                "switches": 0,
+                "identity_tp": 60,
+                "identity_fp": 23,
+                "identity_fn": 39,
+                "idf1": 0.6593406593406593,
+                "precision": 0.7349397590361446,
+                "recall": 0.6161616161616161
+              },
+              "car": {
+                "matched": 1506,
+                "missed": 510,
+                "false_positives": 276,
+                "switches": 122,
+                "identity_tp": 1314,
+                "identity_fp": 468,
+                "identity_fn": 702,
+                "idf1": 0.6919431279620853,
+                "precision": 0.8451178451178452,
+                "recall": 0.7470238095238095
+              },
+              "pedestrian": {
+                "matched": 509,
+                "missed": 1506,
+                "false_positives": 33,
+                "switches": 35,
+                "identity_tp": 411,
+                "identity_fp": 131,
+                "identity_fn": 1604,
+                "idf1": 0.3214704732107939,
+                "precision": 0.9391143911439115,
+                "recall": 0.25260545905707193
+              },
+              "truck": {
+                "matched": 84,
+                "missed": 154,
+                "false_positives": 92,
+                "switches": 2,
+                "identity_tp": 81,
+                "identity_fp": 95,
+                "identity_fn": 157,
+                "idf1": 0.391304347826087,
+                "precision": 0.4772727272727273,
+                "recall": 0.35294117647058826
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 2469,
+            "missed": 1996,
+            "false_positives": 483,
+            "switches": 132,
+            "identity_tp": 2220,
+            "identity_fp": 732,
+            "identity_fn": 2245,
+            "idf1": 0.5986247809087232,
+            "precision": 0.8363821138211383,
+            "recall": 0.5529675251959686,
+            "classes": {
+              "bicycle": {
+                "matched": 12,
+                "missed": 85,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 12,
+                "identity_fp": 26,
+                "identity_fn": 85,
+                "idf1": 0.17777777777777778,
+                "precision": 0.3157894736842105,
+                "recall": 0.12371134020618557
+              },
+              "bus": {
+                "matched": 65,
+                "missed": 34,
+                "false_positives": 21,
+                "switches": 0,
+                "identity_tp": 64,
+                "identity_fp": 22,
+                "identity_fn": 35,
+                "idf1": 0.6918918918918919,
+                "precision": 0.7558139534883721,
+                "recall": 0.6565656565656566
+              },
+              "car": {
+                "matched": 1587,
+                "missed": 429,
+                "false_positives": 290,
+                "switches": 104,
+                "identity_tp": 1442,
+                "identity_fp": 435,
+                "identity_fn": 574,
+                "idf1": 0.7408168507577704,
+                "precision": 0.8454981353223229,
+                "recall": 0.7872023809523809
+              },
+              "pedestrian": {
+                "matched": 721,
+                "missed": 1294,
+                "false_positives": 54,
+                "switches": 26,
+                "identity_tp": 621,
+                "identity_fp": 154,
+                "identity_fn": 1394,
+                "idf1": 0.44516129032258067,
+                "precision": 0.9303225806451613,
+                "recall": 0.3578163771712159
+              },
+              "truck": {
+                "matched": 84,
+                "missed": 154,
+                "false_positives": 92,
+                "switches": 2,
+                "identity_tp": 81,
+                "identity_fp": 95,
+                "identity_fn": 157,
+                "idf1": 0.391304347826087,
+                "precision": 0.4772727272727273,
+                "recall": 0.35294117647058826
+              }
+            }
+          }
+        },
+        "50": {
+          "none": {
+            "matched": 2211,
+            "missed": 4450,
+            "false_positives": 515,
+            "switches": 191,
+            "identity_tp": 1874,
+            "identity_fp": 852,
+            "identity_fn": 4787,
+            "idf1": 0.3992755939064664,
+            "precision": 0.8110785033015407,
+            "recall": 0.33193214232097284,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 135,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 26,
+                "identity_fn": 135,
+                "idf1": 0.047337278106508875,
+                "precision": 0.13333333333333333,
+                "recall": 0.02877697841726619
+              },
+              "bus": {
+                "matched": 94,
+                "missed": 99,
+                "false_positives": 28,
+                "switches": 4,
+                "identity_tp": 81,
+                "identity_fp": 41,
+                "identity_fn": 112,
+                "idf1": 0.5142857142857142,
+                "precision": 0.7704918032786885,
+                "recall": 0.48704663212435234
+              },
+              "car": {
+                "matched": 1605,
+                "missed": 1591,
+                "false_positives": 333,
+                "switches": 141,
+                "identity_tp": 1391,
+                "identity_fp": 547,
+                "identity_fn": 1805,
+                "idf1": 0.5418776782236073,
+                "precision": 0.8281733746130031,
+                "recall": 0.5021902377972466
+              },
+              "pedestrian": {
+                "matched": 419,
+                "missed": 2356,
+                "false_positives": 29,
+                "switches": 44,
+                "identity_tp": 312,
+                "identity_fp": 136,
+                "identity_fn": 2463,
+                "idf1": 0.19360843934222774,
+                "precision": 0.9352678571428571,
+                "recall": 0.150990990990991
+              },
+              "truck": {
+                "matched": 89,
+                "missed": 269,
+                "false_positives": 99,
+                "switches": 2,
+                "identity_tp": 86,
+                "identity_fp": 102,
+                "identity_fn": 272,
+                "idf1": 0.315018315018315,
+                "precision": 0.4734042553191489,
+                "recall": 0.24860335195530725
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 2515,
+            "missed": 4146,
+            "false_positives": 536,
+            "switches": 149,
+            "identity_tp": 2243,
+            "identity_fp": 808,
+            "identity_fn": 4418,
+            "idf1": 0.4619028006589786,
+            "precision": 0.8243198951163553,
+            "recall": 0.37757093529500074,
+            "classes": {
+              "bicycle": {
+                "matched": 7,
+                "missed": 132,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 7,
+                "identity_fp": 26,
+                "identity_fn": 132,
+                "idf1": 0.08139534883720931,
+                "precision": 0.21212121212121213,
+                "recall": 0.050359712230215826
+              },
+              "bus": {
+                "matched": 102,
+                "missed": 91,
+                "false_positives": 28,
+                "switches": 2,
+                "identity_tp": 98,
+                "identity_fp": 32,
+                "identity_fn": 95,
+                "idf1": 0.6068111455108359,
+                "precision": 0.7846153846153846,
+                "recall": 0.5284974093264249
+              },
+              "car": {
+                "matched": 1699,
+                "missed": 1497,
+                "false_positives": 342,
+                "switches": 109,
+                "identity_tp": 1532,
+                "identity_fp": 509,
+                "identity_fn": 1664,
+                "idf1": 0.5850677869008974,
+                "precision": 0.8324350808427241,
+                "recall": 0.531602002503129
+              },
+              "pedestrian": {
+                "matched": 616,
+                "missed": 2159,
+                "false_positives": 41,
+                "switches": 36,
+                "identity_tp": 518,
+                "identity_fp": 139,
+                "identity_fn": 2257,
+                "idf1": 0.30186480186480186,
+                "precision": 0.9375951293759512,
+                "recall": 0.221981981981982
+              },
+              "truck": {
+                "matched": 91,
+                "missed": 267,
+                "false_positives": 99,
+                "switches": 2,
+                "identity_tp": 88,
+                "identity_fp": 102,
+                "identity_fn": 270,
+                "idf1": 0.32116788321167883,
+                "precision": 0.4789473684210526,
+                "recall": 0.2541899441340782
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 2333,
+            "missed": 4328,
+            "false_positives": 521,
+            "switches": 173,
+            "identity_tp": 2019,
+            "identity_fp": 835,
+            "identity_fn": 4642,
+            "idf1": 0.42438255386232265,
+            "precision": 0.8174491941135249,
+            "recall": 0.35024771055397086,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 135,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 26,
+                "identity_fn": 135,
+                "idf1": 0.047337278106508875,
+                "precision": 0.13333333333333333,
+                "recall": 0.02877697841726619
+              },
+              "bus": {
+                "matched": 95,
+                "missed": 98,
+                "false_positives": 30,
+                "switches": 3,
+                "identity_tp": 90,
+                "identity_fp": 35,
+                "identity_fn": 103,
+                "idf1": 0.5660377358490566,
+                "precision": 0.76,
+                "recall": 0.49222797927461137
+              },
+              "car": {
+                "matched": 1636,
+                "missed": 1560,
+                "false_positives": 333,
+                "switches": 133,
+                "identity_tp": 1428,
+                "identity_fp": 541,
+                "identity_fn": 1768,
+                "idf1": 0.5529525653436592,
+                "precision": 0.8308786185881158,
+                "recall": 0.5118898623279099
+              },
+              "pedestrian": {
+                "matched": 509,
+                "missed": 2266,
+                "false_positives": 33,
+                "switches": 35,
+                "identity_tp": 411,
+                "identity_fp": 131,
+                "identity_fn": 2364,
+                "idf1": 0.24781429002110342,
+                "precision": 0.9391143911439115,
+                "recall": 0.1834234234234234
+              },
+              "truck": {
+                "matched": 89,
+                "missed": 269,
+                "false_positives": 99,
+                "switches": 2,
+                "identity_tp": 86,
+                "identity_fp": 102,
+                "identity_fn": 272,
+                "idf1": 0.315018315018315,
+                "precision": 0.4734042553191489,
+                "recall": 0.24860335195530725
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 2670,
+            "missed": 3991,
+            "false_positives": 557,
+            "switches": 144,
+            "identity_tp": 2401,
+            "identity_fp": 826,
+            "identity_fn": 4260,
+            "idf1": 0.4856391585760518,
+            "precision": 0.82739386427022,
+            "recall": 0.4008407146074163,
+            "classes": {
+              "bicycle": {
+                "matched": 12,
+                "missed": 127,
+                "false_positives": 26,
+                "switches": 0,
+                "identity_tp": 12,
+                "identity_fp": 26,
+                "identity_fn": 127,
+                "idf1": 0.13559322033898305,
+                "precision": 0.3157894736842105,
+                "recall": 0.08633093525179857
+              },
+              "bus": {
+                "matched": 102,
+                "missed": 91,
+                "false_positives": 28,
+                "switches": 2,
+                "identity_tp": 98,
+                "identity_fp": 32,
+                "identity_fn": 95,
+                "idf1": 0.6068111455108359,
+                "precision": 0.7846153846153846,
+                "recall": 0.5284974093264249
+              },
+              "car": {
+                "matched": 1744,
+                "missed": 1452,
+                "false_positives": 350,
+                "switches": 114,
+                "identity_tp": 1582,
+                "identity_fp": 512,
+                "identity_fn": 1614,
+                "idf1": 0.598109640831758,
+                "precision": 0.8328557784145176,
+                "recall": 0.5456821026282853
+              },
+              "pedestrian": {
+                "matched": 721,
+                "missed": 2054,
+                "false_positives": 54,
+                "switches": 26,
+                "identity_tp": 621,
+                "identity_fp": 154,
+                "identity_fn": 2154,
+                "idf1": 0.3498591549295775,
+                "precision": 0.9303225806451613,
+                "recall": 0.25981981981981983
+              },
+              "truck": {
+                "matched": 91,
+                "missed": 267,
+                "false_positives": 99,
+                "switches": 2,
+                "identity_tp": 88,
+                "identity_fp": 102,
+                "identity_fn": 270,
+                "idf1": 0.32116788321167883,
+                "precision": 0.4789473684210526,
+                "recall": 0.2541899441340782
+              }
+            }
+          }
+        }
+      }
+    },
+    "validation": {
+      "type": "DrivingBenchmark",
+      "schema_version": 1,
+      "group": "nuScenes Mini validation",
+      "dataset": "nuscenes",
+      "gate_m": 2.0,
+      "trackeval": "1.3.0",
+      "sources": [
+        {
+          "scene": "scene-0103",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "eba7063b61568f01d974d57de8b9d20ec86628a953da8bcce412184811ca984b",
+          "sha256": "840e8163e5d6db58f6b27f4974dfbce05745e3573d233229e2f736c738c7a5c4"
+        },
+        {
+          "scene": "scene-0916",
+          "manifest_sha256": "dcb3e72de72b50aa8d17f3ef3de001e1bf8bd3cb67d6ba2c6b5a8deaee15cffd",
+          "reference_sha256": "db3d925af46a08e2d6dcaebd594c2a2ef07cf1877aa6f9c396b88776bc6b4f78",
+          "sha256": "5e0aa68f7f2562b31d0a24a975d84ad8c3cb34cb7ced20969855c5e92a160334"
+        }
+      ],
+      "reference_frames": 81,
+      "scores": {
+        "15": {
+          "none": {
+            "matched": 533,
+            "missed": 254,
+            "false_positives": 28,
+            "switches": 2,
+            "identity_tp": 525,
+            "identity_fp": 36,
+            "identity_fn": 262,
+            "idf1": 0.7789317507418397,
+            "precision": 0.9500891265597148,
+            "recall": 0.6772554002541296,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 8,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 0,
+                "identity_fn": 8,
+                "idf1": 0.5,
+                "precision": 1.0,
+                "recall": 0.3333333333333333
+              },
+              "bus": {
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "car": {
+                "matched": 360,
+                "missed": 14,
+                "false_positives": 23,
+                "switches": 0,
+                "identity_tp": 358,
+                "identity_fp": 25,
+                "identity_fn": 16,
+                "idf1": 0.9458388375165125,
+                "precision": 0.9399477806788512,
+                "recall": 0.9625668449197861
+              },
+              "pedestrian": {
+                "matched": 150,
+                "missed": 227,
+                "false_positives": 5,
+                "switches": 2,
+                "identity_tp": 144,
+                "identity_fp": 11,
+                "identity_fn": 233,
+                "idf1": 0.5413533834586466,
+                "precision": 0.967741935483871,
+                "recall": 0.3978779840848806
+              },
+              "truck": {
+                "matched": 19,
+                "missed": 5,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 19,
+                "identity_fp": 0,
+                "identity_fn": 5,
+                "idf1": 0.8837209302325582,
+                "precision": 1.0,
+                "recall": 0.7916666666666666
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 582,
+            "missed": 205,
+            "false_positives": 41,
+            "switches": 12,
+            "identity_tp": 568,
+            "identity_fp": 55,
+            "identity_fn": 219,
+            "idf1": 0.8056737588652483,
+            "precision": 0.9341894060995185,
+            "recall": 0.7395171537484116,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 8,
+                "false_positives": 6,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 6,
+                "identity_fn": 8,
+                "idf1": 0.36363636363636365,
+                "precision": 0.4,
+                "recall": 0.3333333333333333
+              },
+              "bus": {
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "car": {
+                "matched": 366,
+                "missed": 8,
+                "false_positives": 25,
+                "switches": 2,
+                "identity_tp": 361,
+                "identity_fp": 30,
+                "identity_fn": 13,
+                "idf1": 0.9437908496732026,
+                "precision": 0.9360613810741688,
+                "recall": 0.9786096256684492
+              },
+              "pedestrian": {
+                "matched": 193,
+                "missed": 184,
+                "false_positives": 10,
+                "switches": 10,
+                "identity_tp": 184,
+                "identity_fp": 19,
+                "identity_fn": 193,
+                "idf1": 0.6344827586206897,
+                "precision": 0.9507389162561576,
+                "recall": 0.5119363395225465
+              },
+              "truck": {
+                "matched": 19,
+                "missed": 5,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 19,
+                "identity_fp": 0,
+                "identity_fn": 5,
+                "idf1": 0.8837209302325582,
+                "precision": 1.0,
+                "recall": 0.7916666666666666
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 562,
+            "missed": 225,
+            "false_positives": 30,
+            "switches": 4,
+            "identity_tp": 551,
+            "identity_fp": 41,
+            "identity_fn": 236,
+            "idf1": 0.7991298042059464,
+            "precision": 0.9493243243243243,
+            "recall": 0.7141041931385006,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 8,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 0,
+                "identity_fn": 8,
+                "idf1": 0.5,
+                "precision": 1.0,
+                "recall": 0.3333333333333333
+              },
+              "bus": {
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "car": {
+                "matched": 363,
+                "missed": 11,
+                "false_positives": 23,
+                "switches": 0,
+                "identity_tp": 361,
+                "identity_fp": 25,
+                "identity_fn": 13,
+                "idf1": 0.95,
+                "precision": 0.9404145077720207,
+                "recall": 0.9705882352941176
+              },
+              "pedestrian": {
+                "matched": 176,
+                "missed": 201,
+                "false_positives": 7,
+                "switches": 4,
+                "identity_tp": 167,
+                "identity_fp": 16,
+                "identity_fn": 210,
+                "idf1": 0.5964285714285714,
+                "precision": 0.9617486338797814,
+                "recall": 0.46684350132625996
+              },
+              "truck": {
+                "matched": 19,
+                "missed": 5,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 19,
+                "identity_fp": 0,
+                "identity_fn": 5,
+                "idf1": 0.8837209302325582,
+                "precision": 1.0,
+                "recall": 0.7916666666666666
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 655,
+            "missed": 132,
+            "false_positives": 49,
+            "switches": 30,
+            "identity_tp": 612,
+            "identity_fp": 92,
+            "identity_fn": 175,
+            "idf1": 0.8209255533199196,
+            "precision": 0.9303977272727273,
+            "recall": 0.832274459974587,
+            "classes": {
+              "bicycle": {
+                "matched": 4,
+                "missed": 8,
+                "false_positives": 11,
+                "switches": 0,
+                "identity_tp": 4,
+                "identity_fp": 11,
+                "identity_fn": 8,
+                "idf1": 0.2962962962962963,
+                "precision": 0.26666666666666666,
+                "recall": 0.3333333333333333
+              },
+              "bus": {
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "car": {
+                "matched": 365,
+                "missed": 9,
+                "false_positives": 31,
+                "switches": 24,
+                "identity_tp": 337,
+                "identity_fp": 59,
+                "identity_fn": 37,
+                "idf1": 0.8753246753246753,
+                "precision": 0.9217171717171717,
+                "recall": 0.9759358288770054
+              },
+              "pedestrian": {
+                "matched": 267,
+                "missed": 110,
+                "false_positives": 7,
+                "switches": 6,
+                "identity_tp": 252,
+                "identity_fp": 22,
+                "identity_fn": 125,
+                "idf1": 0.7741935483870968,
+                "precision": 0.9744525547445255,
+                "recall": 0.7082228116710876
+              },
+              "truck": {
+                "matched": 19,
+                "missed": 5,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 19,
+                "identity_fp": 0,
+                "identity_fn": 5,
+                "idf1": 0.8837209302325582,
+                "precision": 1.0,
+                "recall": 0.7916666666666666
+              }
+            }
+          },
+          "transfusion_yolox_s": {
+            "matched": 489,
+            "missed": 298,
+            "false_positives": 39,
+            "switches": 9,
+            "identity_tp": 480,
+            "identity_fp": 48,
+            "identity_fn": 307,
+            "idf1": 0.7300380228136882,
+            "precision": 0.9261363636363636,
+            "recall": 0.6213468869123253,
+            "classes": {
+              "bicycle": {
+                "matched": 2,
+                "missed": 10,
+                "false_positives": 5,
+                "switches": 0,
+                "identity_tp": 2,
+                "identity_fp": 5,
+                "identity_fn": 10,
+                "idf1": 0.21052631578947367,
+                "precision": 0.2857142857142857,
+                "recall": 0.16666666666666666
+              },
+              "bus": {
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 0.0,
+                "precision": 0.0,
+                "recall": 0.0
+              },
+              "car": {
+                "matched": 365,
+                "missed": 9,
+                "false_positives": 32,
+                "switches": 4,
+                "identity_tp": 359,
+                "identity_fp": 38,
+                "identity_fn": 15,
+                "idf1": 0.9312581063553826,
+                "precision": 0.9193954659949622,
+                "recall": 0.9759358288770054
+              },
+              "pedestrian": {
+                "matched": 109,
+                "missed": 268,
+                "false_positives": 2,
+                "switches": 5,
+                "identity_tp": 106,
+                "identity_fp": 5,
+                "identity_fn": 271,
+                "idf1": 0.4344262295081967,
+                "precision": 0.9819819819819819,
+                "recall": 0.2891246684350133
+              },
+              "truck": {
+                "matched": 13,
+                "missed": 11,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 13,
+                "identity_fp": 0,
+                "identity_fn": 11,
+                "idf1": 0.7027027027027027,
+                "precision": 1.0,
+                "recall": 0.5416666666666666
+              }
+            }
+          }
+        },
+        "30": {
+          "none": {
+            "matched": 1005,
+            "missed": 1360,
+            "false_positives": 56,
+            "switches": 30,
+            "identity_tp": 913,
+            "identity_fp": 148,
+            "identity_fn": 1452,
+            "idf1": 0.5329830706363106,
+            "precision": 0.9472196041470311,
+            "recall": 0.4249471458773784,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 26,
+                "false_positives": 5,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 5,
+                "identity_fn": 26,
+                "idf1": 0.27906976744186046,
+                "precision": 0.5454545454545454,
+                "recall": 0.1875
+              },
+              "bus": {
+                "matched": 26,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 26,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 1.0,
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "car": {
+                "matched": 740,
+                "missed": 596,
+                "false_positives": 44,
+                "switches": 23,
+                "identity_tp": 668,
+                "identity_fp": 116,
+                "identity_fn": 668,
+                "idf1": 0.630188679245283,
+                "precision": 0.9438775510204082,
+                "recall": 0.5538922155688623
+              },
+              "pedestrian": {
+                "matched": 209,
+                "missed": 699,
+                "false_positives": 7,
+                "switches": 6,
+                "identity_tp": 190,
+                "identity_fp": 26,
+                "identity_fn": 718,
+                "idf1": 0.33807829181494664,
+                "precision": 0.9675925925925926,
+                "recall": 0.2301762114537445
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 39,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 40,
+                "idf1": 0.5287356321839081,
+                "precision": 1.0,
+                "recall": 0.38095238095238093
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 1211,
+            "missed": 1154,
+            "false_positives": 82,
+            "switches": 43,
+            "identity_tp": 1105,
+            "identity_fp": 188,
+            "identity_fn": 1260,
+            "idf1": 0.6041552761071624,
+            "precision": 0.9365815931941222,
+            "recall": 0.5120507399577167,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 26,
+                "false_positives": 11,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 11,
+                "identity_fn": 26,
+                "idf1": 0.24489795918367346,
+                "precision": 0.35294117647058826,
+                "recall": 0.1875
+              },
+              "bus": {
+                "matched": 26,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 26,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 1.0,
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "car": {
+                "matched": 856,
+                "missed": 480,
+                "false_positives": 57,
+                "switches": 25,
+                "identity_tp": 791,
+                "identity_fp": 122,
+                "identity_fn": 545,
+                "idf1": 0.7034237438861717,
+                "precision": 0.9375684556407448,
+                "recall": 0.6407185628742516
+              },
+              "pedestrian": {
+                "matched": 299,
+                "missed": 609,
+                "false_positives": 14,
+                "switches": 17,
+                "identity_tp": 259,
+                "identity_fp": 54,
+                "identity_fn": 649,
+                "idf1": 0.42424242424242425,
+                "precision": 0.9552715654952076,
+                "recall": 0.32929515418502203
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 39,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 40,
+                "idf1": 0.5287356321839081,
+                "precision": 1.0,
+                "recall": 0.38095238095238093
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 1076,
+            "missed": 1289,
+            "false_positives": 61,
+            "switches": 39,
+            "identity_tp": 981,
+            "identity_fp": 156,
+            "identity_fn": 1384,
+            "idf1": 0.5602512849800114,
+            "precision": 0.9463500439753738,
+            "recall": 0.45496828752642704,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 26,
+                "false_positives": 5,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 5,
+                "identity_fn": 26,
+                "idf1": 0.27906976744186046,
+                "precision": 0.5454545454545454,
+                "recall": 0.1875
+              },
+              "bus": {
+                "matched": 26,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 26,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 1.0,
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "car": {
+                "matched": 772,
+                "missed": 564,
+                "false_positives": 47,
+                "switches": 29,
+                "identity_tp": 700,
+                "identity_fp": 119,
+                "identity_fn": 636,
+                "idf1": 0.6496519721577726,
+                "precision": 0.9426129426129426,
+                "recall": 0.5778443113772455
+              },
+              "pedestrian": {
+                "matched": 248,
+                "missed": 660,
+                "false_positives": 9,
+                "switches": 9,
+                "identity_tp": 226,
+                "identity_fp": 31,
+                "identity_fn": 682,
+                "idf1": 0.38798283261802574,
+                "precision": 0.9649805447470817,
+                "recall": 0.27312775330396477
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 39,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 40,
+                "idf1": 0.5287356321839081,
+                "precision": 1.0,
+                "recall": 0.38095238095238093
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 1347,
+            "missed": 1018,
+            "false_positives": 107,
+            "switches": 103,
+            "identity_tp": 1158,
+            "identity_fp": 296,
+            "identity_fn": 1207,
+            "idf1": 0.6064414768263944,
+            "precision": 0.9264099037138928,
+            "recall": 0.5695560253699788,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 26,
+                "false_positives": 17,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 17,
+                "identity_fn": 26,
+                "idf1": 0.21818181818181817,
+                "precision": 0.2608695652173913,
+                "recall": 0.1875
+              },
+              "bus": {
+                "matched": 26,
+                "missed": 0,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 26,
+                "identity_fp": 0,
+                "identity_fn": 0,
+                "idf1": 1.0,
+                "precision": 1.0,
+                "recall": 1.0
+              },
+              "car": {
+                "matched": 884,
+                "missed": 452,
+                "false_positives": 77,
+                "switches": 86,
+                "identity_tp": 744,
+                "identity_fp": 217,
+                "identity_fn": 592,
+                "idf1": 0.6478014801915541,
+                "precision": 0.9198751300728408,
+                "recall": 0.6616766467065869
+              },
+              "pedestrian": {
+                "matched": 407,
+                "missed": 501,
+                "false_positives": 13,
+                "switches": 16,
+                "identity_tp": 359,
+                "identity_fp": 61,
+                "identity_fn": 549,
+                "idf1": 0.5406626506024096,
+                "precision": 0.969047619047619,
+                "recall": 0.44823788546255505
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 39,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 40,
+                "idf1": 0.5287356321839081,
+                "precision": 1.0,
+                "recall": 0.38095238095238093
+              }
+            }
+          },
+          "transfusion_yolox_s": {
+            "matched": 1128,
+            "missed": 1237,
+            "false_positives": 60,
+            "switches": 63,
+            "identity_tp": 996,
+            "identity_fp": 192,
+            "identity_fn": 1369,
+            "idf1": 0.5606529693217,
+            "precision": 0.9494949494949495,
+            "recall": 0.47695560253699787,
+            "classes": {
+              "bicycle": {
+                "matched": 3,
+                "missed": 29,
+                "false_positives": 7,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 7,
+                "identity_fn": 29,
+                "idf1": 0.14285714285714285,
+                "precision": 0.3,
+                "recall": 0.09375
+              },
+              "bus": {
+                "matched": 25,
+                "missed": 1,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 25,
+                "identity_fp": 0,
+                "identity_fn": 1,
+                "idf1": 0.9803921568627451,
+                "precision": 1.0,
+                "recall": 0.9615384615384616
+              },
+              "car": {
+                "matched": 869,
+                "missed": 467,
+                "false_positives": 46,
+                "switches": 49,
+                "identity_tp": 768,
+                "identity_fp": 147,
+                "identity_fn": 568,
+                "idf1": 0.6823633940470902,
+                "precision": 0.9497267759562842,
+                "recall": 0.6504491017964071
+              },
+              "pedestrian": {
+                "matched": 203,
+                "missed": 705,
+                "false_positives": 7,
+                "switches": 11,
+                "identity_tp": 179,
+                "identity_fp": 31,
+                "identity_fn": 729,
+                "idf1": 0.32021466905187834,
+                "precision": 0.9666666666666667,
+                "recall": 0.22356828193832598
+              },
+              "truck": {
+                "matched": 28,
+                "missed": 35,
+                "false_positives": 0,
+                "switches": 3,
+                "identity_tp": 21,
+                "identity_fp": 7,
+                "identity_fn": 42,
+                "idf1": 0.46153846153846156,
+                "precision": 1.0,
+                "recall": 0.4444444444444444
+              }
+            }
+          }
+        },
+        "50": {
+          "none": {
+            "matched": 1042,
+            "missed": 2209,
+            "false_positives": 72,
+            "switches": 35,
+            "identity_tp": 939,
+            "identity_fp": 175,
+            "identity_fn": 2312,
+            "idf1": 0.4302405498281787,
+            "precision": 0.9353680430879713,
+            "recall": 0.32051676407259305,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 32,
+                "false_positives": 5,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 5,
+                "identity_fn": 32,
+                "idf1": 0.24489795918367346,
+                "precision": 0.5454545454545454,
+                "recall": 0.15789473684210525
+              },
+              "bus": {
+                "matched": 29,
+                "missed": 4,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 29,
+                "identity_fp": 0,
+                "identity_fn": 4,
+                "idf1": 0.9354838709677419,
+                "precision": 1.0,
+                "recall": 0.8787878787878788
+              },
+              "car": {
+                "matched": 774,
+                "missed": 1139,
+                "false_positives": 60,
+                "switches": 28,
+                "identity_tp": 691,
+                "identity_fp": 143,
+                "identity_fn": 1222,
+                "idf1": 0.50309428467419,
+                "precision": 0.9280575539568345,
+                "recall": 0.40460010454783063
+              },
+              "pedestrian": {
+                "matched": 209,
+                "missed": 963,
+                "false_positives": 7,
+                "switches": 6,
+                "identity_tp": 190,
+                "identity_fp": 26,
+                "identity_fn": 982,
+                "idf1": 0.2737752161383285,
+                "precision": 0.9675925925925926,
+                "recall": 0.17832764505119453
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 71,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 72,
+                "idf1": 0.3865546218487395,
+                "precision": 1.0,
+                "recall": 0.25263157894736843
+              }
+            }
+          },
+          "yolox_s": {
+            "matched": 1275,
+            "missed": 1976,
+            "false_positives": 98,
+            "switches": 51,
+            "identity_tp": 1149,
+            "identity_fp": 224,
+            "identity_fn": 2102,
+            "idf1": 0.4969723183391003,
+            "precision": 0.9286234522942461,
+            "recall": 0.39218701937865275,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 32,
+                "false_positives": 11,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 11,
+                "identity_fn": 32,
+                "idf1": 0.21818181818181817,
+                "precision": 0.35294117647058826,
+                "recall": 0.15789473684210525
+              },
+              "bus": {
+                "matched": 29,
+                "missed": 4,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 29,
+                "identity_fp": 0,
+                "identity_fn": 4,
+                "idf1": 0.9354838709677419,
+                "precision": 1.0,
+                "recall": 0.8787878787878788
+              },
+              "car": {
+                "matched": 917,
+                "missed": 996,
+                "false_positives": 73,
+                "switches": 33,
+                "identity_tp": 832,
+                "identity_fp": 158,
+                "identity_fn": 1081,
+                "idf1": 0.5732001377884947,
+                "precision": 0.9262626262626262,
+                "recall": 0.4793518034500784
+              },
+              "pedestrian": {
+                "matched": 299,
+                "missed": 873,
+                "false_positives": 14,
+                "switches": 17,
+                "identity_tp": 259,
+                "identity_fp": 54,
+                "identity_fn": 913,
+                "idf1": 0.3488215488215488,
+                "precision": 0.9552715654952076,
+                "recall": 0.2551194539249147
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 71,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 72,
+                "idf1": 0.3865546218487395,
+                "precision": 1.0,
+                "recall": 0.25263157894736843
+              }
+            }
+          },
+          "nanodet": {
+            "matched": 1122,
+            "missed": 2129,
+            "false_positives": 77,
+            "switches": 44,
+            "identity_tp": 1012,
+            "identity_fp": 187,
+            "identity_fn": 2239,
+            "idf1": 0.4548314606741573,
+            "precision": 0.9357798165137615,
+            "recall": 0.3451245770532144,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 32,
+                "false_positives": 5,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 5,
+                "identity_fn": 32,
+                "idf1": 0.24489795918367346,
+                "precision": 0.5454545454545454,
+                "recall": 0.15789473684210525
+              },
+              "bus": {
+                "matched": 29,
+                "missed": 4,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 29,
+                "identity_fp": 0,
+                "identity_fn": 4,
+                "idf1": 0.9354838709677419,
+                "precision": 1.0,
+                "recall": 0.8787878787878788
+              },
+              "car": {
+                "matched": 815,
+                "missed": 1098,
+                "false_positives": 63,
+                "switches": 34,
+                "identity_tp": 728,
+                "identity_fp": 150,
+                "identity_fn": 1185,
+                "idf1": 0.5216768183446793,
+                "precision": 0.928246013667426,
+                "recall": 0.4260324098274961
+              },
+              "pedestrian": {
+                "matched": 248,
+                "missed": 924,
+                "false_positives": 9,
+                "switches": 9,
+                "identity_tp": 226,
+                "identity_fp": 31,
+                "identity_fn": 946,
+                "idf1": 0.31630510846745974,
+                "precision": 0.9649805447470817,
+                "recall": 0.21160409556313994
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 71,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 72,
+                "idf1": 0.3865546218487395,
+                "precision": 1.0,
+                "recall": 0.25263157894736843
+              }
+            }
+          },
+          "yolox_frustum": {
+            "matched": 1410,
+            "missed": 1841,
+            "false_positives": 123,
+            "switches": 111,
+            "identity_tp": 1202,
+            "identity_fp": 331,
+            "identity_fn": 2049,
+            "idf1": 0.5025083612040134,
+            "precision": 0.9197651663405088,
+            "recall": 0.4337127037834512,
+            "classes": {
+              "bicycle": {
+                "matched": 6,
+                "missed": 32,
+                "false_positives": 17,
+                "switches": 0,
+                "identity_tp": 6,
+                "identity_fp": 17,
+                "identity_fn": 32,
+                "idf1": 0.19672131147540983,
+                "precision": 0.2608695652173913,
+                "recall": 0.15789473684210525
+              },
+              "bus": {
+                "matched": 29,
+                "missed": 4,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 29,
+                "identity_fp": 0,
+                "identity_fn": 4,
+                "idf1": 0.9354838709677419,
+                "precision": 1.0,
+                "recall": 0.8787878787878788
+              },
+              "car": {
+                "matched": 944,
+                "missed": 969,
+                "false_positives": 93,
+                "switches": 94,
+                "identity_tp": 785,
+                "identity_fp": 252,
+                "identity_fn": 1128,
+                "idf1": 0.5322033898305085,
+                "precision": 0.9103182256509161,
+                "recall": 0.49346576058546787
+              },
+              "pedestrian": {
+                "matched": 407,
+                "missed": 765,
+                "false_positives": 13,
+                "switches": 16,
+                "identity_tp": 359,
+                "identity_fp": 61,
+                "identity_fn": 813,
+                "idf1": 0.4510050251256281,
+                "precision": 0.969047619047619,
+                "recall": 0.34726962457337884
+              },
+              "truck": {
+                "matched": 24,
+                "missed": 71,
+                "false_positives": 0,
+                "switches": 1,
+                "identity_tp": 23,
+                "identity_fp": 1,
+                "identity_fn": 72,
+                "idf1": 0.3865546218487395,
+                "precision": 1.0,
+                "recall": 0.25263157894736843
+              }
+            }
+          },
+          "transfusion_yolox_s": {
+            "matched": 1193,
+            "missed": 2058,
+            "false_positives": 68,
+            "switches": 76,
+            "identity_tp": 1038,
+            "identity_fp": 223,
+            "identity_fn": 2213,
+            "idf1": 0.4601063829787234,
+            "precision": 0.9460745440126883,
+            "recall": 0.36696401107351584,
+            "classes": {
+              "bicycle": {
+                "matched": 3,
+                "missed": 35,
+                "false_positives": 7,
+                "switches": 0,
+                "identity_tp": 3,
+                "identity_fp": 7,
+                "identity_fn": 35,
+                "idf1": 0.125,
+                "precision": 0.3,
+                "recall": 0.07894736842105263
+              },
+              "bus": {
+                "matched": 25,
+                "missed": 8,
+                "false_positives": 0,
+                "switches": 0,
+                "identity_tp": 25,
+                "identity_fp": 0,
+                "identity_fn": 8,
+                "idf1": 0.8620689655172413,
+                "precision": 1.0,
+                "recall": 0.7575757575757576
+              },
+              "car": {
+                "matched": 930,
+                "missed": 983,
+                "false_positives": 52,
+                "switches": 62,
+                "identity_tp": 809,
+                "identity_fp": 173,
+                "identity_fn": 1104,
+                "idf1": 0.558894645941278,
+                "precision": 0.9470468431771895,
+                "recall": 0.48614741244119186
+              },
+              "pedestrian": {
+                "matched": 205,
+                "missed": 967,
+                "false_positives": 9,
+                "switches": 11,
+                "identity_tp": 180,
+                "identity_fp": 34,
+                "identity_fn": 992,
+                "idf1": 0.2597402597402597,
+                "precision": 0.9579439252336449,
+                "recall": 0.17491467576791808
+              },
+              "truck": {
+                "matched": 30,
+                "missed": 65,
+                "false_positives": 0,
+                "switches": 3,
+                "identity_tp": 21,
+                "identity_fp": 9,
+                "identity_fn": 74,
+                "idf1": 0.336,
+                "precision": 1.0,
+                "recall": 0.3157894736842105
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "audi_a2d2_preview": {
+    "runs": [
+      {
+        "scene": "20180810_150607",
+        "camera_model": "yolox_s",
+        "provider": "CPUExecutionProvider",
+        "frames": 40,
+        "manifest_sha256": "b4ec3084742729a126496b48340a8816f6a31c657cdab7884fcae672c0b8dd26",
+        "lidar_cache_hits": 0,
+        "camera_cache_hits": 0,
+        "camera_views": 240,
+        "unique_track_ids": 28,
+        "box_frames": 800,
+        "fused_box_frames": 372,
+        "median_processing_ms": 5591.03
+      },
+      {
+        "scene": "20190401_121727",
+        "camera_model": "yolox_s",
+        "provider": "CPUExecutionProvider",
+        "frames": 40,
+        "manifest_sha256": "4b041626f84bbc531a86199ede91fcaccd504cb62927850b78bbeb8b3d6baf30",
+        "lidar_cache_hits": 19,
+        "camera_cache_hits": 114,
+        "camera_views": 240,
+        "unique_track_ids": 39,
+        "box_frames": 972,
+        "fused_box_frames": 510,
+        "median_processing_ms": 3045.086
+      },
+      {
+        "scene": "20190401_145936",
+        "camera_model": "yolox_s",
+        "provider": "CPUExecutionProvider",
+        "frames": 40,
+        "manifest_sha256": "15426c791a37a1e54ff4959a575773062287f628339195421b50bb821770da9d",
+        "lidar_cache_hits": 0,
+        "camera_cache_hits": 0,
+        "camera_views": 240,
+        "unique_track_ids": 61,
+        "box_frames": 1674,
+        "fused_box_frames": 548,
+        "median_processing_ms": 5674.247
+      }
+    ],
+    "official_3d_labels": false,
+    "can_replay": [
+      {
+        "scene": "20180810_150607",
+        "frames": 40,
+        "recorded_can_replay_max_abs_delta": 0.0
+      },
+      {
+        "scene": "20190401_121727",
+        "frames": 40,
+        "recorded_can_replay_max_abs_delta": 0.0
+      },
+      {
+        "scene": "20190401_145936",
+        "frames": 40,
+        "recorded_can_replay_max_abs_delta": 0.0
+      }
+    ],
+    "sources": [
+      {
+        "type": "AudiA2D2PreviewRecording",
+        "schema_version": 1,
+        "scene": "20180810_150607",
+        "frames": 40,
+        "source": "https://aev-autonomous-driving-dataset.s3.eu-central-1.amazonaws.com/a2d2-preview.tar",
+        "archive_md5": "91d2be900c07e857845f9701e8dec270",
+        "calibration_sha256": "ffec04167050b9c0397121720b8f0bad2cacee83d03c1b7e864619394629c8d2",
+        "split": "unannotated",
+        "camera_views": 240,
+        "rectified_jpeg_quality": 96,
+        "ego_pose": "local planar integration of recorded CAN speed and yaw rate",
+        "clock": "front-center camera registration time and verified CAN clock",
+        "raw_lidar_clock_offset_us": 37000000,
+        "max_view_p95_time_residual_us": 120566.89999999998,
+        "max_view_p95_projection_px": 0.0
+      },
+      {
+        "type": "AudiA2D2PreviewRecording",
+        "schema_version": 1,
+        "scene": "20190401_121727",
+        "frames": 40,
+        "source": "https://aev-autonomous-driving-dataset.s3.eu-central-1.amazonaws.com/a2d2-preview.tar",
+        "archive_md5": "91d2be900c07e857845f9701e8dec270",
+        "calibration_sha256": "ffec04167050b9c0397121720b8f0bad2cacee83d03c1b7e864619394629c8d2",
+        "split": "unannotated",
+        "camera_views": 240,
+        "rectified_jpeg_quality": 96,
+        "ego_pose": "local planar integration of recorded CAN speed and yaw rate",
+        "clock": "front-center camera registration time and verified CAN clock",
+        "raw_lidar_clock_offset_us": 37000000,
+        "max_view_p95_time_residual_us": 123251.59999999999,
+        "max_view_p95_projection_px": 0.0
+      },
+      {
+        "type": "AudiA2D2PreviewRecording",
+        "schema_version": 1,
+        "scene": "20190401_145936",
+        "frames": 40,
+        "source": "https://aev-autonomous-driving-dataset.s3.eu-central-1.amazonaws.com/a2d2-preview.tar",
+        "archive_md5": "91d2be900c07e857845f9701e8dec270",
+        "calibration_sha256": "ffec04167050b9c0397121720b8f0bad2cacee83d03c1b7e864619394629c8d2",
+        "split": "unannotated",
+        "camera_views": 240,
+        "rectified_jpeg_quality": 96,
+        "ego_pose": "local planar integration of recorded CAN speed and yaw rate",
+        "clock": "front-center camera registration time and verified CAN clock",
+        "raw_lidar_clock_offset_us": 37000000,
+        "max_view_p95_time_residual_us": 122838.7,
+        "max_view_p95_projection_px": 0.0
+      }
+    ]
+  },
+  "calibration_scope_check": {
+    "scene": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+    "source_sha256": "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
+    "adjusted_sha256": "34336b696fe804cd6e112b787294711d9457e8bbcfba880ff70eb66b87968059",
+    "corrections": [
+      {
+        "calibration_id": "02678d04-cc9f-3148-9f95-1ba66347dff9/ring_front_center",
+        "channel": "ring_front_center",
+        "rotation_optical_rpy_deg": [
+          0.0,
+          0.0,
+          1.5
+        ],
+        "translation_optical_xyz_m": [
+          0.0,
+          0.0,
+          0.0
+        ]
+      }
+    ],
+    "camera_captures_with_changed_transform": {
+      "ring_front_right": 0,
+      "ring_side_left": 0,
+      "ring_side_right": 0,
+      "ring_rear_left": 0,
+      "ring_front_center": 156,
+      "ring_front_left": 0,
+      "ring_rear_right": 0
+    },
+    "retained_scene_clock_and_ego_lidar_poses": true,
+    "saved_per_recording_default_in_isolated_state": true,
+    "adjusted_scene_inference": {
+      "scene": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+      "camera_model": "yolox_s",
+      "provider": "CPUExecutionProvider",
+      "frames": 16,
+      "manifest_sha256": "34336b696fe804cd6e112b787294711d9457e8bbcfba880ff70eb66b87968059",
+      "lidar_cache_hits": 0,
+      "camera_cache_hits": 109,
+      "camera_views": 109,
+      "unique_track_ids": 19,
+      "box_frames": 228,
+      "fused_box_frames": 124,
+      "median_processing_ms": 4380.322
+    }
+  },
+  "sensor_cache_replay": {
+    "cold": {
+      "scene": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+      "camera_model": "nanodet",
+      "provider": "CPUExecutionProvider",
+      "frames": 8,
+      "manifest_sha256": "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
+      "lidar_cache_hits": 0,
+      "camera_cache_hits": 0,
+      "camera_views": 53,
+      "unique_track_ids": 16,
+      "box_frames": 114,
+      "fused_box_frames": 35,
+      "median_processing_ms": 6127.98
+    },
+    "warm": {
+      "scene": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+      "camera_model": "nanodet",
+      "provider": "CPUExecutionProvider",
+      "frames": 8,
+      "manifest_sha256": "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
+      "lidar_cache_hits": 8,
+      "camera_cache_hits": 53,
+      "camera_views": 53,
+      "unique_track_ids": 16,
+      "box_frames": 114,
+      "fused_box_frames": 35,
+      "median_processing_ms": 17.888
+    },
+    "identical_track_outputs": true,
+    "timing_scope": "Frame processing only. This was an offline run on a shared CPU. The warm replay reuses raw sensor outputs."
+  },
+  "av2_transfusion_smoke": {
+    "scene": "02678d04-cc9f-3148-9f95-1ba66347dff9",
+    "camera_model": "transfusion_yolox_s",
+    "provider": "CPUExecutionProvider",
+    "frames": 10,
+    "manifest_sha256": "d18b60417e6329dd3cdffca18b7f8e91e092e729700dcf3e2db6e073413bd781",
+    "lidar_cache_hits": 0,
+    "camera_cache_hits": 67,
+    "camera_views": 67,
+    "unique_track_ids": 9,
+    "box_frames": 81,
+    "fused_box_frames": 64,
+    "median_processing_ms": 11293.986
+  },
+  "raw_lens_and_clock_check": {
+    "frames": 5,
+    "lens_captures": {
+      "front_center": {
+        "model": "Telecam",
+        "count": 5,
+        "max_frame_mean_abs_pixel_error": 0.0,
+        "max_frame_p99_pixel_error": 0.0
+      },
+      "front_left": {
+        "model": "Fisheye",
+        "count": 5,
+        "max_frame_mean_abs_pixel_error": 0.0,
+        "max_frame_p99_pixel_error": 0.0
+      }
+    },
+    "clock_offset_ns": 20000000,
+    "dropped_outside_pose_coverage": 1,
+    "corrected_capture_pose_changes": 4,
+    "dataset": "Audi A2D2 Preview",
+    "scene": "20190401_121727",
+    "rectification_reference": "Independent OpenCV remap with Audi original intrinsics, official distortion coefficients and output intrinsics.",
+    "fused_analysis": {
+      "scene": "20190401_121727",
+      "camera_model": "yolox_s",
+      "provider": "CPUExecutionProvider",
+      "frames": 5,
+      "manifest_sha256": "21016cbc725c99b8a6033bc3f3172377b1b4a479b381963ca8489dca60e6e1de",
+      "lidar_cache_hits": 5,
+      "camera_cache_hits": 20,
+      "camera_views": 29,
+      "unique_track_ids": 22,
+      "box_frames": 95,
+      "fused_box_frames": 55,
+      "median_processing_ms": 1112.392
+    },
+    "frame_tokens": [
+      "1554115911362811",
+      "1554115911396147",
+      "1554115911429485",
+      "1554115911462825",
+      "1554115911496162"
+    ]
+  },
+  "kitti_raw": {
+    "inference": {
+      "scene": "2011_09_26_drive_0005_sync",
+      "camera_model": "yolox_s",
+      "provider": "CPUExecutionProvider",
+      "frames": 79,
+      "manifest_sha256": "a585a175e787e90977a90dd85f40f8ef8d874019f3d592fb93509d74eb4ebf87",
+      "lidar_cache_hits": 0,
+      "camera_cache_hits": 0,
+      "camera_views": 314,
+      "unique_track_ids": 126,
+      "box_frames": 1978,
+      "fused_box_frames": 194,
+      "median_processing_ms": 4326.719
+    }
+  },
+  "boreas_objects": {
+    "runs": [
+      {
+        "scene": "boreas-objects-long-71s",
+        "camera_model": "none",
+        "provider": "CPUExecutionProvider",
+        "frames": 120,
+        "manifest_sha256": "73bab395af0128e67ca1d9ff15a14424e2b7dee3887122bc156f75adb9a1931d",
+        "lidar_cache_hits": 0,
+        "camera_cache_hits": 0,
+        "camera_views": 0,
+        "unique_track_ids": 518,
+        "box_frames": 11164,
+        "fused_box_frames": 0,
+        "median_processing_ms": 4124.457
+      },
+      {
+        "scene": "boreas-objects-long-71s",
+        "camera_model": "yolox_s",
+        "provider": "CPUExecutionProvider",
+        "frames": 120,
+        "manifest_sha256": "73bab395af0128e67ca1d9ff15a14424e2b7dee3887122bc156f75adb9a1931d",
+        "lidar_cache_hits": 120,
+        "camera_cache_hits": 0,
+        "camera_views": 120,
+        "unique_track_ids": 513,
+        "box_frames": 11213,
+        "fused_box_frames": 1068,
+        "median_processing_ms": 878.638
+      }
+    ],
+    "comparison": {
+      "type": "DrivingEvaluation",
+      "schema_version": 1,
+      "scene": "boreas-objects-long-71s",
+      "dataset": "boreas-objects-v1",
+      "manifest_sha256": "73bab395af0128e67ca1d9ff15a14424e2b7dee3887122bc156f75adb9a1931d",
+      "recording_frames": 120,
+      "reference_frames": 95,
+      "reference_sha256": "0d72baa2806f15d5f0b6f5340f384b1d9a6342563e6c4e51277583e6d990d2c2",
+      "models": {
+        "none": {
+          "label": "CenterPoint only",
+          "provider": "CPUExecutionProvider",
+          "lidar_cache_hits": 0,
+          "camera_cache_hits": 0,
+          "sha256": "43309bb5905f9c88fc2be669a9e39f1217959ffe59c32ef6182e598d80c7d357",
+          "p50_ms": 4124.457247438841,
+          "p95_ms": 11061.477772367653
+        },
+        "yolox_s": {
+          "label": "YOLOX-s + CenterPoint",
+          "provider": "CPUExecutionProvider",
+          "lidar_cache_hits": 120,
+          "camera_cache_hits": 0,
+          "sha256": "e32d59f6fb7200eca5a6f837c5f88e4047a1f6e63bf5e59bd78e845eb9f3925c",
+          "p50_ms": 878.6376549396664,
+          "p95_ms": 1812.862547347322
+        }
+      },
+      "gate_m": 2.0,
+      "trackeval": "1.3.0",
+      "scores": {
+        "15": {
+          "none": {
+            "idf1": 0.5498241500586166,
+            "switches": 8,
+            "matched": 490,
+            "missed": 144,
+            "false_positives": 582,
+            "median_position_m": 0.13466525716291802,
+            "identity_tp": 469,
+            "identity_fp": 603,
+            "identity_fn": 165,
+            "classes": {
+              "car": {
+                "idf1": 0.9966329966329966,
+                "switches": 0,
+                "matched": 148,
+                "missed": 0,
+                "false_positives": 1,
+                "median_position_m": 0.22070620917837536,
+                "identity_tp": 148,
+                "identity_fp": 1,
+                "identity_fn": 0
+              },
+              "truck": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bus": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bicycle": {
+                "idf1": 0.26666666666666666,
+                "switches": 3,
+                "matched": 104,
+                "missed": 97,
+                "false_positives": 340,
+                "median_position_m": 0.10073934401681228,
+                "identity_tp": 86,
+                "identity_fp": 358,
+                "identity_fn": 115
+              },
+              "pedestrian": {
+                "idf1": 0.6151832460732984,
+                "switches": 5,
+                "matched": 238,
+                "missed": 47,
+                "false_positives": 241,
+                "median_position_m": 0.09899714573807461,
+                "identity_tp": 235,
+                "identity_fp": 244,
+                "identity_fn": 50
+              }
+            },
+            "uncertainty": {
+              "observed": {
+                "count": 461,
+                "inside": 461
+              },
+              "coasting": {
+                "count": 29,
+                "inside": 28
+              }
+            }
+          },
+          "yolox_s": {
+            "idf1": 0.5469199769717904,
+            "switches": 7,
+            "matched": 500,
+            "missed": 134,
+            "false_positives": 603,
+            "median_position_m": 0.13461571195864103,
+            "identity_tp": 475,
+            "identity_fp": 628,
+            "identity_fn": 159,
+            "classes": {
+              "car": {
+                "idf1": 0.9966329966329966,
+                "switches": 0,
+                "matched": 148,
+                "missed": 0,
+                "false_positives": 1,
+                "median_position_m": 0.22070620917837536,
+                "identity_tp": 148,
+                "identity_fp": 1,
+                "identity_fn": 0
+              },
+              "truck": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bus": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bicycle": {
+                "idf1": 0.27886056971514245,
+                "switches": 3,
+                "matched": 110,
+                "missed": 91,
+                "false_positives": 356,
+                "median_position_m": 0.10364915300296688,
+                "identity_tp": 93,
+                "identity_fp": 373,
+                "identity_fn": 108
+              },
+              "pedestrian": {
+                "idf1": 0.6054333764553687,
+                "switches": 4,
+                "matched": 242,
+                "missed": 43,
+                "false_positives": 246,
+                "median_position_m": 0.09862909062273753,
+                "identity_tp": 234,
+                "identity_fp": 254,
+                "identity_fn": 51
+              }
+            },
+            "uncertainty": {
+              "observed": {
+                "count": 466,
+                "inside": 466
+              },
+              "coasting": {
+                "count": 34,
+                "inside": 34
+              }
+            }
+          }
+        },
+        "30": {
+          "none": {
+            "idf1": 0.7015706806282722,
+            "switches": 55,
+            "matched": 2897,
+            "missed": 544,
+            "false_positives": 1111,
+            "median_position_m": 0.09287685183931302,
+            "identity_tp": 2613,
+            "identity_fp": 1395,
+            "identity_fn": 828,
+            "classes": {
+              "car": {
+                "idf1": 1.0,
+                "switches": 0,
+                "matched": 312,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": 0.20965366717454414,
+                "identity_tp": 312,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "truck": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bus": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bicycle": {
+                "idf1": 0.28602860286028603,
+                "switches": 3,
+                "matched": 180,
+                "missed": 97,
+                "false_positives": 452,
+                "median_position_m": 0.09534781512662864,
+                "identity_tp": 130,
+                "identity_fp": 502,
+                "identity_fn": 147
+              },
+              "pedestrian": {
+                "idf1": 0.7339418526031102,
+                "switches": 52,
+                "matched": 2405,
+                "missed": 447,
+                "false_positives": 659,
+                "median_position_m": 0.08632484499900481,
+                "identity_tp": 2171,
+                "identity_fp": 893,
+                "identity_fn": 681
+              }
+            },
+            "uncertainty": {
+              "observed": {
+                "count": 2696,
+                "inside": 2614
+              },
+              "coasting": {
+                "count": 201,
+                "inside": 180
+              }
+            }
+          },
+          "yolox_s": {
+            "idf1": 0.7044545212056549,
+            "switches": 53,
+            "matched": 2911,
+            "missed": 530,
+            "false_positives": 1146,
+            "median_position_m": 0.09274061896741499,
+            "identity_tp": 2641,
+            "identity_fp": 1416,
+            "identity_fn": 800,
+            "classes": {
+              "car": {
+                "idf1": 1.0,
+                "switches": 0,
+                "matched": 312,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": 0.20965366717454414,
+                "identity_tp": 312,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "truck": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bus": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bicycle": {
+                "idf1": 0.2908704883227176,
+                "switches": 3,
+                "matched": 186,
+                "missed": 91,
+                "false_positives": 479,
+                "median_position_m": 0.09693786548937645,
+                "identity_tp": 137,
+                "identity_fp": 528,
+                "identity_fn": 140
+              },
+              "pedestrian": {
+                "idf1": 0.7390424814565071,
+                "switches": 50,
+                "matched": 2413,
+                "missed": 439,
+                "false_positives": 667,
+                "median_position_m": 0.08554839422932498,
+                "identity_tp": 2192,
+                "identity_fp": 888,
+                "identity_fn": 660
+              }
+            },
+            "uncertainty": {
+              "observed": {
+                "count": 2710,
+                "inside": 2626
+              },
+              "coasting": {
+                "count": 201,
+                "inside": 183
+              }
+            }
+          }
+        },
+        "50": {
+          "none": {
+            "idf1": 0.6595744680851063,
+            "switches": 101,
+            "matched": 4552,
+            "missed": 689,
+            "false_positives": 2239,
+            "median_position_m": 0.10226917757995192,
+            "identity_tp": 3968,
+            "identity_fp": 2823,
+            "identity_fn": 1273,
+            "classes": {
+              "car": {
+                "idf1": 0.859538784067086,
+                "switches": 5,
+                "matched": 871,
+                "missed": 4,
+                "false_positives": 162,
+                "median_position_m": 0.19597257353508343,
+                "identity_tp": 820,
+                "identity_fp": 213,
+                "identity_fn": 55
+              },
+              "truck": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bus": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bicycle": {
+                "idf1": 0.26320064987814784,
+                "switches": 6,
+                "matched": 257,
+                "missed": 120,
+                "false_positives": 597,
+                "median_position_m": 0.09836765870907406,
+                "identity_tp": 162,
+                "identity_fp": 692,
+                "identity_fn": 215
+              },
+              "pedestrian": {
+                "idf1": 0.6715394130214776,
+                "switches": 90,
+                "matched": 3424,
+                "missed": 565,
+                "false_positives": 1480,
+                "median_position_m": 0.09088548785840372,
+                "identity_tp": 2986,
+                "identity_fp": 1918,
+                "identity_fn": 1003
+              }
+            },
+            "uncertainty": {
+              "observed": {
+                "count": 4217,
+                "inside": 3980
+              },
+              "coasting": {
+                "count": 335,
+                "inside": 303
+              }
+            }
+          },
+          "yolox_s": {
+            "idf1": 0.6615346411720884,
+            "switches": 99,
+            "matched": 4566,
+            "missed": 675,
+            "false_positives": 2274,
+            "median_position_m": 0.10188469496842478,
+            "identity_tp": 3996,
+            "identity_fp": 2844,
+            "identity_fn": 1245,
+            "classes": {
+              "car": {
+                "idf1": 0.859538784067086,
+                "switches": 5,
+                "matched": 871,
+                "missed": 4,
+                "false_positives": 162,
+                "median_position_m": 0.19597257353508343,
+                "identity_tp": 820,
+                "identity_fp": 213,
+                "identity_fn": 55
+              },
+              "truck": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bus": {
+                "idf1": 0.0,
+                "switches": 0,
+                "matched": 0,
+                "missed": 0,
+                "false_positives": 0,
+                "median_position_m": null,
+                "identity_tp": 0,
+                "identity_fp": 0,
+                "identity_fn": 0
+              },
+              "bicycle": {
+                "idf1": 0.2674050632911392,
+                "switches": 6,
+                "matched": 263,
+                "missed": 114,
+                "false_positives": 624,
+                "median_position_m": 0.10038370522269643,
+                "identity_tp": 169,
+                "identity_fp": 718,
+                "identity_fn": 208
+              },
+              "pedestrian": {
+                "idf1": 0.675047704568414,
+                "switches": 88,
+                "matched": 3432,
+                "missed": 557,
+                "false_positives": 1488,
+                "median_position_m": 0.09062971100288614,
+                "identity_tp": 3007,
+                "identity_fp": 1913,
+                "identity_fn": 982
+              }
+            },
+            "uncertainty": {
+              "observed": {
+                "count": 4231,
+                "inside": 3992
+              },
+              "coasting": {
+                "count": 335,
+                "inside": 306
+              }
+            }
+          }
+        }
+      }
+    }
+  },
+  "office5_mapping": {
+    "source": "https://huggingface.co/datasets/xiaofan0100/Elevator-LIO-Dataset",
+    "recording": "Office5.bag",
+    "source_sha256": "a76783e6ad5985fc60e5a423c1bfd25ef044cb6f1e1d0e1d3017419500a07366",
+    "scans": 955,
+    "sensor": "MID-360 with synchronized IMU",
+    "timing_scope": "P95 latency per scan for one offline native comparison. Pose counts measure coverage.",
+    "methods": {
+      "KISS-ICP": {
+        "poses": 955,
+        "scans_without_pose": 0,
+        "p95_ms_per_scan": 25.3,
+        "map_points": 7447
+      },
+      "ESKF-LIO": {
+        "poses": 939,
+        "scans_without_pose": 16,
+        "p95_ms_per_scan": 52.8,
+        "map_points": 7082
+      },
+      "Elevator-LIO": {
+        "poses": 939,
+        "scans_without_pose": 16,
+        "p95_ms_per_scan": 36.6,
+        "map_points": 7689
+      },
+      "RKO-LIO": {
+        "poses": 953,
+        "scans_without_pose": 2,
+        "p95_ms_per_scan": 4.4,
+        "map_points": 7303
+      }
+    }
+  }
+}

@@ -1,4 +1,5 @@
 #include "loop_graph_worker.hpp"
+#include "perception/runtime_paths.hpp"
 #include "model_process.hpp"
 
 #include <array>
@@ -8,18 +9,6 @@
 #include <stdexcept>
 
 namespace perception {
-namespace {
-std::filesystem::path Python()
-{
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? std::filesystem::path(configured) : std::filesystem::u8path(PERCEPTION_PYTHON);
-}
-}
-
 LoopOptimizationResult RunLoopGraphTool(const char* script, const std::filesystem::path& source,
                                         const std::filesystem::path& runs, const char* output_directory,
                                         const std::vector<std::filesystem::path>& options)
@@ -29,11 +18,11 @@ LoopOptimizationResult RunLoopGraphTool(const char* script, const std::filesyste
   auto run = runs / "run1";
   while (!std::filesystem::create_directory(run)) run = runs / ("run" + std::to_string(++index));
   const auto output = run / output_directory;
-  std::vector<std::filesystem::path> args{"-u", std::filesystem::u8path(PERCEPTION_TOOLS) / script,
+  std::vector<std::filesystem::path> args{"-u", perception::ToolsDirectory() / script,
                                           source, "--output", output, "--worker"};
   args.insert(args.end(), options.begin(), options.end());
   studio::runtime::ModelProcess process;
-  process.Open(Python(), args, run / "worker.log");
+  process.Open(perception::PythonExecutable(), args, run / "worker.log");
 #ifndef _WIN32
   process.SetDeadline(std::chrono::seconds(180));
 #endif

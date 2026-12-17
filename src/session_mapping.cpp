@@ -39,7 +39,7 @@ InputFormat ScanFormat(const SessionFrame& frame)
   if (extension == ".pcd") return InputFormat::Pcd;
   if (extension == ".npy") return InputFormat::Numpy;
   if (extension == ".bin" && (frame.dataset == "kitti" || frame.dataset == "kitti-raw" || frame.dataset == "kitti-odometry" ||
-                              frame.dataset == "boreas-objects-v1" || frame.dataset == "parkocc")) {
+                              frame.dataset == "boreas-objects-v1" || frame.dataset == "parkocc" || frame.dataset == "a2d2-preview")) {
     return InputFormat::KittiXyzi;
   }
   if (extension == ".bin" && (frame.dataset == "nuscenes" || frame.dataset == "argoverse2")) return InputFormat::NuScenesXyzir;

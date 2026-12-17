@@ -52,6 +52,8 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/stationary_alignment.cpp src/vehicle_revision.cpp src/vehicle_study.cpp src/vehicle_review_ui.cpp src/vehicle_quality_ui.cpp
   src/vehicle_camera_ui.cpp src/dynamic_map_review_ui.cpp src/background_review.cpp
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/camera_frame_loader.cpp src/camera_box_support.cpp
+  src/driving_data_catalog.cpp src/driving_perception_results.cpp src/driving_sensor_view.cpp src/driving_studio_ui.cpp
+  src/driving_calibration.cpp src/driving_calibration_ui.cpp src/driving_road_map.cpp
   src/camera_point_projection.cpp src/camera_image_labels.cpp src/camera_coco_export.cpp
   src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/track_world_path_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
@@ -67,15 +69,15 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/occtrack360_ui.cpp src/occtrack360_sensor_ui.cpp src/occtrack360_static_map.cpp src/occtrack360_ground_map_ui.cpp
   src/occtrack360_point_export_ui.cpp src/occtrack360_image_export_ui.cpp src/occtrack360_ego_path_view.cpp
   src/occtrack360_odometry_ui.cpp src/occtrack360_odometry_map_ui.cpp
-  src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/av2_import_ui.cpp src/av2_detection_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp)
+  src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/av2_import_ui.cpp src/av2_detection_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp
+  src/runtime_paths.cpp)
 target_include_directories(perception_studio PRIVATE include
   "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"
   "${PERCEPTION_ROOT}/modules/lidar/src/viewer/panels")
 file(TO_CMAKE_PATH "${Python3_EXECUTABLE}" PERCEPTION_PYTHON_PATH)
 target_compile_definitions(perception_studio PRIVATE PERCEPTION_VERSION="${PROJECT_VERSION}"
-  PERCEPTION_PYTHON="${PERCEPTION_PYTHON_PATH}"
-  PERCEPTION_TOOLS="${PERCEPTION_ROOT}/tools"
-  PERCEPTION_INDUSTRIAL_TOOLS="${PERCEPTION_ROOT}/tools/industrial")
+  PERCEPTION_BUILD_PYTHON="${PERCEPTION_PYTHON_PATH}"
+  PERCEPTION_SOURCE_TOOLS="${PERCEPTION_ROOT}/tools")
 target_link_libraries(perception_studio PRIVATE perception_review_core perception_lidar perception_vision lidar_viewer_imgui
   lidar_viewer_file_dialog lidar_viewer_mapping Eigen3::Eigen glfw nlohmann_json::nlohmann_json
   lidar_viewer_export pcl_features pcl_registration pcl_filters ${OpenCV_LIBS} assimp::assimp OpenSSL::Crypto)
@@ -113,6 +115,10 @@ add_custom_target(perception_runtime
   COMMAND "${CMAKE_COMMAND}" -E make_directory "$<TARGET_FILE_DIR:perception_studio>"
   ${support_commands} DEPENDS ${support_targets} VERBATIM)
 add_dependencies(perception_studio perception_runtime)
+
+if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+  include(cmake/LinuxPackaging.cmake)
+endif()
 
 if(BUILD_TESTING)
   add_test(NAME perception_version COMMAND perception_studio --version)

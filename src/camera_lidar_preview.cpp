@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "camera_lidar_preview.hpp"
 #include "av2_detection_ui.hpp"
 #include "av2_import_ui.hpp"
@@ -848,8 +850,11 @@ void RefreshBoxes(CameraLidarPreview& state)
     for (const auto& row : state.results->dataset.boxes) add(row.box,row.score,color,nullptr,{},{},true);
   } else if (const auto* detector = SelectedDetector(state.results, state.source)) {
     for (const auto& row : detector->boxes) {
+      const auto* outcome = row.camera_recovered
+        ? (row.false_positive ? "Camera recovery · False positive" : "Camera recovery · Matched dataset label")
+        : (row.false_positive ? "False positive" : "Matched dataset label");
       add(row.box, row.score, row.false_positive ? FalsePositiveColor : color,
-          row.false_positive ? "False positive" : "Matched dataset label",camera_match(row),matched_reference(row));
+          outcome,camera_match(row),matched_reference(row));
     }
     if (state.show_missed) {
       for (const auto& box : detector->missed) add(box,{},MissedColor,"Missed dataset label",{},{},true);
@@ -1127,6 +1132,17 @@ const FusionSummary* DrawComparison(CameraLidarPreview& state, const std::filesy
     }
     ImGui::SetItemTooltip("Check %s against YOLOX-s in the synchronized cameras.",
                           state.results->lidar->name.c_str());
+    if (can_build && state.report && HasCameraRecoveryCandidates(*state.report)) {
+      SameLineIfFits("Recover with cameras");
+      if (ImGui::Button("Recover with cameras")) {
+        try {
+          report_job.StartCameraConfirmation(state.session->manifest, reports_root, state.results_file, false, true);
+          state.confirming = true;
+          state.results_error.clear();
+        } catch (const std::exception& problem) { state.results_error = problem.what(); }
+      }
+      ImGui::SetItemTooltip("Keep LiDAR boxes at 0.35 or above. Recover candidates from 0.15 to 0.35 with same-class camera evidence.");
+    }
   }
   if (!state.report && can_build) {
     SameLineIfFits("Load dataset labels");
@@ -2322,26 +2338,9 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     return;
   }
   auto& state = *preview;
-  if (std::exchange(state.open, false)) ImGui::OpenPopup(Title);
-  if (!ImGui::IsPopupOpen(Title)) {
-    ReleaseCameraLidarPreviewImages();
-    return;
-  }
-  const auto* viewport = ImGui::GetMainViewport();
-  const auto size = viewport->WorkSize;
-  const bool viewport_changed = size.x != state.viewport_size.x || size.y != state.viewport_size.y;
-  const ImVec2 limit{std::max(1.f, size.x - 24.f), std::max(1.f, size.y - 24.f)};
+  if (std::exchange(state.open, false)) OpenWorkspacePage(Title);
   const bool fusion_view = state.results && state.results->fusion;
-  const ImVec2 dialog_size{std::min(fusion_view ? 1480.f : 1080.f, limit.x),
-                           std::min(fusion_view ? 1000.f : 690.f, limit.y)};
-  if (viewport_changed) {
-    const auto center = viewport->GetWorkCenter();
-    ImGui::SetNextWindowPos({center.x - dialog_size.x * .5f, center.y - dialog_size.y * .5f});
-  }
-  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, limit);
-  ImGui::SetNextWindowSize(dialog_size, viewport_changed ? ImGuiCond_Always : ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(Title)) return;
-  state.viewport_size = size;
+  if (!BeginWorkspacePage(Title)) return;
 
   if (auto selected = std::exchange(state.selected_box_camera,{})) {
     state.preferred_camera = state.frame.cameras.at(selected->index).channel;
@@ -2401,8 +2400,8 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   const bool close = ImGui::Button(close_label);
   ImGui::EndDisabled();
   if (close || (use_in_3d && UsePreviewIn3D(state))) {
-    ImGui::CloseCurrentPopup();
-    ImGui::EndPopup();
+    CloseWorkspacePage();
+    EndWorkspacePage();
     if (close && state.return_to_quality) ResumeSessionQuality();
     return;
   }
@@ -2412,13 +2411,13 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   FinishCamera(state);
   if (const auto* summary = DrawComparison(state, reports_root)) {
     DrawReportSummary(state, *summary);
-    ImGui::EndPopup();
+    EndWorkspacePage();
     return;
   }
   if (state.show_bev && state.road_frame) {
     DrawRoadMask(state);
     if (!state.road_error.empty()) ImGui::TextWrapped("%s", state.road_error.c_str());
-    ImGui::EndPopup();
+    EndWorkspacePage();
     return;
   }
   if (!state.road_error.empty()) ImGui::TextWrapped("%s", state.road_error.c_str());
@@ -2453,8 +2452,8 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (!state.crop_error.empty()) ImGui::TextWrapped("%s",state.crop_error.c_str());
   const auto crop_root = reports_root.empty() ? std::filesystem::path{} : reports_root.parent_path() / "object-crops";
   DrawCameraContent(state,crop_root);
-  if (state.opening_review) ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+  if (state.opening_review) CloseWorkspacePage();
+  EndWorkspacePage();
 }
 
 void ReleaseCameraLidarPreviewImages()

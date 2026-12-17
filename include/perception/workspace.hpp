@@ -4,6 +4,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <filesystem>
+#include <functional>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -14,6 +15,7 @@ struct ImGuiStyle;
 
 namespace perception {
 enum class Workspace { Vision, Lidar };
+enum class StudioView { Camera, CameraMapping, Models, Examples, PointClouds, Mapping, Samples };
 enum class SessionReview { Labels, DatasetTracks, SceneDetection, CameraLidar, Revisits };
 struct PreparedSession;
 struct PreparedVisionInput {
@@ -33,8 +35,13 @@ struct PreparedVisionFrameRequest {
   std::optional<PreparedVisionScene> label_identity;
 };
 GLFWwindow* CreateWindow(int width, int height);
-void ReleaseGraphics();
-void ReleaseWorkspaceImages();
+void FinishStudioWindow();
+void RunWorkspaceFrames(Workspace workspace, const std::function<void()>& bind_input,
+                        const std::function<void()>& draw_frame);
+void OpenStudioView(StudioView view);
+std::optional<StudioView> TakeStudioViewRequest(Workspace workspace);
+bool TakeStudioSessionRequest(Workspace workspace);
+void DrawStudioNavigation(StudioView view);
 void ApplyWorkspaceControlStyle(ImGuiStyle& style, Workspace workspace);
 bool PrimaryAction(const char* label, float width = 0.f, float height = 0.f);
 void SameLineIfFits(const char* next_label);
@@ -42,9 +49,17 @@ bool CanOpenPreparedRecording();
 bool OpenPreparedRecordingPicker();
 bool DrawPreparedSessionOpenButton(bool busy);
 bool TryOpenStaticResult(const std::filesystem::path& source);
-void DrawWorkspaceSwitch(Workspace current, bool busy);
-bool WorkspaceSwitchPending(Workspace workspace);
-std::optional<Workspace> TakeNextWorkspace();
+void OpenWorkspacePage(std::string_view name);
+void OpenWorkspacePage(std::string_view name, Workspace owner);
+void CloseWorkspacePage();
+void ReturnToNativeWorkspace();
+bool WorkspacePageActive();
+bool WorkspacePageActive(std::string_view name);
+bool BeginWorkspacePage(std::string_view name);
+void EndWorkspacePage();
+bool DrawWorkspacePage(Workspace current, bool busy);
+void DrawWorkspacePageFallback();
+bool DrawLidarWorkspacePage(float header_bottom, bool busy, const std::function<void()>& draw_native_page);
 void OpenLidarExamples();
 bool TakeLidarExamplesRequest();
 void OpenIndustrialWorkspace();

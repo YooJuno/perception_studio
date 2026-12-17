@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "session_review_bundle_ui.hpp"
 
 #include <imgui.h>
@@ -132,18 +134,14 @@ void DrawReviewedSceneExport(const fs::path& road_reports_root)
   if (!dialog.session) return;
   try {
     if (std::exchange(dialog.open, false)) {
-      ImGui::OpenPopup("Export reviewed frames");
+      OpenWorkspacePage("Export reviewed frames");
       if (!writing.valid() && !picker.Active()) ReadSelection();
     }
     PollExport();
   } catch (const std::exception& error) {
     dialog.error = error.what();
   }
-  const auto* viewport = ImGui::GetMainViewport();
-  const auto width = std::max(1.f, std::min(500.f, viewport->Size.x - 24.f));
-  ImGui::SetNextWindowPos(viewport->GetCenter(), ImGuiCond_Appearing, {.5f, .5f});
-  ImGui::SetNextWindowSizeConstraints({width, 0.f}, {width, std::max(1.f, viewport->Size.y - 24.f)});
-  if (!ImGui::BeginPopupModal("Export reviewed frames", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!BeginWorkspacePage("Export reviewed frames")) return;
   ImGui::TextUnformatted(dialog.scene.c_str());
   const bool busy = reading.valid() || writing.valid() || picker.Active();
   if (reading.valid()) ImGui::TextDisabled("Reading saved reviews…");
@@ -185,7 +183,7 @@ void DrawReviewedSceneExport(const fs::path& road_reports_root)
   }
   ImGui::SameLine();
   if (ImGui::Button("Close")) {
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
     dialog = {};
   }
   ImGui::EndDisabled();
@@ -194,6 +192,6 @@ void DrawReviewedSceneExport(const fs::path& road_reports_root)
     if (ImGui::SmallButton("Copy export path")) ImGui::SetClipboardText(dialog.destination.u8string().c_str());
   }
   if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

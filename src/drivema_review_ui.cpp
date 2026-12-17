@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "drivema_review_ui.hpp"
 
 #include "fusion_report_job.hpp"
@@ -233,10 +235,8 @@ void DrawDriveMaReview(const fs::path& cache)
       }
     }
   } catch (const std::exception& problem) { error = problem.what(); }
-  if (std::exchange(open, false)) ImGui::OpenPopup(kTitle);
-  const auto screen = ImGui::GetIO().DisplaySize;
-  ImGui::SetNextWindowSize({std::min(900.f, screen.x - 28.f), std::min(735.f, screen.y - 28.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle, nullptr)) return;
+  if (std::exchange(open, false)) OpenWorkspacePage(kTitle);
+  if (!BeginWorkspacePage(kTitle)) return;
   const auto run = [&](const fs::path& inputs) {
     try { error.clear(); inferring = false; worker.StartDriveMa(cache, inputs, repeat); }
     catch (const std::exception& problem) { error = problem.what(); }
@@ -292,7 +292,7 @@ void DrawDriveMaReview(const fs::path& cache)
     catch (const std::exception& problem) { error = problem.what(); report = {}; order.clear(); }
     ImGui::EndChild();
   }
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+  if (ImGui::Button("Close")) CloseWorkspacePage();
+  EndWorkspacePage();
 }
 }

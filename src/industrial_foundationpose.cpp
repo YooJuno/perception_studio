@@ -1,4 +1,5 @@
 #include "industrial_model_io.hpp"
+#include "perception/runtime_paths.hpp"
 #include "industrial_segmentation.hpp"
 
 #include <opencv2/imgcodecs.hpp>
@@ -43,7 +44,7 @@ Json RunFoundationPose(Json config, const cv::Mat& mask)
     "Connect NVIDIA FoundationPose in Calibration and pose > Set up CUDA, or select ONNX CPU" :
     "Install FoundationPose from 3D Machine Vision > Downloads");
   const auto directory = ModelDirectory();
-  const auto worker = std::filesystem::u8path(PERCEPTION_INDUSTRIAL_TOOLS) /
+  const auto worker = perception::ToolsDirectory() / "industrial" /
     (nvidia_backend ? "python/foundationpose_nvidia.py" : "python/foundationpose_worker.py");
   std::vector<unsigned char> mask_png;
   if (!cv::imencode(".png", mask, mask_png) || mask_png.size() > 16'000'000) {

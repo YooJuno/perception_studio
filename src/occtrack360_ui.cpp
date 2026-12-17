@@ -1,4 +1,5 @@
 #include "occtrack360_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "occtrack360_ground_map_ui.hpp"
 #include "occtrack360_point_export_ui.hpp"
 #include "occtrack360_sensor_ui.hpp"
@@ -140,7 +141,7 @@ Recording ReadRecording(const fs::path& file, const Drive& drive)
   if (result.voxel != .2f || result.origin != std::array<float,3>{0.f,-25.6f,-2.f})
     throw std::runtime_error("Unexpected OccTrack360 grid geometry");
   const auto catalogName = "occtrack360-drive"+std::to_string(drive.id)+"-sensors.json";
-  std::ifstream catalogStream(fs::u8path(PERCEPTION_TOOLS).parent_path() / "config" / catalogName);
+  std::ifstream catalogStream(perception::ToolsDirectory().parent_path() / "config" / catalogName);
   auto catalog = Json::object();
   if (catalogStream) catalog = Json::parse(catalogStream).at("frames");
   for (const auto& [key, label] : data.at("classes").items()) {
@@ -572,12 +573,24 @@ std::optional<OccTrack360OdometrySelection> DrawOccTrack360(const fs::path& home
   } catch (const std::exception& problem) { error = problem.what(); }
   if (std::exchange(show,false)) {
     if (!recording && !job.Active()) LoadCachedDrive(home);
-    ImGui::OpenPopup(title);
+    OpenWorkspacePage(title);
+  }
+  if (!WorkspacePageActive(title)) {
+    playing = false;
+    if (recording) {
+      const auto& data = *recording;
+      const auto track = selectedTrack < 0 ? 0U : data.tracks.at(selectedTrack).id;
+      DrawOccTrack360Sensors(home, drives[chosenDrive].id, frame, data.cameraFrames, track, false);
+      if (data.hasWorldPoses)
+        DrawOccTrack360PointExport(home, data.folder / "report.json", frame + 1, static_cast<int>(data.frames.size()),
+                                   data.rawFrames, data.cameraLidarFrames, false);
+      if (!staticMap.Report().empty()) DrawOccTrack360GroundMap(home, staticMap.Report(), false);
+      return DrawOccTrack360Odometry(home, busy, false);
+    }
+    return {};
   }
   const auto viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Appearing,{.5f,.5f});
-  ImGui::SetNextWindowSize({std::min(viewport->WorkSize.x-25,940.f),0},ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return {};
+  if (!BeginWorkspacePage(title)) return {};
   std::optional<OccTrack360OdometrySelection> selection;
   ImGui::BeginDisabled(job.Active());
   ImGui::SetNextItemWidth(132.f);
@@ -623,9 +636,9 @@ std::optional<OccTrack360OdometrySelection> DrawOccTrack360(const fs::path& home
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
   if (ImGui::Button("Close") || selection) {
     playing = false;
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return selection;
 }
 

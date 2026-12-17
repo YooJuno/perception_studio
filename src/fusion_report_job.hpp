@@ -80,8 +80,9 @@ public:
   void StartSemantics(const std::filesystem::path& home, const std::string& sample);
   void StartSurroundOverlap(const std::filesystem::path& home, const std::filesystem::path& source);
   void StartSurroundTracking(const std::filesystem::path& home);
+  void StartSurroundDetectionTracking(const std::filesystem::path& home, const std::filesystem::path& report);
   void StartCameraConfirmation(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
-                               const std::filesystem::path& report, bool av2);
+                               const std::filesystem::path& report, bool av2, bool recover = false);
   void StartCameraFrameExport(const std::filesystem::path& manifest, const std::filesystem::path& reports_root,
                               const std::string& scene, const std::string& frame, const std::string& camera,
                               const std::filesystem::path& comparison, bool all_cameras,

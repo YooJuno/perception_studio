@@ -1,0 +1,63 @@
+#pragma once
+
+#include "camera_frame_loader.hpp"
+#include "driving_perception_results.hpp"
+#include "driving_road_map.hpp"
+#include "image_viewport.hpp"
+
+#include <future>
+
+namespace perception {
+class DrivingSensorView {
+public:
+  void Select(const SessionFrame& frame, std::string_view preferred = {});
+  void Prefetch(const SessionFrame& frame);
+  void Reset();
+  void Poll();
+  void SetRoadMap(const std::filesystem::path& file);
+  bool HasImage() const { return static_cast<bool>(texture_.handle); }
+  bool Loading() const { return request_.has_value(); }
+  std::string_view Channel() const { return shown_channel_; }
+  void Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+            const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison);
+  void DrawCalibrationPreview(const SessionFrame& frame);
+
+private:
+  struct PrefetchedFrame {
+    const SessionFrame* frame;
+    const SessionCamera* camera;
+    bool points, mount;
+    std::optional<std::uint64_t> request;
+  };
+  const SessionCamera* FindCamera(const SessionFrame& frame) const;
+  std::uint64_t RequestFrame(CameraFrameLoader& loader, const SessionFrame& frame,
+                             const SessionCamera& camera, const PreviewScan& scan = {}) const;
+  void DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+                  const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true);
+  void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison);
+  void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
+  std::string preferred_, shown_channel_, scene_, token_, error_;
+  std::string object_class_;
+  std::size_t camera_{};
+  float range_ = 50.f;
+  bool points_ = true;
+  bool image_points_ = true, image_boxes_ = true, mount_only_ = false;
+  std::optional<std::uint64_t> request_;
+  std::unique_ptr<CameraFrameLoader> loader_;
+  std::unique_ptr<CameraFrameLoader> prefetch_loader_;
+  std::optional<PrefetchedFrame> prefetch_;
+  std::unique_ptr<studio::render::Renderer> renderer_;
+  studio::render::Texture texture_;
+  ImageViewport viewport_;
+  PreviewScan scan_;
+  std::optional<std::vector<std::array<double, 2>>> scan_ego_points_;
+  std::vector<ProjectedPoint> projection_;
+  std::optional<PointProjectionShift> projection_shift_;
+  std::filesystem::path map_file_, loading_map_;
+  std::future<DrivingRoadMap> map_load_;
+  std::optional<DrivingRoadMap> road_map_;
+  std::string map_error_;
+  bool show_road_map_{};
+};
+}

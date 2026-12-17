@@ -1,4 +1,5 @@
 #include "navsim_training_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "navsim_review_ui.hpp"
 #include "perception/workspace.hpp"
 
@@ -88,9 +89,8 @@ void Refresh(const fs::path& root)
 
 void Start(const fs::path& root, bool prepare, int resume = 0)
 {
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-  const auto python = configured && *configured ? fs::u8path(configured) : fs::u8path(PERCEPTION_PYTHON);
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "navsim_workflow.py";
+  const auto python = perception::PythonExecutable();
+  const auto script = perception::ToolsDirectory() / "navsim_workflow.py";
   state.error.clear();
   state.preparing = prepare;
   state.next_read = 0;
@@ -199,20 +199,16 @@ void OpenNavsimTraining() { state.open = true; }
 void DrawNavsimTraining(const fs::path& cache, bool busy)
 {
   const bool opening = std::exchange(state.open, false);
-  if (opening) ImGui::OpenPopup(title);
-  if (!ImGui::IsPopupOpen(title)) return;
-  const auto area = ImGui::GetMainViewport()->WorkSize;
-  const float width = std::clamp(area.x - 24.f, 1.f, 505.f);
-  ImGui::SetNextWindowSizeConstraints({width, 0.f}, {width, std::max(1.f, area.y - 24.f)});
-  if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (opening) OpenWorkspacePage(title);
+  if (!BeginWorkspacePage(title)) return;
   if (opening) {
     state.error.clear();
     Attempt([&] { Refresh(cache); });
   }
   try {
     if (Poll(cache)) {
-      ImGui::CloseCurrentPopup();
-      ImGui::EndPopup();
+      CloseWorkspacePage();
+      EndWorkspacePage();
       return;
     }
     ImGui::TextDisabled("NAVSIM   ·   OpenScene Mini   ·   4 s prediction");
@@ -241,7 +237,7 @@ void DrawNavsimTraining(const fs::path& cache, bool busy)
         SameLineIfFits("Last results");
         if (ImGui::Button("Last results")) Attempt([&] {
           OpenNavsimReview(Run(cache, state.finished) / "review");
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
         });
       }
       if (state.configured && state.unfinished > state.finished) {
@@ -259,9 +255,9 @@ void DrawNavsimTraining(const fs::path& cache, bool busy)
       if (state.configured && !cache.empty() && ImGui::Button("Check setup again")) state.configured = false;
     }
     ImGui::BeginDisabled(picker.Active());
-    if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Close")) CloseWorkspacePage();
     ImGui::EndDisabled();
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

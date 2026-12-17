@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "parkocc_odometry_ui.hpp"
 
 #include "content_digest.hpp"
@@ -78,8 +80,8 @@ std::optional<ParkOccScanSelection> DrawParkOccOdometry(const fs::path& home, bo
   } catch (const std::exception& problem) {
     error = problem.what();
   }
-  if (std::exchange(open, false)) ImGui::OpenPopup(title);
-  if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return {};
+  if (std::exchange(open, false)) OpenWorkspacePage(title);
+  if (!BeginWorkspacePage(title)) return {};
   std::optional<ParkOccScanSelection> selection;
   ImGui::TextDisabled("Scene 25  ·  128 consecutive LiDAR scans  ·  Approx. 67 MB");
   if (job.Active()) {
@@ -126,8 +128,8 @@ std::optional<ParkOccScanSelection> DrawParkOccOdometry(const fs::path& home, bo
     }
     ImGui::EndDisabled();
   }
-  if (ImGui::Button("Close") || selection) ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+  if (ImGui::Button("Close") || selection) CloseWorkspacePage();
+  EndWorkspacePage();
   return selection;
 }
 }

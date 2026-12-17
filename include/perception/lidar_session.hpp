@@ -9,6 +9,8 @@
 #include <vector>
 
 namespace perception {
+void OpenElevatorLioExamples();
+bool TakeElevatorLioExamplesRequest();
 struct LidarSessionSource {
   std::vector<FrameHandle> frames;
   std::size_t selected{};

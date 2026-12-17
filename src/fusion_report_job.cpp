@@ -1,4 +1,5 @@
 #include "fusion_report_job.hpp"
+#include "perception/runtime_paths.hpp"
 
 #include <lidar_viewer/config.hpp>
 #include <lidar_viewer/platform.hpp>
@@ -74,9 +75,11 @@ std::string FusionReportJob::SurroundProgress() const
   const auto tracks = log.rfind("OccTrack360 ");
   if (tracks != std::string::npos)
     return log.substr(tracks, log.find_first_of("\r\n", tracks)-tracks);
-  const auto confirmation = log.rfind("Camera confirmation ");
-  if (confirmation != std::string::npos)
-    return log.substr(confirmation,log.find_first_of("\r\n",confirmation)-confirmation);
+  for (const auto* label : {"Camera confirmation ", "Camera + LiDAR recovery ", "Tracking 3D detections "}) {
+    const auto confirmation = log.rfind(label);
+    if (confirmation != std::string::npos)
+      return log.substr(confirmation,log.find_first_of("\r\n",confirmation)-confirmation);
+  }
   const auto argoverse = log.rfind("Argoverse 2 ");
   const auto detector = log.rfind(" · Processed ");
   if (detector != std::string::npos && (argoverse == std::string::npos || detector > argoverse)) {
@@ -360,12 +363,22 @@ void FusionReportJob::StartSurroundTracking(const fs::path& home)
   StartReport(home, home / "surround-tracking" / "runs", {}, "surround_tracking.py");
 }
 
-void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs::path& reports_root,
-                                              const fs::path& report, bool av2)
+void FusionReportJob::StartSurroundDetectionTracking(const fs::path& home, const fs::path& report)
 {
-  StartReport(manifest, reports_root / (av2 ? "av2-camera-confirmation" : "camera-confirmation"),
-              {"--report", report.u8string()},
-              "camera_confirmation.py");
+  if (home.empty()) throw std::runtime_error("Perception Studio data directory unavailable.");
+  StartReport(report.parent_path() / "frames.jsonl", home / "surround-detection-tracking" / "runs",
+              {"--report", report.u8string(), "--dataset-root", (home / "datasets/nuscenes-mini/raw").u8string(),
+               "--runtime-root", (home / "tracking-evaluations").u8string()},
+              "surround_detection_tracking.py");
+}
+
+void FusionReportJob::StartCameraConfirmation(const fs::path& manifest, const fs::path& reports_root,
+                                              const fs::path& report, bool av2, bool recover)
+{
+  const auto* folder = recover ? "camera-lidar-recovery" : av2 ? "av2-camera-confirmation" : "camera-confirmation";
+  std::vector<std::string> options{"--report", report.u8string()};
+  if (recover) options.emplace_back("--recover-low-score");
+  StartReport(manifest, reports_root / folder, options, "camera_confirmation.py");
 }
 
 void FusionReportJob::StartCameraFrameExport(const fs::path& manifest, const fs::path& reports_root,
@@ -477,14 +490,9 @@ void FusionReportJob::StartReport(const fs::path& manifest, const fs::path& repo
                                   const std::vector<std::string>& options, const char* script_name)
 {
   if (Active()) throw std::runtime_error("A report is already being created.");
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / script_name;
+  const auto script = perception::ToolsDirectory() / script_name;
   if (!fs::is_regular_file(script)) throw std::runtime_error("The report helper is missing from this build.");
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
+  const auto python = perception::PythonExecutable();
   if (reports_root.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
   fs::create_directories(reports_root);
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();

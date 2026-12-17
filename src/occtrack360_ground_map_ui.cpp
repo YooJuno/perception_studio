@@ -87,7 +87,7 @@ fs::path Export(const fs::path& parent)
 
 }
 
-void DrawOccTrack360GroundMap(const fs::path& home, const fs::path& staticMap)
+void DrawOccTrack360GroundMap(const fs::path& home, const fs::path& staticMap, bool show_launcher)
 {
   try {
     if (const auto file = job.Poll()) Load(*file);
@@ -97,22 +97,21 @@ void DrawOccTrack360GroundMap(const fs::path& home, const fs::path& staticMap)
     }
   } catch (const std::exception& problem) { error = problem.what(); }
   constexpr auto title = "OccTrack360 2D occupancy map";
-  SameLineIfFits("2D map…");
-  if (ImGui::Button("2D map…")) {
-    if (targetMap != staticMap) {
-      job.Cancel();
-      targetMap = staticMap;
-      buildOnOpen = targetMap != shownMap;
-      exported.clear();
-      error.clear();
+  if (show_launcher) {
+    SameLineIfFits("2D map…");
+    if (ImGui::Button("2D map…")) {
+      if (targetMap != staticMap) {
+        job.Cancel();
+        targetMap = staticMap;
+        buildOnOpen = targetMap != shownMap;
+        exported.clear();
+        error.clear();
+      }
+      OpenWorkspacePage(title);
     }
-    ImGui::OpenPopup(title);
   }
-  const auto viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Always,{.5f,.5f});
-  const float width = std::min(viewport->WorkSize.x-26,920.f);
-  ImGui::SetNextWindowSizeConstraints({width,0.f},{width,viewport->WorkSize.y-26});
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!BeginWorkspacePage(title)) return;
+  const auto* viewport = ImGui::GetMainViewport();
   if (buildOnOpen && !job.Active()) Start(home);
   ImGui::BeginDisabled(job.Active());
   ImGui::SetNextItemWidth(200.f);
@@ -142,9 +141,9 @@ void DrawOccTrack360GroundMap(const fs::path& home, const fs::path& staticMap)
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
   if (ImGui::Button("Close")) {
     picker.Cancel();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 void ReleaseOccTrack360GroundMap()

@@ -1,4 +1,5 @@
 #include "perception/mapping_review.hpp"
+#include "perception/runtime_paths.hpp"
 #include "content_digest.hpp"
 
 #include <lidar_viewer/platform.hpp>
@@ -45,16 +46,6 @@ std::optional<std::size_t> OptionalCount(const Json& document, const char* key)
     throw std::runtime_error("Invalid count in mapping report");
   }
   return value->get<std::size_t>();
-}
-
-std::filesystem::path Python()
-{
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? std::filesystem::path(configured) : std::filesystem::u8path(PERCEPTION_PYTHON);
 }
 
 std::string FormatDistance(double meters)
@@ -186,8 +177,8 @@ std::filesystem::path StartMappingEvaluation(lidar_viewer::TrainingJob& job, con
       })) {
     throw std::runtime_error("Select a prepared scene and an evaluation output folder");
   }
-  std::vector<std::string> arguments{Python().u8string(), "-u",
-    (fs::u8path(PERCEPTION_TOOLS) / "mapping_evaluation.py").u8string(), session.manifest.u8string(),
+  std::vector<std::string> arguments{perception::PythonExecutable().u8string(), "-u",
+    (perception::ToolsDirectory() / "mapping_evaluation.py").u8string(), session.manifest.u8string(),
     "--scene=" + std::string(scene), "--rpe-distance-m", FormatDistance(distance_m)};
   std::set<fs::path> files;
   std::set<std::string> names;
@@ -219,8 +210,8 @@ std::filesystem::path StartMappingComparison(lidar_viewer::TrainingJob& job, con
   if (job.Running()) throw std::runtime_error("An odometry evaluation is already running");
   if (methods.empty() || runs.empty() || !std::isfinite(distance_m) || distance_m <= 0.)
     throw std::runtime_error("Select odometry methods and a positive RPE distance");
-  std::vector<std::string> arguments{Python().u8string(),"-u",
-    (fs::u8path(PERCEPTION_TOOLS) / "compare_prepared_odometry.py").u8string(),session.manifest.u8string(),
+  std::vector<std::string> arguments{perception::PythonExecutable().u8string(),"-u",
+    (perception::ToolsDirectory() / "compare_prepared_odometry.py").u8string(),session.manifest.u8string(),
     "--scene="+std::string(scene),"--rpe-distance-m",FormatDistance(distance_m),
     "--runner",lidar_viewer::ExecutablePath().u8string(),"--runtime",(runs.parent_path() / "odometry-runtime").u8string()};
   for (const auto& method : methods) arguments.push_back("--method="+method);

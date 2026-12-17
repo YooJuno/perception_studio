@@ -20,6 +20,8 @@ struct CameraRequest {
   std::optional<FrameHandle> lidar;
   PreviewScan scan;
   CameraImageResolution resolution;
+  std::optional<SessionCameraGeometry> geometry;
+  CameraPointOverlay overlay;
 };
 
 DecodedCameraFrame Decode(CameraRequest request)
@@ -39,6 +41,13 @@ DecodedCameraFrame Decode(CameraRequest request)
     cv::cvtColor(image,result.rgba,cv::COLOR_BGR2RGBA);
     if (!result.scan && request.lidar)
       result.scan = std::make_shared<const std::vector<KittiPoint>>(LoadFramePoints(*request.lidar).points);
+    if (result.scan && request.geometry) {
+      const auto& camera = *request.geometry;
+      const bool mount = request.overlay == CameraPointOverlay::MountOnly && camera.camera_from_lidar_same_time;
+      const auto& transform = mount ? *camera.camera_from_lidar_same_time : camera.camera_from_lidar;
+      result.projection = ProjectCameraPoints(*result.scan, camera, transform);
+      if (mount) result.projection_shift = MeasurePointProjectionShift(*result.scan, camera, transform);
+    }
   } catch (const std::exception& error) {
     result.error = error.what();
   }
@@ -86,11 +95,12 @@ CameraFrameLoader::CameraFrameLoader() : impl_(std::make_unique<Impl>()) {}
 CameraFrameLoader::~CameraFrameLoader() = default;
 
 std::uint64_t CameraFrameLoader::Request(std::filesystem::path image, std::array<int,2> size,
-                                         std::optional<FrameHandle> lidar, PreviewScan scan, CameraImageResolution resolution)
+                                         std::optional<FrameHandle> lidar, PreviewScan scan, CameraImageResolution resolution,
+                                         std::optional<SessionCameraGeometry> geometry, CameraPointOverlay overlay)
 {
   std::lock_guard lock(impl_->mutex);
   const auto request = ++impl_->serial;
-  impl_->queued = CameraRequest{request,std::move(image),size,std::move(lidar),std::move(scan),resolution};
+  impl_->queued = CameraRequest{request,std::move(image),size,std::move(lidar),std::move(scan),resolution,std::move(geometry),overlay};
   impl_->result.reset();
   impl_->ready.notify_one();
   return request;

@@ -1221,26 +1221,9 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
                    void (*open_recording)(fs::path, std::string_view))
 {
   const bool opening = std::exchange(show, false);
-  if (opening) ImGui::OpenPopup(kTitle);
-  if (!ImGui::IsPopupOpen(kTitle)) return;
-  const auto* viewport = ImGui::GetMainViewport();
-  const auto size = viewport->WorkSize;
-  const bool viewport_changed = size.x != dialog_viewport_size.x || size.y != dialog_viewport_size.y;
-  const ImVec2 limit{std::max(1.f, size.x - 24.f), std::max(1.f, size.y - 24.f)};
-  const bool expanded = summary.has_value();
-  const bool resize = opening || viewport_changed || expanded != dialog_expanded;
-  if (resize) ImGui::SetNextWindowPos(viewport->GetWorkCenter(),ImGuiCond_Always,{.5f,.5f});
-  if (expanded) {
-    ImGui::SetNextWindowSizeConstraints({0.f,0.f},limit);
-    ImGui::SetNextWindowSize({std::min(1030.f,limit.x),std::min(object_report.is_null() ? 680.f : 790.f,limit.y)},
-                             resize ? ImGuiCond_Always : ImGuiCond_Appearing);
-  } else {
-    const float width = std::min(520.f,limit.x);
-    ImGui::SetNextWindowSizeConstraints({width,0.f},{width,limit.y});
-  }
-  if (!ImGui::BeginPopupModal(kTitle,nullptr,expanded ? ImGuiWindowFlags_None : ImGuiWindowFlags_AlwaysAutoResize)) return;
-  dialog_viewport_size = size;
-  dialog_expanded = expanded;
+  if (opening) OpenWorkspacePage(kTitle);
+  if (!WorkspacePageActive(kTitle)) return;
+  if (!BeginWorkspacePage(kTitle)) return;
   try {
     Poll();
     if (!summary && session) DrawInput(session, busy);
@@ -1266,7 +1249,7 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
         ImGui::EndDisabled();
         if (open) {
           open_recording(filtered, {});
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
         }
       }
     }
@@ -1279,7 +1262,7 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
       if (ImGui::Button("Cancel map build")) progress->cancel.store(true);
       ImGui::EndDisabled();
     }
-    if ((result || !object_report.is_null() || can_audit) && DrawResult(cannot_leave, open_recording)) ImGui::CloseCurrentPopup();
+    if ((result || !object_report.is_null() || can_audit) && DrawResult(cannot_leave, open_recording)) CloseWorkspacePage();
   } catch (const std::exception& problem) {
     error = problem.what();
   }
@@ -1287,9 +1270,9 @@ void DrawStaticMap(const std::shared_ptr<const PreparedSession>& session, bool b
   ImGui::BeginDisabled(preparing_input.valid() || reading_profiles.valid() || filtering.Running() || auditing.Running() || progress || object_loading.valid() || saving_vehicle.valid());
   if (ImGui::Button(vehicle_picks.empty() ? "Close" : "Discard selection and close")) {
     picker.Cancel();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   ImGui::EndDisabled();
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

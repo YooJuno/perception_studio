@@ -1,0 +1,423 @@
+"""Stream predicted surround perception for a calibrated driving recording."""
+
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from hashlib import file_digest
+import json
+from math import atan2, cos, sin
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+from threading import local
+from time import perf_counter
+
+import cv2
+import numpy as np
+
+if __package__:
+    from .camera_confirmation import associate
+    from .driving_classes import CLASSES
+    from .driving_frustum import supplement as camera_frusta
+    from .driving_inference_cache import InferenceCache
+    from .fusion_comparison import records, sensor_path
+    from .perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
+    from .surround_filter import Tracker
+else:
+    from camera_confirmation import associate
+    from driving_classes import CLASSES
+    from driving_frustum import supplement as camera_frusta
+    from driving_inference_cache import InferenceCache
+    from fusion_comparison import records, sensor_path
+    from perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
+    from surround_filter import Tracker
+
+
+ROOT = Path(__file__).resolve().parents[1]
+SCAN_CHANNELS = {"argoverse2": 5, "nuscenes": 5, "kitti-raw": 4, "boreas-objects-v1": 4, "a2d2-preview": 4}
+MAX_CAMERA_OFFSET_NS = 75_000_000
+LIDAR_SCORE = .35
+RECOVERY_SCORE = .15
+CAMERA_SCORE = .50
+MAX_RANGE_M = 70.
+MAX_POINT_COUNT = 4_000_000
+
+
+def atomic_json(path, document):
+    pending = path.with_suffix(".pending")
+    pending.write_text(json.dumps(document, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8")
+    pending.replace(path)
+
+
+def load_recording(manifest, scene):
+    frames = []
+    clock = dataset = None
+    tokens = set()
+    for index, raw in enumerate(records(manifest)):
+        if raw["scene"] != scene:
+            continue
+        stamp = raw["timestamp_ns"]
+        if clock is None:
+            clock = raw["timestamp_domain"]
+            dataset = raw["dataset"]
+        if (not clock or raw["timestamp_domain"] != clock or dataset not in SCAN_CHANNELS or raw["dataset"] != dataset
+                or type(stamp) is not int or stamp < 0 or (frames and stamp <= frames[-1]["timestamp_ns"])
+                or raw["frame"] in tokens or raw.get("ego_timestamp_ns") != stamp
+                or raw.get("ego_timestamp_domain", clock) != clock):
+            raise ValueError("This scene needs ordered sensor timestamps and an ego pose for each LiDAR scan.")
+        tokens.add(raw["frame"])
+        raw["index"] = index
+        raw["cloud"] = sensor_path(manifest, raw.get("lidar", raw.get("cloud")))
+        raw["world_from_lidar"] = rigid_transform(raw["world_from_lidar"])
+        raw["world_from_ego"] = rigid_transform(raw["world_from_ego"])
+        raw["detector_from_lidar"] = rigid_transform(raw["detector_from_lidar"])
+        if raw["detector_from_lidar"][2, 3] <= 0:
+            raise ValueError("The 3D detector requires a calibrated LiDAR mount height.")
+        raw["ego_from_lidar"] = np.linalg.solve(raw["world_from_ego"], raw["world_from_lidar"])
+        raw["cameras"] = calibrated_views(raw, manifest, clock)
+        frames.append(raw)
+    if not frames or not any(frame["cameras"] for frame in frames):
+        raise ValueError("Choose a scene with synchronized, calibrated camera and LiDAR frames.")
+    return frames
+
+
+def calibrated_views(frame, manifest, clock):
+    views = []
+    names = set()
+    for camera in frame["cameras"]:
+        name = camera["camera_id"]
+        if name in names:
+            raise ValueError(f"The same camera occurs twice in a frame: {name}")
+        names.add(name)
+        time = camera.get("timestamp_ns")
+        if (camera.get("calibrated") is not True or camera.get("timestamp_domain") != clock
+                or type(time) is not int or abs(time - frame["timestamp_ns"]) > MAX_CAMERA_OFFSET_NS):
+            continue
+        intrinsics = np.asarray(camera["K"], dtype=float)
+        size = camera["image_size"]
+        if (intrinsics.shape != (3, 3) or not np.isfinite(intrinsics).all() or min(intrinsics[0, 0], intrinsics[1, 1]) <= 0
+                or not np.allclose(intrinsics[2], (0, 0, 1), atol=1e-6, rtol=0)
+                or len(size) != 2 or any(type(dim) is not int or not 0 < dim <= 16384 for dim in size)):
+            raise ValueError(f"Invalid camera calibration: {name}")
+        views.append({**camera, "image": sensor_path(manifest, camera["image"]), "K": intrinsics,
+                      "T_camera_source": rigid_transform(camera["T_camera_source"])})
+    return views
+
+
+def lidar_settings(config, python_root, model):
+    values = {}
+    if config.is_file():
+        for line in config.read_text(encoding="utf-8").splitlines():
+            key, has_value, value = line.partition("=")
+            if has_value:
+                values[key] = value
+    python = Path(values.get("python", ""))
+    weights = Path(values.get("model_dir" if model == "tiny" else "transfusion_model_dir", ""))
+    from lidar_detection.models import MODELS
+    files = [name for name, _, _ in MODELS[model].files if name.endswith(".onnx")]
+    if not python.is_file() or not all((weights / name).is_file() for name in files):
+        bundled = python_root.parent / "detector"
+        platform_python = "Scripts/python.exe" if os.name == "nt" else "bin/python3"
+        python = bundled / "runtime" / platform_python
+        weights = bundled / "models" / MODELS[model].folder
+        values = {"provider": "cpu", "managed_runtime": "1"}
+    if not python.is_file() or not all((weights / name).is_file() for name in files):
+        raise ValueError(f"Install the {MODELS[model].title} detector before running perception.")
+    return python, weights, values.get("provider") == "cpu", values.get("managed_runtime") == "1"
+
+
+class LidarWorker:
+    def __init__(self, python_root, settings, native_dir, threads, model):
+        from lidar_detection.worker import REQUEST, RESPONSE, read_exact
+        self.request, self.response, self.read_exact = REQUEST, RESPONSE, read_exact
+        self.with_intensity = model == "transfusion"
+        python, self.weights, cpu, managed = settings
+        command = [str(python), "-Bu", *(["-E", "-s"] if managed else []), str(python_root / "detector_worker.py"),
+                   "--model", model, "--model-dir", str(self.weights), "--provider", "cpu" if cpu else "auto",
+                   "--native-dir", str(native_dir), "--cpu-threads", str(threads)]
+        self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
+                                        creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
+        try:
+            _, _, self.provider = self.reply(0)
+        except BaseException:
+            self.close()
+            raise
+
+    def reply(self, revision):
+        stream = self.process.stdout
+        magic, sequence, count, elapsed, length = self.response.unpack(self.read_exact(stream, self.response.size))
+        if magic not in (b"LDR1", b"LDE1") or sequence != revision or count > 4096 or length > 16384:
+            raise ValueError("Invalid response from the LiDAR detector.")
+        message = self.read_exact(stream, length).decode("utf-8", errors="replace")
+        if magic == b"LDE1":
+            raise RuntimeError(message)
+        flat = self.read_exact(stream, count * 9 * 4)
+        return np.frombuffer(flat, dtype="<f4").reshape(count, 9), elapsed, message
+
+    def infer(self, frame, revision):
+        points = read_points(frame, self.with_intensity)
+        pose = frame["detector_from_lidar"]
+        points[:, :3] = points[:, :3] @ pose[:3, :3].T + pose[:3, 3]
+        points = np.asarray(points, dtype="<f4", order="C")
+        stream = self.process.stdin
+        stream.write(self.request.pack(b"LDQ2" if self.with_intensity else b"LDQ1", revision, len(points), RECOVERY_SCORE))
+        stream.write(memoryview(points).cast("B"))
+        stream.flush()
+        boxes, elapsed, _ = self.reply(revision)
+        return dict(raw=boxes.tolist(), model_ms=elapsed, point_count=len(points), provider=self.provider)
+
+    def close(self):
+        self.process.stdin.close()
+        try:
+            self.process.wait(timeout=2)
+        except subprocess.TimeoutExpired:
+            self.process.kill()
+            self.process.wait()
+        finally:
+            self.process.stdout.close()
+
+
+def read_points(frame, with_intensity=False):
+    channels = SCAN_CHANNELS[frame["dataset"]]
+    cloud = frame["cloud"]
+    size = cloud.stat().st_size
+    if not 0 < size <= channels * 4 * MAX_POINT_COUNT or size % (channels * 4):
+        raise ValueError(f"Invalid LiDAR record size: {cloud.name}")
+    raw = np.fromfile(cloud, dtype="<f4").reshape(-1, channels)
+    if not np.isfinite(raw[:, :4]).all():
+        raise ValueError(f"Non-finite LiDAR point: {cloud.name}")
+    points = raw[np.any(raw[:, :3] != 0., axis=1), :4 if with_intensity else 3]
+    if with_intensity and frame["dataset"] == "argoverse2":
+        if "original_lidar_feather" not in frame or np.any((points[:, 3] < 0.) | (points[:, 3] > 1.)):
+            raise ValueError("TransFusion needs the original AV2 import with reversible 8-bit LiDAR reflectivity.")
+        values = points[:, 3] * 255
+        if not np.allclose(values, np.rint(values), atol=.001, rtol=0):
+            raise ValueError("AV2 reflectivity does not correspond to the recorded 8-bit values.")
+        points[:, 3] = np.rint(values)
+    return points
+
+
+def decode_boxes(frame, rows):
+    lidar_from_detector = np.linalg.inv(frame["detector_from_lidar"])
+    ego_center = np.linalg.inv(frame["ego_from_lidar"])[:3, 3]
+    boxes = []
+    for row in rows:
+        if (not np.isfinite(row).all() or np.any(row[3:6] <= 0) or np.any(row[3:6] > (100, 100, 30))
+                or not 0 <= row[7] <= 1 or not 0 <= row[8] < len(CLASSES) or int(row[8]) != row[8]):
+            raise ValueError("Invalid 3D detector output.")
+        x, y, z = lidar_from_detector[:3, :3] @ row[:3] + lidar_from_detector[:3, 3]
+        if np.hypot(x - ego_center[0], y - ego_center[1]) > MAX_RANGE_M:
+            continue
+        category = CLASSES[int(row[8])]
+        c, s = cos(float(row[6])), sin(float(row[6]))
+        rotation = lidar_from_detector[:3, :3] @ ((c, -s, 0), (s, c, 0), (0, 0, 1))
+        if vehicle_box_contains_ego_xy(category, ego_center, (x, y, z), rotation, row[3:6]):
+            continue
+        boxes.append(dict(class_name=category, center=[x, y, z], size=row[3:6].tolist(),
+                          orientation_xyzw=_rotation_quaternion(rotation), confidence=float(row[7])))
+    return boxes
+
+
+def camera_detector(model):
+    sys.path.insert(0, str(ROOT / "modules/vision/python"))
+    import studio_models
+    studio_models.install_model(model)
+    state = local()
+
+    def infer(camera):
+        if not hasattr(state, "model"):
+            state.model = studio_models.get_model(model)
+        image = cv2.imread(str(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        if image is None or list(image.shape[1::-1]) != camera["image_size"]:
+            raise ValueError(f"Camera image size differs from calibration: {camera['image'].name}")
+        detections, _ = state.model.predict(image)
+        return [obj for obj in detections if obj["class_name"] in (*CLASSES, "person")
+                and obj["confidence"] >= CAMERA_SCORE]
+
+    artifact = studio_models.MODEL_REGISTRY[model]["artifacts"][0]
+    return infer, dict(model=model, weights_sha256=artifact["sha256"], minimum_score=CAMERA_SCORE,
+                       opencv=cv2.__version__)
+
+
+def lidar_identity(settings, python_root, threads, model):
+    python, weights, cpu, _ = settings
+    from lidar_detection.models import MODELS
+    names = [name for name, _, _ in MODELS[model].files if name.endswith(".onnx")]
+    hashes = {}
+    for name in names:
+        with (weights / name).open("rb") as file:
+            hashes[name] = file_digest(file, "sha256").hexdigest()
+    adapter = "transfusion" if model == "transfusion" else "centerpoint"
+    with (python_root / "lidar_detection/adapters" / f"{adapter}.py").open("rb") as file:
+        code = file_digest(file, "sha256").hexdigest()
+    return dict(model="centerpoint-tiny" if model == "tiny" else model, weights_sha256=hashes, implementation=code, python=str(python),
+                provider="cpu" if cpu else "auto", lidar_threads=threads, minimum_score=RECOVERY_SCORE)
+
+
+def fuse(boxes, cameras, image_detections):
+    boxes = [box for box in boxes if box["confidence"] >= RECOVERY_SCORE]
+    views = [[] for _ in boxes]
+    for camera, detections in zip(cameras, image_detections, strict=True):
+        detections = [obj for obj in detections if obj["confidence"] >= CAMERA_SCORE]
+        for index, hit in associate(boxes, camera, detections, prefer_above=LIDAR_SCORE).items():
+            views[index].append(hit)
+    return [dict(box, camera_evidence=hits, camera_recovered=box["confidence"] < LIDAR_SCORE)
+            for box, hits in zip(boxes, views, strict=True) if hits or box["confidence"] >= LIDAR_SCORE]
+
+
+class SceneTracker:
+    def __init__(self, first_timestamp):
+        self.first_timestamp = first_timestamp
+        self.tracker = Tracker(turning=True)
+        self.geometry = {}
+
+    def update(self, frame, boxes):
+        now = (frame["timestamp_ns"] - self.first_timestamp) * 1.e-9
+        world_from_lidar = frame["world_from_lidar"]
+        lidar_from_world = np.linalg.inv(world_from_lidar)
+        ego_from_world = np.linalg.inv(frame["world_from_ego"])
+        observations = []
+        for index, box in enumerate(boxes):
+            kind = "person" if box["class_name"] == "pedestrian" else box["class_name"]
+            center = world_from_lidar[:3, :3] @ box["center"] + world_from_lidar[:3, 3]
+            sigma = .30 if kind in ("person", "bicycle") else .55
+            if box.get("frustum"):
+                sigma *= 2.
+            observations.append(dict(kind=kind, xy=center[:2], views=[], observation_id=index,
+                                     sigma=sigma, tentative_birth=box["camera_recovered"]))
+        tracks = self.tracker.step(now, observations, include_covariance=True)
+        alive = {}
+        result = []
+        for track in tracks:
+            ident = track["id"]
+            if track["coasting"]:
+                last, box, z, rotation, first = self.geometry[ident]
+            else:
+                box = boxes[track["observation_id"]]
+                z = world_from_lidar[2, :3] @ box["center"] + world_from_lidar[2, 3]
+                rotation = world_from_lidar[:3, :3] @ rotation_xyzw(box["orientation_xyzw"])
+                last, first = now, self.geometry[ident][4] if ident in self.geometry else now
+            alive[ident] = last, box, z, rotation, first
+            if now - last > .55:
+                continue
+            center = (*track["xy"], z)
+            local_center = lidar_from_world[:3, :3] @ center + lidar_from_world[:3, 3]
+            ego = ego_from_world[:3, :3] @ center + ego_from_world[:3, 3]
+            velocity = ego_from_world[:3, :2] @ track["velocity"]
+            var_x, xy, var_y = track["position_covariance"]
+            horizontal = ego_from_world[:2, :2]
+            covariance = horizontal @ np.array([[var_x, xy], [xy, var_y]]) @ horizontal.T
+            trail = [ego_from_world[:3, :3] @ (*xy, z) + ego_from_world[:3, 3] for xy in track["trail"]]
+            result.append(dict(box, id=str(ident), center=local_center.tolist(),
+                               orientation_xyzw=_rotation_quaternion(lidar_from_world[:3, :3] @ rotation),
+                               camera_evidence=[] if track["coasting"] else box["camera_evidence"],
+                               coasting=track["coasting"], ego_xy=ego[:2].tolist(), range_m=float(np.linalg.norm(ego[:2])),
+                               heading_rad=atan2(*(ego_from_world[:3, :3] @ rotation)[[1, 0], 0]),
+                               velocity_ego=velocity[:2].tolist() if track["hits"] >= 3 and now-first >= .25 else None,
+                               position_covariance_ego=[float(covariance[0, 0]), float(covariance[0, 1]), float(covariance[1, 1])],
+                               position_covariance_world=track["position_covariance"],
+                               trail_ego=[point[:2].tolist() for point in trail]))
+        self.geometry = alive
+        return sorted(result, key=lambda box: (box["range_m"], int(box["id"])))
+
+
+def run(args):
+    with args.recording.open("rb") as stream:
+        manifest_hash = file_digest(stream, "sha256").hexdigest()
+    frames = load_recording(args.recording, args.scene)
+    if args.limit:
+        frames = frames[:args.limit]
+    args.output.mkdir(parents=True)
+    folder = args.output / "frames"
+    folder.mkdir()
+    print("Preparing camera and LiDAR models…", flush=True)
+    cv2.setNumThreads(1)
+    sys.path.insert(0, str(args.python_root))
+    lidar_model = "transfusion" if args.camera_model == "transfusion_yolox_s" else "tiny"
+    if lidar_model == "transfusion" and frames[0]["dataset"] not in ("argoverse2", "nuscenes"):
+        raise ValueError("This TransFusion recipe needs AV2 or nuScenes recorded LiDAR reflectivity.")
+    settings = lidar_settings(args.detector_config, args.python_root, lidar_model)
+    lidar_key = lidar_identity(settings, args.python_root, args.lidar_threads, lidar_model)
+    camera_name = "yolox_s" if args.camera_model in ("yolox_frustum", "transfusion_yolox_s") else args.camera_model
+    infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name)
+    cache = InferenceCache(args.inference_cache)
+    lidar = None
+    provider = None
+    lidar_hits = camera_hits = 0
+
+    def infer_lidar(frame, revision):
+        def predict():
+            nonlocal lidar
+            if lidar is None:
+                lidar = LidarWorker(args.python_root, settings, args.native_dir, args.lidar_threads, lidar_model)
+            return lidar.infer(frame, revision)
+        configuration = dict(lidar_key, dataset=frame["dataset"], detector_from_lidar=frame["detector_from_lidar"].tolist())
+        return cache.get("lidar", frame["cloud"], configuration, predict)
+
+    def infer_image(camera):
+        return cache.get("camera", camera["image"], dict(camera_key, image_size=camera["image_size"]), lambda: infer_camera(camera))
+
+    tracker = SceneTracker(frames[0]["timestamp_ns"])
+    try:
+        with ThreadPoolExecutor(max_workers=args.camera_workers + 1) as pool:
+            for revision, frame in enumerate(frames, 1):
+                started = perf_counter()
+                prediction = pool.submit(infer_lidar, frame, revision)
+                cameras = frame["cameras"] if infer_camera else []
+                detected = list(pool.map(infer_image, cameras))
+                raw, lidar_hit = prediction.result()
+                provider = raw["provider"]
+                boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
+                observations = [value for value, _ in detected]
+                fused = fuse(boxes, cameras, observations)
+                if args.camera_model == "yolox_frustum":
+                    fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations)
+                objects = tracker.update(frame, fused)
+                image_hits = sum(hit for _, hit in detected)
+                lidar_hits += lidar_hit
+                camera_hits += image_hits
+                frame_data = dict(type="DrivingPerceptionFrame", schema_version=1, scene=args.scene, frame=frame["frame"],
+                                  timestamp_ns=frame["timestamp_ns"], frame_index=frame["index"], objects=objects,
+                                  lidar_points=raw["point_count"], camera_views=len(cameras), lidar_ms=raw["model_ms"],
+                                  lidar_cached=lidar_hit, camera_cache_hits=image_hits,
+                                  processing_ms=(perf_counter() - started) * 1000.)
+                atomic_json(folder / f"{frame['index']}.json", frame_data)
+                print(f"Perception {revision}/{len(frames)}", flush=True)
+        with args.recording.open("rb") as stream:
+            if file_digest(stream, "sha256").hexdigest() != manifest_hash:
+                raise ValueError("The recording manifest changed during analysis.")
+        atomic_json(args.output / "report.json", dict(type="DrivingPerception", schema_version=1, scene=args.scene,
+                                                      dataset=frames[0]["dataset"], manifest_sha256=manifest_hash,
+                                                      frames=len(frames), lidar="CenterPoint tiny" if lidar_model == "tiny" else "TransFusion LiDAR v2.1", provider=provider,
+                                                      lidar_weights_sha256=lidar_key["weights_sha256"], camera=camera_key,
+                                                      lidar_cache_hits=lidar_hits, camera_cache_hits=camera_hits,
+                                                      camera_model=args.camera_model, camera_offset_limit_ms=75,
+                                                      minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=RECOVERY_SCORE,
+                                                      camera_score=CAMERA_SCORE))
+    finally:
+        if lidar is not None:
+            lidar.close()
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("recording", type=lambda value: Path(value).resolve(strict=True))
+    parser.add_argument("--scene", required=True)
+    parser.add_argument("--output", required=True, type=Path)
+    parser.add_argument("--python-root", required=True, type=Path)
+    parser.add_argument("--detector-config", required=True, type=Path)
+    parser.add_argument("--native-dir", required=True, type=Path)
+    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s"), default="yolox_s")
+    parser.add_argument("--inference-cache", type=Path)
+    parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
+    parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)
+    parser.add_argument("--limit", type=int)
+    args = parser.parse_args()
+    if args.limit is not None and args.limit < 1:
+        parser.error("The frame limit must be positive.")
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
+    try:
+        run(args)
+    except (ImportError, OSError, EOFError, ValueError, KeyError, RuntimeError) as error:
+        sys.exit(f"Driving perception: {error}")

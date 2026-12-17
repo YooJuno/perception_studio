@@ -1,0 +1,152 @@
+import json
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+
+import numpy as np
+
+from tools.a2d2_recording import can_signals, ego_poses
+from tools.driving_benchmark import summarize
+from tools.driving_classes import reference_class
+from tools.driving_evaluation import gather
+from tools.driving_events import Observation, find_events
+from tools.driving_frustum import supplement
+from tools.driving_inference_cache import InferenceCache
+from tools.driving_perception import SceneTracker, decode_boxes, fuse
+from tools.perception_data import align_kitti_captures
+
+
+def box(center, score=.55):
+    return dict(class_name="pedestrian", center=center, size=[2, 2, 2], orientation_xyzw=[0, 0, 0, 1], confidence=score)
+
+
+class DrivingPerceptionTests(unittest.TestCase):
+    def test_recovery_requires_both_modalities_and_two_observations(self):
+        camera = dict(camera_id="CAM_FRONT", K=[[100, 0, 50], [0, 100, 50], [0, 0, 1]],
+                      image_size=[100, 100], T_camera_source=np.eye(4))
+        observation = dict(class_name="person", bbox_xyxy=[40, 40, 60, 60], confidence=.9)
+        raw = [box([0, 0, 11], .2), box([6, 0, 11]), box([-6, 0, 11], .18), box([0, 0, 11], .14)]
+        expected = fuse(raw, [camera], [[observation]])
+        self.assertEqual([item["camera_recovered"] for item in expected], [True, False])
+        self.assertEqual(len(expected[0]["camera_evidence"]), 1)
+        self.assertEqual(fuse(raw, [], [])[0]["center"], [6, 0, 11])
+        tracker = SceneTracker(0)
+        frame = dict(timestamp_ns=0, world_from_lidar=np.eye(4), world_from_ego=np.eye(4))
+        first = tracker.update(frame, expected)
+        self.assertEqual([item["id"] for item in first], ["2"])
+        second = tracker.update(dict(frame, timestamp_ns=100_000_000), expected)
+        self.assertEqual({item["id"] for item in second}, {"1", "2"})
+        later = tracker.update(dict(frame, timestamp_ns=200_000_000), [])
+        self.assertTrue(all(item["coasting"] and not item["camera_evidence"] for item in later))
+
+    def test_decode_recovers_lidar_center_and_excludes_ego_cuboid(self):
+        transform = np.eye(4)
+        transform[2, 3] = 2.
+        frame = dict(detector_from_lidar=transform, ego_from_lidar=np.eye(4))
+        rows = [[0., 0., 2., 5., 2., 2., 0., .8, 0.], [5., 1., 3., 1., 1., 2., 0., .7, 4.]]
+        decoded = decode_boxes(frame, np.asarray(rows))
+        self.assertEqual(len(decoded), 1)
+        self.assertEqual(decoded[0]["class_name"], "pedestrian")
+        self.assertEqual(decoded[0]["center"], [5., 1., 1.])
+
+    def test_kitti_projection_collocates_asynchronous_captures(self):
+        rows = []
+        for i in range(3):
+            pose = np.eye(4)
+            pose[0, 3] = i
+            rows.append(dict(dataset="kitti-raw", scene="city", timestamp_domain="sensor", timestamp_ns=i * 100_000_000 + 25_000_000,
+                             ego_timestamp_ns=i * 100_000_000, world_from_lidar=pose.tolist(), world_from_ego=pose.tolist(),
+                             cameras=[dict(timestamp_ns=i * 100_000_000 + 50_000_000, T_camera_source=np.eye(4).tolist())]))
+        frames = list(align_kitti_captures(rows))
+        self.assertEqual(len(frames), 2)
+        self.assertEqual(frames[0]["ego_timestamp_ns"], frames[0]["timestamp_ns"])
+        self.assertAlmostEqual(frames[0]["world_from_lidar"][0][3], .25)
+        self.assertAlmostEqual(frames[0]["cameras"][0]["T_camera_source"][0][3], -.25)
+
+    def test_evaluation_insists_on_complete_matching_scene(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = root / "frames.jsonl"
+            row = dict(scene="a", dataset="argoverse2", frame="123", timestamp_ns=123,
+                       timestamp_domain="sensor", world_from_lidar=np.eye(4).tolist(), world_from_ego=np.eye(4).tolist())
+            manifest.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            run = root / "run"
+            run.mkdir()
+            (run / "report.json").write_text(json.dumps(dict(type="DrivingPerception", schema_version=1, scene="a",
+                dataset="argoverse2", manifest_sha256="other", frames=1, camera_model="none", provider="CPU")))
+            with self.assertRaisesRegex(ValueError, "same recording"):
+                gather(manifest, "a", [run])
+        self.assertEqual(reference_class("argoverse2", "BICYCLIST"), "bicycle")
+        self.assertIsNone(reference_class("nuscenes", "movable_object.barrier"))
+
+    def test_inference_cache_reuses_only_exact_sensor_inputs(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            source = root / "image"
+            source.write_bytes(b"recorded-image")
+            cache = InferenceCache(root / "cache")
+            self.assertEqual(cache.get("camera", source, {"model": "a"}, lambda: [1]), ([1], False))
+            self.assertEqual(cache.get("camera", source, {"model": "a"}, lambda: [2]), ([1], True))
+            self.assertEqual(cache.get("camera", source, {"model": "b"}, lambda: [3]), ([3], False))
+            source.write_bytes(b"changed-recorded-image")
+            self.assertEqual(cache.get("camera", source, {"model": "a"}, lambda: [4]), ([4], False))
+
+    def test_camera_frustum_needs_an_above_ground_lidar_cluster(self):
+        pose = np.eye(4)
+        pose[2, 3] = 1.5
+        optical = [[0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]]
+        camera = dict(camera_id="front", T_camera_source=optical, K=[[120, 0, 100], [0, 120, 100], [0, 0, 1]],
+                      image_size=[200, 200])
+        ground = np.array([[x, y, -1.5] for x in np.linspace(11.5, 12.5, 12) for y in np.linspace(-.8, .8, 12)])
+        returns = np.array([[12., y, z] for y in (-.17, -.04, .08, .17) for z in (-.4, -.6, -.9, -1.15)])
+        detection = dict(class_name="person", confidence=.82, bbox_xyxy=[93, 97, 107, 118])
+        self.assertEqual(supplement(ground, pose, [], [camera], [[detection]]), [])
+        predicted = supplement(np.concatenate((ground, returns)), pose, [], [camera], [[detection]])
+        self.assertEqual(len(predicted), 1)
+        self.assertTrue(predicted[0]["frustum"] and predicted[0]["camera_recovered"])
+        self.assertGreaterEqual(predicted[0]["lidar_returns"], 4)
+        self.assertAlmostEqual(predicted[0]["center"][0], 12.23, delta=.15)
+        self.assertEqual(supplement(np.concatenate((ground, returns)), pose, predicted, [camera], [[detection]]), predicted)
+
+
+    def test_driving_events_need_observed_motion_across_a_fixed_heading(self):
+        positions = [(9., 2.), (9., .1), (9., -2.)]
+        track = [Observation(i, i, i * 300_000_000, np.array(point), np.zeros(2), np.array([1., 0.]))
+                 for i, point in enumerate(positions)]
+        events = find_events({(12, "pedestrian"): track})
+        self.assertEqual({item["kind"] for item in events}, {"nearby", "crossing"})
+        crossing = next(item for item in events if item["kind"] == "crossing")
+        self.assertEqual(crossing["frame"], 1)
+        self.assertEqual(crossing["observations"], 3)
+        self.assertEqual(find_events({(12, "pedestrian"): [track[0], track[2]]}), [])
+        stationary = [Observation(i, i, i * 300_000_000, np.array([9., 2.]), np.zeros(2), np.array(heading))
+                      for i, heading in enumerate(((1., 0.), (.707, .707), (0., 1.)))]
+        self.assertEqual([item["kind"] for item in find_events({(12, "pedestrian"): stationary})], ["nearby"])
+
+    def test_a2d2_can_motion_uses_recorded_units_without_extrapolation(self):
+        samples = list(range(0, 600_000, 100_000))
+        bus = dict(vehicle_speed=dict(unit="Unit_KiloMeterPerHour", values=[[t, 36.] for t in samples]),
+                   angular_velocity_omega_z=dict(unit="Unit_DegreOfArcPerSecon", values=[[t, 0.] for t in samples]))
+        encoded = json.dumps(bus).encode()
+        signals = can_signals(BytesIO(encoded), 50_000, 450_000)
+        poses = ego_poses([50_000, 450_000], signals)
+        self.assertAlmostEqual(poses[450_000][0, 3], 4.)
+        self.assertEqual(poses[450_000][1, 3], 0.)
+        with self.assertRaisesRegex(ValueError, "does not bracket"):
+            can_signals(BytesIO(encoded), 50_000, 550_000)
+
+    def test_multi_scene_idf1_combines_identity_counts(self):
+        first = dict(idf1=.5, matched=4, missed=2, false_positives=2, switches=1)
+        other = dict(idf1=.75, matched=14, missed=2, false_positives=0, switches=1,
+                     identity_tp=11, identity_fp=3, identity_fn=5)
+        with self.assertRaisesRegex(ValueError, "identity counts"):
+            summarize([first, other])
+        other["idf1"] = 22. / 30.
+        merged = summarize([first, other])
+        self.assertEqual(merged["identity_tp"], 14)
+        self.assertAlmostEqual(merged["idf1"], 28. / 42.)
+
+
+if __name__ == "__main__":
+    unittest.main()

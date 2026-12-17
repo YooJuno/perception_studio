@@ -41,7 +41,8 @@ class GnssGraphTests(unittest.TestCase):
     def test_absolute_constraints_recover_a_global_frame_with_the_antenna_offset(self):
         poses = np.repeat(np.eye(4)[None], 5, axis=0)
         poses[:, :3, 3] = [(0, 0, 0), (3, 0, 0), (5, 2, 0), (5, 4, 0), (3, 6, 0)]
-        poses[:, :3, :3] = Rotation.from_euler("z", [0, 10, 45, 90, 120], degrees=True).as_matrix()
+        angles = np.array([0, 10, 45, 90, 120])[:, None]
+        poses[:, :3, :3] = Rotation.from_euler("z", angles, degrees=True).as_matrix()
         transform = np.eye(4)
         transform[:3, :3] = Rotation.from_euler("z", 44, degrees=True).as_matrix()
         transform[:3, 3] = [100, 350, 10]

@@ -17,16 +17,14 @@ from av2.datasets.sensor.constants import RingCameras
 from av2.utils.synchronization_database import SynchronizationDB, find_closest_integer_in_ref_arr
 
 if __package__:
+    from .av2_examples import SCENES, log_id as resolve_log
     from .nuscenes_download import install_lock, tls_context
 else:
+    from av2_examples import SCENES, log_id as resolve_log
     from nuscenes_download import install_lock, tls_context
 
 
 STORE = "https://argoverse.s3.amazonaws.com"
-SCENES = {
-    "intersection": "04994d08-156c-3018-9717-ba0e29be8153",
-    "street": "02678d04-cc9f-3148-9f95-1ba66347dff9",
-}
 META = ("annotations.feather", "city_SE3_egovehicle.feather", "calibration/egovehicle_SE3_sensor.feather",
         "calibration/intrinsics.feather")
 LIDAR = "sensors/lidar/"
@@ -102,7 +100,7 @@ def capture_assets(objects, prefix, extension):
 
 
 def download_log(home, scene, limit=None):
-    log_id = SCENES[scene]
+    log_id = resolve_log(scene)
     root = home / "raw" / log_id
     root.mkdir(parents=True,exist_ok=True)
     prefix = f"datasets/av2/sensor/val/{log_id}/"

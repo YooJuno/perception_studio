@@ -1,4 +1,7 @@
+#include "perception/workspace.hpp"
+
 #include "waymax_review_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "vmax_plans.hpp"
 
 #include <imgui.h>
@@ -134,15 +137,10 @@ void Start(const fs::path& cache, Job job)
 {
   if (cache.empty()) throw std::runtime_error("The app data directory is unavailable");
   fs::create_directories(cache);
-  const auto tools = fs::u8path(PERCEPTION_TOOLS);
+  const auto tools = perception::ToolsDirectory();
   if (job != Job::WaymaxSetup && !runtime) throw std::runtime_error("Prepare Waymax first");
   if (job == Job::WaymaxSetup) {
-#ifdef _WIN32
-    const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-    const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-    const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
+    const auto python = perception::PythonExecutable();
     worker.StartCommand({python.u8string(), "-u", (tools / "waymax_runtime.py").u8string(),
                          "--cache", cache.u8string()}, cache / "waymax-setup.log");
   } else if (job == Job::Traffic) {
@@ -693,9 +691,14 @@ void OpenWaymaxExample(const fs::path& cache, bool ppo)
   showing = true;
 }
 
+void OpenWaymaxWorkspace()
+{
+  if (!picker.Active()) showing = true;
+}
+
 void DrawWaymaxReviewMenu(bool busy)
 {
-  if (ImGui::MenuItem("Closed-loop driving…", nullptr, false, !busy && !picker.Active())) showing = true;
+  if (ImGui::MenuItem("Closed-loop driving…", nullptr, false, !busy && !picker.Active())) OpenWaymaxWorkspace();
 }
 
 void DrawWaymaxReview(const fs::path& default_cache)
@@ -715,7 +718,7 @@ void DrawWaymaxReview(const fs::path& default_cache)
     showing = true;
   }
   if (std::exchange(showing, false)) {
-    ImGui::OpenPopup(kTitle);
+    OpenWorkspacePage(kTitle);
     if (!worker.Running() && !cache.empty()) {
       try {
         runtime = ReadRuntime(cache);
@@ -724,15 +727,12 @@ void DrawWaymaxReview(const fs::path& default_cache)
       catch (const std::exception& issue) { error = issue.what(); }
     }
   }
-  if (!ImGui::IsPopupOpen(kTitle)) return;
-  const auto view = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(1060.f, view.x - 24.f), std::min(750.f, view.y - 24.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle)) return;
+  if (!BeginWorkspacePage(kTitle)) return;
   ImGui::BeginDisabled(worker.Running() || picker.Active());
   if (ImGui::Button("Close")) {
     playing = false;
     playback.until.reset();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   ImGui::SameLine();
   const auto choose = [&](Pick kind, const fs::path& start) {
@@ -775,7 +775,7 @@ void DrawWaymaxReview(const fs::path& default_cache)
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   if (!ImGui::BeginTabBar("Closed-loop methods")) {
-    ImGui::EndPopup();
+    EndWorkspacePage();
     return;
   }
   const auto select = [&](bool policy) {
@@ -834,7 +834,7 @@ void DrawWaymaxReview(const fs::path& default_cache)
     ImGui::EndTabItem();
   }
   ImGui::EndTabBar();
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 namespace {

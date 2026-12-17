@@ -1,0 +1,325 @@
+#include "driving_data_catalog.hpp"
+
+#include "perception/runtime_paths.hpp"
+#include "session_labels.hpp"
+
+#include <openssl/sha.h>
+#include <algorithm>
+#include <array>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <map>
+#include <set>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
+
+namespace perception {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+
+bool IsFile(const fs::path& file)
+{
+  std::error_code error;
+  return fs::is_regular_file(file, error);
+}
+
+Json ReadMetadata(const fs::path& file, std::uintmax_t limit = 1024 * 1024)
+{
+  std::error_code error;
+  const auto size = fs::file_size(file, error);
+  if (error || size > limit) return {};
+  std::ifstream stream(file);
+  return Json::parse(stream, nullptr, false);
+}
+
+bool HasType(const Json& receipt, const char* type)
+{
+  return receipt.is_object() && receipt.contains("type") && receipt.at("type") == type;
+}
+
+std::string Text(const Json& object, const char* key)
+{
+  if (!object.is_object()) return {};
+  const auto field = object.find(key);
+  return field != object.end() && field->is_string() ? field->get<std::string>() : std::string{};
+}
+
+const Json& DrivingTaxonomy()
+{
+  static const auto taxonomy = ReadMetadata(ToolsDirectory().parent_path() / "config/driving_classes.json");
+  return taxonomy;
+}
+
+void CountLabelClasses(DrivingSceneData& scene, const std::string& dataset, const Json& label)
+{
+  const auto& taxonomy = DrivingTaxonomy();
+  if (!taxonomy.is_object() || !taxonomy.contains("reference") || !taxonomy.contains("classes") || !label.contains("boxes")) return;
+  const auto mapping = taxonomy.at("reference").find(dataset);
+  std::set<std::string> seen;
+  for (const auto& box : label.at("boxes")) {
+    const auto name = Text(box, "class_name");
+    const auto category = mapping == taxonomy.at("reference").end() ? name : Text(*mapping, name.c_str());
+    const auto& classes = taxonomy.at("classes");
+    if (!category.empty() && std::find(classes.begin(), classes.end(), category) != classes.end()) seen.insert(category);
+  }
+  for (const auto& category : seen) ++scene.class_frames[category];
+}
+
+std::string DatasetTitle(const SessionFrame& frame)
+{
+  if (frame.dataset == "argoverse2") return "Argoverse 2 Sensor";
+  if (frame.dataset == "nuscenes") return "nuScenes";
+  if (frame.dataset == "kitti-raw") return "KITTI Raw";
+  if (frame.dataset == "boreas-objects-v1") return "Boreas Objects";
+  if (frame.dataset == "a2d2-preview") return "Audi A2D2";
+  return frame.dataset.empty() ? "Local recording" : frame.dataset;
+}
+
+std::string SceneTitle(const SessionFrame& frame)
+{
+  if (frame.dataset == "argoverse2") {
+    static const auto config = ReadMetadata(ToolsDirectory().parent_path() / "config/av2_driving_examples.json");
+    if (config.is_object() && config.contains("scenes")) {
+      for (const auto& scene : config.at("scenes")) if (Text(scene, "id") == frame.scene) return Text(scene, "title");
+    }
+  }
+  return frame.scene;
+}
+
+std::string SceneSplit(const SessionFrame& frame, const Json& receipt, const Json& source)
+{
+  if (frame.dataset == "nuscenes") {
+    if (!HasType(receipt, "NuScenesImport") || !receipt.contains("source")) return "Unspecified";
+    const auto release = Text(receipt.at("source"), "release");
+    if (release == "v1.0-test") return "Test";
+    if (release == "v1.0-trainval") return "Train / validation";
+    if (release == "v1.0-mini") {
+      constexpr std::array<std::string_view, 8> training{"scene-0061", "scene-0553", "scene-0655", "scene-0757",
+        "scene-0796", "scene-1077", "scene-1094", "scene-1100"};
+      if (frame.scene == "scene-0103" || frame.scene == "scene-0916") return "Mini validation";
+      if (std::find(training.begin(), training.end(), frame.scene) != training.end()) return "Mini train";
+    }
+  }
+  if (frame.dataset == "argoverse2" && HasType(receipt, "Argoverse2Import") && receipt.contains("upstream") &&
+      Text(receipt.at("upstream"), "source").find("/datasets/av2/sensor/val/") != std::string::npos)
+    return "Validation";
+  if (frame.dataset == "boreas-objects-v1" && Text(source, "source") ==
+      "https://boreas.s3.us-west-2.amazonaws.com/boreas-objects-v1") return "Train";
+  if (frame.dataset == "a2d2-preview" && HasType(source, "AudiA2D2PreviewRecording")) return "Unannotated";
+  return "Unspecified";
+}
+
+fs::path FindRoadMap(const PreparedSession& session, const SessionFrame& frame, const Json& receipt)
+{
+  if (frame.dataset == "argoverse2") {
+    const auto base = session.manifest.parent_path();
+    const auto local = base / "map";
+    const auto raw = base.parent_path().parent_path() / "raw" / frame.scene / "map";
+    for (const auto& folder : {local, raw}) {
+      if (folder == raw && !HasType(receipt, "Argoverse2Import")) continue;
+      std::error_code error;
+      for (const auto& asset : fs::directory_iterator(folder, fs::directory_options::skip_permission_denied, error)) {
+        const auto path = asset.path();
+        if (path.extension() == ".json" && path.filename().u8string().find("log_map_archive_" + frame.scene + "_") == 0 &&
+            IsFile(path)) return path;
+      }
+    }
+  }
+  if (frame.dataset == "nuscenes" && HasType(receipt, "NuScenesImport") && receipt.contains("source")) {
+    const auto& source = receipt.at("source");
+    const auto dataset = fs::u8path(Text(source, "dataset"));
+    const auto release = Text(source, "release");
+    if (!dataset.empty() && (release == "v1.0-mini" || release == "v1.0-trainval" || release == "v1.0-test")) {
+      const auto scenes = ReadMetadata(dataset / release / "scene.json", 4 * 1024 * 1024);
+      const auto scene = std::find_if(scenes.begin(), scenes.end(), [&](const auto& row) { return Text(row, "name") == frame.scene; });
+      if (scene == scenes.end()) return {};
+      const auto log_id = Text(*scene, "log_token");
+      if (log_id.empty()) return {};
+      const auto logs = ReadMetadata(dataset / release / "log.json", 4 * 1024 * 1024);
+      const auto log = std::find_if(logs.begin(), logs.end(), [&](const auto& row) { return Text(row, "token") == log_id; });
+      if (log == logs.end()) return {};
+      const auto location = Text(*log, "location");
+      if (location != "boston-seaport" && location != "singapore-onenorth" &&
+          location != "singapore-hollandvillage" && location != "singapore-queenstown") return {};
+      const auto map = dataset / "maps" / "expansion" / (location + ".json");
+      if (IsFile(map)) return map;
+    }
+  }
+  return {};
+}
+
+void CollectManifests(const fs::path& datasets, std::set<fs::path>& manifests)
+{
+  const auto add = [&](const fs::path& directory) {
+    const auto manifest = directory / "frames.jsonl";
+    if (IsFile(manifest)) manifests.insert(fs::weakly_canonical(manifest));
+  };
+  for (const auto* directory : {"argoverse2/recordings", "nuscenes-imports", "kitti-raw/recordings", "a2d2/recordings", "recordings",
+                                "prepared-boreas-revisit", "prepared-boreas-revisit-sample"}) {
+    std::error_code error;
+    for (const auto& entry : fs::directory_iterator(datasets / directory, fs::directory_options::skip_permission_denied, error))
+      add(entry.path());
+  }
+  std::error_code error;
+  for (const auto& entry : fs::directory_iterator(datasets, fs::directory_options::skip_permission_denied, error)) {
+    if (entry.path().filename().u8string().find("prepared-") == 0) add(entry.path());
+  }
+  add(datasets / "nuscenes-mini/prepared");
+}
+
+fs::path ReceiptPath(const fs::path& datasets, const fs::path& manifest)
+{
+  const auto identity = fs::weakly_canonical(manifest).u8string();
+  std::array<unsigned char, SHA256_DIGEST_LENGTH> hash{};
+  SHA256(reinterpret_cast<const unsigned char*>(identity.data()), identity.size(), hash.data());
+  constexpr std::string_view digits = "0123456789abcdef";
+  std::string name;
+  for (auto byte : hash) {
+    name += digits[byte >> 4];
+    name += digits[byte & 15];
+  }
+  return datasets / "driving-library" / (name + ".json");
+}
+}
+
+std::optional<double> DrivingCameraOffsetMs(const SessionFrame& frame, const SessionCamera& camera)
+{
+  if (!frame.timestamp_ns || !camera.timestamp_ns || frame.timestamp_domain.empty() ||
+      frame.timestamp_domain != camera.timestamp_domain || *frame.timestamp_ns < 0 || *camera.timestamp_ns < 0) return {};
+  return double(*camera.timestamp_ns - *frame.timestamp_ns) * 1.e-6;
+}
+
+bool HasSynchronizedDrivingCamera(const SessionFrame& frame)
+{
+  return IsFile(frame.scan) && std::any_of(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
+    const auto offset = DrivingCameraOffsetMs(frame, camera);
+    return camera.geometry && offset && std::abs(*offset) <= DrivingCameraSyncLimitMs && IsFile(camera.image);
+  });
+}
+
+std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const PreparedSession> session)
+{
+  const auto base = session->manifest.parent_path();
+  const auto receipt = ReadMetadata(base / "import.json");
+  const auto source = ReadMetadata(base / "source.json");
+  const auto labels = LocalSessionLabels(*session);
+  std::vector<DrivingSceneData> results;
+  std::map<std::pair<std::string, std::string>, std::size_t> index;
+  for (std::size_t at = 0; at < session->frames.size(); ++at) {
+    const auto& frame = session->frames[at];
+    const auto [group, inserted] = index.try_emplace({frame.dataset, frame.scene}, results.size());
+    if (inserted) {
+      DrivingSceneData scene;
+      scene.recording = session;
+      scene.title = SceneTitle(frame);
+      scene.dataset = DatasetTitle(frame);
+      scene.scene = frame.scene;
+      scene.split = SceneSplit(frame, receipt, source);
+      scene.road_map = FindRoadMap(*session, frame, receipt);
+      results.push_back(std::move(scene));
+    }
+    auto& scene = results[group->second];
+    scene.frames.push_back(at);
+    const bool scan = IsFile(frame.scan);
+    const auto views = std::count_if(frame.cameras.begin(), frame.cameras.end(), [](const auto& camera) {
+      return camera.geometry && IsFile(camera.image);
+    });
+    scene.scans += scan;
+    scene.images += static_cast<std::size_t>(views);
+    scene.paired_frames += scan && views > 0;
+    scene.ego_poses += frame.world_from_ego.has_value() && frame.world_from_lidar.has_value();
+    scene.synchronized_frames += HasSynchronizedDrivingCamera(frame);
+    const bool known = frame.dataset == "nuscenes" || frame.dataset == "argoverse2" ||
+                       frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1" || frame.dataset == "a2d2-preview";
+    scene.detector_ready += known && scan && frame.timestamp_ns && frame.ego_timestamp_ns == frame.timestamp_ns &&
+                            !frame.timestamp_domain.empty() && frame.timestamp_domain == frame.ego_timestamp_domain &&
+                            frame.world_from_ego && frame.world_from_lidar && frame.detector_from_lidar &&
+                            (*frame.detector_from_lidar)[11] > 0.;
+    if (!labels.empty()) {
+      const auto label = ReadMetadata(SessionLabelDirectory(frame, labels) / "scene.json", 4 * 1024 * 1024);
+      if (Text(label, "source") == "ground_truth" && label.contains("provenance") &&
+          Text(label.at("provenance"), "annotation_origin") == "dataset") {
+        ++scene.official_labels;
+        CountLabelClasses(scene, frame.dataset, label);
+      }
+      else if (HasType(label, "SceneSnapshot") && Text(label, "source") != "prediction") ++scene.local_labels;
+    }
+  }
+  for (auto& scene : results) {
+    const auto& first = session->frames[scene.frames.front()];
+    const auto& last = session->frames[scene.frames.back()];
+    if (first.timestamp_ns && last.timestamp_ns && first.timestamp_domain == last.timestamp_domain &&
+        *last.timestamp_ns >= *first.timestamp_ns)
+      scene.duration_seconds = static_cast<double>(*last.timestamp_ns - *first.timestamp_ns) * 1.e-9;
+  }
+  return results;
+}
+
+DrivingDataCatalog ReadDrivingDataCatalog(const fs::path& datasets, std::shared_ptr<const PreparedSession> active)
+{
+  DrivingDataCatalog catalog;
+  std::set<fs::path> manifests;
+  if (!datasets.empty()) {
+    try {
+      CollectManifests(datasets, manifests);
+      std::error_code status;
+      for (const auto& item : fs::directory_iterator(datasets / "driving-library", status)) {
+        if (item.path().extension() != ".json") continue;
+        const auto receipt = ReadMetadata(item.path());
+        const auto path = fs::u8path(Text(receipt, "manifest"));
+        if (HasType(receipt, "DrivingLibraryRecording") && path.is_absolute() && item.path() == ReceiptPath(datasets, path))
+          manifests.insert(fs::weakly_canonical(path));
+      }
+    } catch (const std::exception& problem) { catalog.problems.push_back(problem.what()); }
+  }
+  const auto current = active ? fs::weakly_canonical(active->manifest) : fs::path{};
+  if (active) manifests.insert(current);
+  for (const auto& manifest : manifests) {
+    try {
+      auto session = manifest == current ? active : std::make_shared<PreparedSession>(ReadPreparedSession(manifest));
+      for (auto& scene : IndexDrivingRecording(std::move(session))) catalog.scenes.push_back(std::move(scene));
+    } catch (const std::exception& problem) {
+      catalog.problems.push_back(manifest.u8string() + " · " + problem.what());
+    }
+  }
+  std::stable_sort(catalog.scenes.begin(), catalog.scenes.end(), [](const auto& a, const auto& b) {
+    return std::tie(a.dataset, a.split, a.title) < std::tie(b.dataset, b.split, b.title);
+  });
+  return catalog;
+}
+
+void RegisterDrivingRecording(const fs::path& datasets, const fs::path& manifest)
+{
+  if (datasets.empty()) throw std::runtime_error("The datasets folder is unavailable.");
+  const auto path = fs::canonical(manifest);
+  const auto target = ReceiptPath(datasets, path);
+  if (IsFile(target)) return;
+  fs::create_directories(target.parent_path());
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto pending = target.parent_path() / (target.stem().u8string() + "-" + std::to_string(stamp) + ".pending");
+  try {
+    std::ofstream stream(pending, std::ios::binary | std::ios::trunc);
+    stream.exceptions(std::ios::failbit | std::ios::badbit);
+    stream << Json{{"type", "DrivingLibraryRecording"}, {"schema_version", 1}, {"manifest", path.u8string()}}.dump(2) << '\n';
+    stream.close();
+    fs::rename(pending, target);
+  } catch (...) {
+    std::error_code cleanup;
+    fs::remove(pending, cleanup);
+    if (!IsFile(target)) throw;
+  }
+}
+
+bool IsRegisteredDrivingRecording(const fs::path& datasets, const fs::path& manifest)
+{
+  return !datasets.empty() && IsFile(ReceiptPath(datasets, manifest));
+}
+
+void UnregisterDrivingRecording(const fs::path& datasets, const fs::path& manifest)
+{
+  if (!datasets.empty()) fs::remove(ReceiptPath(datasets, manifest));
+}
+}

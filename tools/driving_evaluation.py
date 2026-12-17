@@ -1,0 +1,245 @@
+"""Compare cached driving perception runs on their common official 3D references."""
+
+import argparse
+from hashlib import sha256
+import json
+from pathlib import Path
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+
+import numpy as np
+
+if __package__:
+    from .driving_classes import CLASSES, reference_class
+    from .surround_metrics import evaluate
+else:
+    from driving_classes import CLASSES, reference_class
+    from surround_metrics import evaluate
+
+
+MODELS = {"none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint", "nanodet": "NanoDet + CenterPoint",
+          "yolox_frustum": "YOLOX-s + CenterPoint + LiDAR frustums", "transfusion_yolox_s": "YOLOX-s + TransFusion"}
+RANGES_M = (15, 30, 50)
+COUNTS = ("idf1", "switches", "matched", "missed", "false_positives", "median_position_m",
+          "identity_tp", "identity_fp", "identity_fn")
+
+
+def read_json(path):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+def observation_support(source):
+    counts = {}
+    if source.is_file():
+        with source.open(encoding="utf-8") as stream:
+            for line in stream:
+                track = json.loads(line)
+                if track.get("source") != "ground_truth":
+                    raise ValueError("Expected original dataset tracks.")
+                for observation in track["observations"]:
+                    info = observation.get("dataset_annotation", {})
+                    if "lidar_points" in info:
+                        counts[observation["frame"], track["track_id"]] = info["lidar_points"] + info.get("radar_points", 0)
+    return counts
+
+
+def reference_labels(path, frame, counts, world_pose, digest):
+    if not path.is_file():
+        return None
+    content = path.read_bytes()
+    label = json.loads(content)
+    if label.get("source") != "ground_truth" or label.get("provenance", {}).get("annotation_origin") != "dataset":
+        return None
+    if (label["type"] != "SceneSnapshot" or label["frame_id"] != "lidar_flu" or label["units"] != "meters"
+            or label["scene_id"] != frame["frame"] or label["timestamp_ns"] != frame["timestamp_ns"]
+            or label["timestamp_domain"] != frame["timestamp_domain"]
+            or ("T_world_frame" in label and not np.allclose(label["T_world_frame"], world_pose, atol=1e-5, rtol=0))):
+        raise ValueError(f"Reference boxes belong to another frame: {path}")
+    digest.update(content)
+    refs = []
+    for box in label["boxes"]:
+        kind = reference_class(frame["dataset"], box["class_name"])
+        if kind is None or counts.get((frame["frame"], box["id"]), 1) == 0:
+            continue
+        center = world_pose[:2, :3] @ box["center"] + world_pose[:2, 3]
+        if not np.isfinite(center).all():
+            raise ValueError(f"Non-finite reference center: {path}")
+        refs.append(dict(id=box["id"], kind=kind, xy=center.tolist(), parked=False))
+    if len({box["id"] for box in refs}) != len(refs):
+        raise ValueError(f"Duplicate official object ID: {path}")
+    return refs
+
+
+def load_predictions(root, row, index, world_pose, digest):
+    data = root / "frames" / f"{index}.json"
+    content = data.read_bytes()
+    predictions = json.loads(content)
+    if (predictions["type"] != "DrivingPerceptionFrame" or predictions["schema_version"] != 1
+            or predictions["scene"] != row["scene"] or predictions["frame"] != row["frame"]
+            or predictions["frame_index"] != index or predictions["timestamp_ns"] != row["timestamp_ns"]):
+        raise ValueError(f"Prediction file does not match the exact sensor frame: {data}")
+    digest.update(content)
+    objects = []
+    for box in predictions["objects"]:
+        center = world_pose[:2, :3] @ box["center"] + world_pose[:2, 3]
+        if box["class_name"] not in CLASSES or not np.isfinite(center).all():
+            raise ValueError(f"Invalid predicted object geometry: {data}")
+        track = dict(id=int(box["id"]), kind=box["class_name"], xy=center.tolist(), views=[], coasting=box["coasting"])
+        if "position_covariance_world" in box:
+            covariance = np.asarray(box["position_covariance_world"], dtype=float)
+            if covariance.shape != (3,) or not np.isfinite(covariance).all():
+                raise ValueError(f"Invalid predicted position covariance: {data}")
+            track["position_covariance"] = covariance.tolist()
+        objects.append(track)
+    if len({box["id"] for box in objects}) != len(objects):
+        raise ValueError(f"Duplicate predicted object ID: {data}")
+    elapsed = predictions["processing_ms"]
+    if type(elapsed) not in (int, float) or not np.isfinite(elapsed) or elapsed < 0:
+        raise ValueError(f"Missing measured processing time: {data}")
+    return objects, elapsed
+
+
+def recording_frames(manifest, scene):
+    content = manifest.read_bytes()
+    input_hash = sha256(content).hexdigest()
+    rows = (json.loads(line) for line in content.splitlines() if line.strip())
+    frames = [(i, row) for i, row in enumerate(rows) if row["scene"] == scene]
+    if not frames:
+        raise ValueError("The selected scene is missing from the sensor manifest.")
+    return frames, input_hash
+
+
+def completed_run(folder, frames, scene, input_hash):
+    raw = (folder / "report.json").read_bytes()
+    receipt = json.loads(raw)
+    if (receipt["type"] != "DrivingPerception" or receipt["schema_version"] != 1 or receipt["camera_model"] not in MODELS
+            or receipt["scene"] != scene or receipt["manifest_sha256"] != input_hash or receipt["frames"] != len(frames)
+            or receipt["dataset"] != frames[0][1]["dataset"]):
+        raise ValueError(f"Select a completed model from the same recording: {folder}")
+    return receipt, sha256(raw)
+
+
+def gather(manifest, scene, folders):
+    frames, input_hash = recording_frames(manifest, scene)
+    models = {}
+    run_digests = {}
+    for folder in folders:
+        receipt, digest = completed_run(folder, frames, scene, input_hash)
+        model = receipt["camera_model"]
+        if model in models:
+            raise ValueError(f"Select different completed models from the same recording: {folder}")
+        models[model] = folder, receipt["provider"], receipt.get("lidar_cache_hits", 0), receipt.get("camera_cache_hits", 0)
+        run_digests[model] = digest
+    if not models:
+        raise ValueError("Run at least one perception model before evaluating.")
+    if Path(scene).name != scene or scene in (".", ".."):
+        raise ValueError("Expected a single scene identifier for reference labels.")
+    label_root = manifest.parent
+    profile = manifest.parent / "calibration.json"
+    if profile.is_file():
+        receipt = read_json(profile)
+        base = Path(receipt["base_manifest"]).resolve(strict=True)
+        if (receipt["type"] != "DrivingCalibration" or receipt["schema_version"] != 1 or receipt["scene"] != scene
+                or receipt["dataset"] != frames[0][1]["dataset"] or receipt["manifest_sha256"] != input_hash
+                or sha256(base.read_bytes()).hexdigest() != receipt["base_sha256"]):
+            raise ValueError("The calibration profile does not belong to this recording and label set.")
+        label_root = base.parent
+    labels = label_root / "labels" / scene
+    support = observation_support(labels / "tracklets.jsonl")
+    scored = []
+    timings = {model: [] for model in models}
+    digest = sha256()
+    for index, row in frames:
+        token = row["frame"]
+        if Path(token).name != token or token in (".", ".."):
+            raise ValueError("Expected a single frame identifier for reference labels.")
+        pose = np.asarray(row["world_from_lidar"])
+        ego = np.asarray(row["world_from_ego"])[:2, 3].tolist()
+        refs = reference_labels(labels / token / "scene.json", row, support, pose, digest)
+        values = dict(index=index, scene=scene, timestamp_ns=row["timestamp_ns"], ego=ego, gt=refs)
+        for model, (folder, _, _, _) in models.items():
+            values[model], elapsed = load_predictions(folder, row, index, pose, run_digests[model])
+            timings[model].append(elapsed)
+        if refs is not None:
+            scored.append(values)
+    if not scored:
+        raise ValueError("This recording has no original 3D reference labels to score.")
+    details = {model: dict(label=MODELS[model], directory=str(folder), provider=provider,
+                           lidar_cache_hits=lidar_hits, camera_cache_hits=camera_hits,
+                           sha256=run_digests[model].hexdigest(),
+                           p50_ms=float(np.percentile(timings[model], 50)), p95_ms=float(np.percentile(timings[model], 95)))
+               for model, (folder, provider, lidar_hits, camera_hits) in models.items()}
+    return dict(type="DrivingEvaluation", schema_version=1, scene=scene, dataset=frames[0][1]["dataset"],
+                manifest_sha256=input_hash, recording_frames=len(frames), reference_frames=len(scored),
+                reference_sha256=digest.hexdigest(), models=details, gate_m=2.0, frames=scored)
+
+
+def scores(data):
+    rows = data.pop("frames")
+    data["scores"] = {}
+    for radius in RANGES_M:
+        summaries = {}
+        for model in data["models"]:
+            counts = {}
+            overall = evaluate(rows, model, radius, frame_counts=counts)
+            by_class = {}
+            for category in CLASSES:
+                selected = [{**row, "gt": [obj for obj in row["gt"] if obj["kind"] == category],
+                             model: [obj for obj in row[model] if obj["kind"] == category]} for row in rows]
+                results = evaluate(selected, model, radius)
+                by_class[category] = {key: results[key] for key in COUNTS}
+            review = [dict(frame_index=row["index"], **counts[position]) for position, row in enumerate(rows)]
+            review.sort(key=lambda item: (-(item["missed"] + item["false_positives"]), item["frame_index"]))
+            summaries[model] = {**{key: overall[key] for key in COUNTS}, "classes": by_class,
+                                "cases": review, "id_switches": [dict(before=rows[item["before"]]["index"],
+                                    after=rows[item["index"]]["index"], old_id=item["old_id"], new_id=item["id"])
+                                    for item in overall["events"] if item["switched"]]}
+            if "uncertainty" in overall:
+                uncertainty = overall["uncertainty"]
+                summaries[model]["uncertainty"] = {**uncertainty, "events": [
+                    dict(frame_index=rows[event["index"]]["index"], track_id=event["id"],
+                         coasting=event["coasting"], error_m=event["error_m"], normalized_squared_error=event["nees"])
+                    for event in uncertainty["events"]]}
+        data["scores"][str(radius)] = summaries
+    return data
+
+
+def write_json(file, data):
+    file.write_text(json.dumps(data, allow_nan=False, separators=(",", ":")) + "\n", encoding="utf-8")
+
+
+def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--score-worker":
+        file = Path(sys.argv[2])
+        write_json(file, scores(read_json(file)))
+        return
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("recording", type=Path)
+    parser.add_argument("--scene", required=True)
+    parser.add_argument("--run", type=Path, action="append", required=True)
+    parser.add_argument("--runtime-root", type=Path, required=True)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    try:
+        if __package__:
+            from .tracking_evaluation import TRACK_EVAL, scoring_python
+        else:
+            from tracking_evaluation import TRACK_EVAL, scoring_python
+        data = gather(args.recording.resolve(), args.scene, [path.resolve() for path in args.run])
+        data["trackeval"] = TRACK_EVAL
+        python = scoring_python(args.runtime_root / ("trackeval-" + TRACK_EVAL))
+        args.output.parent.mkdir(parents=True, exist_ok=True)
+        with TemporaryDirectory(dir=args.output.parent) as temporary:
+            output = Path(temporary) / "result"
+            output.mkdir()
+            file = output / "report.json"
+            write_json(file, data)
+            subprocess.run([python, "-EsBu", Path(__file__).resolve(), "--score-worker", file], check=True)
+            output.rename(args.output)
+    except (OSError, ValueError, KeyError, TypeError, subprocess.CalledProcessError) as error:
+        parser.exit(1, f"Driving evaluation: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

@@ -1,4 +1,5 @@
 #include "boreas_examples_ui.hpp"
+#include "perception/runtime_paths.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/training_job.hpp>
@@ -7,18 +8,6 @@
 #include <string>
 
 namespace perception {
-namespace {
-std::filesystem::path Python()
-{
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? std::filesystem::path(configured) : std::filesystem::u8path(PERCEPTION_PYTHON);
-}
-}
-
 void DrawBoreasInstall(const std::filesystem::path& datasets)
 {
   static lidar_viewer::TrainingJob install;
@@ -35,8 +24,8 @@ void DrawBoreasInstall(const std::filesystem::path& datasets)
     install_error.clear();
     try {
       std::filesystem::create_directories(datasets);
-      install.StartCommand({Python().u8string(), "-u",
-                            (std::filesystem::u8path(PERCEPTION_TOOLS) / "boreas_imu.py").u8string(),
+      install.StartCommand({perception::PythonExecutable().u8string(), "-u",
+                            (perception::ToolsDirectory() / "boreas_imu.py").u8string(),
                             output.u8string(), "--cache", (datasets / "boreas-multisession-raw").u8string(), "--install"},
                            datasets / "boreas-revisit-install.log");
     } catch (const std::exception& problem) {

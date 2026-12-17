@@ -1,4 +1,5 @@
 #include "session_detection_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "session_detector_models.hpp"
 #include "camera_lidar_preview.hpp"
 #include "loop_maps_ui.hpp"
@@ -84,16 +85,6 @@ bool Installed(std::size_t model)
 {
   const auto found = dialog.installations.find(models[model].id);
   return found != dialog.installations.end() && found->second != DetectorModelInstallation::Missing;
-}
-
-fs::path Python()
-{
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
 }
 
 std::optional<double> Metric(const json& row, const char* name)
@@ -241,10 +232,10 @@ void StartDetection(const fs::path& directory)
 {
   dialog.job = QueueDirectory(directory);
   fs::create_directories(dialog.job);
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "session_queue.py";
+  const auto script = perception::ToolsDirectory() / "session_queue.py";
   const auto runner = lidar_viewer::ExecutablePath();
   if (!fs::is_regular_file(script) || runner.empty()) throw std::runtime_error("The detection helper is missing from this build.");
-  std::vector<std::string> command{Python().u8string(), "-u", script.u8string(),
+  std::vector<std::string> command{perception::PythonExecutable().u8string(), "-u", script.u8string(),
     dialog.session->manifest.parent_path().u8string(), "--model", models[dialog.model].id,
     "--score", std::to_string(dialog.score), "--queue", dialog.job.u8string(),
     "--runner", runner.u8string(), "--python-root", dialog.python_root.u8string(),
@@ -425,7 +416,7 @@ void ReviewFrame(std::size_t frame, const DetectionRun& run)
 {
   OpenLabelReview(dialog.session, frame, run.directory / "labels",
                   run.scored ? LocalSessionLabels(*dialog.session) : fs::path{});
-  ImGui::CloseCurrentPopup();
+  CloseWorkspacePage();
 }
 
 void DrawRun(const DetectionRun& run)
@@ -455,12 +446,12 @@ void DrawRun(const DetectionRun& run)
     SameLineIfFits("Review tracks…");
     if (ImGui::Button("Review tracks…")) {
       OpenNuScenesTrackReview(dialog.session, dialog.frame, run.directory);
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
     }
   }
   if (ImGui::Button("Export reviewed frames…")) {
     OpenReviewedSceneExport(dialog.session, run.directory / "labels", Scene());
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   SameLineIfFits("Copy result folder");
   if (ImGui::Button("Copy result folder")) ImGui::SetClipboardText(run.directory.u8string().c_str());
@@ -513,7 +504,7 @@ void DrawSceneDetection(const fs::path& cache)
   if (!dialog.session) return;
   const auto directory = cache / Scene();
   if (std::exchange(dialog.show, false)) {
-    ImGui::OpenPopup("Scene processing");
+    OpenWorkspacePage("Scene processing");
     try {
       if (!cache.empty()) {
         dialog.job = QueueDirectory(cache);
@@ -544,19 +535,7 @@ void DrawSceneDetection(const fs::path& cache)
       dialog.error = error.what();
     }
   }
-  const auto* viewport = ImGui::GetMainViewport();
-  const float available_width = std::max(1.f, viewport->WorkSize.x - 24.f);
-  const float available_height = std::max(1.f, viewport->WorkSize.y - 24.f);
-  const bool resized = dialog.viewport_size.x != viewport->WorkSize.x || dialog.viewport_size.y != viewport->WorkSize.y;
-  dialog.viewport_size = viewport->WorkSize;
-  ImGui::SetNextWindowPos(viewport->GetCenter(), resized ? ImGuiCond_Always : ImGuiCond_Appearing, {.5f, .5f});
-  ImGui::SetNextWindowSizeConstraints({std::min(495.f, available_width), 0.f},
-                                      {std::min(570.f, available_width), available_height});
-  if (!ImGui::BeginPopupModal("Scene processing", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return;
-  const auto position = ImGui::GetWindowPos(), size = ImGui::GetWindowSize();
-  const auto left = viewport->WorkPos.x + 12.f, top = viewport->WorkPos.y + 12.f;
-  ImGui::SetWindowPos({std::clamp(position.x, left, std::max(left, left + available_width - size.x)),
-                       std::clamp(position.y, top, std::max(top, top + available_height - size.y))});
+  if (!BeginWorkspacePage("Scene processing")) return;
   try {
     PollDetection();
     std::set<std::string> input_scenes;
@@ -599,7 +578,7 @@ void DrawSceneDetection(const fs::path& cache)
       }
       ImGui::EndDisabled();
       SameLineIfFits("Close");
-      if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+      if (ImGui::Button("Close")) CloseWorkspacePage();
       if (dialog.cancelled) ImGui::TextDisabled("%s", dialog.progress.c_str());
     }
     DrawQueue();
@@ -610,7 +589,7 @@ void DrawSceneDetection(const fs::path& cache)
             : "Open 3D maps " + std::to_string(i + 1) + "…";
         if (ImGui::Button(label.c_str())) {
           OpenSavedLoopMaps(dialog.map_reports[i]);
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
           break;
         }
       }
@@ -618,7 +597,7 @@ void DrawSceneDetection(const fs::path& cache)
     }
     if (!dialog.running && !dialog.road_report.empty() && ImGui::Button("Review road labels…")) {
       OpenCameraLidarPreview(dialog.session, dialog.frame, {}, {}, dialog.road_report);
-      ImGui::CloseCurrentPopup();
+      CloseWorkspacePage();
     }
     DrawApprovedBundles();
     if (!dialog.running && dialog.result) DrawRun(*dialog.result);
@@ -626,6 +605,6 @@ void DrawSceneDetection(const fs::path& cache)
     dialog.error = error.what();
   }
   if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

@@ -2,6 +2,7 @@
 #include "perception/industrial.hpp"
 #include "perception/session.hpp"
 #include "camera_lidar_preview.hpp"
+#include "driving_studio_ui.hpp"
 #include "navsim_review_ui.hpp"
 #include "surround_tracking_ui.hpp"
 #include "occtrack360_ui.hpp"
@@ -18,20 +19,37 @@
 
 #include <GLFW/glfw3.h>
 #include <imgui.h>
+#include <imgui_impl_glfw.h>
+#include <imgui_impl_opengl3.h>
 #include <algorithm>
-#include <cfloat>
 #include <cstdint>
 #include <exception>
 #include <utility>
 
+int RunVisionWorkspace(int argc, char** argv);
+int RunLidarWorkspace(int argc, char** argv);
+
 namespace perception {
 namespace {
-struct WindowPosition { int x, y, width, height; bool maximized; };
-
-std::optional<WindowPosition> last_window;
-std::optional<Workspace> next_workspace;
+struct WorkspacePage { std::string name; Workspace owner; };
+struct ViewCallbacks {
+  const std::function<void()>& bind_input;
+  const std::function<void()>& draw_frame;
+};
+GLFWwindow* studio_window{};
+std::array<const ViewCallbacks*, 2> views{};
+std::optional<Workspace> bound_input;
+Workspace active_backend = Workspace::Vision;
+Workspace native_backend = Workspace::Vision;
+std::optional<StudioView> requested_view;
+std::optional<Workspace> requested_session;
 bool open_lidar_examples{};
-std::string switch_error;
+bool open_elevator_examples{};
+std::string view_error;
+std::optional<WorkspacePage> current_page;
+std::vector<WorkspacePage> page_history;
+std::optional<WorkspacePage> requested_page;
+bool page_drawn{}, drawing_page{};
 
 ImVec4 Color(std::uint32_t rgb)
 {
@@ -39,17 +57,134 @@ ImVec4 Color(std::uint32_t rgb)
           static_cast<float>(rgb & 255) / 255.f, 1.f};
 }
 
-void SwitchTo(Workspace workspace)
+Workspace Owner(StudioView view)
 {
-  auto* window = glfwGetCurrentContext();
-  WindowPosition position{};
-  glfwGetWindowPos(window, &position.x, &position.y);
-  glfwGetWindowSize(window, &position.width, &position.height);
-  position.maximized = glfwGetWindowAttrib(window, GLFW_MAXIMIZED) == GLFW_TRUE;
-  last_window = position;
-  next_workspace = workspace;
-  glfwSetWindowShouldClose(window, GLFW_TRUE);
+  return view == StudioView::PointClouds || view == StudioView::Mapping || view == StudioView::Samples
+    ? Workspace::Lidar : Workspace::Vision;
 }
+
+const ViewCallbacks*& Callbacks(Workspace workspace)
+{
+  return views[workspace == Workspace::Vision ? 0 : 1];
+}
+
+void BindInput(Workspace workspace, const ViewCallbacks& callbacks)
+{
+  if (bound_input == workspace) return;
+  if (bound_input) ImGui_ImplGlfw_RestoreCallbacks(studio_window);
+  glfwSetWindowUserPointer(studio_window, nullptr);
+  glfwSetKeyCallback(studio_window, nullptr);
+  glfwSetMouseButtonCallback(studio_window, nullptr);
+  glfwSetCursorPosCallback(studio_window, nullptr);
+  glfwSetScrollCallback(studio_window, nullptr);
+  glfwSetDropCallback(studio_window, nullptr);
+  callbacks.bind_input();
+  ImGui_ImplGlfw_InstallCallbacks(studio_window);
+  ImGui::GetIO().ClearInputKeys();
+  bound_input = workspace;
+}
+}
+
+void OpenWorkspacePage(std::string_view name)
+{
+  OpenWorkspacePage(name, active_backend);
+}
+
+void OpenWorkspacePage(std::string_view name, Workspace owner)
+{
+  if (name.empty() || (WorkspacePageActive(name) && current_page->owner == owner)) return;
+  if (drawing_page) {
+    requested_page = WorkspacePage{std::string(name), owner};
+    return;
+  }
+  if (current_page) page_history.push_back(std::move(*current_page));
+  current_page = WorkspacePage{std::string(name), owner};
+}
+
+void CloseWorkspacePage()
+{
+  if (drawing_page) {
+    if (!requested_page) requested_page = WorkspacePage{{}, active_backend};
+    return;
+  }
+  if (page_history.empty()) current_page.reset();
+  else {
+    current_page = std::move(page_history.back());
+    page_history.pop_back();
+  }
+}
+
+void ReturnToNativeWorkspace()
+{
+  current_page.reset();
+  page_history.clear();
+  requested_page.reset();
+}
+
+bool WorkspacePageActive()
+{
+  return current_page.has_value();
+}
+
+bool WorkspacePageActive(std::string_view name)
+{
+  return current_page && current_page->name == name;
+}
+
+bool BeginWorkspacePage(std::string_view name)
+{
+  if (page_drawn || !WorkspacePageActive(name)) return false;
+  page_drawn = drawing_page = true;
+  ImGui::PushID(name.data(), name.data() + name.size());
+  const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput &&
+                      !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
+  if (ImGui::SmallButton("Back") || escape) CloseWorkspacePage();
+  ImGui::SetItemTooltip("Previous workspace page (Esc)");
+  ImGui::SameLine();
+  ImGui::TextUnformatted(name.data(), name.data() + name.size());
+  ImGui::Separator();
+  ImGui::BeginChild("##Workspace page", {0.f, 0.f}, ImGuiChildFlags_None);
+  return true;
+}
+
+void EndWorkspacePage()
+{
+  ImGui::EndChild();
+  ImGui::PopID();
+  drawing_page = false;
+}
+
+bool DrawWorkspacePage(Workspace current, bool busy)
+{
+  page_drawn = false;
+  if (const auto session_workspace = DrawSessionDialog(current, busy)) {
+    OpenStudioView(*session_workspace == Workspace::Vision ? StudioView::Camera : StudioView::PointClouds);
+    requested_session = session_workspace;
+  }
+  industrial::DrawWindow();
+  return page_drawn || WorkspacePageActive();
+}
+
+void DrawWorkspacePageFallback()
+{
+  if (!current_page || !BeginWorkspacePage(current_page->name)) return;
+  ImGui::TextDisabled("Open this tool from its recording or results to show its controls.");
+  EndWorkspacePage();
+}
+
+bool DrawLidarWorkspacePage(float header_bottom, bool busy, const std::function<void()>& draw_native_page)
+{
+  const auto size = ImGui::GetIO().DisplaySize;
+  ImGui::SetNextWindowPos({0.f, header_bottom}, ImGuiCond_Always);
+  ImGui::SetNextWindowSize({size.x, std::max(1.f, size.y - header_bottom)}, ImGuiCond_Always);
+  auto flags = ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings;
+  if (!WorkspacePageActive() && !requested_page) flags |= ImGuiWindowFlags_NoBackground | ImGuiWindowFlags_NoInputs;
+  ImGui::Begin("##LiDAR workspace content", nullptr, flags);
+  const bool drawn = DrawWorkspacePage(Workspace::Lidar, busy);
+  draw_native_page();
+  DrawWorkspacePageFallback();
+  ImGui::End();
+  return drawn || page_drawn || WorkspacePageActive();
 }
 
 void ApplyWorkspaceControlStyle(ImGuiStyle& style, Workspace workspace)
@@ -105,17 +240,8 @@ void SameLineIfFits(const char* next_label)
 
 GLFWwindow* CreateWindow(int width, int height)
 {
-  if (last_window) {
-    width = last_window->width;
-    height = last_window->height;
-  }
-  auto* window = glfwCreateWindow(width, height, "Perception Studio", nullptr, nullptr);
-  if (window && last_window) {
-    glfwSetWindowPos(window, last_window->x, last_window->y);
-    if (last_window->maximized) glfwMaximizeWindow(window);
-    glfwFocusWindow(window);
-  }
-  return window;
+  if (!studio_window) studio_window = glfwCreateWindow(width, height, "Perception Studio", nullptr, nullptr);
+  return studio_window;
 }
 
 void ReleaseWorkspaceImages()
@@ -125,6 +251,7 @@ void ReleaseWorkspaceImages()
   industrial::ReleaseMaskPreview();
   ReleaseLabelReviewImages();
   ReleaseCameraLidarPreviewImages();
+  ReleaseDrivingStudio();
   CancelPreparedVisionFrameRequest();
   ReleaseNavsimReviewImages();
   ReleaseSurroundTracking();
@@ -138,116 +265,124 @@ void ReleaseWorkspaceImages()
   ReleaseVectorMapReview();
 }
 
-void ReleaseGraphics()
+void FinishStudioWindow()
 {
-  if (next_workspace) glfwDefaultWindowHints();
-  else glfwTerminate();
+  if (!studio_window) return;
+  ReleaseWorkspaceImages();
+  if (ImGui::GetCurrentContext()) {
+    if (ImGui::GetIO().BackendRendererUserData) ImGui_ImplOpenGL3_Shutdown();
+    if (ImGui::GetIO().BackendPlatformUserData) ImGui_ImplGlfw_Shutdown();
+    ImGui::DestroyContext();
+  }
+  glfwDestroyWindow(std::exchange(studio_window, nullptr));
+  glfwTerminate();
 }
 
-void DrawWorkspaceSwitch(Workspace current, bool busy)
+void RunWorkspaceFrames(Workspace workspace, const std::function<void()>& bind_input,
+                        const std::function<void()>& draw_frame)
 {
-  const bool vision = current == Workspace::Vision;
-  const auto next = vision ? Workspace::Lidar : Workspace::Vision;
-  const char* next_name = vision ? "LiDAR" : "Vision";
-  const auto& io = ImGui::GetIO();
-  bool confirm = !busy && !io.WantTextInput && io.KeyCtrl && io.KeyShift && ImGui::IsKeyPressed(ImGuiKey_K, false);
-  const bool inline_analysis = vision || ImGui::GetContentRegionAvail().x >= ImGui::GetFontSize() * 65.f;
-  const auto draw_tools = [&] {
-    if (!inline_analysis && ImGui::MenuItem("Trajectory analysis")) OpenTrajectoryAnalysis();
-    DrawSessionMenu(busy);
-    if (vision && ImGui::BeginMenu("Driving models")) {
-      DrawNavsimReviewMenu(busy);
-      DrawWaymaxReviewMenu(busy);
-      DrawStrideReviewMenu(!busy);
-      DrawDriveMaReviewMenu(!busy);
-      ImGui::EndMenu();
+  const bool first_view = !views[0] && !views[1];
+  if (first_view) {
+    native_backend = workspace;
+    if (current_page) current_page->owner = workspace;
+  }
+  const ViewCallbacks callbacks{bind_input, draw_frame};
+  auto& slot = Callbacks(workspace);
+  slot = &callbacks;
+  struct Registration {
+    const ViewCallbacks*& slot;
+    ~Registration() { slot = nullptr; }
+  } registration{slot};
+
+  while (!glfwWindowShouldClose(studio_window)) {
+    if (auto target = std::exchange(requested_page, std::nullopt)) {
+      if (target->name.empty()) CloseWorkspacePage();
+      else OpenWorkspacePage(target->name, target->owner);
     }
-    if (vision && ImGui::BeginMenu("Occupancy and vector maps")) {
-      DrawOccupancyReviewMenu(busy);
-      DrawOccupancyForecastMenu(!busy);
-      DrawVectorMapReviewMenu(busy);
-      ImGui::EndMenu();
+    active_backend = current_page ? current_page->owner : native_backend;
+    if (const auto* view = Callbacks(active_backend)) {
+      BindInput(active_backend, *view);
+      view->draw_frame();
+      continue;
     }
+    // The second viewer registers its callbacks with the same window and runs
+    // the shared loop while both viewers' recording and renderer state is live.
+    char app[] = "perception_studio";
+    char* args[]{app, nullptr};
+    const auto entry = active_backend == Workspace::Vision ? RunVisionWorkspace : RunLidarWorkspace;
+    if (entry(1, args) == 0) return;
+    view_error = "The selected viewer could not be initialized. See the application log for details.";
+    requested_view.reset();
+    requested_session.reset();
+    native_backend = workspace;
+    ReturnToNativeWorkspace();
+  }
+}
+
+void OpenStudioView(StudioView view)
+{
+  requested_view = view;
+  native_backend = Owner(view);
+  ReturnToNativeWorkspace();
+}
+
+std::optional<StudioView> TakeStudioViewRequest(Workspace workspace)
+{
+  if (requested_view && Owner(*requested_view) == workspace) return std::exchange(requested_view, std::nullopt);
+  return {};
+}
+
+bool TakeStudioSessionRequest(Workspace workspace)
+{
+  if (requested_session != workspace) return false;
+  requested_session.reset();
+  return true;
+}
+
+void DrawStudioNavigation(StudioView view)
+{
+  const auto button = [](const char* label, bool selected) {
+    return selected ? PrimaryAction(label) : ImGui::Button(label);
   };
-
-  // Leave room for the viewer tabs on small windows and at large UI scales.
-  const bool compact = ImGui::GetContentRegionAvail().x < ImGui::GetFontSize() * 56.f;
-  const char* current_name = vision ? "Vision" : "LiDAR";
-  ImGui::BeginDisabled(busy);
-  ImGui::SetNextWindowSizeConstraints({compact ? 215.f : 150.f, 0.f}, {FLT_MAX, FLT_MAX});
-  const char* label = compact ? (vision ? "Vision tools" : "LiDAR tools") : current_name;
-  if (ImGui::BeginCombo("##Workspace", label, ImGuiComboFlags_WidthFitPreview)) {
-    ImGui::MenuItem(current_name, nullptr, true, false);
-    confirm |= ImGui::MenuItem(next_name, "Ctrl+Shift+K");
-    if (compact) {
-      ImGui::Separator();
-      draw_tools();
-    }
-    ImGui::EndCombo();
+  const auto tab = [&](const char* label, StudioView target) {
+    SameLineIfFits(label);
+    if (button(label, !WorkspacePageActive() && view == target)) OpenStudioView(target);
+  };
+  if (button("Driving perception", WorkspacePageActive("Driving perception"))) OpenDrivingStudio();
+  tab("Camera", StudioView::Camera);
+  tab("Point clouds", StudioView::PointClouds);
+  tab("Mapping", StudioView::Mapping);
+  SameLineIfFits("Tools");
+  const bool open_tools = button("Tools", WorkspacePageActive("Workspace tools"));
+  ImGui::SetItemTooltip("Search all tools (Ctrl+K)");
+  if (open_tools || (!ImGui::GetIO().WantTextInput && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_K, ImGuiInputFlags_RouteGlobal)))
+    OpenWorkspacePage("Workspace tools");
+  if (ImGui::GetIO().DisplaySize.x >= 770.f) {
+    tab("Samples", StudioView::Samples);
+    ImGui::SetItemTooltip("Review point cloud labels and train models");
   }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("%s", busy ? "Finish the active operation before switching workspaces." :
-                      compact ? "Switch workspace or open tools" : "Switch workspace (Ctrl+Shift+K)");
-  if (!compact) {
+  if (!view_error.empty()) {
     ImGui::SameLine();
-    ImGui::SetNextWindowSizeConstraints({215.f, 0.f}, {FLT_MAX, FLT_MAX});
-    if (ImGui::BeginCombo("##SessionTools", "Tools", ImGuiComboFlags_WidthFitPreview)) {
-      draw_tools();
-      ImGui::EndCombo();
-    }
+    if (ImGui::SmallButton("Dismiss")) view_error.clear();
+    if (!view_error.empty()) ImGui::SetItemTooltip("%s", view_error.c_str());
   }
-  if (inline_analysis) {
-    SameLineIfFits("Trajectory analysis");
-    if (ImGui::Button("Trajectory analysis")) OpenTrajectoryAnalysis();
-    ImGui::SetItemTooltip("Compare predicted and recorded vehicle paths or inspect a simulation.");
-  }
-  ImGui::EndDisabled();
-  if (const auto session_workspace = DrawSessionDialog(current, busy)) SwitchTo(*session_workspace);
-  industrial::DrawWindow();
-  if (confirm) {
-    switch_error.clear();
-    ImGui::OpenPopup("Switch workspace");
-  }
-  if (ImGui::BeginPopupModal("Switch workspace", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-    ImGui::Text("Open the %s workspace?", next_name);
-    ImGui::TextDisabled("Save results you want to keep before switching.");
-    ImGui::BeginDisabled(busy);
-    if (PrimaryAction("Open")) {
-      try {
-        WorkspaceSessionInput(next);
-        SwitchTo(next);
-        ImGui::CloseCurrentPopup();
-      } catch (const std::exception& problem) {
-        switch_error = problem.what();
-      }
-    }
-    ImGui::SetItemDefaultFocus();
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
-    if (!switch_error.empty()) {
-      ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + 420.f);
-      ImGui::TextUnformatted(switch_error.c_str());
-      ImGui::PopTextWrapPos();
-    }
-    ImGui::EndPopup();
-  }
-}
-
-std::optional<Workspace> TakeNextWorkspace()
-{
-  return std::exchange(next_workspace, std::nullopt);
-}
-
-bool WorkspaceSwitchPending(Workspace workspace)
-{
-  return next_workspace == workspace;
 }
 
 void OpenLidarExamples()
 {
   open_lidar_examples = true;
-  SwitchTo(Workspace::Lidar);
+  OpenWorkspacePage("LiDAR recordings", Workspace::Lidar);
+}
+
+void OpenElevatorLioExamples()
+{
+  open_elevator_examples = true;
+  OpenLidarExamples();
+}
+
+bool TakeElevatorLioExamplesRequest()
+{
+  return std::exchange(open_elevator_examples, false);
 }
 
 bool TakeLidarExamplesRequest()

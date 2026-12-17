@@ -623,12 +623,13 @@ std::optional<AvmTimelinePick> AvmScanPopup(const fs::path &home, const fs::path
     range = {1,count,std::max(1,(count+119)/120)};
   }
   avmScan.Latest(scans);
+  static bool expanded = false;
   SameLineIfFits("Sequence scan…");
   if (ImGui::Button("Sequence scan…"))
-    ImGui::OpenPopup("Camera alignment sequence");
-  const auto viewport = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(680.f,viewport.x-28),0}, ImGuiCond_Always);
-  if (!ImGui::BeginPopup("Camera alignment sequence")) return {};
+    expanded = !expanded;
+  if (!expanded) return {};
+  ImGui::PushID("Camera alignment sequence");
+  ImGui::SeparatorText("Camera alignment sequence");
   std::optional<AvmTimelinePick> pick;
   try {
     if (avmScan.job.Active()) {
@@ -662,12 +663,12 @@ std::optional<AvmTimelinePick> AvmScanPopup(const fs::path &home, const fs::path
         avmScan.report.at("input_digest") == report.at("input_digest")) {
       ImGui::Separator();
       pick = DrawAvmTimeline(avmScan.report,avmScan.index,busy);
-      if (pick) ImGui::CloseCurrentPopup();
+      if (pick) expanded = false;
     }
   } catch (const std::exception& error) {
     ImGui::TextWrapped("%s",error.what());
   }
-  ImGui::EndPopup();
+  ImGui::PopID();
   return pick;
 }
 
@@ -690,11 +691,12 @@ void RegisteredAvmPopup(const fs::path& runs, const Json& recording, bool busy)
     registeredAvm.error.clear();
   }
   registeredAvm.Latest(runs);
+  static bool expanded = false;
   SameLineIfFits("Map from poses");
-  if (ImGui::Button("Map from poses")) ImGui::OpenPopup("Registered LiDAR map");
-  const auto viewport = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(700.f,viewport.x-28),0},ImGuiCond_Always);
-  if (!ImGui::BeginPopup("Registered LiDAR map")) return;
+  if (ImGui::Button("Map from poses")) expanded = !expanded;
+  if (!expanded) return;
+  ImGui::PushID("Registered LiDAR map");
+  ImGui::SeparatorText("Registered LiDAR map");
   try {
     if (registeredAvm.job.Active()) {
       const auto progress = registeredAvm.job.SurroundProgress();
@@ -744,7 +746,7 @@ void RegisteredAvmPopup(const fs::path& runs, const Json& recording, bool busy)
   } catch (const std::exception& error) {
     ImGui::TextWrapped("%s",error.what());
   }
-  ImGui::EndPopup();
+  ImGui::PopID();
 }
 
 void ParkOccOccupancyPopup(const fs::path& home, const Json& recording, bool busy)
@@ -766,16 +768,17 @@ void ParkOccOccupancyPopup(const fs::path& home, const Json& recording, bool bus
       occupancy.error = problem.what();
     }
   };
+  static bool expanded = false;
   SameLineIfFits("Occupancy labels");
   ImGui::BeginDisabled(busy);
   if (ImGui::Button("Occupancy labels")) {
-    ImGui::OpenPopup("ParkOcc labels and LiDAR");
+    expanded = !expanded;
     if (!matched && !occupancy.job.Active()) start(false);
   }
   ImGui::EndDisabled();
-  const auto viewport = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(740.f, viewport.x-28), 0}, ImGuiCond_Always);
-  if (!ImGui::BeginPopup("ParkOcc labels and LiDAR")) return;
+  if (!expanded) return;
+  ImGui::PushID("ParkOcc labels and LiDAR");
+  ImGui::SeparatorText("ParkOcc labels and LiDAR");
   ImGui::Text("ParkOcc · Scene 25 · Scan %d", recording.at("geometry").at("recorded_frame").get<int>());
   if (occupancy.job.Active()) {
     occupancy.Start("", "Loading occupancy labels and comparing LiDAR…");
@@ -800,7 +803,7 @@ void ParkOccOccupancyPopup(const fs::path& home, const Json& recording, bool bus
       ImGui::TextWrapped("%s", problem.what());
     }
   }
-  ImGui::EndPopup();
+  ImGui::PopID();
 }
 
 void ParkOccCameraPopup(const fs::path& home, const Json& recording, bool busy)
@@ -818,16 +821,17 @@ void ParkOccCameraPopup(const fs::path& home, const Json& recording, bool busy)
                                                         digest.get<std::string>());
     } catch (const std::exception& problem) { cameraProjection.error = problem.what(); }
   };
+  static bool expanded = false;
   SameLineIfFits("Camera projection");
   ImGui::BeginDisabled(busy);
   if (ImGui::Button("Camera projection")) {
-    ImGui::OpenPopup("ParkOcc camera and LiDAR");
+    expanded = !expanded;
     if (!matched && !cameraProjection.job.Active()) start();
   }
   ImGui::EndDisabled();
-  const auto viewport = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(920.f, viewport.x-28), 0}, ImGuiCond_Always);
-  if (!ImGui::BeginPopup("ParkOcc camera and LiDAR")) return;
+  if (!expanded) return;
+  ImGui::PushID("ParkOcc camera and LiDAR");
+  ImGui::SeparatorText("ParkOcc camera and LiDAR");
   ImGui::Text("ParkOcc · Scene 25 · Scan %d", recording.at("geometry").at("recorded_frame").get<int>());
   if (cameraProjection.job.Active()) {
     cameraProjection.Start("", "Preparing camera masks and projecting LiDAR…");
@@ -839,7 +843,7 @@ void ParkOccCameraPopup(const fs::path& home, const Json& recording, bool busy)
     DrawParkOccLabelExport(home, recording);
     if (result.value("label_previews", false)) DrawParkOccLabelPreview(cameraProjection.result);
   }
-  ImGui::EndPopup();
+  ImGui::PopID();
 }
 
 void AvmAlignment(const fs::path &home)
@@ -1254,13 +1258,13 @@ void VehicleAxes(const fs::path &home, const fs::path &source, const AxisCamera 
 void ProfileButton(const fs::path &home, bool busy)
 {
   const bool active = serialCpu.job.Active() || autoCpu.job.Active();
+  static bool expanded = false;
   SameLineIfFits("Profile CPU");
   if (ImGui::Button(active ? "Profiling…" : "Profile CPU"))
-    ImGui::OpenPopup("CPU profile");
-  ImGui::SetNextWindowSize({std::min(605.f, ImGui::GetMainViewport()->WorkSize.x - 30), 0},
-                           ImGuiCond_Always);
-  if (!ImGui::BeginPopup("CPU profile"))
-    return;
+    expanded = !expanded;
+  if (!expanded) return;
+  ImGui::PushID("CPU profile");
+  ImGui::SeparatorText("CPU profile");
   ImGui::TextWrapped("nuScenes Mini · 30 groups, each with 6 images and one scan. "
                      "YOLOX-s runs without cached detections, followed by LiDAR fusion and a Kalman filter.");
   serialCpu.Latest(home);
@@ -1288,8 +1292,8 @@ void ProfileButton(const fs::path &home, bool busy)
       ImGui::TextWrapped("%s", r->error.c_str());
   CompareProfiles(serialCpu.report, autoCpu.report);
   if (ImGui::Button("Close"))
-    ImGui::CloseCurrentPopup();
-  ImGui::EndPopup();
+    expanded = false;
+  ImGui::PopID();
 }
 
 void Poll()

@@ -22,6 +22,7 @@ struct FusionBox {
   bool false_positive{};
   std::vector<FusionCameraEvidence> camera_evidence;
   std::optional<FusionBoxMatch> match;
+  bool camera_recovered{};
 };
 
 struct FusionSource {
@@ -93,6 +94,7 @@ bool IsNuScenesOfficialEvaluation(const std::filesystem::path& path);
 std::shared_ptr<const FusionReport> ReadFusionReport(const std::filesystem::path& path);
 std::optional<FusionResults> FindFusionResults(const FusionReport& report, const SessionFrame& frame);
 const FusionSummary* GetFusionSummary(const FusionReport& report);
+bool HasCameraRecoveryCandidates(const FusionReport& report);
 std::optional<float> Argoverse2RescoreThreshold(const FusionReport& report, const std::filesystem::path& folder);
 const FusionDetectionResult* FindFusionDetector(const FusionResults& results, FusionDetector detector);
 std::vector<FusionBox> FindFusionIssues(const FusionResults& results, const FusionIssueFilter& filter);

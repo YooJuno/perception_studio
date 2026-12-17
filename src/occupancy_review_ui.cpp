@@ -30,9 +30,8 @@ Json report;
 std::size_t selected{};
 enum class View { Grid, Camera, Alignment };
 View view = View::Grid;
-bool show{}, follow = true, dirty{}, was_compact{};
+bool show{}, follow = true, dirty{};
 double refreshed{};
-ImVec2 previous_size{};
 std::string error;
 std::unique_ptr<studio::render::Renderer> renderer;
 studio::render::Texture preview;
@@ -412,21 +411,9 @@ void DrawOccupancyReview(const fs::path& datasets)
       if (!result->path.empty()) OpenOccupancyReview(result->path);
     } catch (const std::exception& problem) { error = problem.what(); }
   }
-  if (!show) return;
-  const auto* viewport = ImGui::GetMainViewport();
-  const auto size = viewport->WorkSize;
+  if (std::exchange(show, false)) OpenWorkspacePage("Occupancy review");
   const bool compact = OccupancySetupVisible() || report.empty();
-  const bool resized = size.x != previous_size.x || size.y != previous_size.y || compact != was_compact;
-  was_compact = compact;
-  const ImVec2 limit{std::max(1.f, size.x - 24.f), std::max(1.f, size.y - 24.f)};
-  const float narrow = std::min(525.f, limit.x);
-  ImGui::SetNextWindowSizeConstraints({compact ? narrow : 0.f, 0.f}, limit);
-  ImGui::SetNextWindowPos(viewport->GetWorkCenter(), resized ? ImGuiCond_Always : ImGuiCond_FirstUseEver, {.5f, .5f});
-  if (compact) ImGui::SetNextWindowSize({narrow, 0.f}, ImGuiCond_Always);
-  else ImGui::SetNextWindowSize({std::min(1240.f, limit.x), std::min(760.f, limit.y)},
-                                resized ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
-  previous_size = size;
-  if (ImGui::Begin("Occupancy review", &show)) {
+  if (BeginWorkspacePage("Occupancy review")) {
     const auto open_folder = [] {
       if (OccupancyRunBusy() || picker.Active() || !ImGui::Button("Open review folder")) return;
       try { picker.OpenDirectory(report_path.empty() ? fs::current_path() : report_path.parent_path()); }
@@ -485,8 +472,8 @@ void DrawOccupancyReview(const fs::path& datasets)
       }
     }
     if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+    EndWorkspacePage();
   }
-  ImGui::End();
 }
 
 void ReleaseOccupancyReviewImages()

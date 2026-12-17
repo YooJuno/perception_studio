@@ -93,7 +93,7 @@ void ReviewSwitch(const std::shared_ptr<const PreparedSession>& session, const T
   OpenTrackSwitchReview(session, tracklets, TrackRevisions(),
     {scene, row.profile, row.previous_id, row.current_id, row.previous, row.current},
     [] { show = true; });
-  ImGui::CloseCurrentPopup();
+  CloseWorkspacePage();
 }
 
 void Poll(const std::shared_ptr<const PreparedSession>& session)
@@ -239,7 +239,7 @@ bool DrawSwitches(const TrackingEvaluation& result, const std::shared_ptr<const 
           ReviewSwitch(session, row);
         } else {
           open_frame(before ? row.previous : row.current, Workspace::Lidar);
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
           opened = true;
         }
       } catch (const std::exception& problem) {
@@ -277,13 +277,8 @@ void OpenTrackingEvaluation(const SessionFrame& frame, fs::path location)
 std::optional<Workspace> DrawTrackingEvaluation(const std::shared_ptr<const PreparedSession>& session, bool busy,
                                                  void (*open_frame)(std::size_t, Workspace))
 {
-  if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
-  const auto viewport = ImGui::GetMainViewport()->WorkSize;
-  const ImVec2 available(std::max(1.f, viewport.x - 24.f), std::max(1.f, viewport.y - 24.f));
-  ImGui::SetNextWindowSize({std::min(850.f, available.x), std::min(550.f, available.y)},
-                           ImGuiCond_Appearing);
-  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, available);
-  if (!ImGui::BeginPopupModal(kTitle)) return std::nullopt;
+  if (std::exchange(show, false)) OpenWorkspacePage(kTitle);
+  if (!BeginWorkspacePage(kTitle)) return std::nullopt;
   bool opened{};
   try {
     if (session) Poll(session);
@@ -306,7 +301,7 @@ std::optional<Workspace> DrawTrackingEvaluation(const std::shared_ptr<const Prep
         }
         if (static_map) {
           OpenStaticMap(scene, latest, report->metrics.at(selected).profile, data.parent_path() / "static-scenes");
-          ImGui::CloseCurrentPopup();
+          CloseWorkspacePage();
         }
         SameLineIfFits("Copy report path");
       }
@@ -349,10 +344,10 @@ std::optional<Workspace> DrawTrackingEvaluation(const std::shared_ptr<const Prep
   ImGui::BeginDisabled(job.Running());
   if (ImGui::Button("Close")) {
     picker.Cancel();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   ImGui::EndDisabled();
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return opened ? std::optional<Workspace>(Workspace::Lidar) : std::nullopt;
 }
 }

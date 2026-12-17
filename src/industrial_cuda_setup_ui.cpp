@@ -1,4 +1,5 @@
 #include "industrial_cuda_setup_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "industrial_segmentation.hpp"
 #include "perception/workspace.hpp"
 
@@ -39,9 +40,8 @@ struct Setup {
   {
     const auto cache = IndustrialCache();
     if (cache.empty()) throw std::runtime_error("Choose a writable dataset cache first.");
-    const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-    const auto python = configured && *configured ? fs::u8path(configured) : fs::u8path(PERCEPTION_PYTHON);
-    const auto script = fs::u8path(PERCEPTION_INDUSTRIAL_TOOLS) / "python/foundationpose_nvidia.py";
+    const auto python = perception::PythonExecutable();
+    const auto script = perception::ToolsDirectory() / "industrial/python/foundationpose_nvidia.py";
     fs::create_directories(cache / "foundationpose-nvidia");
     error.clear();
     check.StartCommand({python.u8string(), "-B", "-u", script.u8string(), "--cache", cache.u8string(),
@@ -78,12 +78,14 @@ bool DrawCudaSetup(bool busy, bool configured)
   return false;
 #else
   static Setup setup;
+  static bool expanded = false;
   const char* action = configured ? "Change CUDA setup…" : "Set up CUDA…";
   SameLineIfFits(action);
   ImGui::BeginDisabled(busy);
   if (ImGui::Button(action)) {
+    expanded = !expanded;
     setup.error.clear();
-    if (configured) {
+    if (expanded && configured) {
       try {
         const auto record = ReadJson(IndustrialCache() / "foundationpose-nvidia/RUNTIME.json");
         setup.source = fs::u8path(record.at("repository").get<std::string>());
@@ -94,18 +96,16 @@ bool DrawCudaSetup(bool busy, bool configured)
         setup.error = "Select both folders to replace the unreadable configuration.";
       }
     }
-    ImGui::OpenPopup(title);
   }
   ImGui::EndDisabled();
-  const auto size = ImGui::GetIO().DisplaySize;
-  const float width = std::clamp(size.x - 48, 1.f, 520.f);
-  ImGui::SetNextWindowSizeConstraints({width, 0}, {width, std::max(1.f, size.y - 48)});
-  if (!ImGui::BeginPopupModal(title, nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return false;
+  if (!expanded) return false;
+  ImGui::PushID(title);
+  ImGui::SeparatorText(title);
 
   bool ready = false;
   try { ready = setup.Poll(); }
   catch (const std::exception& e) { setup.error = e.what(); }
-  if (ready) ImGui::CloseCurrentPopup();
+  if (ready) expanded = false;
   ImGui::TextWrapped("Use an existing NVIDIA installation with the original weights and compiled CUDA extensions.");
   ImGui::BeginDisabled(setup.check.Running() || setup.picker.Active());
   try {
@@ -132,10 +132,10 @@ bool DrawCudaSetup(bool busy, bool configured)
     }
     ImGui::EndDisabled();
     SameLineIfFits("Close");
-    if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+    if (ImGui::Button("Close setup")) expanded = false;
     ImGui::EndDisabled();
   }
-  ImGui::EndPopup();
+  ImGui::PopID();
   return ready;
 #endif
 }

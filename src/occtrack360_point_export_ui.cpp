@@ -61,29 +61,27 @@ void PollOccTrack360PointExport()
 }
 
 void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, int frame, int frameCount,
-                               const std::vector<int>& rawFrames, const std::vector<int>& pairs)
+                               const std::vector<int>& rawFrames, const std::vector<int>& pairs, bool show_launcher)
 {
   constexpr auto title = "Export OccTrack360 dataset";
-  SameLineIfFits("Export dataset…");
-  ImGui::BeginDisabled(home.empty() || rawFrames.empty());
-  if (ImGui::Button("Export dataset…")) {
-    if (!job.Active()) {
-      if (pairs.empty()) kind = ExportKind::PointLabels;
-      const auto& candidates = kind == ExportKind::TrainingSamples ? pairs : rawFrames;
-      auto nearest = std::lower_bound(candidates.begin(),candidates.end(),frame);
-      if (nearest != candidates.begin() && (nearest == candidates.end() || frame-*(nearest-1) < *nearest-frame)) --nearest;
-      const int available = *nearest;
-      range = {available,available,1};
-      suggestedFrame = available == frame ? 0 : available;
+  if (show_launcher) {
+    SameLineIfFits("Export dataset…");
+    ImGui::BeginDisabled(home.empty() || rawFrames.empty());
+    if (ImGui::Button("Export dataset…")) {
+      if (!job.Active()) {
+        if (pairs.empty()) kind = ExportKind::PointLabels;
+        const auto& candidates = kind == ExportKind::TrainingSamples ? pairs : rawFrames;
+        auto nearest = std::lower_bound(candidates.begin(),candidates.end(),frame);
+        if (nearest != candidates.begin() && (nearest == candidates.end() || frame-*(nearest-1) < *nearest-frame)) --nearest;
+        const int available = *nearest;
+        range = {available,available,1};
+        suggestedFrame = available == frame ? 0 : available;
+      }
+      OpenWorkspacePage(title);
     }
-    ImGui::OpenPopup(title);
+    ImGui::EndDisabled();
   }
-  ImGui::EndDisabled();
-  const auto viewport = ImGui::GetMainViewport();
-  ImGui::SetNextWindowPos(viewport->GetCenter(),ImGuiCond_Always,{.5f,.5f});
-  const float width = std::min(viewport->WorkSize.x-26,510.f);
-  ImGui::SetNextWindowSizeConstraints({width,0.f},{width,viewport->WorkSize.y-26});
-  if (!ImGui::BeginPopupModal(title,nullptr,ImGuiWindowFlags_AlwaysAutoResize)) return;
+  if (!BeginWorkspacePage(title)) return;
   if (job.Active()) {
     const auto status = job.SurroundProgress();
     ImGui::TextUnformatted(status.empty() ? "Preparing the recordings…" : status.c_str());
@@ -155,9 +153,9 @@ void DrawOccTrack360PointExport(const fs::path& home, const fs::path& source, in
   if (ImGui::Button("Close")) {
     picker.Cancel();
     pending.reset();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 void ReleaseOccTrack360PointExport()

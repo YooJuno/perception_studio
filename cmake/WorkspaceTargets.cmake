@@ -10,6 +10,9 @@ function(perception_change source_var original replacement)
 endfunction()
 
 function(perception_workspace_target)
+  include("${PERCEPTION_ROOT}/cmake/WorkspacePageIntegration.cmake")
+  include("${PERCEPTION_ROOT}/cmake/StudioWindowIntegration.cmake")
+  include("${PERCEPTION_ROOT}/cmake/LidarMappingIntegration.cmake")
   if(PROJECT_NAME STREQUAL "vision_studio")
     set(module vision)
   else()
@@ -33,7 +36,7 @@ function(perception_workspace_target)
         set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${worker_header}")
         file(READ "${worker_header}" backend)
         perception_change(backend [=[    process_.Open(python_, {"-B", root_/"python"/"studio_worker.py"}, state_/".cache"/"worker.log");]=]
-          [=[    process_.Open(python_, {"-B", std::filesystem::u8path(PERCEPTION_VISION_INPUT_WORKER), root_/"python"},
+          [=[    process_.Open(python_, {"-B", perception::ToolsDirectory() / "vision_input_worker.py", root_/"python"},
                   state_/".cache"/"worker.log");]=])
         perception_change(backend [=[  bool busy{};
 };
@@ -201,7 +204,8 @@ class Backend {]=])
     });
   }
   void Calibration(const std::string&path) {]=])
-        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/perception/backend.hpp" CONTENT "@backend@" @ONLY)
+        file(CONFIGURE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/perception/backend.hpp"
+          CONTENT "#include \"perception/runtime_paths.hpp\"\n@backend@" @ONLY)
         include("${PERCEPTION_ROOT}/cmake/VisionDatasetGuideIntegration.cmake")
         perception_vision_dataset_guide(contents)
         include("${PERCEPTION_ROOT}/cmake/StartExamplesIntegration.cmake")
@@ -228,6 +232,7 @@ class Backend {]=])
           [=[      glfwPollEvents();auto state=backend.Get();const auto&s=*state;const auto download=downloader.Get();
       if(perception::CompletePreparedVisionFrameRequest(s.prepared_frame_finished,
           s.prepared_frame_finished==s.prepared_frame_applied)) {
+        perception::ReturnToNativeWorkspace();
         ShowInputIn(u,7,0);
         u.work_show_input=false;u.work_show_preview=false;u.open_data_panel=false;u.route_dataset=false;
         u.playing=false;u.needs_frame=false;
@@ -245,6 +250,7 @@ class Backend {]=])
             {"recording_scene",perception::IsPreparedVisionSceneInput(std::filesystem::u8path(input),std::filesystem::u8path(scene_input))}});]=])
         perception_change(contents "Text(\"VISION STUDIO\");"
           "perception::DrawWorkspaceSwitch(perception::Workspace::Vision, s.busy || s.prepared_frame_pending);")
+        perception_vision_workspace_pages(contents)
         perception_change(contents "s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};"
           "s.Colors[ImGuiCol_TextDisabled]={.56f,.64f,.73f,1};\n  perception::ApplyWorkspaceControlStyle(s, perception::Workspace::Vision);")
         perception_change(contents "  ImGui::PushStyleColor(ImGuiCol_Button,{.12f,.32f,.4f,1});\n  const bool clicked=ImGui::Button(label,size);\n  ImGui::PopStyleColor();\n  return clicked;"
@@ -253,6 +259,7 @@ class Backend {]=])
           "perception::CreateWindow(1540,920)")
         perception_change(contents "glfwDestroyWindow(window);" "perception::ReleaseWorkspaceImages(); glfwDestroyWindow(window);")
         perception_change(contents "glfwTerminate();" "perception::ReleaseGraphics();")
+        perception_vision_studio_window(contents)
       elseif(source STREQUAL "src/main.cpp")
         perception_change(contents "int main(int argc, char ** argv)" "int RunLidarWorkspace(int argc, char ** argv)")
         # The outer main has already normalized the command line to UTF-8.
@@ -281,6 +288,7 @@ class Backend {]=])
     perception::RememberNativeLidarView(studio.frames, studio.current_index, studio.loaded_source_path,
       studio.dataset_profile);
 ]=])
+        perception_lidar_workspace_pages(contents)
         perception_change(contents "  TraceUi(\"example_close\");\n  ImGui::EndDisabled();" [=[
   TraceUi("example_close");
   ImGui::EndDisabled();
@@ -350,21 +358,34 @@ class Backend {]=])
           "perception::CreateWindow(kWindowWidth, kWindowHeight)")
         perception_change(contents "glfwDestroyWindow(window);" "perception::ReleaseWorkspaceImages(); glfwDestroyWindow(window);")
         perception_change(contents "glfwTerminate();" "perception::ReleaseGraphics();")
+        perception_lidar_studio_window(contents)
       endif()
       get_filename_component(filename "${source}" NAME)
       set(generated "${CMAKE_CURRENT_BINARY_DIR}/perception/${filename}")
       file(CONFIGURE OUTPUT "${generated}" CONTENT "#include \"perception/workspace.hpp\"\n@contents@" @ONLY)
+      list(APPEND runtime_sources "${generated}")
+    elseif(module STREQUAL "lidar" AND source STREQUAL "src/viewer/panels/mapping_ui.cpp")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
+      file(READ "${original}" contents)
+      perception_lidar_mapping_entry_points(contents)
+      set(generated "${CMAKE_CURRENT_BINARY_DIR}/perception/mapping_ui.cpp")
+      file(CONFIGURE OUTPUT "${generated}" CONTENT "#include \"perception/lidar_session.hpp\"\n@contents@" @ONLY)
+      list(APPEND runtime_sources "${generated}")
+    elseif(module STREQUAL "lidar" AND source STREQUAL "src/viewer/panels/benchmark_ui.cpp")
+      set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
+      file(READ "${original}" contents)
+      perception_lidar_benchmark_page(contents)
+      set(generated "${CMAKE_CURRENT_BINARY_DIR}/perception/benchmark_ui.cpp")
+      file(CONFIGURE OUTPUT "${generated}" CONTENT "#include \"perception/workspace.hpp\"\n#include <utility>\n@contents@" @ONLY)
       list(APPEND runtime_sources "${generated}")
     else()
       list(APPEND runtime_sources "${original}")
     endif()
   endforeach()
   add_library("${runtime}" STATIC ${runtime_sources})
-  if(module STREQUAL "vision")
-    target_compile_definitions("${runtime}" PRIVATE "PERCEPTION_VISION_INPUT_WORKER=\"${PERCEPTION_ROOT}/tools/vision_input_worker.py\"")
-  endif()
   target_include_directories("${runtime}" PRIVATE "${PERCEPTION_ROOT}/include"
-    "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/viewer")
+    "${CMAKE_CURRENT_SOURCE_DIR}/src" "${CMAKE_CURRENT_SOURCE_DIR}/src/viewer"
+    "${CMAKE_CURRENT_SOURCE_DIR}/src/viewer/panels")
   foreach(property IN ITEMS COMPILE_DEFINITIONS COMPILE_OPTIONS INCLUDE_DIRECTORIES LINK_OPTIONS LINK_LIBRARIES)
     get_target_property(value "${PROJECT_NAME}" "${property}")
     if(value)

@@ -81,7 +81,7 @@ def cancelled(signum, _):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("home",type=Path)
-    parser.add_argument("--scene",choices=("intersection","street"),required=True)
+    parser.add_argument("--scene",required=True,help="Example name or AV2 Sensor validation log UUID")
     parser.add_argument("--output",type=Path,required=True)
     parser.add_argument("--limit",type=int)
     parser.add_argument("--worker",action="store_true")

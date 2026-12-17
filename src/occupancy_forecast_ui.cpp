@@ -1,4 +1,7 @@
+#include "perception/workspace.hpp"
+
 #include "occupancy_forecast_ui.hpp"
+#include "perception/runtime_paths.hpp"
 #include "fusion_report_job.hpp"
 #include "mapping_canvas.hpp"
 #include "perception/session.hpp"
@@ -58,13 +61,8 @@ Pick picking = Pick::Report;
 
 void PrepareLabels(const fs::path& datasets, const fs::path& raw)
 {
-  const auto script = fs::u8path(PERCEPTION_TOOLS) / "occ3d_inputs.py";
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  const auto python = configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
+  const auto script = perception::ToolsDirectory() / "occ3d_inputs.py";
+  const auto python = perception::PythonExecutable();
   fs::create_directories(datasets);
   const auto destination = datasets / "occ3d-mini";
   label_worker.StartCommand({python.u8string(), "-u", script.u8string(), "install", "--source",
@@ -406,8 +404,8 @@ void DrawOccupancyForecast(const std::shared_ptr<const PreparedSession>& session
 {
   try { Poll(); }
   catch (const std::exception& issue) { error = issue.what(); }
-  if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
-  if (!ImGui::IsPopupOpen(kTitle)) return;
+  if (std::exchange(show, false)) OpenWorkspacePage(kTitle);
+  if (!WorkspacePageActive(kTitle)) return;
   const auto datasets = output.empty() ? fs::path{} : output.parent_path() / "datasets";
   if (labels.empty() && !output.empty()) {
     const auto local = datasets / "occ3d-mini";
@@ -417,11 +415,9 @@ void DrawOccupancyForecast(const std::shared_ptr<const PreparedSession>& session
     const auto local = datasets / "nuscenes-mini/raw";
     if (fs::is_regular_file(local / "v1.0-mini/sample.json")) raw_mini = local;
   }
-  const auto room = ImGui::GetMainViewport()->WorkSize;
-  ImGui::SetNextWindowSize({std::min(1050.f, room.x - 24.f), std::min(775.f, room.y - 24.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle)) return;
+  if (!BeginWorkspacePage(kTitle)) return;
   ImGui::BeginDisabled(worker.Active() || !pending_labels.empty() || picker.Active());
-  if (ImGui::Button("Close")) ImGui::CloseCurrentPopup();
+  if (ImGui::Button("Close")) CloseWorkspacePage();
   ImGui::SameLine();
   try {
     if (ImGui::Button("Open report…")) {
@@ -492,7 +488,7 @@ void DrawOccupancyForecast(const std::shared_ptr<const PreparedSession>& session
   try { DrawResult(); }
   catch (const std::exception& issue) { error = issue.what(); }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 
 void ReleaseOccupancyForecastImages()

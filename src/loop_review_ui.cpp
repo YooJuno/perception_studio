@@ -35,7 +35,7 @@ bool best_only{};
 RevisitBrowser browser;
 int list_position = 1;
 bool show_anchor = true, show_query = true, aligned = true;
-ImVec2 center, pan, review_viewport_size;
+ImVec2 center, pan;
 float extent = 10.f, zoom = 1.f;
 
 const auto& Query()
@@ -240,24 +240,11 @@ void DrawLoopReview()
   const bool research = alignment || revisits;
   const char* title = alignment ? kAlignmentTitle : revisits ? kRevisitTitle : kTitle;
   const bool opening = std::exchange(open_popup, false);
-  if (opening) ImGui::OpenPopup(title);
-  if (!ImGui::IsPopupOpen(title)) return;
-  const auto* viewport = ImGui::GetMainViewport();
-  const ImVec2 available{std::max(1.f, viewport->WorkSize.x - 24.f), std::max(1.f, viewport->WorkSize.y - 24.f)};
+  if (opening) OpenWorkspacePage(title);
+  if (!WorkspacePageActive(title)) return;
   const bool examples = review && review->search && !review->search->examples.empty();
-  const bool compact = !report_job.valid() && !examples && (!review || review->candidates.empty());
-  if (compact) {
-    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
-    ImGui::SetNextWindowSize({std::min(520.f, available.x), 0.f}, ImGuiCond_Always);
-  } else if (opening || review_viewport_size.x != viewport->WorkSize.x || review_viewport_size.y != viewport->WorkSize.y) {
-    ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
-    ImGui::SetNextWindowSize({std::min(960.f, available.x), std::min(780.f, available.y)}, ImGuiCond_Always);
-    review_viewport_size = viewport->WorkSize;
-  }
-  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, available);
   const bool busy = report_job.valid() || overlay_job.valid() || LoopOptimizerBusy();
-  bool keep_open = true;
-  if (!ImGui::BeginPopupModal(title, research && !busy ? &keep_open : nullptr)) return;
+  if (!BeginWorkspacePage(title)) return;
   if (alignment) {
     const auto& stats = *review->kiss_matcher;
     ImGui::Text("KISS-Matcher %s · %zu final inliers · %.1f ms", stats.version.c_str(), stats.final_inliers, stats.elapsed_ms);
@@ -284,7 +271,7 @@ void DrawLoopReview()
       if (browser.Draw(info, overlay_job.valid())) StartOverlay();
       OverlayControls(false, false);
       if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-      ImGui::EndPopup();
+      EndWorkspacePage();
       return;
     }
   }
@@ -488,7 +475,7 @@ void DrawLoopReview()
   }
   if (!research) {
     ImGui::BeginDisabled(busy);
-    if (ImGui::Button(changed ? "Discard draft" : "Close")) ImGui::CloseCurrentPopup();
+    if (ImGui::Button(changed ? "Discard draft" : "Close")) CloseWorkspacePage();
     ImGui::EndDisabled();
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
@@ -510,6 +497,6 @@ void DrawLoopReview()
       ImGui::SetScrollY(0.f);
     }
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

@@ -1,0 +1,60 @@
+#pragma once
+
+#include "driving_data_catalog.hpp"
+#include "fusion_results.hpp"
+
+#include <lidar_viewer/training_job.hpp>
+
+namespace perception {
+enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion };
+const char* DrivingCameraModelLabel(DrivingCameraModel model);
+const char* DrivingCameraModelID(DrivingCameraModel model);
+const char* DrivingLidarModelID(DrivingCameraModel model);
+bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model);
+
+struct DrivingObject {
+  ReviewBox box;
+  std::array<double, 2> ego_xy;
+  std::optional<std::array<double, 2>> velocity;
+  std::optional<std::array<double, 3>> position_covariance;
+  std::vector<std::array<double, 2>> trail;
+  std::vector<FusionCameraEvidence> evidence;
+  double confidence{}, distance{}, heading{};
+  std::size_t frustum_returns{};
+  bool coasting{}, recovered{}, frustum{};
+};
+
+struct DrivingFrameResult {
+  std::vector<DrivingObject> objects;
+  std::size_t lidar_points{}, camera_views{}, camera_cache_hits{};
+  double processing_ms{}, lidar_ms{};
+  bool lidar_cached{};
+};
+
+class DrivingPerceptionRun {
+public:
+  void Select(const DrivingSceneData& scene, const std::filesystem::path& root, DrivingCameraModel model,
+              const std::filesystem::path& exact_run = {});
+  void Start(const DrivingSceneData& scene, bool use_inference_cache = true);
+  void Poll();
+  void Cancel();
+  std::optional<DrivingFrameResult> Frame(const SessionFrame& frame, std::size_t index) const;
+  bool HasFrame(std::size_t index) const;
+  bool Running() const { return worker_.Running(); }
+  bool Complete() const { return complete_; }
+  std::size_t Count() const { return ready_; }
+  const std::string& Status() const { return status_; }
+  const std::filesystem::path& Directory() const { return output_; }
+
+private:
+  void AdvanceCount();
+  bool VerifyCompletion(const std::filesystem::path& folder) const;
+  std::filesystem::path cache_, inference_cache_, output_, manifest_;
+  std::string fingerprint_, scene_, status_;
+  std::vector<std::size_t> indexes_;
+  DrivingCameraModel model_ = DrivingCameraModel::YoloX;
+  std::size_t ready_{};
+  bool complete_{};
+  lidar_viewer::TrainingJob worker_;
+};
+}

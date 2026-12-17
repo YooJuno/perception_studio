@@ -116,7 +116,6 @@ bool running_feedback{}, train_feedback{}, picking_feedback_env{};
 fs::path feedback_cuda;
 std::size_t selected{};
 bool show{}, analysis_requested{}, run_options{}, camera_only{}, preview_dirty{}, show_scores{};
-ImVec2 review_viewport_size{};
 std::string error;
 std::unique_ptr<studio::render::Renderer> renderer;
 studio::render::Texture preview;
@@ -545,7 +544,8 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       error = problem.what();
     }
   }
-  if (!show) return;
+  if (std::exchange(show, false)) OpenWorkspacePage("Trajectory analysis");
+  if (!WorkspacePageActive("Trajectory analysis")) return;
   if (std::exchange(analysis_requested, false)) {
     if (!feedback_review && scenes.empty() && planning.rows.empty() && !review_worker.Active() && !picker.Active()) {
       try {
@@ -563,23 +563,8 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
         }
       } catch (const std::exception& problem) { error = problem.what(); }
     }
-    ImGui::SetNextWindowCollapsed(false);
-    ImGui::SetNextWindowFocus();
   }
-  const auto* viewport = ImGui::GetMainViewport();
-  const auto size = viewport->WorkSize;
-  const bool viewport_changed = size.x != review_viewport_size.x || size.y != review_viewport_size.y;
-  const ImVec2 limit{std::max(1.f, size.x - 24.f), std::max(1.f, size.y - 24.f)};
-  ImGui::SetNextWindowSizeConstraints({0.f, 0.f}, limit);
-  ImGui::SetNextWindowPos(viewport->GetWorkCenter(), viewport_changed ? ImGuiCond_Always : ImGuiCond_FirstUseEver, {.5f, .5f});
-  ImGui::SetNextWindowSize({std::min(1240.f, limit.x), std::min(780.f, limit.y)},
-                          viewport_changed ? ImGuiCond_Always : ImGuiCond_FirstUseEver);
-  review_viewport_size = size;
-  const char* title = feedback_review ? "Trajectory analysis · Simulation###TrajectoryReview" :
-    !planning.rows.empty() || (!scenes.empty() && scenes[selected].recorded) ?
-    "Trajectory analysis · Prediction vs. actual###TrajectoryReview" :
-    scenes.empty() ? "Trajectory analysis###TrajectoryReview" : "Trajectory analysis · NAVSIM###TrajectoryReview";
-  if (ImGui::Begin(title, &show)) {
+  if (BeginWorkspacePage("Trajectory analysis")) {
     const bool compact_scores = planning.rows.size() == 1 && !scenes.empty();
     ImGui::BeginDisabled(picker.Active() || review_worker.Active());
     if (!reports_root.empty()) {
@@ -632,7 +617,7 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       }
       if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
       DrawPreview();
-      ImGui::End();
+      EndWorkspacePage();
       return;
     }
     const bool kitti = session && !session->frames.empty() && session->frames.front().dataset == "kitti-raw";
@@ -811,9 +796,8 @@ void DrawNavsimReview(const std::shared_ptr<const PreparedSession>& session, con
       if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
       DrawPreview();
     } else if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
+    EndWorkspacePage();
   }
-  ImGui::End();
-  if (!show && review_worker.Active()) review_worker.Cancel();
 }
 
 void ReleaseNavsimReviewImages()

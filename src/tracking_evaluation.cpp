@@ -1,4 +1,5 @@
 #include "tracking_evaluation.hpp"
+#include "perception/runtime_paths.hpp"
 
 #include <lidar_viewer/training_job.hpp>
 #include <nlohmann/json.hpp>
@@ -31,19 +32,9 @@ double UnitMetric(const json& value)
   return score;
 }
 
-fs::path Python()
-{
-#ifdef _WIN32
-  const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON");
-#else
-  const auto* configured = std::getenv("VISION_STUDIO_PYTHON");
-#endif
-  return configured && *configured ? fs::path(configured) : fs::u8path(PERCEPTION_PYTHON);
-}
-
 std::vector<std::string> EvaluationCommand(const PreparedSession& session, std::string_view scene, const fs::path& output)
 {
-  return {Python().u8string(), "-u", (fs::u8path(PERCEPTION_TOOLS) / "tracking_evaluation.py").u8string(),
+  return {perception::PythonExecutable().u8string(), "-u", (perception::ToolsDirectory() / "tracking_evaluation.py").u8string(),
           session.manifest.u8string(), "--scene=" + std::string(scene), "--output", output.u8string()};
 }
 }

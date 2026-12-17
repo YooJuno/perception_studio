@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "track_review.hpp"
 #include "track_world_path_ui.hpp"
 #include "perception/lidar_session.hpp"
@@ -519,10 +521,8 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
       error = problem.what();
     }
   }
-  if (std::exchange(show, false)) ImGui::OpenPopup(kTitle);
-  const auto viewport = ImGui::GetMainViewport()->Size;
-  ImGui::SetNextWindowSize({std::min(1060.f, viewport.x - 24.f), std::min(630.f, viewport.y - 24.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(kTitle)) return;
+  if (std::exchange(show, false)) OpenWorkspacePage(kTitle);
+  if (!BeginWorkspacePage(kTitle)) return;
 
   if (loading.valid()) ImGui::TextUnformatted("Opening tracks…");
   if (review) {
@@ -591,7 +591,7 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
     displayed_scan.reset();
     world_path.reset();
     switch_focus.reset();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
     if (back) back();
   }
   if (!status.empty()) ImGui::TextWrapped("%s", status.c_str());
@@ -600,6 +600,6 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
     ImGui::TextWrapped("%s", exported.u8string().c_str());
     if (ImGui::SmallButton("Copy export path")) ImGui::SetClipboardText(exported.u8string().c_str());
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }

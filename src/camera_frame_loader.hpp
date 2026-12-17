@@ -1,5 +1,6 @@
 #pragma once
 
+#include "camera_point_projection.hpp"
 #include <lidar_viewer/data_io.hpp>
 #include <opencv2/core.hpp>
 
@@ -10,10 +11,13 @@
 namespace perception {
 using PreviewScan = std::shared_ptr<const std::vector<KittiPoint>>;
 enum class CameraImageResolution { Playback, Detail };
+enum class CameraPointOverlay { CaptureAligned, MountOnly };
 
 struct DecodedCameraFrame {
   cv::Mat rgba;
   PreviewScan scan;
+  std::vector<ProjectedPoint> projection;
+  std::optional<PointProjectionShift> projection_shift;
   std::string error;
 };
 
@@ -26,7 +30,9 @@ public:
 
   std::uint64_t Request(std::filesystem::path image, std::array<int,2> size,
                         std::optional<FrameHandle> lidar, PreviewScan scan,
-                        CameraImageResolution resolution = CameraImageResolution::Playback);
+                        CameraImageResolution resolution = CameraImageResolution::Playback,
+                        std::optional<SessionCameraGeometry> geometry = {},
+                        CameraPointOverlay overlay = CameraPointOverlay::CaptureAligned);
   std::optional<DecodedCameraFrame> Poll(std::uint64_t request);
   void Cancel();
 

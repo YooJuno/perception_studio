@@ -1,4 +1,5 @@
 #include "industrial_study.hpp"
+#include "perception/runtime_paths.hpp"
 #include "industrial_consistency.hpp"
 #include "industrial_model_io.hpp"
 #include "industrial_segmentation.hpp"
@@ -307,13 +308,8 @@ static Json RunStudyWorker(const char* name, const std::filesystem::path& job, c
     ProgressGuard(const std::filesystem::path& path) { std::lock_guard<std::mutex> lock(progress_mutex); active_run = path; }
     ~ProgressGuard() { std::lock_guard<std::mutex> lock(progress_mutex); active_run.clear(); }
   } guard(run);
-  const auto worker = std::filesystem::u8path(PERCEPTION_INDUSTRIAL_TOOLS) / "python" / name;
-  std::filesystem::path python = std::filesystem::u8path(PERCEPTION_PYTHON);
-#ifdef _WIN32
-  if (const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON"); configured && *configured) python = configured;
-#else
-  if (const auto* configured = std::getenv("VISION_STUDIO_PYTHON"); configured && *configured) python = configured;
-#endif
+  const auto worker = perception::ToolsDirectory() / "industrial" / "python" / name;
+  const auto python = perception::PythonExecutable();
   studio::runtime::ModelProcess process;
   process.Open(python, {"-B", "-u", worker, std::filesystem::absolute(job), "--output", run, "--worker"}, run / "worker.log");
 #ifndef _WIN32

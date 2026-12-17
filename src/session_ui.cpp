@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "vehicle_study.hpp"
 #include "perception/lidar_session.hpp"
 #include "perception/loop_review.hpp"
@@ -15,8 +17,10 @@
 #include "session_review_bundle_ui.hpp"
 #include "session_labels.hpp"
 #include "camera_lidar_preview.hpp"
+#include "driving_studio_ui.hpp"
 #include "vector_map_review_ui.hpp"
 #include "navsim_review_ui.hpp"
+#include "navsim_training_ui.hpp"
 #include "surround_tracking_ui.hpp"
 #include "waymax_review_ui.hpp"
 #include "stride_review_ui.hpp"
@@ -66,6 +70,7 @@ int selected_frame = 1;
 std::string requested_frame;
 bool pending_lidar_frame{};
 bool show_dialog{};
+bool open_driving_scan{};
 std::string error;
 
 struct PendingPreparedVisionFrame {
@@ -270,7 +275,8 @@ void DrawDrivingExamples(bool available)
       catch (const std::exception&) { vehicle.clear(); }
     }
     const auto reports = datasets.parent_path() / "fusion-reports";
-    for (const auto& [label, subfolder] : {std::pair{"nuScenes · Camera + LiDAR detection","camera-confirmation"},
+    for (const auto& [label, subfolder] : {std::pair{"nuScenes · Camera + LiDAR recovery","camera-lidar-recovery"},
+                                          std::pair{"nuScenes · Camera + LiDAR detection","camera-confirmation"},
                                           std::pair{"Argoverse 2 · Camera + LiDAR detection","av2-camera-confirmation"}}) {
       std::error_code ec;
       std::filesystem::path latest;
@@ -364,7 +370,7 @@ void CheckFrame(const PreparedSession& session, std::size_t index, const std::fi
 }
 
 LidarSessionSource PrepareScene(const PreparedSession& session, std::size_t index,
-                               std::vector<std::size_t>& indices)
+                               std::vector<std::size_t>& indices, bool skip_missing = false)
 {
   const auto& scene = session.frames.at(index).scene;
   std::vector<const SessionFrame*> frames;
@@ -372,6 +378,8 @@ LidarSessionSource PrepareScene(const PreparedSession& session, std::size_t inde
   LidarSessionSource source;
   for (std::size_t item = 0; item < session.frames.size(); ++item) {
     if (session.frames[item].scene != scene) continue;
+    std::error_code status;
+    if (skip_missing && item != index && !std::filesystem::is_regular_file(session.frames[item].scan, status)) continue;
     if (item == index) source.selected = frames.size();
     frames.push_back(&session.frames[item]);
     scene_indices.push_back(item);
@@ -571,9 +579,21 @@ std::optional<FrameHandle> PreparedLidarFrame()
 {
   if (!active_session || active_lidar_scene) return std::nullopt;
   const auto& frame = active_session->frames.at(active_frame);
-  if ((frame.dataset == "nuscenes" || frame.dataset == "argoverse2") && frame.scan.extension() == ".bin")
-    return MakeLidarFrame(frame);
-  return std::nullopt;
+  try { return MakeLidarFrame(frame); }
+  catch (const std::runtime_error&) { return std::nullopt; }
+}
+
+void OpenDrivingScan(std::shared_ptr<const PreparedSession> recording, std::size_t frame)
+{
+  CheckFrame(*recording, frame, {}, Workspace::Lidar);
+  OpenQualityFrame(std::move(recording), frame, Workspace::Lidar, {});
+  try {
+    next_lidar_scene = PrepareScene(*active_session, frame, active_scene_indices, true);
+    active_lidar_scene = true;
+  } catch (const std::runtime_error&) {
+    // A single usable scan still opens when the surrounding recording has no common clock.
+  }
+  open_driving_scan = true;
 }
 
 std::optional<PreparedVisionInput> PreparedVisionRecording(const std::filesystem::path& input)
@@ -682,18 +702,12 @@ std::optional<std::string> PreparedLidarProfile()
 void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index)
 {
   if (!active_session) return;
-  if (active_lidar_scene && index >= active_scene_indices.size()) {
-    DetachPreparedSession();
-    return;
-  }
+  if (active_lidar_scene && index >= active_scene_indices.size()) return;
   const auto session_index = active_lidar_scene ? active_scene_indices[index] : active_frame;
   const auto& selected = active_session->frames[session_index];
   std::error_code status;
   const bool same_scan = frame.path == selected.scan || std::filesystem::equivalent(frame.path, selected.scan, status);
-  if (!same_scan || (active_lidar_scene && (frame.scan_timestamp_ns != selected.timestamp_ns || frame.label != selected.token))) {
-    DetachPreparedSession();
-    return;
-  }
+  if (!same_scan || (active_lidar_scene && (frame.scan_timestamp_ns != selected.timestamp_ns || frame.label != selected.token))) return;
   if (active_frame != session_index) {
     active_camera.clear();
     active_vision_review = false;
@@ -749,6 +763,19 @@ std::vector<std::string> WorkspaceSessionInput(Workspace workspace)
 }
 
 namespace {
+void InspectQualityInput()
+{
+  try {
+    if (active_session) OpenSessionQuality(active_session);
+    else {
+      pick_input = PickInput::Quality;
+      picker.OpenFile(std::filesystem::current_path());
+    }
+  } catch (const std::exception& problem) {
+    ShowSessionQualityError(problem.what());
+  }
+}
+
 void DrawMappingTools(bool available)
 {
   if (!ImGui::BeginMenu("Mapping and odometry", available)) return;
@@ -845,18 +872,12 @@ void DrawSessionMenu(bool busy)
       if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Camera + LiDAR preview...", nullptr, false, available)) {
         OpenCurrentCameraLidarPreview();
       }
-    }
-    if (ImGui::MenuItem("Inspect session quality...", nullptr, false, available && !SessionQualityBusy())) {
-      try {
-        if (active_session) OpenSessionQuality(active_session);
-        else {
-          pick_input = PickInput::Quality;
-          picker.OpenFile(std::filesystem::current_path());
-        }
-      } catch (const std::exception& problem) {
-        ShowSessionQualityError(problem.what());
+      if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Driving perception…", nullptr, false, available)) {
+        OpenDrivingStudio(true);
       }
     }
+    if (ImGui::MenuItem("Inspect session quality...", nullptr, false, available && !SessionQualityBusy()))
+      InspectQualityInput();
     if (active_session) {
       ImGui::Separator();
       if (ImGui::MenuItem("Detach session", nullptr, false, available)) {
@@ -898,22 +919,186 @@ void DrawSessionMenu(bool busy)
   }
 }
 
+namespace {
+struct CatalogTool {
+  const char* name;
+  const char* description;
+  bool available;
+  std::function<void()> open;
+};
+
+bool DrawToolGroup(const char* group, const ImGuiTextFilter& search, std::string& issue,
+                   std::initializer_list<CatalogTool> tools)
+{
+  const auto matches = [&](const auto& tool) {
+    const auto keywords = std::string(tool.name) + " " + tool.description + " " + group;
+    return search.PassFilter(keywords.c_str());
+  };
+  if (std::none_of(tools.begin(), tools.end(), matches)) return false;
+  ImGui::SeparatorText(group);
+  for (const auto& tool : tools) {
+    if (!matches(tool)) continue;
+    ImGui::BeginDisabled(!tool.available);
+    if (ImGui::Selectable(tool.name)) {
+      issue.clear();
+      try { tool.open(); }
+      catch (const std::exception& problem) { issue = problem.what(); }
+    }
+    ImGui::EndDisabled();
+    ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    ImGui::TextWrapped("%s", tool.description);
+    ImGui::PopStyleColor();
+  }
+  return true;
+}
+
+void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
+{
+  if (!BeginWorkspacePage("Workspace tools")) return;
+  static ImGuiTextFilter search;
+  static std::string issue;
+  ImGui::SetNextItemWidth(std::min(360.f, ImGui::GetContentRegionAvail().x));
+  if (ImGui::IsWindowAppearing()) ImGui::SetKeyboardFocusHere();
+  if (ImGui::InputTextWithHint("##ToolSearch", "Search tools", search.InputBuf, sizeof(search.InputBuf))) search.Build();
+  if (!issue.empty()) ImGui::TextWrapped("%s", issue.c_str());
+  const bool available = !busy && !picker.Active() && !loading.valid();
+  const auto* frame = active_session ? &active_session->frames.at(active_frame) : nullptr;
+  const bool paired = frame && CanPreviewCameraLidar(*frame);
+  const bool detection = active_session && CanDetectScene(*active_session, active_frame);
+  const bool labels = active_session && !active_review_root.empty();
+  const bool data_available = available && !datasets.empty();
+  const auto start_directory = [&] { return frame ? active_session->manifest.parent_path() : std::filesystem::current_path(); };
+  const auto choose_input = [&](PickInput input) {
+    pick_input = input;
+    picker.OpenFile(start_directory());
+  };
+  const float width = ImGui::GetContentRegionAvail().x;
+  const int columns = search.IsActive() ? 1 : width >= 1300.f ? 3 : width >= 850.f ? 2 : 1;
+  bool found = false;
+  if (ImGui::BeginTable("##ToolCatalog", columns, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_BordersInnerV)) {
+    ImGui::TableNextColumn();
+    found |= DrawToolGroup("Data and calibration", search, issue, {
+      {"Driving perception", "Recordings, TF profiles, camera–LiDAR fusion and model comparison", available,
+        [] { OpenDrivingStudio(); }},
+      {"Open prepared recording", "Open a local frames.jsonl recording", available && CanOpenPreparedRecording(),
+        [] { OpenPreparedRecordingPicker(); }},
+      {"Argoverse 2 Sensor", "Download calibrated camera, LiDAR and labeled driving scenes", data_available,
+        [] { OpenArgoverse2Import(); }},
+      {"nuScenes Mini", "Prepare camera, LiDAR and reference labels for ten scenes", data_available,
+        [] { OpenNuScenesMiniDownload(); }},
+      {"Session quality", "Inspect sensor pairing, timestamps and available geometry", available && !SessionQualityBusy(),
+        InspectQualityInput},
+    });
+    found |= DrawToolGroup("Perception and labels", search, issue, {
+      {"Camera and LiDAR preview", "Project sensor returns and review object boxes on camera images", available && paired,
+        [] { OpenCurrentCameraLidarPreview(); }},
+      {"Scene processing", "Run 3D detection and dataset processing queues", available && detection,
+        [] { OpenPreparedSessionReview(SessionReview::SceneDetection); }},
+      {"Review 3D labels", "Inspect and edit candidate boxes for the current recording", available && labels,
+        [] { OpenPreparedSessionReview(SessionReview::Labels); }},
+      {"Surround tracking", "Evaluate fused detections, camera overlap and motion filters", available, OpenSurroundTracking},
+      {"OccTrack360", "Review labeled occupancy, LiDAR and instance tracks", available, OpenOccTrack360},
+      {"Track review", "Open tracklets or a saved trajectory revision", available && frame && !TrackReviewBusy(),
+        [&] { choose_input(PickInput::Tracks); }},
+      {"Tracking evaluation", "Compare trajectories with reference tracks and inspect identity metrics",
+        data_available && frame && CanEvaluateTracking(*frame) && !TrackReviewBusy(), [&] {
+          OpenTrackingEvaluation(*frame, datasets.parent_path() / "tracking-evaluations");
+        }},
+    });
+    ImGui::TableNextColumn();
+    found |= DrawToolGroup("Mapping and motion", search, issue, {
+      {"Trajectory analysis", "Compare recorded and predicted vehicle paths", available, OpenTrajectoryAnalysis},
+      {"KITTI odometry", "Inspect original driving scans and trajectory references", data_available,
+        OpenKittiOdometry},
+      {"ParkOcc garage odometry", "Review localization across levels in a parking garage", data_available,
+        OpenParkOccOdometry},
+      {"Evaluate trajectories", "Compare LiDAR odometry with the selected recording's poses",
+        data_available && frame, [&] { OpenMappingEvaluator(frame->scene, datasets.parent_path() / "odometry-evaluations"); }},
+      {"Saved trajectory report", "Review the errors and poses from a previous odometry run", available,
+        [&] { choose_input(PickInput::MappingReport); }},
+      {"Align scans and find revisits", "Inspect loop candidates and register LiDAR scans",
+        data_available && frame && CanRunLidarResearch(*frame), [&] {
+          OpenLidarResearch(active_session, active_frame, datasets.parent_path() / "mapping-research");
+        }},
+      {"Loop review", "Inspect proposed loop closures and update the pose graph", available,
+        [&] { choose_input(PickInput::LoopReport); }},
+      {"Saved loop maps", "Compare initial and optimized 3D maps", available && !LoopMapsBusy(),
+        [&] { PickSavedLoopMaps(start_directory()); }},
+      {"Static map benchmark", "Measure background map quality and dynamic object removal", available,
+        [] { OpenWorkspacePage("Static map benchmark"); }},
+    });
+    found |= DrawToolGroup("LiDAR operations", search, issue, {
+      {"Elevator-LIO", "Open MID-360 recordings with IMU and per-point timestamps for Elevator LIO", available,
+        OpenElevatorLioExamples},
+      {"Point cloud viewer", "Scan alignment, ground segmentation, clustering, detection, tracking and ROI export", available,
+        [] { OpenStudioView(StudioView::PointClouds); }},
+      {"Point cloud samples and training", "Review LiDAR samples, labels and train detection models", available,
+        [] { OpenStudioView(StudioView::Samples); }},
+      {"LiDAR recordings", "Browse local captures and public examples", available,
+        [] { OpenWorkspacePage("LiDAR recordings", Workspace::Lidar); }},
+      {"Live sensors", "Connect an Ethernet LiDAR or subscribe to ROS 2", available,
+        [] { OpenWorkspacePage("Live sensors", Workspace::Lidar); }},
+      {"Perception benchmark", "Compare LiDAR processing stages and model performance", available,
+        [] { OpenWorkspacePage("Perception benchmark", Workspace::Lidar); }},
+      {"Application settings", "Set interface appearance, scale and inspector width", available,
+        [] { OpenWorkspacePage("Application settings", Workspace::Lidar); }},
+    });
+    if (columns==3) ImGui::TableNextColumn();
+    found |= DrawToolGroup("Models and 3D vision", search, issue, {
+      {"Camera datasets", "Open imagery, stereo, RGB-D or surround camera recordings", available,
+        [] { OpenWorkspacePage("Camera datasets", Workspace::Vision); }},
+      {"Camera mapping", "Open camera odometry, visual 3D maps and reconstructed scenes", available,
+        [] { OpenStudioView(StudioView::CameraMapping); }},
+      {"Camera model library", "Find 2D detection, segmentation and optical flow models", available,
+        [] { OpenStudioView(StudioView::Models); }},
+      {"Examples", "Open example recordings and built-in workflows", available,
+        [] { OpenStudioView(StudioView::Examples); }},
+      {"3D machine vision", "Industrial calibration, pose, multi-view fusion and dataset review", available,
+        OpenIndustrialWorkspace},
+      {"Occupancy review", "Inspect camera and LiDAR inputs alongside voxel predictions and labels", available,
+        [] { OpenWorkspacePage("Occupancy review"); }},
+      {"Occupancy forecast", "Run and review future 3D occupancy predictions", available,
+        [] { OpenWorkspacePage("Occupancy forecast"); }},
+      {"Vector map review", "Validate vector map geometry by class and scene", available,
+        [] { OpenWorkspacePage("Vector map review"); }},
+    });
+    found |= DrawToolGroup("Planning and driving research", search, issue, {
+      {"Train a planner", "Prepare NAVSIM data and train or evaluate a closed-loop planner", data_available,
+        OpenNavsimTraining},
+      {"Closed-loop driving", "Open a Waymax or V-Max rollout and inspect driving metrics", available, OpenWaymaxWorkspace},
+      {"Spatial reasoning", "Run a STRIDE-QA scene and inspect the camera evidence", available,
+        [] { OpenWorkspacePage("Spatial reasoning · STRIDE-QA"); }},
+      {"Driving action review", "Inspect DriveMA action predictions alongside source video", available,
+        [] { OpenWorkspacePage("Driving action review · DriveMA"); }},
+    });
+    ImGui::EndTable();
+  }
+  if (!found) ImGui::TextDisabled("No tools match the search.");
+  if (ImGui::BeginMenu("More tool commands")) {
+    DrawSessionMenu(busy);
+    ImGui::EndMenu();
+  }
+  EndWorkspacePage();
+}
+}
+
 std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
 {
   PollFilePicker();
   const auto datasets = DrivingDatasets();
+  DrawWorkspaceTools(busy, datasets);
+  DrawDrivingStudio(datasets, active_session, active_frame);
+  if (std::exchange(open_driving_scan, false)) return Workspace::Lidar;
   DrawSurroundTracking(datasets.parent_path());
   if (const auto selected = DrawOccTrack360(datasets.parent_path(),busy || loading.valid() || picker.Active()))
     LoadSessionForDialog(selected->manifest,selected->scan);
   DrawNavsimReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "trajectory-reviews");
-  if (current == Workspace::Vision) {
-    DrawVectorMapReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "vector-map-reviews");
-    DrawWaymaxReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "waymax");
-    DrawStrideReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "stride-qa");
-    DrawDriveMaReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "drivema");
-    DrawOccupancyReview(datasets);
-    DrawOccupancyForecast(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "occupancy-forecasts");
-  }
+  DrawVectorMapReview(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "vector-map-reviews");
+  DrawWaymaxReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "waymax");
+  DrawStrideReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "stride-qa");
+  DrawDriveMaReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "drivema");
+  DrawOccupancyReview(datasets);
+  DrawOccupancyForecast(active_session, datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "occupancy-forecasts");
   if (!datasets.empty()) {
     if (const auto manifest = DrawKittiOdometry(datasets, busy || loading.valid())) {
       pick_input = PickInput::Session;
@@ -938,6 +1123,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   DrawLidarResearch(busy || loading.valid());
   DrawLoopReview();
   DrawLoopMapDialog(true);
+  DrawLoopMapDialog(false);
   if (const auto target = DrawMappingReview(active_session, busy, OpenSessionReviewFrame)) return target;
   if (const auto selected = DrawParkOccOdometry(datasets.parent_path(), busy || loading.valid() || picker.Active())) {
     LoadSessionForDialog(selected->manifest, selected->frame);
@@ -947,8 +1133,8 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   DrawDynamicMapReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "dynamic-map-benchmark");
   const auto quality_reports = datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "quality-reports";
   if (const auto target = DrawSessionQuality(busy,OpenQualityFrame,quality_reports)) return target;
-  if (std::exchange(show_dialog, false)) ImGui::OpenPopup("Prepared session");
-  if (!ImGui::BeginPopupModal("Prepared session", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) return std::nullopt;
+  if (std::exchange(show_dialog, false)) OpenWorkspacePage("Prepared session");
+  if (!BeginWorkspacePage("Prepared session")) return std::nullopt;
 
   std::optional<Workspace> open_workspace;
   if (loading.valid()) ImGui::TextUnformatted("Opening frame list...");
@@ -986,7 +1172,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
       try {
         OpenCameraLidarPreview(session, index);
         pending_session.reset();
-        ImGui::CloseCurrentPopup();
+        CloseWorkspacePage();
       } catch (const std::exception& problem) {
         error = problem.what();
       }
@@ -1004,7 +1190,7 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
         active_review_root = pending_review_root;
         active_lidar_scene = open_scene;
         open_workspace = target;
-        ImGui::CloseCurrentPopup();
+        CloseWorkspacePage();
       } catch (const std::exception& problem) {
         error = problem.what();
       }
@@ -1016,11 +1202,11 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   if (ImGui::Button("Close")) {
     error.clear();
     pending_session.reset();
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   ImGui::EndDisabled();
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
-  ImGui::EndPopup();
+  EndWorkspacePage();
   return open_workspace;
 }
 }

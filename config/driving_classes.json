@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "classes": ["car", "truck", "bus", "bicycle", "pedestrian"],
+  "reference": {
+    "argoverse2": {
+      "REGULAR_VEHICLE": "car",
+      "BOX_TRUCK": "truck",
+      "TRUCK": "truck",
+      "TRUCK_CAB": "truck",
+      "ARTICULATED_BUS": "bus",
+      "BUS": "bus",
+      "SCHOOL_BUS": "bus",
+      "BICYCLE": "bicycle",
+      "BICYCLIST": "bicycle",
+      "PEDESTRIAN": "pedestrian"
+    },
+    "nuscenes": {
+      "vehicle.car": "car",
+      "vehicle.truck": "truck",
+      "vehicle.bus.bendy": "bus",
+      "vehicle.bus.rigid": "bus",
+      "vehicle.bicycle": "bicycle",
+      "human.pedestrian.adult": "pedestrian",
+      "human.pedestrian.child": "pedestrian",
+      "human.pedestrian.construction_worker": "pedestrian",
+      "human.pedestrian.police_officer": "pedestrian"
+    },
+    "boreas-objects-v1": {
+      "car": "car",
+      "cyclist": "bicycle",
+      "pedestrian": "pedestrian"
+    }
+  }
+}

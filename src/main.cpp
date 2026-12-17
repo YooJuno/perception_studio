@@ -7,6 +7,7 @@
 #include "object_alignment.hpp"
 #include "vehicle_revision.hpp"
 #include "dynamic_map_review_ui.hpp"
+#include "driving_studio_ui.hpp"
 #include "perception/session.hpp"
 #include "perception/session_quality.hpp"
 #include "loop_maps.hpp"
@@ -172,12 +173,17 @@ int Run(std::vector<std::string> args)
   }
   if (args.size() > 1 && args[1] == "--session-quality") return perception::PrintSessionQuality(args);
   if (args.size() > 1 && args[1] == "--export-reviewed-scene") return perception::ExportReviewedSceneCommand(args);
+  const bool driving_option = args.size() > 1 && args[1] == "--driving-perception";
+  if (driving_option) args.erase(args.begin() + 1);
+  const bool driving_studio = driving_option || args.size() == 1;
+  const bool driving_recording = driving_studio && args.size() > 1 && args[1] == "--session";
   auto workspace = Workspace::Vision;
   if (args.size() > 1) {
     const std::string_view mode = args[1];
     if (mode == "--help" || mode == "-h") {
       std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
+                << "       perception_studio --driving-perception [--session PATH --session-frame N]\n"
                 << "       perception_studio [vision|lidar] --session PATH [--session-frame N | --session-report FILE] [--session-labels DIR]\n"
                 << "       perception_studio vision --session PATH --session-review labels|dataset-tracks|detection|camera-lidar|revisits [--session-frame N]\n"
                 << "       perception_studio vision --session PATH --session-road-labels REPORT [--session-frame N]\n"
@@ -422,19 +428,14 @@ int Run(std::vector<std::string> args)
     return 0;
   }
   OpenSessionArgument(args, workspace);
+  if (driving_studio) perception::OpenDrivingStudio(driving_recording);
   SetVisionStateDirectory();
-  for (;;) {
-    std::vector<char*> argv;
-    for (auto& arg : args) argv.push_back(arg.data());
-    argv.push_back(nullptr);
-    const auto entry = workspace == Workspace::Vision ? RunVisionWorkspace : RunLidarWorkspace;
-    const int status = entry(static_cast<int>(args.size()), argv.data());
-    const auto next = perception::TakeNextWorkspace();
-    if (status != 0 || !next) return status;
-    workspace = *next;
-    args.resize(1);
-    InsertSessionInput(args, workspace);
-  }
+  struct StudioLifetime { ~StudioLifetime() { perception::FinishStudioWindow(); } } lifetime;
+  std::vector<char*> argv;
+  for (auto& arg : args) argv.push_back(arg.data());
+  argv.push_back(nullptr);
+  const auto entry = workspace == Workspace::Vision ? RunVisionWorkspace : RunLidarWorkspace;
+  return entry(static_cast<int>(args.size()), argv.data());
 }
 }
 

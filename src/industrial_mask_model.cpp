@@ -1,4 +1,5 @@
 #include "industrial_segmentation.hpp"
+#include "perception/runtime_paths.hpp"
 #include "industrial_model_io.hpp"
 
 #include <opencv2/imgcodecs.hpp>
@@ -15,15 +16,6 @@
 
 namespace perception::industrial {
 namespace {
-std::filesystem::path Python()
-{
-#ifdef _WIN32
-  if (const auto* configured = _wgetenv(L"VISION_STUDIO_PYTHON"); configured && *configured) return configured;
-#else
-  if (const auto* configured = std::getenv("VISION_STUDIO_PYTHON"); configured && *configured) return configured;
-#endif
-  return std::filesystem::u8path(PERCEPTION_PYTHON);
-}
 
 cv::Point SeedPoint(const CandidateMask& candidate)
 {
@@ -62,8 +54,8 @@ Json RequestMasks(studio::runtime::ModelProcess& process, const cv::Mat& color, 
   if (!cv::imencode(".png", color, image)) throw std::runtime_error("Cannot encode the segmentation image");
   request["image_bytes"] = image.size();
   const auto directory = MaskModelDirectory(method);
-  const auto worker = std::filesystem::u8path(PERCEPTION_INDUSTRIAL_TOOLS) / "python/refine_masks.py";
-  const auto python = method == MaskMethod::MetaSam21 ? ModelRuntimePython(directory) : Python();
+  const auto worker = perception::ToolsDirectory() / "industrial/python/refine_masks.py";
+  const auto python = method == MaskMethod::MetaSam21 ? ModelRuntimePython(directory) : perception::PythonExecutable();
   process.Open(python, {"-B", "-u", worker, MaskMethodId(method), directory}, directory / "worker.log");
 #ifndef _WIN32
   process.SetDeadline(std::chrono::seconds(120));

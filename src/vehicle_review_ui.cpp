@@ -1,3 +1,5 @@
+#include "perception/workspace.hpp"
+
 #include "vehicle_study.hpp"
 #include "vehicle_quality_ui.hpp"
 #include "vehicle_camera_ui.hpp"
@@ -416,15 +418,13 @@ void DrawVehicleReview()
       error = problem.what();
     }
   }
-  if (std::exchange(show, false)) ImGui::OpenPopup(title);
-  const auto viewport = ImGui::GetMainViewport()->Size;
-  ImGui::SetNextWindowSize({std::min(1120.f, viewport.x - 24.f), std::min(560.f, viewport.y - 24.f)}, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopupModal(title)) return;
+  if (std::exchange(show, false)) OpenWorkspacePage(title);
+  if (!BeginWorkspacePage(title)) return;
   if (loading.valid()) ImGui::TextUnformatted("Checking vehicle draft...");
   if (study) DrawStudy();
   else if (review && !comparing) DrawChange();
   if (study && study->Active()) {
-    ImGui::EndPopup();
+    EndWorkspacePage();
     return;
   }
   ImGui::BeginDisabled(loading.valid() || quality.Busy());
@@ -434,7 +434,7 @@ void DrawVehicleReview()
     study_report.reset();
     points.clear();
     VehicleScan{}.swap(scan);
-    ImGui::CloseCurrentPopup();
+    CloseWorkspacePage();
   }
   ImGui::EndDisabled();
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
@@ -443,6 +443,6 @@ void DrawVehicleReview()
     if (ImGui::SmallButton("Copy export path")) ImGui::SetClipboardText(exported.u8string().c_str());
     if (!quality.Inspecting()) ImGui::TextWrapped("%s", exported.u8string().c_str());
   }
-  ImGui::EndPopup();
+  EndWorkspacePage();
 }
 }
