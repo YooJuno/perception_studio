@@ -398,7 +398,16 @@ def run(args):
         if not (args.runner and args.python_root and args.detector_config):
             raise ValueError("Select a Studio runner and installed CenterPoint tiny runtime")
         weights = load_weights()
-        native = native_boxes(cache, frames, args.runner, args.python_root, args.detector_config)
+        if two_sweeps:
+            if __package__:
+                from .fusion_sweeps import replay_scans
+            else:
+                from fusion_sweeps import replay_scans
+            native, sweeps, scan_pairs = replay_scans(
+                manifest, args.scene, args.detector_config, args.python_root, args.runner.parent,
+                args.sweep_cache or cache / "sweep-inference", keyframes=frames)
+        else:
+            native = native_boxes(cache, frames, args.runner, args.python_root, args.detector_config)
         streams = {"lidar": native["boxes"]}
         model = "CenterPoint tiny + YOLOX-s + learned fusion + asynchronous EKF"
         provenance = dict(native_sha256=native["version"], providers=native["providers"],
@@ -406,13 +415,9 @@ def run(args):
                           score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest())
     provenance["tracker_sha256"] = sha256(Path(__file__).with_name("fusion_tracker.py").read_bytes()).hexdigest()
     if two_sweeps:
-        if __package__:
-            from .fusion_sweeps import replay_pairs
-        else:
-            from fusion_sweeps import replay_pairs
-        streams["sweeps"], provenance["scan_pairs"] = replay_pairs(
-            manifest, args.scene, args.detector_config, args.python_root, args.runner.parent,
-            args.sweep_cache or cache / "sweep-inference")
+        streams["sweeps"] = sweeps
+        provenance["scan_pairs"] = scan_pairs
+        provenance["scan_decoder_sha256"] = sha256(Path(__file__).with_name("driving_perception.py").read_bytes()).hexdigest()
         model += " + previous scan"
         provenance["sweep_sha256"] = sha256(Path(__file__).with_name("fusion_sweeps.py").read_bytes()).hexdigest()
         if offline:
@@ -489,7 +494,7 @@ def main():
                         help="Recheck unresolved pedestrians at native resolution after two-scan tracking")
     parser.add_argument("--previous-sweep", action="store_true",
                         help="Supplement the current scan with a second, ego-aligned CenterPoint pass")
-    parser.add_argument("--sweep-cache", type=Path, help="Share paired-scan inference with Driving")
+    parser.add_argument("--sweep-cache", type=Path, help="Share current scans, scan pairs and pedestrian crops with Driving")
     parser.add_argument("--sparse-recovery", action="store_true",
                         help="Add scene-aware sparse proposals after camera-guided recovery")
     parser.add_argument("--recover-frustums", action="store_true",

@@ -69,6 +69,7 @@ def collect(manifest, runs, mode):
                     report["provenance"].get("routing_sha256"),
                     report["provenance"].get("refinement_sha256"),
                     report["provenance"].get("sweep_sha256"),
+                    report["provenance"].get("scan_decoder_sha256"),
                     report["provenance"].get("tracker_sha256"),
                     evidence,
                     report["provenance"].get("scan_pairs", {}).get("weights_sha256"),

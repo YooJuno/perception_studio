@@ -377,7 +377,14 @@ void DrawResults()
     ImGui::TextDisabled("Prior scan · %zu pairs · %zu cached · %zu fusion track updates",
                         pairs.at("pairs").get<std::size_t>(), pairs.at("cache_hits").get<std::size_t>(),
                         totals.at("normal").at("pair_updates").get<std::size_t>());
-    ImGui::SetItemTooltip("Updates using the second detector pass. Only unmatched vehicles can start new tracks.");
+    if (pairs.contains("keyframes") && pairs.contains("keyframe_cache_hits")) {
+      ImGui::SetItemTooltip("Shared with Driving · %zu/%zu current scans and %zu/%zu scan pairs reused.\n"
+                            "Only unmatched vehicles can start tracks from a second pass.",
+                            pairs.at("keyframe_cache_hits").get<std::size_t>(), pairs.at("keyframes").get<std::size_t>(),
+                            pairs.at("cache_hits").get<std::size_t>(), pairs.at("pairs").get<std::size_t>());
+    } else {
+      ImGui::SetItemTooltip("Updates using the second detector pass. Only unmatched vehicles can start new tracks.");
+    }
   }
   const bool detail = tracked && dialog.result.value("pedestrian_detail", false);
   if (detail) {

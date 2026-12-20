@@ -14,6 +14,7 @@ if __package__:
     from .fusion_scores import category, rescore
     from .nuscenes_detection import read_scene
     from .perception_data import nusc, nusc_transform, rigid_transform
+    from .processing_queue import stable_hash
 else:
     from driving_frustum import SHAPES
     from driving_inference_cache import source_revision
@@ -21,6 +22,7 @@ else:
     from fusion_scores import category, rescore
     from nuscenes_detection import read_scene
     from perception_data import nusc, nusc_transform, rigid_transform
+    from processing_queue import stable_hash
 
 
 @dataclass(frozen=True)
@@ -111,36 +113,63 @@ def infer_pair(frame, sweep, cache, settings, infer):
 
 
 def replay_pairs(manifest, scene, config, python_root, native_dir, cache):
-    """Run the same detector and calibration as the main view, once per recording."""
+    """Training uses benchmark keyframes and needs only the extra paired scans."""
+    _, boxes, stats = replay_scans(manifest, scene, config, python_root, native_dir, cache)
+    return boxes, stats
+
+
+def replay_scans(manifest, scene, config, python_root, native_dir, cache, *, keyframes=None):
+    """Decode current and accumulated proposals with the same worker as Driving."""
     if __package__:
         from . import driving_perception as drive
     else:
         import driving_perception as drive
     frames = drive.load_recording(manifest, scene)
+    if keyframes is not None:
+        for frame, other in zip(frames, keyframes, strict=True):
+            if (frame["frame"] != other["frame"] or frame["timestamp_ns"] != other["timestamp_ns"] or
+                    frame["scene"] != other["scene"] or frame["cloud"].resolve() != Path(other["lidar"]).resolve() or
+                    any(not np.array_equal(frame[k], other[k]) for k in
+                        ("world_from_lidar", "world_from_ego", "detector_from_lidar"))):
+                raise ValueError("The replay is not using the same calibrated keyframes as Driving.")
     history = previous_sweeps(manifest, frames)
     sources = scan_sources(history)
+    revisions = [source_revision(f["cloud"]) for f in frames]
     sys.path.insert(0, str(python_root))
     detector = drive.RecordingLidar(config, python_root, native_dir, 1, "tiny", drive.ADAPTIVE_SCORE,
                                     drive.InferenceCache(cache))
-    boxes, times = [], []
-    hits = 0
+    boxes, times, current, elapsed = [], [], [], []
+    hits = reused = 0
+    providers = set()
     try:
         for revision, (frame, sweep) in enumerate(zip(frames, history, strict=True), 1):
+            if keyframes is not None:
+                raw, cached = detector.infer(frame, revision)
+                reused += int(cached)
+                providers.add(raw["provider"])
+                elapsed.append(raw["model_ms"])
+                decoded = drive.decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
+                current.append([dict(b, id=f"lidar-{i}") for i, b in enumerate(decoded)])
             if sweep is None:
                 boxes.append([])
-                continue
-            raw, cached = detector.infer(frame, revision, sweep)
-            hits += cached
-            times.append(raw["model_ms"])
-            boxes.append(drive.decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9)))
+            else:
+                raw, cached = detector.infer(frame, revision + len(frames), sweep)
+                hits += int(cached)
+                times.append(raw["model_ms"])
+                boxes.append(drive.decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9)))
             print(f"CenterPoint · scan pairs {revision}/{len(frames)}", flush=True)
     finally:
         detector.close()
-    if scan_sources(history) != sources:
-        raise ValueError("A previous LiDAR sweep changed during analysis.")
+    if scan_sources(history) != sources or revisions != [source_revision(f["cloud"]) for f in frames]:
+        raise ValueError("A LiDAR scan changed during analysis.")
     stats = dict(pairs=len(times), sources=sources, cache_hits=hits, weights_sha256=detector.key["weights_sha256"],
                  detector_p95_ms=float(np.percentile(times, 95)) if times else None)
-    return boxes, stats
+    native = None
+    if keyframes is not None:
+        stats.update(keyframes=len(current), keyframe_cache_hits=reused)
+        version = stable_hash(dict(detector=detector.key, revisions=revisions, boxes=current))
+        native = dict(boxes=current, detector_ms=elapsed, providers=sorted(providers), version=version)
+    return native, boxes, stats
 
 
 def same_object(a, b):

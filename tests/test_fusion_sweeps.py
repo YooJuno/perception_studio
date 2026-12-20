@@ -6,7 +6,7 @@ from unittest.mock import patch
 
 import numpy as np
 
-from tools import fusion_sweeps as sweeps
+from tools import driving_perception as drive, fusion_sweeps as sweeps
 from tools.driving_inference_cache import InferenceCache
 from tools.fusion_tracker import FusionTracker, mini_policy
 from test_fusion_replay import car
@@ -69,6 +69,56 @@ class SweepTests(unittest.TestCase):
             previous = sweeps.PreviousSweep(a, 50_000_000, np.eye(4))
             with self.assertRaisesRegex(ValueError, "changed"):
                 sweeps.infer_pair(frame, previous, cache, {"new": True}, lambda: a.write_bytes(b"different"))
+
+    def test_replay_shares_one_worker_and_rejects_mismatched_scans(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            cloud, previous = root / "lidar.bin", root / "past.bin"
+            cloud.write_bytes(b"original")
+            previous.write_bytes(b"previous")
+            frame = dict(frame="key", scene="scene", timestamp_ns=80_000_000, cloud=cloud,
+                         ego_from_lidar=np.eye(4), world_from_ego=np.eye(4),
+                         world_from_lidar=np.eye(4), detector_from_lidar=np.eye(4))
+            reference = dict(frame, lidar=str(cloud))
+            history = sweeps.PreviousSweep(previous, 50_000_000, np.eye(4))
+            args = (root / "frames.jsonl", "scene", "config", root, root, root)
+            raw = dict(provider="CPU", model_ms=13., raw=[[20, 0, 0, 1, .6, 1.7, 0, .5, 0],
+                                                        [90, 0, 0, 1, .6, 1.7, 0, .5, 0]])
+            with (patch.object(drive, "load_recording", return_value=[frame]),
+                  patch.object(sweeps, "previous_sweeps", return_value=[history]),
+                  patch.object(drive, "RecordingLidar") as constructor,
+                  patch.object(sweeps.sys, "path", sweeps.sys.path.copy())):
+                worker = constructor.return_value
+                worker.key = dict(weights_sha256={"model": "test"})
+                worker.infer.return_value = (raw, True)
+                for other in (dict(reference, timestamp_ns=1), dict(reference, lidar=str(previous)),
+                              dict(reference, detector_from_lidar=2*np.eye(4))):
+                    with self.assertRaisesRegex(ValueError, "calibrated keyframes"):
+                        sweeps.replay_scans(*args, keyframes=[other])
+                constructor.assert_not_called()
+                current, pairs, stats = sweeps.replay_scans(*args, keyframes=[reference])
+                constructor.assert_called_once()
+                worker.close.assert_called_once()
+                self.assertEqual(worker.infer.call_count, 2)
+                self.assertEqual(current["providers"], ["CPU"])
+                self.assertEqual(current["detector_ms"], [13.])
+                self.assertEqual(current["boxes"][0], [dict(pairs[0][0], id="lidar-0")])
+                self.assertEqual(stats["keyframes"], stats["keyframe_cache_hits"])
+                self.assertEqual(stats["cache_hits"], 1)
+                worker.reset_mock()
+                training, stats = sweeps.replay_pairs(*args)
+                worker.infer.assert_called_once_with(frame, 2, history)
+                self.assertEqual(training, pairs)
+                self.assertNotIn("keyframes", stats)
+
+                def changed(*args):
+                    cloud.write_bytes(b"modified after initial scan")
+                    return raw, False
+
+                worker.infer.side_effect = changed
+                with self.assertRaisesRegex(ValueError, "changed"):
+                    sweeps.replay_scans(*args, keyframes=[reference])
+                self.assertEqual(worker.close.call_count, 2)
 
     def test_linked_history_uses_ego_motion_and_checks_pose_times(self):
         with TemporaryDirectory() as directory:
