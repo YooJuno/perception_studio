@@ -124,17 +124,20 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
     layer.paint.push_back(std::move(paint));
   }
   Require(data.at("traces").is_array() && data.at("traces").size() <= (layer.forward ? 2u : 0u));
-  for (const auto& raw : data.at("traces")) {
+  const auto append_trace = [&](const Json& raw, bool combined) {
     RoadTrace trace;
     trace.offset = raw.at("offset_m").get<double>();
+    trace.combined = combined;
     trace.max_error = raw.at("max_error_m").get<double>();
     trace.returns = raw.at("returns").get<std::size_t>();
     trace.samples = raw.at("samples").get<decltype(trace.samples)>();
     const double slope = raw.at("slope").get<double>();
+    trace.slope = slope;
     Require(std::abs(trace.offset) >= .5 && std::abs(trace.offset) <= 3.5 &&
             raw.at("side") == (trace.offset > 0 ? "left" : "right") && std::abs(slope) <= .30 &&
             (layer.traces.empty() || layer.traces.front().offset * trace.offset < 0) &&
-            trace.max_error >= 0. && trace.max_error <= .25 && trace.returns >= 7 && trace.returns <= marked &&
+            trace.max_error >= 0. && trace.max_error <= .25 && trace.returns >= 7 &&
+            trace.returns <= (combined ? 5u * 32 * 256 : marked) &&
             trace.samples.size() >= 4 && trace.samples.size() <= 13 &&
             trace.samples.front()[0] <= 10. && trace.samples.back()[0] >= 10.);
     double previous = 0.;
@@ -145,6 +148,24 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
       previous = x;
     }
     layer.traces.push_back(std::move(trace));
+  };
+  for (const auto& raw : data.at("traces")) append_trace(raw, false);
+  if (data.contains("marking_pair")) {
+    const auto& pair = data.at("marking_pair");
+    Require(layer.forward && layer.traces.size() == (pair.contains("extra") ? 1u : 2u) &&
+            pair.at("earlier").is_number_unsigned() && pair.at("later").is_number_unsigned() &&
+            pair.at("earlier").get<std::size_t>() < index && pair.at("later").get<std::size_t>() > index &&
+            pair.at("left_hits").is_number_unsigned() && pair.at("right_hits").is_number_unsigned());
+    if (pair.contains("extra")) append_trace(pair.at("extra"), true);
+    const auto& a = layer.traces[0];
+    const auto& b = layer.traces[1];
+    const auto width = std::abs(a.offset - b.offset);
+    const auto left = pair.at("left_hits").get<std::size_t>();
+    const auto right = pair.at("right_hits").get<std::size_t>();
+    Require(left >= 3 && right >= 3 && left <= marked && right <= marked &&
+            width >= 2.599 && width <= 4.601 && std::abs(a.slope - b.slope) <= .101 &&
+            std::abs(a.slope + b.slope) <= .341);
+    layer.pair = RoadPair{left, right, std::max(a.offset, b.offset), std::min(a.offset, b.offset)};
   }
   return layer;
 }
@@ -272,6 +293,7 @@ void DrivingRoadReview::Reset()
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
+  pair_frames_.clear();
   text_frames_.clear();
   selected_ = 0;
   status_.clear();
@@ -298,6 +320,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
+  pair_frames_.clear();
   text_frames_.clear();
   selected_ = 0;
 }
@@ -321,6 +344,7 @@ void DrivingRoadReview::Poll()
       for (const auto& kind : row.at("kinds")) {
         if (kind == "signal") signal_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "text") text_frames_.push_back(row.at("index").get<std::size_t>());
+        if (kind == "pair") pair_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "trace") trace_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "sign") sign_frames_.push_back(row.at("index").get<std::size_t>());
       }
@@ -417,6 +441,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
     ImGui::SetItemTooltip("%zu frames with detections. Wraps to the first match.", rows.size());
   };
   next("Next line", trace_frames_, paint_);
+  next("Next pair", pair_frames_, paint_);
   next("Next signal", signal_frames_, signals_);
   next("Next sign", sign_frames_, signs_);
   next("Next text", text_frames_, signs_);

@@ -116,7 +116,11 @@ def lane_traces(marks):
     if not marks:
         return []
     points = np.array([p[2:] for m in marks for p in m["matches"]], dtype=float).reshape(-1, 2)
-    rows = _row_centers(points[(points[:, 0] <= 26.) & (abs(points[:, 1]) <= 6.)])
+    return fit_markings(points)
+
+
+def fit_markings(points):
+    rows = _row_centers(points[(points[:, 0] >= 2.) & (points[:, 0] <= 26.) & (abs(points[:, 1]) <= 6.)])
     # Refuse pathological masks before computing the pairwise hypotheses.
     if not 4 <= len(rows) <= 72:
         return []

@@ -689,6 +689,29 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   }
   const auto grid_label = std::to_string(minor_step) + " m grid";
   draw->AddText({low.x + 9, low.y + 8}, tick_text, "Forward up");
+  if (road && road->channel == shown_channel_ && !mount_only_ && follow_id_.empty() &&
+      road->show_paint && road->pair) {
+    const auto& pair = *road->pair;
+    const bool combined = std::any_of(road->traces.begin(), road->traces.end(),
+                                       [](const RoadTrace& t) { return t.combined; });
+    char text[80];
+    std::snprintf(text, sizeof(text), "Gap %.2f m%s", pair.left - pair.right, combined ? " · Multi-scan" : "");
+    const auto size = ImGui::CalcTextSize(text);
+    if (area.x >= size.x + 190.f) {
+      const ImVec2 origin{center.x - size.x*.5f, low.y + 8.f};
+      draw->AddText(origin, IM_COL32(198, 231, 245, 255), text);
+      if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(origin, {origin.x+size.x, origin.y+size.y}) &&
+          ImGui::BeginTooltip()) {
+        const double offset = .5 * (pair.left + pair.right);
+        ImGui::Text("Spacing between markings at 10 m ahead · %.2f m", pair.left - pair.right);
+        ImGui::Text("Midpoint · %.2f m %s of vehicle axis", std::abs(offset), offset >= 0. ? "left" : "right");
+        ImGui::Text("Current returns · Left %zu · Right %zu", pair.left_hits, pair.right_hits);
+        ImGui::TextDisabled("Both sides also observed before and after this scan.");
+        ImGui::TextDisabled("Markings may include road edges. No lane assignment.");
+        ImGui::EndTooltip();
+      }
+    }
+  }
   const auto label_width = ImGui::CalcTextSize(grid_label.c_str()).x;
   draw->AddText({high.x - label_width - 9.f, low.y + 8.f}, tick_text, grid_label.c_str());
   draw->PushClipRect(grid_low, grid_high, true);
@@ -734,6 +757,13 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
     if (road->show_paint) {
       for (const auto& mark : road->paint) for (const auto& p : mark.matches)
         if (visible(p[2], p[3])) draw->AddCircleFilled(screen(p[2], p[3]), 2.2f, Paint, 7);
+      if (road->pair) {
+        const auto& pair = *road->pair;
+        const auto left = screen(10., pair.left), right = screen(10., pair.right);
+        const auto midpoint = screen(10., .5 * (pair.left + pair.right));
+        draw->AddLine(left, right, IM_COL32(206, 223, 235, 210), 1.5f);
+        draw->AddLine({midpoint.x, midpoint.y-4.f}, {midpoint.x, midpoint.y+4.f}, IM_COL32(234, 238, 240, 255), 2.f);
+      }
       for (const auto& trace : road->traces) {
         const bool left = trace.offset > 0.;
         const auto color = left ? IM_COL32(104, 247, 211, 255) : IM_COL32(198, 177, 255, 255);
@@ -742,7 +772,9 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
           if (visible(p[0], p[1])) points.push_back(screen(p[0], p[1]));
         if (points.size() >= 2) {
           draw->AddPolyline(points.data(), int(points.size()), IM_COL32(10, 20, 30, 230), 0, 5.f);
-          draw->AddPolyline(points.data(), int(points.size()), color, 0, 2.4f);
+          if (trace.combined) {
+            for (const auto& p : points) draw->AddCircleFilled(p, 2.6f, color, 8);
+          } else draw->AddPolyline(points.data(), int(points.size()), color, 0, 2.4f);
         }
         if (!visible(10., trace.offset)) continue;
         const auto anchor = screen(10., trace.offset);
@@ -757,7 +789,8 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
         if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(origin, end) && ImGui::BeginTooltip()) {
           ImGui::Text("%s marking · %.2f m from center at 10 m ahead", left ? "Left" : "Right", std::abs(trace.offset));
           ImGui::Text("%zu returns in %zu bands · max fit error %.2f m", trace.returns, trace.samples.size(), trace.max_error);
-          ImGui::TextDisabled("A local estimate from this scan. No lane assignment.");
+          ImGui::TextDisabled(trace.combined ? "Fit from multiple scans aligned to this frame. No lane assignment."
+                                             : "A local estimate from this scan. No lane assignment.");
           ImGui::EndTooltip();
         }
       }
