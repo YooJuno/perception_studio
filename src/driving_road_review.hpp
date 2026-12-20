@@ -96,6 +96,7 @@ private:
   RoadObservation layer_;
   std::vector<RoadHistory> histories_;
   std::size_t selected_{};
+  bool korean_{}, analyzed_korean_{};
   bool enabled_{}, signs_ = true, signals_ = true, paint_ = true;
 };
 }

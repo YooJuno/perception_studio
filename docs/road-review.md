@@ -1,5 +1,20 @@
 # 차선과 신호등, 표지판 검수
 
+## 국내 블랙박스 영상
+
+**Driving → 블랙박스**에서 영상을 고르고 시작 시각과 길이를 정한 다음 **분석**을 누른다. 경로를 직접 붙여 넣어도 된다. MP4, MOV, MKV, AVI, M4V를 지원하며 한 번에 최대 60초를 초당 3장씩 읽는다. 긴 파일은 시작 시각을 바꿔 이어서 검토한다.
+
+- **다음 신호등**은 불빛을 확인한 장면을 연다. 가로형 신호등은 검출 영역 안의 어두운 배경, 점등 위치와 색을 함께 검사한다. [도로교통법 시행규칙 별표 4](https://www.law.go.kr/flDownload.do?bylClsCd=110201&flSeq=164334555)의 가로 배열을 참고했다. 세 번째 칸에 녹색이 있거나 여러 칸이 켜진 경우는 일반 녹색등과 구분한다. 화살표 방향이나 통행 가능 여부는 판정하지 않는다.
+- **다음 한글**은 같은 표지판에서 두 장 이상 일치한 지명이 있는 장면을 연다. 여러 목적지가 적힌 안내판은 문구별로 일치 횟수를 센다. 오른쪽 목록에서 지명을 누르면 해당 표지판이 크게 보이는 장면으로 이동한다. 두 번 누르거나 **전체 보기**를 눌러 돌아간다.
+- **미확인 포함**으로 글자가 흐린 표지판이나 불빛이 약한 신호등도 확인할 수 있다. 물체 ID는 영상 안의 짧은 구간에서만 유효하다. 다른 장면에서 관측한 신호 색을 복사하지 않는다.
+- 파란 윤곽은 도로 근처에서 차선으로 추정한 픽셀이다. 횡단보도나 노면 기호가 섞일 수 있다. 단일 영상에는 거리를 붙이지 않는다. 화면의 시각과 프레임 번호는 영상의 명목 프레임 속도를 기준으로 계산한다.
+
+분석한 장면의 축소 이미지와 판독 결과는 앱 데이터 폴더의 `dashcam/<키>`에 저장된다. 원본은 바뀌지 않는다. 동일한 파일의 같은 구간은 결과를 다시 사용한다. 저장된 장면을 지우려면 해당 키의 폴더를 삭제한다. Linux에서는 한글 표시를 위해 Noto Sans CJK 또는 나눔고딕이 필요하다.
+
+## 카메라와 LiDAR를 함께 녹화한 경우
+
+국내 녹화라면 **Road layers → 한국 도로**를 켜고 분석한다. 이 모드에서는 한글 인식과 가로형 신호등을 추가로 사용한다. 보정된 녹화에서 문구를 표시하려면 같은 표지판에서 세 번 이상 판독이 일치해야 한다. 명령행에서는 `--read-text --korean`을 사용한다.
+
 주행 녹화를 연 뒤 **Driving → Perception**에서 카메라를 고른다. **Road layers**를 켜고 **Analyze road**를 누르면 현재 프레임부터 선택한 장면을 한 바퀴 분석한다. **Run perception**으로 차량과 보행자 추적을 먼저 돌릴 필요는 없다. 아래 단계에서 선택한 항목만 메인 화면에 보인다.
 
 - **Lane paint**는 전방 카메라에서 차선으로 추정한 부분의 윤곽을 파란색으로 표시한다. 카메라에서 밝게 보이는 점과 오른쪽 평면도의 파란 점은 같은 라이다 측정이다. 횡단보도와 연석도 후보가 될 수 있다. **HD map**의 차선 경계는 별도 자료다.
@@ -82,6 +97,7 @@ nuScenes Mini의 전방 영상 404프레임에서 후보 623개 중 465개가 37
 | `lamp.onnx` | [Autoware Foundation MobileNetV2](https://huggingface.co/AutowareFoundation/traffic_light_classifier/tree/527c4905afd8f1bfcc03253529a105f7fa5a6d36) 신호 상태 분류 | Apache-2.0 |
 | `text.onnx` | [PaddlePaddle PP-OCRv5 Mobile](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/tree/e6f4fa85f00e168c862bc462aebca69eef9b3d3d) 문자 영역 검출 | Apache-2.0 |
 | `ocr.onnx`, `alphabet.yml` | [PaddlePaddle en_PP-OCRv5 Mobile](https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/tree/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b) 영문 인식과 문자표 | Apache-2.0 |
+| `ko.onnx`, `ko_alphabet.yml` | [PaddlePaddle korean_PP-OCRv5 Mobile](https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/tree/5c6f574b8e2230adf4287b33e736d71b9fabd28e) 한글 인식과 문자표 | Apache-2.0 |
 
 가중치는 이 저장소에 포함하지 않는다. 원본 주소와 해시는 [driving_road_models.py](../tools/driving_road_models.py)에 고정되어 있다. 앱 데이터 폴더의 `road-review/<실행>/frames/<인덱스>.json`에는 녹화 전체 기준 0부터 시작하는 인덱스와 센서 시각, 관측값이 들어간다. `report.json`에는 실행별 합계와 바로 이동할 수 있는 프레임 목록을 저장한다.
 

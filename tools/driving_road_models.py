@@ -9,8 +9,10 @@ import cv2
 import numpy as np
 
 if __package__:
+    from .driving_road_korean import horizontal_lamp
     from . import driving_road_text as sign_text
 else:
+    from driving_road_korean import horizontal_lamp
     import driving_road_text as sign_text
 
 
@@ -44,6 +46,15 @@ TEXT_MODELS = {
                       "27e91d0582f40168aa218303c76e184bc78fa7a5d105aad0cfbad8458b441067"),
 }
 
+_KO = "https://huggingface.co/PaddlePaddle/korean_PP-OCRv5_mobile_rec_onnx/resolve/5c6f574b8e2230adf4287b33e736d71b9fabd28e/"
+KOREAN_MODELS = {
+    "text": TEXT_MODELS["text"],
+    "ko": Model(_KO + "inference.onnx", 13_418_787,
+                "92f0b7785e64fc9090106a241cf4c1eb97472824558272751b88a2a4476d3a08"),
+    "ko_alphabet": Model(_KO + "inference.yml", 96_039,
+                         "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998"),
+}
+
 # AutowareFoundation/traffic_light_classifier lamp_labels.txt, same revision as the weights.
 LAMP_CLASSES = ("green", "left,red", "left,red,straight", "red", "red,right", "red,straight", "unknown",
                 "yellow", "red,up_left", "red,right,straight", "red,up_right")
@@ -52,8 +63,8 @@ STD = np.array([58.395, 57.12, 57.375], np.float32)
 
 
 def model_path(folder, name, *, download=False):
-    model = MODELS[name] if name in MODELS else TEXT_MODELS[name]
-    path = Path(folder) / (name + (".yml" if name == "alphabet" else ".onnx"))
+    model = (MODELS | TEXT_MODELS | KOREAN_MODELS)[name]
+    path = Path(folder) / (name + (".yml" if name.endswith("alphabet") else ".onnx"))
     if path.is_file() and path.stat().st_size == model.size and sha256(path.read_bytes()).hexdigest() == model.digest:
         return path
     if not download:
@@ -186,7 +197,7 @@ def lamp_decision(probabilities, rgb, classify=None):
 
 
 class RoadNetworks:
-    def __init__(self, folder, *, download=False, threads=2, read_text=False):
+    def __init__(self, folder, *, download=False, threads=2, read_text=False, korean=False):
         try:
             import onnxruntime as ort
         except ImportError as e:
@@ -197,11 +208,13 @@ class RoadNetworks:
         opts.inter_op_num_threads = 1
         opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self.specs = dict(MODELS)
+        self.korean = korean
         if read_text:
-            self.specs.update(TEXT_MODELS)
-            self.alphabet = sign_text.vocabulary(model_path(folder, "alphabet", download=download))
+            self.specs.update(KOREAN_MODELS if korean else TEXT_MODELS)
+            config = model_path(folder, "ko_alphabet" if korean else "alphabet", download=download)
+            self.alphabet = sign_text.vocabulary(config, korean=korean)
         self.models = {name: ort.InferenceSession(str(model_path(folder, name, download=download)), opts,
-                                                 providers=["CPUExecutionProvider"]) for name in self.specs if name != "alphabet"}
+                                                 providers=["CPUExecutionProvider"]) for name in self.specs if not name.endswith("alphabet")}
 
     def classify_lamp(self, crop):
         tensor = nchw((cv2.resize(crop, (224, 224)) - MEAN) / STD)
@@ -217,8 +230,16 @@ class RoadNetworks:
             if hit["kind"] == "signal":
                 x, y, r, b = np.rint(hit["bounds"]).astype(int)
                 crop = rgb[y:b, x:r]
+                if self.korean and crop.shape[1] > crop.shape[0]:
+                    hit["state"], hit["state_evidence"] = horizontal_lamp(crop)
+                    hit["state_score"] = 0.  # No classifier posterior for a pixel measurement.
+                    continue
                 hit["state"], hit["state_score"], hit["state_evidence"] = lamp_decision(
                     self.classify_lamp(crop), crop, self.classify_lamp)
+            elif "ko" in self.models:
+                words = sign_text.korean_words(rgb, hit["bounds"], self.models["text"], self.models["ko"], self.alphabet)
+                if words:
+                    hit.update(words=words, reading=words[0])
             elif "ocr" in self.models:
                 reading = sign_text.read(rgb, hit["bounds"], self.models["text"], self.models["ocr"], self.alphabet)
                 if reading:

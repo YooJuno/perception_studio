@@ -478,8 +478,8 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       const auto& track = hit.track;
       const char* title = hit.Signal() ? (hit.state == "unknown" ? "Signal ?" : hit.state.c_str()) :
                           track.text.empty() ? "Sign ?" : !track.text_here ? "Sign" :
-                          track.text.size() > 20 ? "Sign text" : track.text.c_str();
-      char text[64];
+                          ImGui::CalcTextSize(track.text.c_str()).x > 190.f ? "Sign text" : track.text.c_str();
+      char text[96];
       if (focused) std::snprintf(text, sizeof(text), "#%zu · %s", hit.track.id, title);
       else if (hit.cluster && !mount_only_) std::snprintf(text, sizeof(text), "%s · %.1f m", title, hit.range);
       else std::snprintf(text, sizeof(text), "%s", title);
@@ -498,10 +498,15 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
           if (hit.state == "unknown") {
             ImGui::TextUnformatted("Lamp color unconfirmed");
             const char* reason = hit.evidence == "small" ? "Crop is too small" :
-                                 hit.evidence == "shape" ? "No clear vertical signal housing" :
+                                 hit.evidence == "shape" ? "Signal housing shape is unclear" :
+                                 hit.evidence == "third_green" ? "세 번째 위치 녹색 점등 · 화살표 방향 미확인" :
+                                 hit.evidence == "compound" ? "동시 점등 · 개별 신호 미확인" :
                                  hit.evidence == "arrows" ? "Possible arrow or mixed indication" :
                                  hit.evidence == "pixels" ? "Lamp color or position disagrees" : "Classifier is uncertain";
             ImGui::TextDisabled("%s", reason);
+          } else if (hit.evidence == "horizontal") {
+            ImGui::Text("가로형 신호등 · %s", hit.state == "green" ? "녹색" : hit.state == "red" ? "적색" : "황색");
+            ImGui::TextDisabled("점등 위치와 색상 기준");
           } else {
             ImGui::Text("Lamp · %s · %.0f%%", hit.state.c_str(), hit.state_score*100.);
             if (hit.evidence == "inset") ImGui::TextDisabled("Upper red pixels and two tighter crops agree.");

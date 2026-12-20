@@ -7,6 +7,7 @@
 #include "driving_perception_results.hpp"
 #include "driving_sensor_view.hpp"
 #include "driving_road_review.hpp"
+#include "driving_dashcam.hpp"
 #include "perception/runtime_paths.hpp"
 
 #include <imgui.h>
@@ -31,7 +32,7 @@
 namespace perception {
 namespace {
 namespace fs = std::filesystem;
-enum class Tab { Data, Calibration, Playback, Evaluation };
+enum class Tab { Data, Calibration, Playback, Dashcam, Evaluation };
 enum class DataFilter { All, Paired, Reference, Pose, Map };
 enum class ModelSetupGoal { Analyze, Compare };
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
@@ -1519,6 +1520,11 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
         } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
         ImGui::EndTabItem();
       }
+      if (ImGui::BeginTabItem("블랙박스", nullptr, flags(Tab::Dashcam))) {
+        state.playing = false;
+        DrawDashcam(datasets.parent_path());
+        ImGui::EndTabItem();
+      }
       if (ImGui::BeginTabItem("Evaluation", nullptr, flags(Tab::Evaluation))) {
         state.playing = false;
         try { DrawEvaluation(datasets); }
@@ -1534,6 +1540,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
 void ReleaseDrivingStudio()
 {
   SaveRecentRecording();
+  ReleaseDashcam();
   state.road.Reset();
   state.sensors.Reset();
   state.calibration_preview.Reset();

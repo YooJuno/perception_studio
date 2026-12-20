@@ -1,4 +1,4 @@
-"""Read Latin text in sign crops. Only a repeated full reading is shown to a reviewer."""
+"""Read Latin and Korean text in sign crops. Only a repeated full reading is shown to a reviewer."""
 from collections import Counter
 import math
 import re
@@ -7,13 +7,13 @@ import cv2
 import numpy as np
 
 
-def vocabulary(config):
+def vocabulary(config, *, korean=False):
     try:
         from yaml import safe_load
     except ImportError as e:
         raise RuntimeError("Install the sign reader dependencies from tools/requirements/road-cpu.txt.") from e
     letters = safe_load(config.read_bytes())["PostProcess"]["character_dict"]
-    if len(letters) != 436 or not all(isinstance(c, str) and c for c in letters):
+    if len(letters) != (11945 if korean else 436) or not all(isinstance(c, str) and c for c in letters):
         raise ValueError("Unexpected sign reader vocabulary")
     return ["", *letters, " "]
 
@@ -72,6 +72,32 @@ def decode_ctc(scores, alphabet):
     return text, float(scores.max(axis=1)[keep].mean())
 
 
+def recognize(patch, detection, recognition, alphabet):
+    for row in regions(patch, detection):
+        h, w = row.shape[:2]
+        width = min(320, max(8, math.ceil(48*w/h)))
+        tensor = np.zeros((48, 320, 3), dtype=np.float32)
+        tensor[:, :width] = cv2.resize(row, (width, 48))/np.float32(127.5)-1
+        output, = recognition.run(None, {"x": nchw(tensor)})
+        yield decode_ctc(output[0], alphabet)
+
+
+def korean_words(rgb, bounds, detection, recognition, alphabet):
+    """Return independent Hangul runs, preserving separate destinations on one board."""
+    x, y, r, b = np.rint(bounds).astype(int)
+    w, h = r-x, b-y
+    if w < 46 or h < 15 or not 1.3 < w/h < 14:
+        return []
+    candidates = {}
+    for line, score in recognize(rgb[y:b, x:r, ::-1], detection, recognition, alphabet):
+        if score < .90:
+            continue
+        for token in re.findall(r"[가-힣]+", line):
+            if 2 <= len(token) <= 16:
+                candidates[token] = max(score, candidates.get(token, 0.))
+    return sorted(candidates, key=candidates.get, reverse=True)[:8]
+
+
 def read(rgb, bounds, detection, recognition, alphabet):
     x, y, r, b = np.rint(bounds).astype(int)
     if r-x < 20 or b-y < 10:
@@ -79,13 +105,7 @@ def read(rgb, bounds, detection, recognition, alphabet):
     pad = int(min(r-x, b-y)*.07)
     patch = rgb[max(0, y-pad):b+pad, max(0, x-pad):r+pad, ::-1]
     words = []
-    for row in regions(patch, detection):
-        h, w = row.shape[:2]
-        width = min(320, max(8, math.ceil(48*w/h)))
-        tensor = np.zeros((48, 320, 3), dtype=np.float32)
-        tensor[:, :width] = cv2.resize(row, (width, 48))/np.float32(127.5)-1
-        output, = recognition.run(None, {"x": nchw(tensor)})
-        word, score = decode_ctc(output[0], alphabet)
+    for word, score in recognize(patch, detection, recognition, alphabet):
         if not word or score < .83 or not word.isascii():
             return None
         words.append(word.upper())

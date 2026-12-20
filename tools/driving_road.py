@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 if __package__:
+    from . import driving_road_korean as korean_road
     from . import driving_road_models as models
     from .driving_inference_cache import InferenceCache
     from .driving_perception import atomic_json, load_recording, read_points
@@ -17,6 +18,7 @@ if __package__:
     from .driving_road_tracks import observations, write_links
     from .driving_road_pairs import PaintScan, write_pairs
 else:
+    import driving_road_korean as korean_road
     import driving_road_models as models
     from driving_inference_cache import InferenceCache
     from driving_perception import atomic_json, load_recording, read_points
@@ -85,10 +87,13 @@ def run(args):
     if not any(any(c["camera_id"] == args.camera for c in f["cameras"]) for f in frames):
         raise ValueError("No synchronized frames for the selected camera")
     first = next((i for i, f in enumerate(frames) if f["index"] == args.first), 0)
-    networks = models.RoadNetworks(args.models, download=args.download_models, read_text=args.read_text)
+    korean = getattr(args, "korean", False)
+    networks = models.RoadNetworks(args.models, download=args.download_models, read_text=args.read_text, korean=korean)
     weights = {name: model.digest for name, model in networks.specs.items()}
     signature = dict(weights=weights, implementation=sha256(Path(models.__file__).read_bytes()).hexdigest(),
                      opencv=cv2.__version__)
+    if korean:
+        signature["korean"] = sha256(Path(korean_road.__file__).read_bytes()).hexdigest()
     if args.read_text:
         signature["text"] = sha256(Path(models.sign_text.__file__).read_bytes()).hexdigest()
     cache = InferenceCache(args.cache)
@@ -132,7 +137,7 @@ def run(args):
     counts.update(write_links(output, sights, atomic_json, events, histories=histories))
     atomic_json(output / "report.json",
                 dict(type="RoadReview", schema_version=1, scene=args.scene, camera=args.camera, frames=len(frames),
-                     counts=dict(counts), weights=weights, tracks=histories, events=sorted(events, key=lambda r: r["index"])))
+                     counts=dict(counts), korean=korean, weights=weights, tracks=histories, events=sorted(events, key=lambda r: r["index"])))
     return 0
 
 
@@ -145,7 +150,8 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--download-models", action="store_true")
-    parser.add_argument("--read-text", action="store_true", help="Read repeated English text on sign tracks")
+    parser.add_argument("--read-text", action="store_true", help="Read repeated text on sign tracks")
+    parser.add_argument("--korean", action="store_true", help="Use Korean horizontal signals and Hangul sign OCR")
     parser.add_argument("--cache", type=Path)
     try:
         return run(parser.parse_args())

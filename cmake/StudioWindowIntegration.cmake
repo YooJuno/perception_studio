@@ -1,4 +1,14 @@
 function(perception_vision_studio_window source)
+  string(PREPEND ${source} "#include \"perception/hangul_font.hpp\"\n")
+  perception_change(${source} [=[#ifdef _WIN32
+    const auto korean_font=EnvironmentPath("WINDIR")/"Fonts"/"malgun.ttf";
+    if(std::filesystem::is_regular_file(korean_font)) {
+      ImFontConfig fallback;
+      fallback.MergeMode=true;
+      if(io.Fonts->Fonts.empty())io.Fonts->AddFontDefault();
+      io.Fonts->AddFontFromFileTTF(korean_font.u8string().c_str(),16.f,&fallback,io.Fonts->GetGlyphRangesKorean());
+    }
+#endif]=] [=[    perception::MergeHangulFont(16.f);]=])
   string(FIND "${${source}}" "  const float examples_x=" start)
   string(FIND "${${source}}" "  if(perception::WorkspacePageActive()) return;" finish)
   if(start LESS 0 OR finish LESS_EQUAL start)
@@ -80,6 +90,13 @@ function(perception_vision_studio_window source)
 endfunction()
 
 function(perception_lidar_studio_window source)
+  string(PREPEND ${source} "#include \"perception/hangul_font.hpp\"\n")
+  perception_change(${source} [=[  const char * cjk = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
+  if (fs::exists(cjk)) {
+    ImFontConfig merged;
+    merged.MergeMode = true;
+    io.Fonts->AddFontFromFileTTF(cjk, 17.f * state.font_raster_scale, &merged, io.Fonts->GetGlyphRangesKorean());
+  }]=] [=[    perception::MergeHangulFont(17.f * state.font_raster_scale);]=])
   perception_change(${source} [=[  lidar_viewer::ExampleKind example_kind{lidar_viewer::ExampleKind::Velodyne30};]=]
     [=[  lidar_viewer::ExampleKind example_kind{lidar_viewer::ExampleKind::Velodyne30};
   bool mapping_example{};]=])

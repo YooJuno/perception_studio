@@ -1,4 +1,5 @@
 #include "driving_road_review.hpp"
+#include "driving_sign_text.hpp"
 #include "perception/runtime_paths.hpp"
 #include "perception/workspace.hpp"
 
@@ -79,8 +80,9 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
       object.evidence = raw.at("state_evidence").get<std::string>();
       const auto& reason = object.evidence;
       if (object.state == "unknown")
-        Require(reason == "small" || reason == "shape" || reason == "arrows" || reason == "uncertain" || reason == "pixels");
-      else Require(reason == "direct" || (object.state == "red" && reason == "inset"));
+        Require(reason == "small" || reason == "shape" || reason == "arrows" || reason == "uncertain" ||
+                reason == "pixels" || reason == "third_green" || reason == "compound");
+      else Require(reason == "direct" || reason == "horizontal" || (object.state == "red" && reason == "inset"));
       Require(object.state_score >= 0 && object.state_score <= 1 &&
               (object.state == "unknown" || object.state == "red" || object.state == "green" || object.state == "yellow"));
     } else Require(raw.at("kind") == "sign");
@@ -113,8 +115,7 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
         track.readings = label.at("read").get<std::size_t>();
         track.agreed = label.at("agreed").get<std::size_t>();
         track.text_here = raw.value("reading", "") == track.text;
-        Require(!object.Signal() && track.text.size() >= 3 && track.text.size() <= 48 &&
-                track.text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .'-") == std::string::npos &&
+        Require(!object.Signal() && ValidRoadText(track.text) &&
                 track.agreed >= 3 && track.agreed <= track.readings && track.readings <= track.count &&
                 track.agreed >= .70*track.readings);
       }
@@ -202,8 +203,7 @@ std::vector<RoadHistory> DecodeHistories(const Json& report)
     const auto& views = row.at("views");
     Require(history.id == result.size() + 1 && (history.signal || row.at("kind") == "sign") &&
             views.is_array() && views.size() >= 3 && views.size() <= report.at("frames").get<std::size_t>() &&
-            (history.text.empty() || (!history.signal && history.text.size() >= 3 && history.text.size() <= 48 &&
-             history.text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .'-") == std::string::npos)));
+            (history.text.empty() || (!history.signal && ValidRoadText(history.text))));
     for (const auto& view : views) {
       const auto index = view.at("index").get<std::size_t>();
       const auto state = view.at("state").get<std::string>();
@@ -330,7 +330,9 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
       scene.recording->manifest.u8string(), "--scene", scene.scene, "--camera", std::string(channel),
       "--first", std::to_string(index), "--output", folder.u8string(), "--models", models.u8string(),
       "--read-text", "--cache", (root / "driving-inference").u8string(), "--download-models"};
+  if (korean_) args.emplace_back("--korean");
   worker_.StartCommand(args, folder / "run.log");
+  analyzed_korean_ = korean_;
   folder_ = folder;
   channel_ = channel;
   status_ = "Starting road review…";
@@ -401,28 +403,34 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   if (!enabled_) { selected_ = 0; return {}; }
   const auto index = scene.frames.at(cursor);
   const auto& frame = scene.recording->frames.at(index);
-  const bool same = !folder_.empty() && channel_ == channel;
+  SameLineIfFits("한국 도로");
+  ImGui::BeginDisabled(worker_.Running());
+  ImGui::Checkbox("한국 도로", &korean_);
+  ImGui::SetItemTooltip("가로형 신호등과 한글 표지판을 분석합니다. 변경 후 다시 분석하세요.");
+  ImGui::EndDisabled();
+  const bool same = !folder_.empty() && channel_ == channel && korean_ == analyzed_korean_;
   const auto models = root / "road-models";
   const bool setup = !fs::is_regular_file(models / "lane.onnx") || !fs::is_regular_file(models / "road.onnx") ||
                      !fs::is_regular_file(models / "lamp.onnx") || !fs::is_regular_file(models / "text.onnx") ||
-                     !fs::is_regular_file(models / "ocr.onnx") || !fs::is_regular_file(models / "alphabet.yml");
+                     !fs::is_regular_file(models / (korean_ ? "ko.onnx" : "ocr.onnx")) ||
+                     !fs::is_regular_file(models / (korean_ ? "ko_alphabet.yml" : "alphabet.yml"));
   if (worker_.Running()) {
     if (ImGui::Button("Stop road review")) worker_.Cancel();
     ImGui::SameLine();
     ImGui::TextDisabled("%s · %s", channel_.c_str(), status_.c_str());
   } else {
     ImGui::BeginDisabled(channel.empty() || !scene.synchronized_frames);
-    if (ImGui::Button(setup ? "Get models & analyze (up to 76 MB)" : same ? "Rerun road review" : "Analyze road"))
+    if (ImGui::Button(setup ? (korean_ ? "모델 설치 및 분석 (최대 82 MB)" : "Get models & analyze (up to 76 MB)") : same ? "Rerun road review" : "Analyze road"))
       Start(scene, root, index, channel);
     ImGui::SetItemTooltip("Analyze this camera across the recording, starting here. Paint is available on forward views.\n"
                           "Missing model weights are downloaded on first use. No sensor files leave this computer.");
     ImGui::EndDisabled();
-    if (!same && !worker_.Running()) {
+    if (channel.empty()) {
       SameLineIfFits("Choose a calibrated camera");
-      ImGui::TextDisabled("%s", channel.empty() ? "Choose a calibrated camera" : std::string(channel).c_str());
+      ImGui::TextDisabled("Choose a calibrated camera");
     }
   }
-  if (channel_ != channel || folder_.empty()) {
+  if (!same) {
     selected_ = 0;
     loaded_.reset();
     layer_ = {};
@@ -440,10 +448,12 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   }
   SameLineIfFits("Signals");
   ImGui::Checkbox("Signals", &signals_);
-  ImGui::SetItemTooltip("Vertical signals only. Hover a box to inspect the lamp evidence or the reason for an unknown color.");
+  ImGui::SetItemTooltip(korean_ ? "가로형은 빛의 위치와 색만 표시합니다. 화살표 방향은 판정하지 않습니다." :
+                        "Vertical signals only. Hover a box to inspect the lamp evidence or the reason for an unknown color.");
   SameLineIfFits("Signs");
   ImGui::Checkbox("Signs", &signs_);
-  ImGui::SetItemTooltip("English text appears after the full reading agrees in at least three views.\n"
+  ImGui::SetItemTooltip(korean_ ? "같은 표지판에서 한글 문구가 3회 이상 일치할 때 표시합니다." :
+                        "English text appears after the full reading agrees in at least three views.\n"
                         "Open Details to inspect candidates excluded by ground returns.");
   layer_.show_paint = paint_;
   layer_.show_signals = signals_;
