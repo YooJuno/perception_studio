@@ -262,6 +262,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                     refinement["heading_review"] = fusion_heading.refine(
                         frames, tracks, vehicles.scans, scan_points, detected)
                     refinement["vehicle_shape"] = fusion_vehicle_shape.refine(tracks, vehicles.scans, detected)
+                    refinement["vehicle_gaps"] = fusion_gaps.stabilize_vehicles(frames, tracks, vehicles.scans)
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6

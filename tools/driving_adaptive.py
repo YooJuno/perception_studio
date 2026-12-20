@@ -133,6 +133,7 @@ class AdaptiveSceneTracker:
             stats["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, self.views, read_points)
             stats["heading_review"] = fusion_heading.refine(frames, tracks, self.vehicles.scans, read_points)
             stats["vehicle_shape"] = fusion_vehicle_shape.refine(tracks, self.vehicles.scans)
+            stats["vehicle_gaps"] = fusion_gaps.stabilize_vehicles(frames, tracks, self.vehicles.scans)
         return tracks, stats
 
     def for_display(self, frame, tracks, points):

@@ -720,7 +720,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("A weak 3D measurement retained using stronger observations within 2.1 s.\n"
                             "The original detection score, track ID and position are preserved.");
     }
-    if (!object.gap_support.empty()) {
+    if (object.gap_support == "vehicle") {
+      ImGui::TextDisabled("Gap between nearby vehicle positions");
+      ImGui::SetItemTooltip("Predicted position adjusted using two LiDAR measurements within 2.1 s.\n"
+                            "No detection was added to this frame.");
+    } else if (!object.gap_support.empty()) {
       const auto* cue = object.gap_support == "camera" ? "Camera overlap" :
                         object.gap_support == "lidar" ? "LiDAR returns" : "Blocked rays + motion";
       ImGui::TextDisabled("Support  %s", cue);

@@ -38,6 +38,14 @@ class VehicleShapeTests(unittest.TestCase):
             groups[i][0]["size"] = [8., 2., 1.5]
         self.assertEqual(shape.refine(groups, scans)["tracks"], 0)
 
+    def test_prediction_has_no_measured_surface_to_anchor(self):
+        groups, scans = sequence([12., 13., 14., 15., 16.])
+        middle = groups[2][0]
+        middle.update(coasting=True, size=[3., 1.6, 1.4])
+        self.assertEqual(shape.refine(groups, scans)["tracks"], 1)
+        self.assertEqual(middle["vehicle_shape"]["shift_m"], 0.)
+        self.assertEqual(middle["center"][0], 14.)
+
     def test_stationary_estimate_uses_only_matching_measurements(self):
         groups, scans = sequence([12., 12.2, 11.9, 12.1, 12.])
         groups[3][0]["size"][0] = 4.5

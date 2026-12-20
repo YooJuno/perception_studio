@@ -80,7 +80,9 @@ def refine(groups, scans, detections=None):
         if size is None:
             continue
         count = sum(not b.get("frustum") for _, b in observations)
-        aligned = {i: adjusted_xy(box, size, origins[i]) for i, box in items}
+        # A prediction does not observe a surface from the current sensor pose.
+        aligned = {i: (box["center"][:2] if box["coasting"] or box.get("frustum")
+                       else adjusted_xy(box, size, origins[i])) for i, box in items}
         parked = stationary_xy([(i, box) for i, box in observations if not box.get("frustum")], aligned)
         stats["tracks"] += 1
         stats["stationary"] += int(parked is not None)
@@ -91,5 +93,7 @@ def refine(groups, scans, detections=None):
             raw = scans[i][0].get(box.get("input_id", box["id"]))
             if raw is not None and raw["id"] in detected[i]:
                 measurement = detected[i][raw["id"]]
-                apply(measurement, size, adjusted_xy(measurement, size, origins[i]), parked, count)
+                xy = (measurement["center"][:2] if measurement.get("frustum")
+                      else adjusted_xy(measurement, size, origins[i]))
+                apply(measurement, size, xy, parked, count)
     return dict(stats)

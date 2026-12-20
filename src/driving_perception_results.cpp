@@ -439,9 +439,12 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     }
     if (row.contains("gap_support")) {
       track.gap_support = row.at("gap_support").get<std::string>();
-      if (!track.interpolated || track.box.label != "pedestrian" || filtered || track.recovered ||
-          (track.gap_support != "camera" && track.gap_support != "lidar" && track.gap_support != "occluded"))
-        throw std::runtime_error("Invalid pedestrian gap evidence.");
+      const bool pedestrian = track.box.label == "pedestrian" &&
+          (track.gap_support == "camera" || track.gap_support == "lidar" || track.gap_support == "occluded");
+      const bool vehicle = track.gap_support == "vehicle" &&
+          (track.box.label == "car" || track.box.label == "truck" || track.box.label == "bus");
+      if (!track.interpolated || filtered || track.recovered || !(pedestrian || vehicle))
+        throw std::runtime_error("Invalid gap evidence.");
     }
     track.frustum = row.value("frustum", false);
     track.frustum_returns = row.value("lidar_returns", std::size_t{0});

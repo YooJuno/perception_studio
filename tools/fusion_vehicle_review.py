@@ -71,7 +71,9 @@ class VehicleReview:
             if (track.last_lidar != stamp or box["class_name"] not in VEHICLES or
                     dist(box["center"][:2], ego) > 45.):
                 continue
-            observations[track.identity] = box
+            # Replay emits the same dictionary as a detection, then replaces its
+            # center and orientation. Keep the measurements used for gap checks.
+            observations[track.identity] = box.copy()
             if box["class_name"] == "car":
                 self.sizes[track.identity].append(box["size"])
         self.scans.append((observations, world, cameras))

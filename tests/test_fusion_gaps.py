@@ -3,7 +3,8 @@ import unittest
 
 import numpy as np
 
-from tools.fusion_gaps import bridge
+from tools.fusion_gaps import bridge, stabilize_vehicles
+from test_fusion_offline import vehicle
 from test_fusion_replay import camera
 from test_fusion_sweeps import person
 
@@ -75,3 +76,47 @@ class PedestrianGapTests(unittest.TestCase):
         for f in self.frames[3:]:
             f["timestamp_ns"] += 1_200_000_000
         self.assertEqual(self.run_pass(self.points)["added"], 0)
+
+
+class VehicleGapTests(unittest.TestCase):
+    def setUp(self):
+        self.frames = [dict(timestamp_ns=t) for t in (0, 400_000_000, 1_000_000_000)]
+        self.tracks = [[vehicle("a", 12.)],
+                       [dict(vehicle("a", 10., .4, coasting=True), previous_sweep=True,
+                             camera_recovered=True, camera_evidence=[dict(channel="CAM_FRONT")])],
+                       [dict(vehicle("a", 12.5), input_id="b")]]
+        self.scans = [({"a": vehicle("first", 11.9)}, None, []), ({}, None, []),
+                      ({"b": vehicle("last", 12.6)}, None, [])]
+
+    def run_pass(self):
+        return stabilize_vehicles(self.frames, self.tracks, self.scans)
+
+    def test_repairs_prediction_using_measurement_ids_and_real_time(self):
+        before = deepcopy(self.tracks)
+        self.assertEqual(self.run_pass(), 1)
+        self.assertEqual(self.tracks[::2], before[::2])
+        box, = self.tracks[1]
+        self.assertAlmostEqual(box["center"][0], 12.2)
+        self.assertEqual(box["velocity"], [.5, 0.])
+        self.assertTrue(box["coasting"] and box["interpolated"])
+        self.assertEqual(box["gap_support"], "vehicle")
+        self.assertEqual((box["id"], box["confidence"]), ("a", .4))
+        self.assertFalse(box["camera_evidence"] or box["camera_recovered"] or box["previous_sweep"])
+
+    def test_does_not_claim_another_car_or_create_detections(self):
+        self.tracks[1].append(vehicle("other", 12.3))
+        self.assertEqual(self.run_pass(), 0)
+        self.tracks[1].clear()
+        self.assertEqual(self.run_pass(), 0)
+        self.assertFalse(self.tracks[1])
+
+    def test_rejects_long_gap_and_unreliable_endpoints(self):
+        self.frames[-1]["timestamp_ns"] = 2_200_000_000
+        self.assertEqual(self.run_pass(), 0)
+        for change in (dict(confidence=.4), dict(center=[15., 0., .7]), dict(frustum=True)):
+            self.setUp()
+            self.scans[2][0]["b"].update(change)
+            self.assertEqual(self.run_pass(), 0)
+        self.setUp()
+        self.tracks[-1][0]["center"][0] = 14.
+        self.assertEqual(self.run_pass(), 0)

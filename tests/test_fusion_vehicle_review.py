@@ -40,6 +40,16 @@ def scene(labels, size=None, score=.92, repeat=False):
 
 
 class VehicleReviewTests(unittest.TestCase):
+    def test_replay_output_corrections_do_not_change_measured_endpoints(self):
+        review = VehicleReview()
+        frame = dict(timestamp_ns=123, world_from_ego=np.eye(4), world_from_lidar=np.eye(4))
+        detection = vehicle()
+        review.observe(frame, [SimpleNamespace(last_lidar=123, identity="track-4", box=detection)], [])
+        detection.update(center=[18., 1., .8], class_name="truck")
+        raw = review.scans[0][0]["track-4"]
+        self.assertEqual(raw["center"][0], 17.)
+        self.assertEqual(raw["class_name"], "car")
+
     def test_consensus_corrects_first_observation_and_strong_detections_before_joining(self):
         report, current, early, detections = scene(["truck", "bus", "truck", "truck", "truck"], repeat=True)
         self.assertEqual(report["track-4"]["support"], 4)

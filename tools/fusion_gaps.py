@@ -114,3 +114,51 @@ def bridge(frames, groups, views, read_points):
                 counts["added"] += 1
             counts[cue] += 1
     return dict(counts)
+
+
+def stabilize_vehicles(frames, groups, scans):
+    """Remove a short prediction excursion between two nearby measured vehicle boxes."""
+    kinds = ("car", "truck", "bus")
+    stamps = [f["timestamp_ns"] for f in frames]
+    history = defaultdict(list)
+    for i, group in enumerate(groups):
+        for box in group:
+            if box["class_name"] in kinds:
+                history[box["id"]].append((i, box))
+
+    count = 0
+    for items in history.values():
+        previous = None
+        for at, (end, b) in enumerate(items):
+            if b["coasting"]:
+                continue
+            actual = scans[end][0].get(b.get("input_id", b["id"]))
+            before = previous
+            previous = None
+            if not actual or actual.get("frustum") or actual["confidence"] < .5:
+                continue
+            previous = (at, end, b, actual)
+            if before is None:
+                continue
+            pos, start, a, raw = before
+            span = stamps[end] - stamps[start]
+            if at == pos + 1 or not 0 < span <= 2_100_000_000 or a["class_name"] != b["class_name"]:
+                continue
+            # Check raw endpoints too. The smoothed positions alone can mask an ID change.
+            if (dist(raw["center"][:2], actual["center"][:2]) > 1. or
+                    dist(a["center"][:2], b["center"][:2]) > .75):
+                continue
+            delta = np.subtract(b["center"], a["center"])
+            for i, box in items[pos + 1:at]:
+                ratio = (stamps[i] - stamps[start]) / span
+                center = np.asarray(a["center"]) + delta * ratio
+                if not .4 <= dist(center[:2], box["center"][:2]) <= 3.:
+                    continue
+                if any(other["id"] != box["id"] and other["class_name"] in kinds and
+                       dist(other["center"][:2], center[:2]) < 1.5 for other in groups[i]):
+                    continue
+                box.update(center=center.tolist(), velocity=(delta[:2] / (span * 1.e-9)).tolist(),
+                           interpolated=True, gap_support="vehicle", camera_recovered=False,
+                           camera_evidence=[], previous_sweep=False)
+                count += 1
+    return count
