@@ -36,6 +36,8 @@ void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
 
 const char* EvidenceLabel(const DrivingObject& object)
 {
+  if (object.interpolated) return "Gap fill";
+  if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
   if (object.sparse_probability) return "Sparse";
   return object.frustum ? "Frustum" : object.evidence.empty() ? "LiDAR" : "Fused";
@@ -643,7 +645,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     ImGui::TableNextColumn(); ImGui::Text("%.1f m", object.distance);
     ImGui::TableNextColumn();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s", EvidenceLabel(object));
-    if (object.sparse_probability)
+    if (object.interpolated)
+      ImGui::SetItemTooltip("Estimated between two observations using later frames.");
+    else if (object.backfilled)
+      ImGui::SetItemTooltip("An earlier detection confirmed by a later observation.");
+    else if (object.sparse_probability)
       ImGui::SetItemTooltip("Camera-guided recovery from %zu LiDAR returns. Select to inspect the rays.", object.frustum_returns);
     ImGui::PopID();
   }

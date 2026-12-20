@@ -6,7 +6,7 @@
 #include <lidar_viewer/training_job.hpp>
 
 namespace perception {
-enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini };
+enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini, OfflineMini };
 const char* DrivingCameraModelLabel(DrivingCameraModel model);
 const char* DrivingCameraModelID(DrivingCameraModel model);
 const char* DrivingLidarModelID(DrivingCameraModel model);
@@ -27,7 +27,7 @@ struct DrivingObject {
   std::vector<FusionCameraEvidence> evidence;
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{};
-  bool coasting{}, recovered{}, frustum{};
+  bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{};
 };
 
 struct DrivingFrameResult {

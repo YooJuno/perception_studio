@@ -34,7 +34,8 @@ enum class Tab { Data, Calibration, Playback, Evaluation };
 enum class DataFilter { All, Paired, Reference, Pose, Map };
 enum class ModelSetupGoal { Analyze, Compare };
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
-                                   DrivingCameraModel::Frustum, DrivingCameraModel::AdaptiveMini, DrivingCameraModel::TransFusion};
+                                   DrivingCameraModel::Frustum, DrivingCameraModel::AdaptiveMini,
+                                   DrivingCameraModel::OfflineMini, DrivingCameraModel::TransFusion};
 
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
@@ -645,7 +646,9 @@ void DrawControls(const fs::path& datasets)
         state.selected.clear();
         state.playing = false;
       }
-      if (model == DrivingCameraModel::AdaptiveMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      if (model == DrivingCameraModel::OfflineMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Recorded nuScenes scenes only. Uses future frames to refine tracks after the entire scene is analyzed.");
+      else if (model == DrivingCameraModel::AdaptiveMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("For nuScenes recordings. CenterPoint + YOLOX, sparse recovery and the Mini tuned tracker.");
       else if (!supported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("This model uses original reflectivity from AV2 or nuScenes LiDAR.");
@@ -687,7 +690,9 @@ void DrawControls(const fs::path& datasets)
       SameLineIfFits("Sensor playback"); ImGui::TextDisabled("Showing sensor data while this frame is analyzed");
     }
   } else if (running) {
-    ImGui::TextDisabled("Analyzing in background · Showing sensor data");
+    if (state.model == DrivingCameraModel::OfflineMini)
+      ImGui::TextDisabled("Offline analysis · Tracks will appear after the full scene is processed");
+    else ImGui::TextDisabled("Analyzing in background · Showing sensor data");
   } else if (available && !setting_up && state.sensors.Details()) {
     ImGui::TextDisabled(state.analyze_on_play ? "Ready to analyze" : "Raw sensor playback");
   } else if (!available) {

@@ -3,10 +3,12 @@ from collections import deque
 from dataclasses import asdict
 from hashlib import sha256
 from math import atan2
+from pathlib import Path
 
 import numpy as np
 
 if __package__:
+    from . import fusion_offline
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
     from .fusion_scores import load_weights, rescore, WEIGHTS
@@ -14,6 +16,7 @@ if __package__:
     from .fusion_visibility import SweepVisibility
     from .perception_data import rotation_xyzw
 else:
+    import fusion_offline
     from fusion_recovery import recover
     from fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
     from fusion_scores import load_weights, rescore, WEIGHTS
@@ -27,12 +30,16 @@ def compact_covariance(matrix):
 
 
 class AdaptiveSceneTracker:
-    def __init__(self, camera_sha256):
+    def __init__(self, camera_sha256, *, offline=False):
         self.provenance = dict(yolox_sha256=camera_sha256, score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest(),
                                routing_sha256=sha256(ROUTING_MODEL.read_bytes()).hexdigest())
         self.router = SparseRouter(load_router(provenance=self.provenance))
         self.weights = load_weights()
         self.tracker = FusionTracker(mini_policy())
+        self.offline = offline
+        if offline:
+            self.published, self.tentative = [], []
+            self.provenance["refinement_sha256"] = sha256(Path(fusion_offline.__file__).read_bytes()).hexdigest()
         self.pending = []
         self.paths = {}
         self.scene = self.stamp = None
@@ -62,38 +69,53 @@ class AdaptiveSceneTracker:
                                     include_evidence=True)
             candidates = recover(frame, candidates, views, ego, points=points, router=self.router)
         tracked, _ = self.tracker.scan(stamp, candidates, world)
-        if points is not None and tracked:
-            visibility = SweepVisibility(points, world)
-            for track in tracked:
-                track["ray_support"] = asdict(visibility.check(track))
-        return self.for_display(frame, tracked)
+        if self.offline:
+            self.published.append(tracked)
+            self.tentative.append([t.output() for t in self.tracker.live if not t.confirmed and t.last_lidar == stamp])
+            return None
+        return self.for_display(frame, tracked, points)
 
-    def for_display(self, frame, tracks):
+    def refine(self, frames):
+        if not self.offline:
+            raise ValueError("Select offline tracking before analyzing the scene")
+        return fusion_offline.refine([f["timestamp_ns"] for f in frames], self.published, self.tentative)
+
+    def for_display(self, frame, tracks, points):
+        if points is not None and tracks:
+            visibility = SweepVisibility(points, frame["world_from_lidar"])
+            for track in tracks:
+                track["ray_support"] = asdict(visibility.check(track))
         local = np.linalg.inv(frame["world_from_lidar"])
         ego = np.linalg.inv(frame["world_from_ego"])
-        live = {t.identity: t for t in self.tracker.live}
-        self.paths = {key: path for key, path in self.paths.items() if key in live}
+        if not self.offline:
+            live = {t.identity: t for t in self.tracker.live}
+            self.paths = {key: path for key, path in self.paths.items() if key in live}
         output = []
         for track in tracks:
             key = track["id"]
-            state = live[key]
             box = transform_box(track, local)
-            center = state.state[:3]
+            center = np.asarray(track["center"])
             position = ego[:3, :3] @ center + ego[:3, 3]
             path = self.paths.setdefault(key, deque(maxlen=10))
             path.append(center.copy())
             trail = [list(ego[:2, :3] @ p + ego[:2, 3]) for p in path]
             rotation = ego[:3, :3] @ rotation_xyzw(track["orientation_xyzw"])
-            speed = ego[:2, :2] @ state.state[3:]
-            cov = state.cov[:2, :2]
-            local_cov = ego[:2, :2] @ cov @ ego[:2, :2].T
+            speed = ego[:2, :2] @ track["velocity"]
+            # Never attach the forward EKF covariance to a smoothed point.
+            if self.offline:
+                known_speed = len(path) >= 3
+            else:
+                state = live[key]
+                known_speed = state.hits >= 3
+                cov = state.cov[:2, :2]
+                local_cov = ego[:2, :2] @ cov @ ego[:2, :2].T
+                box.update(position_covariance_world=compact_covariance(cov),
+                           position_covariance_ego=compact_covariance(local_cov))
             # A predicted box must not show stale image evidence from another capture.
             if box["coasting"]:
                 box["camera_evidence"] = []
             output.append(dict(box, id=key.removeprefix("track-"), ego_xy=position[:2].tolist(),
                                range_m=float(np.linalg.norm(position[:2])),
                                heading_rad=atan2(rotation[1, 0], rotation[0, 0]),
-                               velocity_ego=speed.tolist() if state.hits >= 3 else None,
-                               position_covariance_world=compact_covariance(cov),
-                               position_covariance_ego=compact_covariance(local_cov), trail_ego=trail))
+                               velocity_ego=speed.tolist() if known_speed else None, trail_ego=trail))
         return sorted(output, key=lambda box: (box["range_m"], int(box["id"])))

@@ -71,6 +71,24 @@ class AdaptiveTests(unittest.TestCase):
             for reference in variant["tracks"]:
                 np.testing.assert_allclose(observed[reference["id"]]["center"], reference["center"], atol=1e-9)
 
+    def test_offline_waits_for_the_scene_and_never_reuses_a_forward_covariance(self):
+        tracker = AdaptiveSceneTracker(self.tracker.provenance["yolox_sha256"], offline=True)
+        frames = [frame(i) for i in range(4)]
+        for i, f in enumerate(frames):
+            self.assertIsNone(tracker.update(f, [car(12. + .5*i, .45 if i == 0 else .9)], [], [], self.points))
+        tracks, stats = tracker.refine(frames)
+        self.assertEqual(stats["backfilled"], 1)
+        for i, (f, boxes) in enumerate(zip(frames, tracks, strict=True)):
+            item, = tracker.for_display(f, boxes, self.points)
+            self.assertAlmostEqual(item["center"][0], 12. + .5*i, delta=.1)
+            self.assertNotIn("position_covariance_ego", item)
+            self.assertNotIn("position_covariance_world", item)
+            self.assertIn("ray_support", item)
+            self.assertEqual(len(item["trail_ego"]), i + 1)
+            self.assertEqual(item["id"], "1")
+        with self.assertRaisesRegex(ValueError, "offline"):
+            self.tracker.refine(frames)
+
     def test_camera_model_must_match_recovery_training(self):
         with self.assertRaisesRegex(ValueError, "camera and fusion models"):
             AdaptiveSceneTracker("different")

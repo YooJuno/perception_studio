@@ -356,13 +356,16 @@ def run(args):
     lidar_model = "transfusion" if args.camera_model == "transfusion_yolox_s" else "tiny"
     if lidar_model == "transfusion" and frames[0]["dataset"] not in ("argoverse2", "nuscenes"):
         raise ValueError("This TransFusion recipe needs AV2 or nuScenes recorded LiDAR reflectivity.")
-    adaptive = args.camera_model == "adaptive_mini"
+    offline = args.camera_model == "offline_mini"
+    adaptive = offline or args.camera_model == "adaptive_mini"
+    buffered = []
+    refinement = None
     if adaptive and frames[0]["dataset"] != "nuscenes":
         raise ValueError("Adaptive Mini uses nuScenes camera and LiDAR calibration")
     minimum = ADAPTIVE_SCORE if adaptive else RECOVERY_SCORE
     settings = lidar_settings(args.detector_config, args.python_root, lidar_model)
     lidar_key = lidar_identity(settings, args.python_root, args.lidar_threads, lidar_model, minimum)
-    camera_name = "yolox_s" if args.camera_model in ("yolox_frustum", "transfusion_yolox_s", "adaptive_mini") else args.camera_model
+    camera_name = "yolox_s" if args.camera_model in ("yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini") else args.camera_model
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
     cache = InferenceCache(args.inference_cache)
     lidar = None
@@ -386,7 +389,7 @@ def run(args):
             from .driving_adaptive import AdaptiveSceneTracker
         else:
             from driving_adaptive import AdaptiveSceneTracker
-        tracker = AdaptiveSceneTracker(camera_key["weights_sha256"])
+        tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline)
     else:
         tracker = SceneTracker(frames[0]["timestamp_ns"])
     try:
@@ -416,8 +419,21 @@ def run(args):
                                   lidar_points=raw["point_count"], camera_views=len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
                                   processing_ms=(perf_counter() - started) * 1000.)
-                atomic_json(folder / f"{frame['index']}.json", frame_data)
+                if offline:
+                    buffered.append(frame_data)
+                else:
+                    atomic_json(folder / f"{frame['index']}.json", frame_data)
                 print(f"Perception {revision}/{len(frames)}", flush=True)
+        if offline:
+            print("Refining recorded tracks…", flush=True)
+            started = perf_counter()
+            refined, refinement = tracker.refine(frames)
+            refinement["refinement_ms"] = (perf_counter() - started) * 1000.
+            for frame, row, tracks in zip(frames, buffered, refined, strict=True):
+                started = perf_counter()
+                row["objects"] = tracker.for_display(frame, tracks, read_points(frame))
+                row["processing_ms"] += (perf_counter() - started) * 1000. + refinement["refinement_ms"] / len(frames)
+                atomic_json(folder / f"{frame['index']}.json", row)
         with args.recording.open("rb") as stream:
             if file_digest(stream, "sha256").hexdigest() != manifest_hash:
                 raise ValueError("The recording manifest changed during analysis.")
@@ -429,6 +445,7 @@ def run(args):
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
                                                       camera_score=None if adaptive else CAMERA_SCORE,
+                                                      offline_refinement=refinement,
                                                       fusion_provenance=tracker.provenance if adaptive else None))
     finally:
         if lidar is not None:
@@ -443,7 +460,7 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini"), default="yolox_s")
+    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini"), default="yolox_s")
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)

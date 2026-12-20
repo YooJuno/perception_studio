@@ -136,6 +136,7 @@ std::string RunLabel(const SavedComparison& report)
   else if (report.tracker == "motion") tracker = "Motion-aware";
   else if (report.tracker == "appearance") tracker = "Motion + OSNet";
   else if (report.tracker == "mini") tracker = "Mini tuned";
+  else if (report.tracker == "mini-offline") tracker = "Mini offline";
   else if (report.tracker == "baseline") tracker = "Baseline";
   else if (report.tracker == "custom") tracker = "Custom";
   if (report.sparse) tracker += " + sparse";

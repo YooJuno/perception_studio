@@ -26,7 +26,7 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr char Title[] = "Sensor fault A/B";
-constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance", "mini"};
+constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance", "mini", "mini-offline"};
 
 struct Dialog {
   std::shared_ptr<const PreparedSession> session;
@@ -221,6 +221,9 @@ void DrawResults()
   const bool tracked = totals.contains("lidar");
   ImGui::SeparatorText("Scene totals");
   ImGui::TextWrapped("%s", dialog.result.at("model").get_ref<const std::string&>().c_str());
+  const bool offline = tracked && dialog.result.value("offline_refinement", false);
+  if (offline)
+    ImGui::TextWrapped("Offline tracking uses later frames. Detection counts stay unchanged. Hover Joined for details.");
   const bool appearance = tracked && dialog.result.value("provenance", Json::object()).contains("appearance_sha256");
   if (appearance) {
     const auto& provenance = dialog.result.at("provenance");
@@ -229,7 +232,7 @@ void DrawResults()
                         provenance.at("appearance_preparation_ms").get<double>() / 1000.);
   }
   const bool recovery = tracked && dialog.result.value("frustum_recovery", false);
-  if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+  if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) + int(offline) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthStretch, 1.7f);
     ImGui::TableSetupColumn("Missed");
     ImGui::TableSetupColumn("ID changes", ImGuiTableColumnFlags_WidthStretch, 1.35f);
@@ -238,6 +241,7 @@ void DrawResults()
       ImGui::TableSetupColumn("Gaps");
       if (recovery) ImGui::TableSetupColumn("Added");
       if (appearance) ImGui::TableSetupColumn("Re-linked");
+      if (offline) ImGui::TableSetupColumn("Joined");
       ImGui::TableSetupColumn("p95 ms");
       ImGui::TableSetupColumn("Tracks");
     }
@@ -277,9 +281,18 @@ void DrawResults()
           ImGui::SetItemTooltip("Pedestrian IDs restored after motion matching. Check the ID changes for errors.");
         }
       }
+      if (offline) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu", row.at("joined").get<std::size_t>());
+        ImGui::SetItemTooltip("Joined ID pairs in the full scene.\n"
+                              "%zu first observations restored · %zu gaps filled (frames)\n"
+                              "%zu short tracks discarded · %.0f ms offline pass",
+                              row.at("backfilled").get<std::size_t>(), row.at("interpolated").get<std::size_t>(),
+                              row.at("discarded").get<std::size_t>(), row.at("refinement_ms").get<double>());
+      }
       ImGui::TableNextColumn();
       ImGui::Text("%.1f", row.at("replay_p95_ms").get<double>());
-      ImGui::SetItemTooltip("Fusion and tracking per keyframe, excluding feature extraction, detector inference and file I/O.");
+      ImGui::SetItemTooltip("Fusion and tracking per keyframe. Excludes the offline pass, feature extraction, detection and file I/O.");
       ImGui::TableNextColumn();
       if (std::string_view(key) == "confirmed" || std::string_view(key) == "lidar") continue;
       ImGui::PushID(key);
@@ -396,11 +409,13 @@ void DrawSensorFaultAB(const fs::path& directory)
   }
   if (dialog.pipeline) {
     ImGui::SetNextItemWidth(190.f);
-    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0Motion + OSNet\0Mini tuned\0"))
+    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0Motion + OSNet\0Mini tuned\0Mini offline\0"))
       dialog.result = nullptr;
     ImGui::SetItemTooltip("Motion-aware uses vehicle heading, one-to-one camera matching and track confidence over time.\n"
                           "Motion + OSNet also checks appearance for unmatched pedestrians.\n"
                           "Mini tuned uses motion and matching parameters selected on eight nuScenes Mini training scenes.");
+    if (dialog.tracker == 4)
+      ImGui::TextWrapped("Recorded scenes only. Uses later frames to reconnect IDs and fill short gaps.");
     if (dialog.tracker == 2)
       ImGui::TextWrapped("Experimental pedestrian re-linking. Downloads 0.9 MB on first use.");
   }

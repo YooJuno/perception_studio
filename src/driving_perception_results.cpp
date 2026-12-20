@@ -80,11 +80,13 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   // Detector inference remains reusable when only association or motion changes.
   for (const auto* source : {"driving_perception.py", "fusion_association.py", "surround_filter.py"})
     append(ToolsDirectory() / source);
-  if (model == DrivingCameraModel::Frustum || model == DrivingCameraModel::AdaptiveMini) {
+  const bool mini = model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::OfflineMini;
+  if (model == DrivingCameraModel::OfflineMini) append(ToolsDirectory() / "fusion_offline.py");
+  if (model == DrivingCameraModel::Frustum || mini) {
     for (const auto* source : {"driving_frustum.py", "surround_depth.py"})
       append(ToolsDirectory() / source);
   }
-  if (model == DrivingCameraModel::AdaptiveMini) {
+  if (mini) {
     for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py",
                                "fusion_recovery.py", "fusion_scores.py", "fusion_visibility.py", "fusion_motion_mini.json",
                                "fusion_scores.json", "fusion_routing.json", "camera_cuboid_projection.py"})
@@ -140,6 +142,7 @@ std::string LastLine(std::string log)
 
 const char* DrivingCameraModelID(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::OfflineMini) return "offline_mini";
   if (model == DrivingCameraModel::AdaptiveMini) return "adaptive_mini";
   if (model == DrivingCameraModel::LidarOnly) return "none";
   if (model == DrivingCameraModel::Frustum) return "yolox_frustum";
@@ -149,6 +152,7 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
 
 const char* DrivingCameraModelLabel(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::OfflineMini) return "Offline fusion (Mini)";
   if (model == DrivingCameraModel::AdaptiveMini) return "Adaptive fusion (Mini)";
   if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
   if (model == DrivingCameraModel::Frustum) return "Fused + LiDAR frustums";
@@ -163,7 +167,7 @@ const char* DrivingLidarModelID(DrivingCameraModel model)
 
 bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model)
 {
-  if (model == DrivingCameraModel::AdaptiveMini)
+  if (model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::OfflineMini)
     return scene.recording && !scene.frames.empty() && scene.recording->frames.at(scene.frames.front()).dataset == "nuscenes";
   if (model != DrivingCameraModel::TransFusion) return true;
   const auto& dataset = scene.recording->frames.at(scene.frames.front()).dataset;
@@ -257,7 +261,13 @@ void DrivingPerceptionRun::Poll()
   const bool cancelled = worker_.Stopping();
   worker_.Poll();
   AdvanceCount();
-  if (worker_.Running()) return;
+  if (worker_.Running()) {
+    if (!cancelled && model_ == DrivingCameraModel::OfflineMini && !ready_) {
+      const auto message = LastLine(worker_.LogTail(300));
+      if (message.rfind("Perception ", 0) == 0 || message.rfind("Refining ", 0) == 0) status_ = message;
+    }
+    return;
+  }
   complete_ = !cancelled && ready_ == indexes_.size() && worker_.ExitCode().value_or(1) == 0 && VerifyCompletion(output_);
   if (complete_) status_.clear();
   else if (cancelled) status_ = "Analysis stopped";
@@ -315,6 +325,10 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
     track.confidence = Number(row, "confidence", 0, 1);
     track.heading = Number(row, "heading_rad", -3.15, 3.15);
     track.coasting = row.at("coasting").get<bool>();
+    track.interpolated = row.value("interpolated", false);
+    track.backfilled = row.value("backfilled", false);
+    if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
+      throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();
     track.frustum = row.value("frustum", false);
     track.frustum_returns = row.value("lidar_returns", std::size_t{0});
