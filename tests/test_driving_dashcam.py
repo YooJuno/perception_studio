@@ -165,3 +165,18 @@ class KoreanRoadTest(unittest.TestCase):
         cv2.fillConvexPoly(rgb, np.array([[9, 39], [33, 39], [21, 59]]), white)
         self.assertEqual(sign_symbol(rgb, (0, 0, 72, 72), None, None), "uturn")
         self.assertIsNone(sign_symbol(rgb[:, ::-1], (0, 0, 72, 72), None, None))
+
+    def test_motion_matches_a_rapidly_expanding_number_but_rejects_unrelated_motion(self):
+        def candidate(box):
+            return dict(kind="sign", bounds=box, symbol="number:70")
+        a = candidate([.619, .266, .645, .308])
+        b = candidate([.678, .111, .712, .169])
+        link([frame(0, a), frame(1/3, b)])
+        self.assertEqual(a["id"], b["id"])
+        self.assertEqual(a["symbol"], "number:70")
+        self.assertEqual(b["agreed"], 2)
+        small = candidate([.619, .266, .645, .308])
+        wrong = candidate([.681, .117, .709, .163])
+        link([frame(0, small), frame(1/3, wrong)])
+        self.assertNotEqual(small["id"], wrong["id"])
+        self.assertNotIn("symbol", wrong)

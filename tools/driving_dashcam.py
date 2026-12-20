@@ -73,8 +73,13 @@ def cost(track, time, hit):
         center += np.clip(move, -reference, reference)*.8
     delta = np.linalg.norm((center-target)/reference)
     overlap = set(last.get("words", ())).intersection(hit.get("words", ()))
-    if radial and delta < 3.1:
-        return float(.14 + .17*delta + .38*scale)
+    if radial and delta < 4.5:
+        # For a stationary sign approached head-on, image scale and distance
+        # from the focus of expansion grow in the same proportion.
+        growth = np.sqrt(extent.prod()/size.prod())
+        residual = np.linalg.norm((shift - (growth-1.)*direction)/reference)
+        if residual < 1.8:
+            return float(.13 + .16*residual + .10*delta + .20*scale)
     if delta > (1.2 if overlap else .78):
         return 10.
     return float(delta + .48*scale + .12*(time-then) - .30*bool(overlap))
