@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <charconv>
 #include <cstdlib>
 #include <fstream>
 #include <map>
@@ -80,6 +81,34 @@ void Start(const fs::path& directory)
   dialog.error.clear();
   dialog.running = true;
   dialog.cancelled = false;
+}
+
+void DrawProgress()
+{
+  if (dialog.cancelled) {
+    ImGui::TextDisabled("Stopping replay…");
+    return;
+  }
+  auto log = worker.LogTail(450);
+  const auto end = log.find_last_not_of("\r\n");
+  if (end == std::string::npos) {
+    ImGui::TextDisabled("Preparing recorded inputs…");
+    return;
+  }
+  log.resize(end + 1);
+  const auto line = log.find_last_of("\r\n");
+  if (line != std::string::npos) log.erase(0, line + 1);
+  ImGui::TextWrapped("%s", log.c_str());
+  const auto space = log.find_last_of(' ');
+  if (space == std::string::npos) return;
+  const auto first = log.data() + space + 1;
+  const auto last = log.data() + log.size();
+  unsigned current{}, total{};
+  const auto count = std::from_chars(first, last, current);
+  if (count.ec != std::errc{} || count.ptr == last || *count.ptr != '/') return;
+  const auto size = std::from_chars(count.ptr + 1, last, total);
+  if (size.ec != std::errc{} || size.ptr != last || !total || current > total) return;
+  ImGui::ProgressBar(float(current) / float(total), ImVec2(-1, 6.f), "");
 }
 
 void Poll()
@@ -405,10 +434,7 @@ void DrawSensorFaultAB(const fs::path& directory)
     ImGui::BeginDisabled(dialog.cancelled);
     if (ImGui::Button("Cancel")) { dialog.cancelled = true; worker.Cancel(); }
     ImGui::EndDisabled();
-    auto log = worker.LogTail(450);
-    const auto end = log.find_last_not_of("\r\n");
-    if (end != std::string::npos) log = log.substr(log.find_last_of("\r\n", end) + 1);
-    ImGui::TextWrapped("%s", dialog.cancelled ? "Stopping replay…" : log.empty() ? "Loading camera detections…" : log.c_str());
+    DrawProgress();
   } else if (dialog.cancelled) {
     ImGui::TextDisabled("Comparison cancelled.");
   } else if (!dialog.result.is_null()) {

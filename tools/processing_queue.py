@@ -159,7 +159,7 @@ def process_step(root, state, save, job, definition, verify, execute):
     return folder, receipt
 
 
-def run_process(command, log, *, message="Running scene processor"):
+def run_process(command, log, *, message="Running scene processor", progress=None):
     print(message, flush=True)
     with log.open("w", encoding="utf-8") as stream:
         process = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=stream, stderr=subprocess.STDOUT)
@@ -169,9 +169,11 @@ def run_process(command, log, *, message="Running scene processor"):
                 with log.open("rb") as tail:
                     tail.seek(max(0, log.stat().st_size - 2000))
                     lines = tail.read().decode("utf-8", errors="replace").strip().splitlines()
-                if lines and lines[-1] != previous:
-                    previous = lines[-1]
-                    print(previous, flush=True)
+                last = lines[-1] if lines else ""
+                status = progress(last) if progress is not None else last
+                if status and status != previous:
+                    previous = status
+                    print(status, flush=True)
                 time.sleep(.2)
             if process.returncode:
                 text = log.read_text(encoding="utf-8", errors="replace")[-2500:]

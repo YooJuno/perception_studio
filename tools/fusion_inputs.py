@@ -1,6 +1,7 @@
 """Load paired 3D detector outputs or run the Studio's native detector on the recorded sweeps."""
 from collections import defaultdict
 import csv
+import re
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -37,6 +38,36 @@ def read_native(directory, frames):
                 providers=sorted({row["provider"] for row in timings}))
 
 
+def scan_progress(directory, frames):
+    """Observe completed rows between the native backend's 100-scan messages."""
+    indices = {(f["scene"].encode(), f["frame"].encode()): i for i, f in enumerate(frames, 1)}
+    reached = 0
+
+    def status(last):
+        nonlocal reached
+        if match := re.fullmatch(r"Processed (\d+)/(\d+) scans", last):
+            current, total = map(int, match.groups())
+            if total == len(frames) and current <= total:
+                reached = max(reached, current)
+        elif last:
+            return last
+        for filename in ("timings.tsv", "detections.tsv", "tracks.tsv"):
+            path = directory / filename
+            try:
+                with path.open("rb") as source:
+                    source.seek(max(0, path.stat().st_size - 4096))
+                    rows = source.read(4096).split(b"\n")[:-1]
+            except OSError:
+                continue
+            for row in reversed(rows):
+                key = tuple(row.split(b"\t", 2)[:2])
+                if key in indices:
+                    reached = max(reached, indices[key])
+                    break
+        return f"CenterPoint · scan {reached}/{len(frames)}" if reached else ""
+    return status
+
+
 def native_boxes(cache, frames, runner, python_root, config):
     """Cache by original scan contents, geometry, runtime and installed model."""
     cache = cache / "centerpoint"
@@ -63,7 +94,7 @@ def native_boxes(cache, frames, runner, python_root, config):
             run_process([str(runner.resolve()), "--benchmark-backend", "--manifest", str(manifest),
                          "--output", str(result), "--detector", "tiny", "--score", "0.10",
                          "--python-root", str(python_root.resolve())], work / "native.log",
-                        message="Detecting 3D proposals with CenterPoint tiny…")
+                        message="Detecting 3D proposals with CenterPoint tiny…", progress=scan_progress(result, frames))
             output = dict(read_native(result, frames), version=version)
             write_json(target, dict(sha256=stable_hash(output), result=output), compact=True)
             return output

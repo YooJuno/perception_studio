@@ -9,7 +9,7 @@ import numpy as np
 
 from tools import fusion_replay as replay
 from tools.fusion_evaluation import collect
-from tools.fusion_inputs import paired_boxes
+from tools.fusion_inputs import paired_boxes, scan_progress
 from tools.fusion_scores import rescore, FEATURES
 from tools.fusion_tracker import FusionTracker
 from test_sensor_fault_ab import recording, CAMERA_TRANSFORM, DETECTION
@@ -27,6 +27,26 @@ def camera(stamp, channel="CAM_FRONT"):
 
 
 class FusionReplayTests(unittest.TestCase):
+    def test_scan_progress_uses_only_complete_rows_from_known_frames(self):
+        frames = [dict(scene="a", frame=str(i)) for i in range(40)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp)
+            update = scan_progress(path, frames)
+            self.assertEqual(update(""), "")
+            first = "Processed 1/40 scans"
+            self.assertEqual(update(first), "CenterPoint · scan 1/40")
+            rows = path / "detections.tsv"
+            rows.write_bytes(b"scene\tframe\tclass\na\t2\tcar\na\t10\tperson")
+            self.assertEqual(update(first), "CenterPoint · scan 3/40")
+            with rows.open("ab") as output:
+                output.write(b"\nb\t35\tcar\n")
+            self.assertEqual(update(first), "CenterPoint · scan 11/40")
+            (path / "timings.tsv").write_bytes(b"a\t14\t0.25\n")
+            self.assertEqual(update(first), "CenterPoint · scan 15/40")
+            self.assertEqual(update("backend warning"), "backend warning")
+            self.assertEqual(update("Processed 40/40 scans"), "CenterPoint · scan 40/40")
+            self.assertEqual(update(first), "CenterPoint · scan 40/40")
+
     def test_replay_preset_and_explicit_policy_are_reproducible(self):
         args = argparse.Namespace(lidar_json=None, fusion_json=None)
         name, policy = replay.tracker_settings(args)

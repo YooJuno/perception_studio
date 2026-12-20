@@ -172,7 +172,7 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
     return rescored, "adaptive"
 
 
-def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(), *, recovery=False):
+def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(), *, recovery=False, progress=None):
     tracker = FusionTracker(policy)
     metrics = SceneMetrics()
     events, inputs = timeline(frames, mode, settings, "fusion" in streams)
@@ -212,6 +212,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 box["velocity"] = velocities[box["id"]]
             output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong))
         times[i] += (perf_counter_ns() - start) / 1.e6
+        if is_lidar and progress is not None:
+            progress(len(output), len(frames))
     for frame, targets, row in zip(frames, truth, output, strict=True):
         row["events"] = metrics.score(frame, targets, row["detected"], row["tracks"])
         row["transitions"] = metrics.transitions
@@ -228,8 +230,13 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
         modes.insert(1, "confirmed")
     totals, runs, cases = {}, {}, []
     for mode in modes:
-        print(f"Tracking {mode} · {len(frames)} keyframes", flush=True)
-        rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy, recovery=recovery)
+        label = {"lidar": "LiDAR only", "confirmed": "Camera check", "normal": "Fusion"}.get(mode, mode.title())
+        def progress(done, total):
+            if done % max(1, total // 20) == 0 or done == total:
+                print(f"Tracking · {label} · {done}/{total}", flush=True)
+        progress(0, len(frames))
+        rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy,
+                                    recovery=recovery, progress=progress)
         runs[mode] = rows
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
             if mode in FAULTS or mode == "normal":
