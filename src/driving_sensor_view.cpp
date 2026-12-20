@@ -2,6 +2,7 @@
 
 #include "perception/lidar_session.hpp"
 #include "session_labels.hpp"
+#include "review_camera_selection.hpp"
 
 #include <Eigen/Geometry>
 #include <imgui.h>
@@ -634,7 +635,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
         });
         if (camera == frame.cameras.end()) continue;
         ImGui::PushID(hit.channel.c_str());
-        if (ImGui::SmallButton(CameraName(*camera))) Select(frame, hit.channel);
+        if (ImGui::SmallButton(CameraName(*camera))) {
+          image_boxes_ = true;
+          viewport_.Reset();
+          Select(frame, hit.channel);
+        }
         if (object.sparse_probability)
           ImGui::SetItemTooltip("Camera %.0f%% · %zu LiDAR returns · sparse recovery score %.2f",
                                 hit.confidence * 100., object.frustum_returns, *object.sparse_probability);
@@ -645,6 +650,16 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
         ImGui::SameLine();
       }
       ImGui::Dummy({0.f, ImGui::GetTextLineHeight()});
+    } else if (const auto* camera = ProjectedCamera(frame, object.box, shown_channel_)) {
+      if (camera->channel != shown_channel_ || !image_boxes_ || viewport_.IsZoomed()) {
+        const auto label = std::string("Show in ") + CameraName(*camera);
+        if (ImGui::SmallButton(label.c_str())) {
+          image_boxes_ = true;
+          viewport_.Reset();
+          Select(frame, camera->channel);
+        }
+        ImGui::SetItemTooltip("Projected 3D position only. No matched camera detection in this frame.");
+      }
     }
   } else if (!selected.empty()) {
     ImGui::TextDisabled("Track #%s is outside this frame", selected.c_str());

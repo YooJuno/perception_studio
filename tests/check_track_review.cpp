@@ -1,4 +1,5 @@
 #include "track_review.hpp"
+#include "review_camera_selection.hpp"
 #include "track_world_path.hpp"
 
 #include <algorithm>
@@ -82,6 +83,29 @@ int main(int argc, char** argv)
   const auto manifest = directory.path / "frames.jsonl";
   const auto source = directory.path / "tracklets.jsonl";
   MakeManifest(manifest);
+  {
+    SessionCamera camera;
+    camera.channel = "front";
+    camera.image = manifest;
+    camera.calibration = MetadataState::Available;
+    camera.geometry = SessionCameraGeometry{{100,0,100, 0,100,60, 0,0,1},
+        {1,0,0,0, 0,1,0,0, 0,0,1,0, 0,0,0,1}, {200,120}};
+    SessionFrame frame;
+    frame.cameras = {camera, camera, camera};
+    frame.cameras[1].channel = "right";
+    frame.cameras[2].channel = "absent";
+    frame.cameras[2].image = directory.path / "missing.png";
+    ReviewBox box{};
+    box.center = {0., 0., 10.};
+    box.size = {2., 2., 2.};
+    box.source_rotation = {0.,0.,0.,1.};
+    Check(ProjectedCamera(frame, box, "right") == &frame.cameras[1], "Prefer a comparable requested camera");
+    Check(ProjectedCamera(frame, box, "absent") == &frame.cameras[0], "Skip missing camera files");
+    frame.cameras[1].geometry->camera_from_lidar[3] = 10.7;
+    Check(ProjectedCamera(frame, box, "right") == &frame.cameras[0], "Prefer a full view over a clipped projection");
+    box.center[2] = -10.;
+    Check(!ProjectedCamera(frame, box), "Do not suggest a camera behind the object");
+  }
   {
     std::ofstream stream(source);
     stream << Track("1", {Sample(0, 179), Sample(1, 179), Sample(2, 0, true)}).dump() << '\n';

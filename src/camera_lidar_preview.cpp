@@ -17,6 +17,7 @@
 #include "perception/lidar_session.hpp"
 #include "perception/session_quality.hpp"
 #include "road_label_results.hpp"
+#include "review_camera_selection.hpp"
 #include "scene.hpp"
 #include "session_detection_ui.hpp"
 #include "session_labels.hpp"
@@ -2455,23 +2456,8 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
     const auto found = std::find_if(labels.boxes.begin(), labels.boxes.end(),
                                     [&](const auto& box) { return box.id == focus; });
     if (found != labels.boxes.end()) {
-      // Prefer the affected camera when it shows a comparable view. A sliver
-      // at the edge of a wide-angle frame is rarely useful for identity review.
-      double best = 0., requested_area = 0.;
-      const auto requested = preferred_camera;
-      for (const auto& camera : capture.cameras) {
-        if (!AvailableCamera(camera)) continue;
-        const auto projection = ProjectReviewBox(*found, {camera, *camera.geometry, "session_calibration"});
-        if (!projection || projection->edges.empty()) continue;
-        const auto& b = projection->bounds;
-        const auto area = (b[2] - b[0]) * (b[3] - b[1]);
-        if (requested == camera.channel) requested_area = area;
-        if (area > best) {
-          preferred_camera = camera.channel;
-          best = area;
-        }
-      }
-      if (requested_area > 0. && requested_area >= .75 * best) preferred_camera = requested;
+      if (const auto* camera = ProjectedCamera(capture, *found, preferred_camera))
+        preferred_camera = camera->channel;
     }
   }
   OpenCameraLidarPreview(std::move(session), frame_index, preferred_camera);
