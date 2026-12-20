@@ -1,4 +1,5 @@
 #include "failure_review.hpp"
+#include "camera_yaw_fault.hpp"
 #include "session_labels.hpp"
 #include "content_digest.hpp"
 
@@ -147,6 +148,27 @@ void CheckCaseRevision(const fs::path& root)
           "Different cases on the same frame must keep their own revision links.");
 }
 
+void CheckCameraYawFault()
+{
+  CameraYawFault yaw{"CAM_FRONT", 10, 2, 10., false};
+  Require(!yaw.Affects(8, "CAM_FRONT") && yaw.Affects(9, "CAM_FRONT") && yaw.Affects(10, "CAM_FRONT") &&
+          !yaw.Affects(11, "CAM_FRONT") && !yaw.Affects(9, "CAM_BACK"), "Incorrect camera or yaw interval.");
+  yaw.channel = "all";
+  Require(yaw.Affects(9, "CAM_BACK"), "Expected all-camera fault.");
+  const std::array<double,16> transform{1,0,0,2, 0,1,0,-1, 0,0,1,4, 0,0,0,1};
+  const auto rotated = yaw.Transform(transform);
+  Require(std::abs(rotated[2] - .17364817766693) < 1.e-10 && std::abs(rotated[8] + rotated[2]) < 1.e-10 &&
+          std::abs(rotated[3] - 2.66420821669214) < 1.e-10 && rotated[7] == -1. && rotated[15] == 1.,
+          "Positive yaw must rotate the camera frame and its translation together.");
+  yaw.yaw_deg = -10.;
+  const auto restored = yaw.Transform(rotated);
+  for (std::size_t i = 0; i < restored.size(); ++i)
+    Require(std::abs(restored[i] - transform[i]) < 1.e-10, "Negative yaw must invert the fault.");
+  Require(CameraYawFault::Excluded("paired", .8, 1.) && !CameraYawFault::Excluded("adaptive", 1., 1.) &&
+          CameraYawFault::Excluded("adaptive", -1.1, 1.) && !CameraYawFault::Excluded("", 2., 1.),
+          "Yaw fallback must follow the replay pipeline and its saved tolerance.");
+}
+
 void CheckSensorFaultReports(const fs::path& root)
 {
   const auto cache = root / "detection-runs";
@@ -183,6 +205,8 @@ void CheckSensorFaultReports(const fs::path& root)
           tracked.cases[3].sensor_fault->delay_ms == 180 && tracked.cases[3].sensor_fault->tracked &&
           tracked.cases[3].kind == FailureKind::TrackGap && tracked.cases[1].kind == FailureKind::FalsePositive,
           "Expected delayed recovery and LiDAR baseline comparisons.");
+  Require(tracked.cases[2].sensor_fault->yaw_excluded && !queue.cases[1].sensor_fault->yaw_excluded,
+          "Only the adaptive replay excluded this camera.");
   const auto& changes = tracked.cases[2].sensor_fault->transitions;
   Require(changes.size() == 1 && changes[0].previous_frame == 0 && changes[0].previous_id == "track-7" &&
           changes[0].current_id == "track-12" && changes[0].previous_still_visible,
@@ -222,6 +246,7 @@ int main() try
     ~Cleanup() { std::error_code error; fs::remove_all(path, error); }
   } cleanup{root};
   Require(fs::create_directory(root), "Could not reserve an isolated test directory.");
+  CheckCameraYawFault();
   CheckQueue(root);
   CheckCaseRevision(root);
   CheckSensorFaultReports(root / "faults");

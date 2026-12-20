@@ -174,6 +174,9 @@ struct CameraLidarPreview {
   ImageViewport image_view;
   std::vector<ProjectedPoint> points;
   std::optional<PointProjectionShift> point_shift;
+  std::optional<CameraYawFault> yaw_fault;
+  std::optional<PointProjectionShift> yaw_shift;
+  bool show_yaw_points{};
   CameraExportRange export_range;
   std::shared_ptr<const LoadedImageLabels> image_labels;
   std::set<std::string> hidden_image_label_classes;
@@ -1520,6 +1523,7 @@ void RequestCamera(CameraLidarPreview& state)
   state.requested_camera_detail = false;
   state.points.clear();
   state.point_shift.reset();
+  state.yaw_shift.reset();
   state.points_ready = false;
   state.error.clear();
   RefreshRoadFrame(state);
@@ -2019,7 +2023,14 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   if (state.show_points && !state.points_ready && state.scan) {
     state.points_ready = true;
     try {
-      state.points = ProjectCameraPoints(*state.scan,*camera.geometry,mount ? *mount : camera.geometry->camera_from_lidar);
+      auto transform = mount ? *mount : camera.geometry->camera_from_lidar;
+      if (!mount && state.show_yaw_points && state.yaw_fault &&
+          state.yaw_fault->Affects(state.frame_index,camera.channel)) {
+        transform = state.yaw_fault->Transform(transform);
+        if (!state.yaw_shift)
+          state.yaw_shift = MeasurePointProjectionShift(*state.scan,*camera.geometry,transform);
+      }
+      state.points = ProjectCameraPoints(*state.scan,*camera.geometry,transform);
     }
     catch (const std::exception& error) {
       state.playback.reset();
@@ -2142,6 +2153,42 @@ void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& c
   ImGui::EndGroup();
 }
 
+void DrawYawOverlay(CameraLidarPreview& state, const SessionCamera& camera)
+{
+  if (!state.yaw_fault || !state.show_points || !state.texture.handle) return;
+  const auto& yaw = *state.yaw_fault;
+  if (!yaw.Affects(state.frame_index,camera.channel)) {
+    constexpr char inactive[] = "No yaw fault in this view";
+    SameLineIfFits(inactive);
+    ImGui::TextDisabled("%s",inactive);
+    ImGui::SetItemTooltip("Injected on %s, frames %zu–%zu.",yaw.channel.c_str(),yaw.first,yaw.first + yaw.length - 1);
+    return;
+  }
+  char label[64];
+  std::snprintf(label,sizeof(label),"Simulate yaw %+.2f°",yaw.yaw_deg);
+  SameLineIfWidthFits(CheckboxWidth(label));
+  if (ImGui::Checkbox(label,&state.show_yaw_points)) {
+    state.playback.reset();
+    state.mount_only_points = false;
+    state.points.clear();
+    state.points_ready = false;
+  }
+  ImGui::SetItemTooltip("Only the point projection changes. Images, boxes and saved calibration stay fixed.");
+  if (yaw.excluded) {
+    constexpr char excluded[] = "Camera excluded from B";
+    SameLineIfFits(excluded);
+    ImGui::TextDisabled("%s",excluded);
+  }
+  if (state.show_yaw_points && state.yaw_shift && state.yaw_shift->common_returns) {
+    char shift[64];
+    std::snprintf(shift,sizeof(shift),"Yaw shift P95  %.1f px",state.yaw_shift->p95_px);
+    SameLineIfFits(shift);
+    ImGui::TextUnformatted(shift);
+    ImGui::SetItemTooltip("%zu returns visible in both projections at least 1 m deep. Source-image pixels.",
+                          state.yaw_shift->common_returns);
+  }
+}
+
 void DrawPointAlignment(CameraLidarPreview& state, const SessionCamera& camera)
 {
   const auto* mount = MountCalibration(state.frame,camera);
@@ -2155,8 +2202,9 @@ void DrawPointAlignment(CameraLidarPreview& state, const SessionCamera& camera)
   ImGui::SetItemTooltip("Compare the point overlay with and without ego motion between the two captures.");
   if (ImGui::BeginPopup("##PointAlignment")) {
     const auto select = [&](const char* title, bool mount_only) {
-      if (ImGui::MenuItem(title,nullptr,state.mount_only_points == mount_only)) {
+      if (ImGui::MenuItem(title,nullptr,!state.show_yaw_points && state.mount_only_points == mount_only)) {
         state.mount_only_points = mount_only;
+        state.show_yaw_points = false;
         state.points.clear();
         state.points_ready = false;
       }
@@ -2384,9 +2432,9 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
                            const std::filesystem::path& predictions, bool show_reference,
                            std::function<void()> edit_labels,
                            std::string_view preferred_camera, std::string_view notice, const std::filesystem::path& baseline,
-                           std::string_view focus)
+                           std::string_view focus, std::optional<CameraYawFault> yaw_fault)
 {
-  if (!baseline.empty()) {
+  if (!baseline.empty() || yaw_fault) {
     // A/B outputs belong to one scene. Navigation and frame numbers follow that scene.
     const auto& scene = session->frames.at(frame_index).scene;
     auto scoped = std::make_shared<PreparedSession>();
@@ -2433,6 +2481,7 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   preview->failure_reference = reference;
   preview->failure_review = true;
   preview->failure_notice = notice;
+  preview->yaw_fault = std::move(yaw_fault);
   preview->failure_focus = focus;
   preview->edit_failure_labels = std::move(edit_labels);
   preview->failure_frame_index = frame_index;
@@ -2576,6 +2625,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     ImGui::TextWrapped("Camera - LiDAR time %+.1f ms", static_cast<double>(delta_ms));
   }
   DrawPointAlignment(state,camera);
+  DrawYawOverlay(state,camera);
   DrawCameraFrameExport(state,reports_root);
   DrawCameraCocoExport(state);
   if (state.show_image_labels && !state.followed_image_label.empty()) {

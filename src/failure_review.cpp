@@ -1,5 +1,6 @@
 #include "failure_review.hpp"
 #include "content_digest.hpp"
+#include "camera_yaw_fault.hpp"
 
 #include <lidar_viewer/settings_io.hpp>
 #include <nlohmann/json.hpp>
@@ -148,6 +149,8 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     if (!seen.emplace(frame, mode, issue).second) throw std::runtime_error("Repeated sensor fault case.");
     std::optional<std::size_t> previous;
     SensorFaultComparison comparison{mode, camera, normal, fault, first, length, yaw, delay, tracked};
+    if (mode == "yaw")
+      comparison.yaw_excluded = CameraYawFault::Excluded(pipeline, yaw, report.value("angle_limit_deg", 1.));
     if (issue == FailureKind::IdSwitch || issue == FailureKind::TrackGap) {
       const auto& earlier = row.at("previous_frames");
       if (!earlier.is_object() || earlier.empty()) throw std::runtime_error("Missing prior track observations.");

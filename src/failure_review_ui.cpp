@@ -82,7 +82,11 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
   std::function<void()> edit;
   std::string_view camera, notice;
   fs::path predictions = item.run / "labels", baseline;
+  std::optional<CameraYawFault> yaw;
   if (item.sensor_fault) {
+    const auto& fault = *item.sensor_fault;
+    if (fault.mode == "yaw")
+      yaw = CameraYawFault{fault.camera, fault.first, fault.length, fault.yaw_deg, fault.yaw_excluded};
     if (item.sensor_fault->camera != "all" && CanPreviewCameraLidar(capture, item.sensor_fault->camera))
       camera = item.sensor_fault->camera;
     predictions.clear();
@@ -104,7 +108,7 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
     focus = frame == item.frame ? track->current_id : track->previous_id;
   OpenFailureCameraLidar(item.session, frame, predictions,
                          item.sensor_fault || item.kind == FailureKind::Missed,
-                         std::move(edit), camera, notice, baseline, focus);
+                         std::move(edit), camera, notice, baseline, focus, yaw);
   error.clear();
 }
 

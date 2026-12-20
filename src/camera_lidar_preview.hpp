@@ -1,6 +1,9 @@
 #pragma once
 
 #include "perception/session.hpp"
+#include "camera_yaw_fault.hpp"
+
+#include <optional>
 
 #include <cstddef>
 #include <functional>
@@ -19,7 +22,8 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
                            const std::filesystem::path& predictions, bool show_reference,
                            std::function<void()> edit_labels = {},
                            std::string_view preferred_camera = {}, std::string_view notice = {},
-                           const std::filesystem::path& baseline = {}, std::string_view focus = {});
+                           const std::filesystem::path& baseline = {}, std::string_view focus = {},
+                           std::optional<CameraYawFault> yaw_fault = {});
 void DrawCameraLidarPreview(const std::filesystem::path& reports_root);
 void ReleaseCameraLidarPreviewImages();
 }

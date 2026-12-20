@@ -22,6 +22,7 @@ struct SensorFaultComparison {
   bool tracked{};
   std::vector<TrackTransition> transitions{};
   std::size_t comparison_index{};
+  bool yaw_excluded{};
 };
 
 struct FailureCase {

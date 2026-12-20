@@ -156,8 +156,16 @@ void ViewTracks(const char* mode, const char* label, std::size_t position)
   const auto camera = dialog.result.at("camera").get<std::string>();
   const auto root = dialog.report.parent_path();
   const auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
+  std::optional<CameraYawFault> yaw;
+  if (std::string_view(mode) == "yaw") {
+    const auto angle = dialog.result.at("yaw_deg").get<double>();
+    yaw = CameraYawFault{camera, dialog.result.at("first_frame").get<std::size_t>(),
+                         dialog.result.at("frame_count").get<std::size_t>(), angle,
+                         CameraYawFault::Excluded(dialog.result.value("pipeline", ""), angle,
+                                                  dialog.result.value("angle_limit_deg", 1.))};
+  }
   OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
-                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"));
+                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"), {}, yaw);
 }
 
 void DrawRegressionTimeline()
