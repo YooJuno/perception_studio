@@ -80,6 +80,9 @@ struct PedestrianDetection {
   FusionCameraEvidence evidence;
   std::array<double, 2> ego_xy;
   std::size_t returns{};
+  double pair_separation{};
+  std::optional<FusionCameraEvidence> partner;
+  std::size_t partner_returns{};
 };
 
 struct DrivingObject {
@@ -105,6 +108,7 @@ struct DrivingObject {
   std::vector<FusionCameraEvidence> evidence;
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{}, repair_returns{}, detail_returns{};
+  double pair_separation{};
   bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{}, previous_sweep{};
 };
 

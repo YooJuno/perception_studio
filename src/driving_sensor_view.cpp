@@ -44,6 +44,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
   if (object.detail_link) return "Rejoined";
+  if (object.pair_separation) return "Pair";
   if (object.detail_returns) return "Detail";
   if (object.previous_sweep) return "Two scans";
   if (object.sparse_probability) return "Sparse";
@@ -381,11 +382,19 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const ImVec2 source_size{float(width), float(height)};
   if (!follow_id_.empty() && focus.camera == &camera)
     viewport_.Focus(texture_, area, focus.normalized_bounds, source_size);
+  const PedestrianDetection* focused_pair = nullptr;
   if (detail_index_ && prediction && *detail_index_ < prediction->pedestrians.size()) {
-    const auto& hit = prediction->pedestrians[*detail_index_].evidence;
-    const auto& [l, t, r, b] = hit.bounds;
-    if (hit.channel == shown_channel_)
+    const auto& item = prediction->pedestrians[*detail_index_];
+    if (item.evidence.channel == shown_channel_) {
+      auto [l, t, r, b] = item.evidence.bounds;
+      if (item.partner) {
+        const auto& [x, y, right, bottom] = item.partner->bounds;
+        l = std::min(l, x); t = std::min(t, y);
+        r = std::max(r, right); b = std::max(b, bottom);
+        focused_pair = &item;
+      }
       viewport_.Focus(texture_, area, {float(l / width), float(t / height), float(r / width), float(b / height)}, source_size);
+    }
   }
   const auto placement = viewport_.Draw(texture_, area, ImGuiButtonFlags_MouseButtonLeft, source_size);
   if (!placement) return;
@@ -432,6 +441,27 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     }
   };
   if (!prediction || !image_boxes_) { draw_comparison(); draw->PopClipRect(); return; }
+  if (focused_pair && detail_index_ && details_) {
+    // Use the two measured image regions here. A 3D track can span both people.
+    const auto outline = [&](const FusionCameraEvidence& hit, ImU32 color, const char* label,
+                             std::size_t count, bool above) {
+      const auto& [l, t, r, b] = hit.bounds;
+      const auto start = screen(l,t), end = screen(r,b);
+      draw->AddRect(start,end,color,2.f,0,2.f);
+      char text[64];
+      std::snprintf(text,sizeof(text),"%s  ·  %zu pts",label,count);
+      const auto size = ImGui::CalcTextSize(text);
+      const float x = std::clamp((start.x+end.x-size.x)*.5f,low.x+5.f,std::max(low.x+5.f,high.x-size.x-5.f));
+      const float y = std::clamp(above ? start.y-size.y-5.f : end.y+5.f,
+                                 low.y+3.f,std::max(low.y+3.f,high.y-size.y-3.f));
+      draw->AddRectFilled({x-4.f,y-2.f},{x+size.x+4.f,y+size.y+2.f},IM_COL32(13,22,31,240),2.f);
+      draw->AddText({x,y},color,text);
+    };
+    outline(*focused_pair->partner,Fused,"Neighbor",focused_pair->partner_returns,false);
+    outline(focused_pair->evidence,DetailColor,"No ID",focused_pair->returns,true);
+    draw->PopClipRect();
+    return;
+  }
   const auto mouse = ImGui::GetIO().MousePos;
   const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   std::vector<std::array<float, 4>> captions;
@@ -726,7 +756,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
         }
       }
       ImGui::PopStyleColor();
-      ImGui::SetItemTooltip("Pedestrian detection without a track ID. This frame only.\n"
+      if (candidate.pair_separation)
+        ImGui::SetItemTooltip("Two pedestrians %.0f cm apart. No track ID for this detection.\n"
+                              "Camera %.0f%% · %zu separate LiDAR returns", 100. * candidate.pair_separation,
+                              100. * candidate.evidence.confidence, candidate.returns);
+      else ImGui::SetItemTooltip("Pedestrian detection without a track ID. This frame only.\n"
                             "Camera %.0f%% · %zu current LiDAR returns · projected IoU %.2f",
                             100. * candidate.evidence.confidence, candidate.returns, candidate.evidence.overlap);
       ImGui::PopID();
@@ -829,6 +863,9 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                           object.detail_link->observations);
       ImGui::SetItemTooltip("Motion agreed across the gap. This crop has %zu current LiDAR returns.",
                             object.detail_returns);
+    } else if (object.pair_separation) {
+      ImGui::TextDisabled("Pair  ·  %.0f cm apart  ·  %zu returns",object.pair_separation*100.,object.detail_returns);
+      ImGui::SetItemTooltip("Two image detections with separate LiDAR points in the same camera.");
     } else if (object.detail_returns) {
       ImGui::TextDisabled("Native crop  ·  %zu LiDAR returns", object.detail_returns);
       ImGui::SetItemTooltip("An original-resolution camera crop confirms a pedestrian at this position.");
@@ -947,6 +984,9 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     else if (object.detail_link)
       ImGui::SetItemTooltip("Reconnected to this ID after %.2f s using %zu consecutive camera and LiDAR measurements.",
                             object.detail_link->gap_seconds, object.detail_link->observations);
+    else if (object.pair_separation)
+      ImGui::SetItemTooltip("Two pedestrians %.0f cm apart · %zu separate LiDAR returns",
+                            100. * object.pair_separation, object.detail_returns);
     else if (object.detail_returns)
       ImGui::SetItemTooltip("Native camera crop and %zu current LiDAR returns.", object.detail_returns);
     else if (object.previous_sweep && !object.coasting)

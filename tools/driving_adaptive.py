@@ -154,7 +154,10 @@ class AdaptiveSceneTracker:
                 continue
             best = max(box["camera_evidence"], key=lambda h: h["iou"] * h["score"])
             position = ego[:2, :3] @ box["center"] + ego[:2, 3]
-            result.append(dict(ego_xy=position.tolist(), evidence=best, returns=box["detail_returns"]))
+            record = dict(ego_xy=position.tolist(), evidence=best, returns=box["detail_returns"])
+            if "pair_separation_m" in box:
+                record.update(pair_separation_m=box["pair_separation_m"], partner=box["partner_evidence"])
+            result.append(record)
         return result
 
     def for_display(self, frame, tracks, points):

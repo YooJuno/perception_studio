@@ -526,8 +526,16 @@ void DrawResults()
     ImGui::TextDisabled("Pedestrian detail · %zu crops · %zu detections · %zu linked to tracks",
                         summary.at("tiles").get<std::size_t>(), summary.at("detections").get<std::size_t>(),
                         summary.at("matched").get<std::size_t>());
-    ImGui::SetItemTooltip("Normal replay. Linked detections include %zu predicted positions replaced by measurements.",
-                          summary.at("measured").get<std::size_t>());
+    if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+      ImGui::Text("Crops replaced %zu predicted positions with measurements.", summary.at("measured").get<std::size_t>());
+      if (summary.contains("neighbors")) {
+        const auto& pairs = summary.at("neighbors");
+        ImGui::Text("Close pairs · %zu more detections · %zu linked · %zu predictions replaced",
+                    pairs.at("detections").get<std::size_t>(), pairs.at("matched").get<std::size_t>(),
+                    pairs.at("measured").get<std::size_t>());
+      }
+      ImGui::EndTooltip();
+    }
   }
   const bool recovery = tracked && dialog.result.value("frustum_recovery", false);
   if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) + int(offline) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {

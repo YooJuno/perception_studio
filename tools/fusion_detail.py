@@ -10,7 +10,7 @@ import cv2
 import numpy as np
 
 if __package__:
-    from . import fusion_detail_links, fusion_gaps
+    from . import fusion_crowd, fusion_detail_links, fusion_gaps
     from .camera_confirmation import MIN_IOU, overlap
     from .camera_cuboid_projection import image_box
     from .driving_inference_cache import InferenceCache
@@ -19,6 +19,7 @@ if __package__:
     from .fusion_tracker import transform_box
     from .fusion_visibility import SweepVisibility
 else:
+    import fusion_crowd
     import fusion_detail_links
     import fusion_gaps
     from camera_confirmation import MIN_IOU, overlap
@@ -97,6 +98,7 @@ class CropPredictor:
 
 def provenance():
     return dict(detail_sha256=sha256(Path(__file__).read_bytes()).hexdigest(), detail_tiles=MAX_TILES,
+                crowd_sha256=sha256(Path(fusion_crowd.__file__).read_bytes()).hexdigest(),
                 detail_links_sha256=sha256(Path(fusion_detail_links.__file__).read_bytes()).hexdigest())
 
 
@@ -227,6 +229,7 @@ class DetailReview:
     def __init__(self, predict):
         self.predict = predict
         self.samples = []
+        self.fixed = []
         self.tiles = 0
 
     def observe(self, fused, current, paired, views, ego, points):
@@ -240,6 +243,7 @@ class DetailReview:
                 if rays.surface and max(rays.blocked, rays.through) <= 2 * rays.surface:
                     ready.append(dict(box, detail_returns=rays.surface))
         self.samples.append((ready, views))
+        self.fixed.append(([b for b in fused if b["confidence"] >= .35 and category(b) == "pedestrian"], ego))
 
     def finish(self, frames, groups, temporal, *, read_points=None, gaps=None):
         extras = []
@@ -287,4 +291,41 @@ class DetailReview:
                 for key, value in updates.items():
                     gaps[key] += value
         counts["tiles"] = self.tiles
+        if read_points is not None:
+            counts["neighbors"] = self.neighbors(frames, groups, temporal, extras, read_points)
         return extras, counts
+
+    def neighbors(self, frames, groups, temporal, extras, read_points):
+        """After all crop links, allow an independently measured second person in a shared frustum."""
+        counts = dict(detections=0, matched=0, measured=0)
+        for frame, group, added, extra, (_, views), (fixed, ego) in zip(
+                frames, groups, temporal, extras, self.samples, self.fixed, strict=True):
+            if not views or not fixed:
+                continue
+            world = np.asarray(frame["world_from_lidar"])
+            inverse = np.linalg.inv(world)
+            existing = fixed + [transform_box(b, inverse) for b in added + extra if category(b) == "pedestrian"]
+            for local in fusion_crowd.recover(frame, views, existing, ego, read_points):
+                box = transform_box(local, world)
+                box["velocity"] = [0., 0.]
+                # Never create or reassign IDs. A close pair must have a unique nearby track.
+                nearby = [b for b in group if b["class_name"] == "pedestrian" and "surface_review" not in b
+                          and dist(b["center"][:2], box["center"][:2]) < .37]
+                if len(nearby) == 1 and "detail_score" not in nearby[0]:
+                    track = nearby[0]
+                    box.update(velocity=track["velocity"], detail_track=track["id"])
+                    counts["matched"] += 1
+                    if track["coasting"]:
+                        for key in ("center", "size", "orientation_xyzw", "camera_evidence", "pair_separation_m",
+                                    "detail_score", "detail_returns", "frustum", "lidar_returns"):
+                            track[key] = box[key]
+                        track.update(coasting=False, previous_sweep=False, camera_recovered=True)
+                        for key in ("gap_support", "interpolated", "temporal_support", "sparse_probability"):
+                            track.pop(key, None)
+                        counts["measured"] += 1
+                    else:
+                        track.update(detail_score=box["detail_score"], detail_returns=box["detail_returns"],
+                                     pair_separation_m=box["pair_separation_m"], camera_evidence=box["camera_evidence"])
+                counts["detections"] += 1
+                extra.append(box)
+        return counts

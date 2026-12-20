@@ -86,6 +86,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     if (model == DrivingCameraModel::DetailMini) {
       append(ToolsDirectory() / "fusion_detail.py");
       append(ToolsDirectory() / "fusion_detail_links.py");
+      append(ToolsDirectory() / "fusion_crowd.py");
     }
     append(ToolsDirectory() / "fusion_sweeps.py");
     append(ToolsDirectory() / "fusion_static.py");
@@ -392,7 +393,16 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     for (const auto& row : rows) {
       const auto xy = row.at("ego_xy").get<std::array<double,2>>();
       if (!(std::hypot(xy[0], xy[1]) <= 31.)) throw std::runtime_error("Invalid pedestrian distance.");
-      result.pedestrians.push_back({camera_hit(row.at("evidence")), xy, count_returns(row.at("returns"))});
+      PedestrianDetection detection{camera_hit(row.at("evidence")), xy, count_returns(row.at("returns")), 0., {}, 0};
+      if (row.contains("pair_separation_m") || row.contains("partner")) {
+        detection.pair_separation = Number(row, "pair_separation_m", .4, 1.55);
+        detection.partner = camera_hit(row.at("partner"));
+        detection.partner_returns = count_returns(row.at("partner").at("lidar_returns"));
+        if (detection.partner->channel != detection.evidence.channel || detection.partner_returns < 3 ||
+            detection.returns < 3 || detection.partner_returns + detection.returns > result.lidar_points)
+          throw std::runtime_error("Invalid pedestrian pair evidence.");
+      }
+      result.pedestrians.push_back(std::move(detection));
     }
   }
   std::set<std::string> ids;
@@ -573,6 +583,10 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())
         throw std::runtime_error("Invalid pedestrian detail evidence.");
       track.detail_returns = count_returns(row.at("detail_returns"));
+    }
+    if (row.contains("pair_separation_m")) {
+      if (track.detail_returns < 3 || track.coasting) throw std::runtime_error("Invalid pedestrian pair support.");
+      track.pair_separation = Number(row,"pair_separation_m",.4,1.55);
     }
     if (row.contains("detail_link")) {
       const auto& link = row.at("detail_link");
