@@ -14,7 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_heading, fusion_vehicle_face, fusion_vehicle_review, fusion_vehicle_shape
+    from . import fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -36,10 +36,7 @@ else:
     import fusion_static
     import fusion_surface
     import fusion_temporal
-    import fusion_heading
-    import fusion_vehicle_face
     import fusion_vehicle_review
-    import fusion_vehicle_shape
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_offline import refine
     from fusion_velocity import VelocityReview, reference_velocities
@@ -259,10 +256,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 refinement["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, [c for c, _ in inputs], scan_points)
                 if vehicle_geometry:
                     detected = [row["detected"] for row in output]
-                    refinement["heading_review"] = fusion_heading.refine(
-                        frames, tracks, vehicles.scans, scan_points, detected)
-                    refinement["vehicle_shape"] = fusion_vehicle_shape.refine(tracks, vehicles.scans, detected)
-                    refinement["vehicle_gaps"] = fusion_gaps.stabilize_vehicles(frames, tracks, vehicles.scans)
+                    refinement.update(vehicles.refine(frames, tracks, scan_points, detected))
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6
@@ -405,11 +399,7 @@ def run(args):
         model += " + previous scan"
         provenance["sweep_sha256"] = sha256(Path(__file__).with_name("fusion_sweeps.py").read_bytes()).hexdigest()
         if offline:
-            provenance["heading_sha256"] = sha256(Path(fusion_heading.__file__).read_bytes()).hexdigest()
-            provenance["vehicle_face_sha256"] = sha256(Path(fusion_vehicle_face.__file__).read_bytes()).hexdigest()
-            provenance["face_weights_sha256"] = sha256(fusion_vehicle_face.WEIGHTS.read_bytes()).hexdigest()
-            provenance["vehicle_review_sha256"] = sha256(Path(fusion_vehicle_review.__file__).read_bytes()).hexdigest()
-            provenance["vehicle_shape_sha256"] = sha256(Path(fusion_vehicle_shape.__file__).read_bytes()).hexdigest()
+            provenance.update(fusion_vehicle_review.provenance())
             provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()

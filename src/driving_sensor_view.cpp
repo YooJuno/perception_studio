@@ -678,7 +678,19 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
-    if (object.velocity) {
+    if (object.velocity && object.vehicle_motion) {
+      const auto& motion = *object.vehicle_motion;
+      SameLineIfFits("100.0 m  ·  100.0 km/h  ·  10 scans");
+      ImGui::TextDisabled("%.1f m  ·  %.1f km/h  ·  %zu scans", object.distance,
+                          std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6, motion.observed);
+      if (motion.residual)
+        ImGui::SetItemTooltip("Offline speed from %.2f s of LiDAR observations, including nearby frames.\n"
+                              "Mean distance between measurements and fitted path %.0f cm.",
+                              motion.span, *motion.residual * 100.);
+      else
+        ImGui::SetItemTooltip("Offline speed from two LiDAR observations %.2f s apart.\n"
+                              "Two observations cannot establish acceleration or reveal an outlier.", motion.span);
+    } else if (object.velocity) {
       SameLineIfFits(object.velocity_refined ? "100.0 m  ·  100.0 km/h  ·  5 frames" : "100.0 m  ·  100.0 km/h");
       ImGui::TextDisabled("%.1f m  ·  %.1f km/h%s", object.distance,
                           std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6,

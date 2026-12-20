@@ -1,16 +1,24 @@
 """Reconcile car/truck labels across independent views and recorded LiDAR updates."""
 from collections import Counter, defaultdict
+from hashlib import sha256
 from math import dist
+from pathlib import Path
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 if __package__:
+    from . import fusion_gaps, fusion_heading, fusion_vehicle_face, fusion_vehicle_motion, fusion_vehicle_shape
     from .camera_confirmation import overlap
     from .camera_cuboid_projection import project_image_box
     from .fusion_tracker import transform_box
     from .perception_data import box_corners
 else:
+    import fusion_gaps
+    import fusion_heading
+    import fusion_vehicle_face
+    import fusion_vehicle_motion
+    import fusion_vehicle_shape
     from camera_confirmation import overlap
     from camera_cuboid_projection import project_image_box
     from fusion_tracker import transform_box
@@ -18,6 +26,13 @@ else:
 
 
 VEHICLES = ("car", "truck", "bus")
+
+
+def provenance():
+    files = dict(heading=fusion_heading.__file__, vehicle_face=fusion_vehicle_face.__file__,
+                 face_weights=fusion_vehicle_face.WEIGHTS, vehicle_review=__file__,
+                 vehicle_shape=fusion_vehicle_shape.__file__, vehicle_motion=fusion_vehicle_motion.__file__)
+    return {key + "_sha256": sha256(Path(path).read_bytes()).hexdigest() for key, path in files.items()}
 
 
 def view_votes(boxes, cameras, world):
@@ -120,3 +135,12 @@ class VehicleReview:
                     if box["id"] in identities:
                         correct(box, identities[box["id"]])
         return decisions
+
+    def refine(self, frames, tracks, read_points, detections=None):
+        """Run the same ordered pass in the main viewer and each sensor fault variant."""
+        stats = {}
+        stats["heading_review"] = fusion_heading.refine(frames, tracks, self.scans, read_points, detections)
+        stats["vehicle_shape"] = fusion_vehicle_shape.refine(tracks, self.scans, detections)
+        stats["vehicle_gaps"] = fusion_gaps.stabilize_vehicles(frames, tracks, self.scans)
+        stats["vehicle_motion"] = fusion_vehicle_motion.refine(frames, tracks, self.scans, detections)
+        return stats

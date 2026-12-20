@@ -90,6 +90,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_temporal.py");
     append(ToolsDirectory() / "fusion_vehicle_review.py");
     append(ToolsDirectory() / "fusion_vehicle_shape.py");
+    append(ToolsDirectory() / "fusion_vehicle_motion.py");
     append(ToolsDirectory() / "fusion_heading.py");
     append(ToolsDirectory() / "fusion_vehicle_face.py");
     append(ToolsDirectory() / "fusion_vehicle_face.json");
@@ -464,6 +465,18 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       track.rays = DrivingRaySupport{count("surface"), count("blocked"), count("through")};
     }
     if (!row.at("velocity_ego").is_null()) track.velocity = row.at("velocity_ego").get<std::array<double,2>>();
+    if (row.contains("vehicle_motion")) {
+      const auto& model = row.at("vehicle_motion");
+      const auto& count = model.at("observed");
+      if (!count.is_number_unsigned() || count < 2 || track.coasting || !track.velocity ||
+          track.velocity_refined || filtered || track.frustum ||
+          !(track.box.label == "car" || track.box.label == "truck" || track.box.label == "bus") ||
+          (count == 2) != model.at("residual_m").is_null())
+        throw std::runtime_error("Invalid vehicle velocity evidence.");
+      DrivingVehicleMotion motion{count.get<std::size_t>(), Number(model, "span_s", .32, 3.200001), {}};
+      if (motion.observed > 2) motion.residual = Number(model, "residual_m", 0., 100.);
+      track.vehicle_motion = motion;
+    }
     if (row.contains("position_covariance_ego")) {
       const auto covariance = row.at("position_covariance_ego").get<std::array<double,3>>();
       const auto& [xx, xy, yy] = covariance;
