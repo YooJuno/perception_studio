@@ -70,7 +70,8 @@ void Start(const fs::path& directory)
   }
   if (dialog.pipeline == 1) {
     if (dialog.recovery) command.emplace_back(dialog.recovery >= 2 ? "--sparse-recovery" : "--recover-frustums");
-    if (dialog.recovery == 3)
+    if (dialog.recovery == 4) command.emplace_back("--pedestrian-detail");
+    if (dialog.recovery >= 3)
       command.insert(command.end(), {"--previous-sweep", "--sweep-cache",
                                      (directory.parent_path() / "driving-inference").u8string()});
     command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
@@ -378,6 +379,15 @@ void DrawResults()
                         totals.at("normal").at("pair_updates").get<std::size_t>());
     ImGui::SetItemTooltip("Updates using the second detector pass. Only unmatched vehicles can start new tracks.");
   }
+  const bool detail = tracked && dialog.result.value("pedestrian_detail", false);
+  if (detail) {
+    const auto& summary = totals.at("normal").at("detail");
+    ImGui::TextDisabled("Pedestrian detail · %zu crops · %zu detections · %zu linked to tracks",
+                        summary.at("tiles").get<std::size_t>(), summary.at("detections").get<std::size_t>(),
+                        summary.at("matched").get<std::size_t>());
+    ImGui::SetItemTooltip("Normal replay. Linked detections include %zu predicted positions replaced by measurements.",
+                          summary.at("measured").get<std::size_t>());
+  }
   const bool recovery = tracked && dialog.result.value("frustum_recovery", false);
   if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) + int(offline) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthStretch, 1.7f);
@@ -421,8 +431,13 @@ void DrawResults()
         ImGui::TableNextColumn();
         if (std::string_view(key) == "confirmed" || std::string_view(key) == "lidar") ImGui::TextDisabled("—");
         else {
-          ImGui::Text("%zu", row.value("recovered_boxes", std::size_t{}));
-          if (dialog.result.value("sparse_recovery", false))
+          const auto recovered = row.value("recovered_boxes", std::size_t{});
+          const auto crops = row.contains("detail") ? row.at("detail").at("detections").get<std::size_t>() : 0u;
+          ImGui::Text("%zu", recovered + crops);
+          if (detail)
+            ImGui::SetItemTooltip("%zu camera-guided boxes and %zu high-resolution pedestrian detections.",
+                                  recovered, crops);
+          else if (dialog.result.value("sparse_recovery", false))
             ImGui::SetItemTooltip("Includes %zu of %zu sparse candidates. Added boxes can include false positives.",
                                   row.at("sparse_accepted").get<std::size_t>(),
                                   row.at("sparse_candidates").get<std::size_t>());
@@ -533,7 +548,7 @@ void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size
                       metadata["source"]["release"] == "v1.0-mini";
           if (next.mini || preset != SensorFaultPreset::Auto) {
             next.tracker = preset == SensorFaultPreset::Auto ? 3 : 4;
-            next.recovery = preset == SensorFaultPreset::TwoSweep ? 3 : 2;
+            next.recovery = preset == SensorFaultPreset::Detail ? 4 : preset == SensorFaultPreset::TwoSweep ? 3 : 2;
           }
         }
       }
@@ -590,15 +605,20 @@ void DrawSensorFaultAB(const fs::path& directory)
   }
   if (dialog.pipeline == 1) {
     ImGui::SetNextItemWidth(222.f);
+    if (dialog.tracker < 4 && dialog.recovery == 4) dialog.recovery = 3;
     if (dialog.tracker < 3 && dialog.recovery == 3) dialog.recovery = 2;
-    const auto* recovery = dialog.tracker >= 3
+    const auto* recovery = dialog.tracker == 4
+        ? "Off\0Camera-guided\0Camera + sparse LiDAR\0Sparse + prior scan\0Prior scan + detail\0"
+        : dialog.tracker == 3
         ? "Off\0Camera-guided\0Camera + sparse LiDAR\0Sparse + prior scan\0"
         : "Off\0Camera-guided\0Camera + sparse LiDAR\0";
     if (ImGui::Combo("Recovery", &dialog.recovery, recovery))
       dialog.result = nullptr;
     ImGui::SetItemTooltip("Camera-guided fits missed cars and pedestrians to LiDAR returns.\n"
                           "Sparse recovery also checks small clusters against the current view and previous scan.");
-    if (dialog.recovery == 3)
+    if (dialog.recovery == 4)
+      ImGui::TextWrapped("Adds up to two original-resolution pedestrian crops per frame after two-scan tracking.");
+    else if (dialog.recovery == 3)
       ImGui::TextWrapped("Runs CenterPoint twice. Requires original nuScenes sweeps. Both LiDAR and fusion use the previous scan.");
   }
   if (dialog.pipeline == 1 && !dialog.tiny) ImGui::TextWrapped("Install CenterPoint tiny under LiDAR > Objects.");

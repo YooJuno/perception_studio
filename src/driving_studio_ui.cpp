@@ -36,7 +36,7 @@ enum class ModelSetupGoal { Analyze, Compare };
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
                                    DrivingCameraModel::Frustum, DrivingCameraModel::AdaptiveMini,
                                    DrivingCameraModel::OfflineMini, DrivingCameraModel::TwoSweepMini,
-                                   DrivingCameraModel::TransFusion};
+                                   DrivingCameraModel::DetailMini, DrivingCameraModel::TransFusion};
 
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
@@ -648,7 +648,10 @@ void DrawControls(const fs::path& datasets)
         state.selected.clear();
         state.playing = false;
       }
-      if (model == DrivingCameraModel::TwoSweepMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      if (model == DrivingCameraModel::DetailMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Two-scan offline with up to two native-resolution pedestrian crops per frame.\n"
+                          "Extra inference on first use. Open Details to inspect detections without an ID.");
+      else if (model == DrivingCameraModel::TwoSweepMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Experimental. Adds a second detector pass with the preceding nuScenes scan.\n"
                           "Filters recurring pedestrian boxes without camera support. Check stationary pedestrians.\n"
                           "Uses later frames to refine tracks. The original sweeps folder is required.");
@@ -678,7 +681,8 @@ void DrawControls(const fs::path& datasets)
     ImGui::BeginDisabled(running || setting_up);
     if (ImGui::Button("Sensor fault A/B")) {
       state.playing = false;
-      const auto preset = state.model == DrivingCameraModel::TwoSweepMini ? SensorFaultPreset::TwoSweep :
+      const auto preset = state.model == DrivingCameraModel::DetailMini ? SensorFaultPreset::Detail :
+                          state.model == DrivingCameraModel::TwoSweepMini ? SensorFaultPreset::TwoSweep :
                           state.model == DrivingCameraModel::OfflineMini ? SensorFaultPreset::MiniOffline :
                           SensorFaultPreset::Auto;
       OpenSensorFaultAB(recording, index, preset);
@@ -705,7 +709,7 @@ void DrawControls(const fs::path& datasets)
       SameLineIfFits("Sensor playback"); ImGui::TextDisabled("Showing sensor data while this frame is analyzed");
     }
   } else if (running) {
-    if (state.model == DrivingCameraModel::OfflineMini || state.model == DrivingCameraModel::TwoSweepMini)
+    if (state.model == DrivingCameraModel::OfflineMini || UsesTwoSweeps(state.model))
       ImGui::TextDisabled("Offline analysis · Tracks will appear after the full scene is processed");
     else ImGui::TextDisabled("Analyzing in background · Showing sensor data");
   } else if (available && !setting_up && state.sensors.Details()) {
@@ -950,6 +954,7 @@ void RunModelComparison(const fs::path& datasets)
   state.model_before_comparison = state.model;
   for (const auto model : DrivingModels) {
     if (!SupportsDrivingModel(*state.scene, model) || (model == DrivingCameraModel::TransFusion && !state.include_transfusion)) continue;
+    if (model == DrivingCameraModel::DetailMini && state.model != model) continue;
     if (state.cold_comparison || !state.completed_models.count(model)) state.comparison_queue.push_back(model);
   }
   state.error.clear();

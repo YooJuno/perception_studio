@@ -43,6 +43,7 @@ private:
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;
+  std::optional<std::size_t> detail_index_;
   std::size_t camera_{};
   float range_ = 50.f;
   bool points_ = true;

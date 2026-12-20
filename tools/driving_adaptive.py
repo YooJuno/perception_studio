@@ -9,7 +9,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_offline, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_vehicle_review
+    from . import fusion_detail, fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -23,6 +23,7 @@ else:
     import fusion_static
     import fusion_surface
     import fusion_temporal
+    import fusion_detail
     import fusion_vehicle_review
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_recovery import recover
@@ -38,7 +39,7 @@ def compact_covariance(matrix):
 
 
 class AdaptiveSceneTracker:
-    def __init__(self, camera_sha256, *, offline=False, two_sweeps=False):
+    def __init__(self, camera_sha256, *, offline=False, two_sweeps=False, detail=None):
         self.provenance = dict(yolox_sha256=camera_sha256, score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest(),
                                routing_sha256=sha256(ROUTING_MODEL.read_bytes()).hexdigest())
         self.router = SparseRouter(load_router(provenance=self.provenance))
@@ -46,6 +47,12 @@ class AdaptiveSceneTracker:
         self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps))
         self.offline = offline
         self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
+        self.detail = None
+        if detail is not None:
+            if self.guard is None:
+                raise ValueError("Pedestrian detail requires two-scan offline tracking")
+            self.detail = fusion_detail.DetailReview(detail)
+            self.provenance.update(fusion_detail.provenance())
         if self.guard is not None:
             self.surface = fusion_surface.SurfaceReview()
             self.temporal = fusion_temporal.TemporalReview()
@@ -97,6 +104,8 @@ class AdaptiveSceneTracker:
                 from fusion_sweeps import supplement
             candidates = supplement(candidates, paired, views, self.weights, ego)
         if self.guard is not None:
+            if self.detail is not None:
+                self.detail.observe(candidates, boxes, paired or [], views, ego, points)
             candidates = self.guard.filter(stamp, candidates, views, world, ego)
         tracked, _ = self.tracker.scan(stamp, candidates, world)
         if self.guard is not None:
@@ -122,12 +131,27 @@ class AdaptiveSceneTracker:
             stats["vehicle_review"] = decisions
             stats["static_candidates_rejected"] = self.guard.discarded
             self.surface.finish(tracks, stats, retain=True)
-            stats["temporal_detections"] = sum(map(len, self.temporal.finish(frames, tracks)))
+            additions = self.temporal.finish(frames, tracks)
+            stats["temporal_detections"] = sum(map(len, additions))
             if read_points is None:
                 raise ValueError("Two-scan offline tracking requires LiDAR returns for gap review")
             stats["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, self.views, read_points)
+            if self.detail is not None:
+                self.extra, stats["detail"] = self.detail.finish(frames, tracks, additions)
             stats.update(self.vehicles.refine(frames, tracks, read_points))
         return tracks, stats
+
+    def untracked(self, index, frame):
+        """Frame-local detail detections must never acquire an invented track ID."""
+        ego = np.linalg.inv(frame["world_from_ego"])
+        result = []
+        for box in self.extra[index]:
+            if "detail_track" in box:
+                continue
+            best = max(box["camera_evidence"], key=lambda h: h["iou"] * h["score"])
+            position = ego[:2, :3] @ box["center"] + ego[:2, 3]
+            result.append(dict(ego_xy=position.tolist(), evidence=best, returns=box["detail_returns"]))
+        return result
 
     def for_display(self, frame, tracks, points):
         if points is not None and tracks:

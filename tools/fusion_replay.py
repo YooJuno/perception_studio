@@ -14,7 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_vehicle_review
+    from . import fusion_detail, fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -30,6 +30,7 @@ if __package__:
     from .research_results import scene_payload
     from .surround_metrics import match_centers
 else:
+    import fusion_detail
     import fusion_gaps
     import fusion_identity
     import fusion_routing
@@ -186,7 +187,8 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
 
 
 def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(),
-           *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None, vehicle_geometry=True):
+           *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None, vehicle_geometry=True,
+           detail=None):
     if "sweeps" in streams:
         if __package__:
             from .fusion_sweeps import supplement
@@ -198,6 +200,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     surface = fusion_surface.SurfaceReview() if guard is not None else None
     vehicles = fusion_vehicle_review.VehicleReview() if guard is not None else None
     temporal = fusion_temporal.TemporalReview() if guard is not None else None
+    zoom = fusion_detail.DetailReview(detail) if detail is not None and guard is not None else None
     router = fusion_routing.SparseRouter(routing) if routing is not None else None
     metrics = SceneMetrics()
     events, inputs = timeline(frames, mode, settings, "fusion" in streams)
@@ -224,6 +227,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
             if "sweeps" in streams and mode != "confirmed":
                 boxes = supplement(boxes, streams["sweeps"][i], cameras, weights, ego_xy)
+                if zoom is not None:
+                    zoom.observe(boxes, streams["lidar"][i], streams["sweeps"][i], cameras, ego_xy, points)
             if guard is not None:
                 boxes = guard.filter(stamp, boxes, cameras, world, ego_xy)
             features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
@@ -255,6 +260,10 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 row["detected"].extend(added)
             if recovery:
                 refinement["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, [c for c, _ in inputs], scan_points)
+                if zoom is not None:
+                    extra, refinement["detail"] = zoom.finish(frames, tracks, additions)
+                    for row, added in zip(output, extra, strict=True):
+                        row["detected"].extend(added)
                 if vehicle_geometry:
                     detected = [row["detected"] for row in output]
                     refinement.update(vehicles.refine(frames, tracks, scan_points, detected))
@@ -289,7 +298,8 @@ def alignment_trace(frames, detections, settings, mode):
     return trace
 
 
-def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy(), *, recovery=False, routing=None, offline=False):
+def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy(),
+             *, recovery=False, routing=None, offline=False, detail=None):
     modes = ["lidar", "normal", *FAULTS]
     if "fusion" not in streams:
         modes.insert(1, "confirmed")
@@ -306,7 +316,7 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
             motion[mode] = VelocityReview(reference_motion)
         rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy,
                                     recovery=recovery, routing=routing, progress=progress, offline=offline,
-                                    velocity_review=motion.get(mode))
+                                    velocity_review=motion.get(mode), detail=detail)
         if mode in FAULTS or mode == "normal":
             baseline = "lidar" if mode == "normal" else "normal"
             totals[mode]["velocity_error_mps"] = motion[mode].compare(motion[baseline])
@@ -365,6 +375,9 @@ def run(args):
     recovery = getattr(args, "recover_frustums", False) or sparse
     offline = preset == "mini-offline"
     two_sweeps = getattr(args, "previous_sweep", False)
+    use_detail = getattr(args, "pedestrian_detail", False)
+    if use_detail and not (two_sweeps and offline):
+        raise ValueError("Pedestrian detail requires previous-scan recovery and the Mini offline tracker")
     if two_sweeps and (not sparse or preset not in ("mini", "mini-offline")):
         raise ValueError("Previous-scan recovery requires Mini tracking and sparse recovery.")
     routing = None
@@ -427,10 +440,19 @@ def run(args):
                           appearance_preparation_ms=(perf_counter_ns() - start) / 1.e6)
         model += " + OSNet"
         print(f"Pedestrian features · {count} crops", flush=True)
+    detail = None
+    if use_detail:
+        detail = fusion_detail.CropPredictor(args.sweep_cache or cache / "sweep-inference",
+                                             provenance["yolox_sha256"],
+                                             progress=lambda n: print(f"Pedestrian crops · {n}", flush=True))
+        provenance.update(fusion_detail.provenance())
+        model += " + pedestrian detail"
     with TemporaryDirectory(dir=folder.parent, prefix=".fusion-") as temp:
         stage = Path(temp) / "result"
         totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model, policy,
-                                 recovery=recovery, routing=routing, offline=offline)
+                                 recovery=recovery, routing=routing, offline=offline, detail=detail)
+        if detail:
+            provenance["detail_inference"] = detail.stats()
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),
@@ -441,7 +463,7 @@ def run(args):
                        pipeline="paired" if weights is None else "adaptive", model=model,
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
                        frustum_recovery=recovery, sparse_recovery=sparse, tracker_preset=preset, tracker_policy=asdict(policy),
-                       offline_refinement=offline, previous_sweep=two_sweeps,
+                       offline_refinement=offline, previous_sweep=two_sweeps, pedestrian_detail=use_detail,
                        provenance=provenance, totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
         stage.rename(folder)
@@ -459,6 +481,8 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=180)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--pedestrian-detail", action="store_true",
+                        help="Recheck unresolved pedestrians at native resolution after two-scan tracking")
     parser.add_argument("--previous-sweep", action="store_true",
                         help="Supplement the current scan with a second, ego-aligned CenterPoint pass")
     parser.add_argument("--sweep-cache", type=Path, help="Share paired-scan inference with Driving")

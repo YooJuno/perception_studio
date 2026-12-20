@@ -392,7 +392,8 @@ def run(args):
     lidar_model = "transfusion" if args.camera_model == "transfusion_yolox_s" else "tiny"
     if lidar_model == "transfusion" and frames[0]["dataset"] not in ("argoverse2", "nuscenes"):
         raise ValueError("This TransFusion recipe needs AV2 or nuScenes recorded LiDAR reflectivity.")
-    two_sweeps = args.camera_model == "two_sweep_mini"
+    pedestrian_detail = args.camera_model == "detail_mini"
+    two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
     offline = two_sweeps or args.camera_model == "offline_mini"
     adaptive = offline or args.camera_model == "adaptive_mini"
     buffered = []
@@ -425,7 +426,16 @@ def run(args):
             from .driving_adaptive import AdaptiveSceneTracker
         else:
             from driving_adaptive import AdaptiveSceneTracker
-        tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline, two_sweeps=two_sweeps)
+        detail = None
+        if pedestrian_detail:
+            if __package__:
+                from .fusion_detail import CropPredictor
+            else:
+                from fusion_detail import CropPredictor
+            detail = CropPredictor(args.inference_cache, camera_key["weights_sha256"],
+                                   progress=lambda n: print(f"Pedestrian crops · {n}", flush=True))
+        tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline,
+                                       two_sweeps=two_sweeps, detail=detail)
     else:
         tracker = SceneTracker(frames[0]["timestamp_ns"])
     try:
@@ -476,10 +486,14 @@ def run(args):
             started = perf_counter()
             refined, refinement = tracker.refine(frames, read_points)
             refinement["refinement_ms"] = (perf_counter() - started) * 1000.
-            for frame, row, tracks in zip(frames, buffered, refined, strict=True):
+            if detail is not None:
+                tracker.provenance["detail_inference"] = detail.stats()
+            for index, (frame, row, tracks) in enumerate(zip(frames, buffered, refined, strict=True)):
                 started = perf_counter()
                 objects = tracker.for_display(frame, tracks, read_points(frame))
                 row["objects"] = [b for b in objects if "surface_review" not in b]
+                if detail is not None:
+                    row["untracked_pedestrians"] = tracker.untracked(index, frame)
                 if len(row["objects"]) != len(objects):
                     row["review_candidates"] = [b for b in objects if "surface_review" in b]
                 row["processing_ms"] += (perf_counter() - started) * 1000. + refinement["refinement_ms"] / len(frames)
@@ -512,7 +526,7 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini", "two_sweep_mini"), default="yolox_s")
+    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini", "two_sweep_mini", "detail_mini"), default="yolox_s")
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)

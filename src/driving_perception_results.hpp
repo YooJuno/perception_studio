@@ -11,7 +11,11 @@
 #include <map>
 
 namespace perception {
-enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini, OfflineMini, TwoSweepMini };
+enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini, OfflineMini, TwoSweepMini, DetailMini };
+constexpr bool UsesTwoSweeps(DrivingCameraModel model)
+{
+  return model == DrivingCameraModel::TwoSweepMini || model == DrivingCameraModel::DetailMini;
+}
 const char* DrivingCameraModelLabel(DrivingCameraModel model);
 const char* DrivingCameraModelID(DrivingCameraModel model);
 const char* DrivingLidarModelID(DrivingCameraModel model);
@@ -61,6 +65,12 @@ struct DrivingSurfaceReview {
   std::size_t observed{}, visible{}, repeated{}, camera_support{};
 };
 
+struct PedestrianDetection {
+  FusionCameraEvidence evidence;
+  std::array<double, 2> ego_xy;
+  std::size_t returns{};
+};
+
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
@@ -81,7 +91,7 @@ struct DrivingObject {
   std::vector<std::array<double, 2>> trail;
   std::vector<FusionCameraEvidence> evidence;
   double confidence{}, distance{}, heading{};
-  std::size_t frustum_returns{}, repair_returns{};
+  std::size_t frustum_returns{}, repair_returns{}, detail_returns{};
   bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{}, previous_sweep{};
 };
 
@@ -94,6 +104,7 @@ struct DrivingFrameResult {
   std::map<std::string, DrivingCameraAlignment> alignment;
   bool review_alignment{};
   std::vector<DrivingObject> objects, review_candidates;
+  std::vector<PedestrianDetection> pedestrians;
   std::size_t lidar_points{}, camera_views{}, camera_cache_hits{};
   double processing_ms{}, lidar_ms{};
   bool lidar_cached{}, pair_cached{};

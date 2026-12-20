@@ -80,9 +80,10 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   // Detector inference remains reusable when only association or motion changes.
   for (const auto* source : {"driving_perception.py", "fusion_association.py", "surround_filter.py"})
     append(ToolsDirectory() / source);
-  const bool offline = model == DrivingCameraModel::OfflineMini || model == DrivingCameraModel::TwoSweepMini;
+  const bool offline = model == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model);
   const bool mini = model == DrivingCameraModel::AdaptiveMini || offline;
-  if (model == DrivingCameraModel::TwoSweepMini) {
+  if (UsesTwoSweeps(model)) {
+    if (model == DrivingCameraModel::DetailMini) append(ToolsDirectory() / "fusion_detail.py");
     append(ToolsDirectory() / "fusion_sweeps.py");
     append(ToolsDirectory() / "fusion_static.py");
     append(ToolsDirectory() / "fusion_surface.py");
@@ -160,7 +161,8 @@ std::string LastLine(std::string log)
 
 const char* DrivingCameraModelID(DrivingCameraModel model)
 {
-  if (model == DrivingCameraModel::TwoSweepMini) return "two_sweep_mini";
+  if (model == DrivingCameraModel::DetailMini) return "detail_mini";
+  if (UsesTwoSweeps(model)) return "two_sweep_mini";
   if (model == DrivingCameraModel::OfflineMini) return "offline_mini";
   if (model == DrivingCameraModel::AdaptiveMini) return "adaptive_mini";
   if (model == DrivingCameraModel::LidarOnly) return "none";
@@ -171,7 +173,8 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
 
 const char* DrivingCameraModelLabel(DrivingCameraModel model)
 {
-  if (model == DrivingCameraModel::TwoSweepMini) return "Two-scan offline (Mini)";
+  if (model == DrivingCameraModel::DetailMini) return "Two-scan + detail (Mini)";
+  if (UsesTwoSweeps(model)) return "Two-scan offline (Mini)";
   if (model == DrivingCameraModel::OfflineMini) return "Offline fusion (Mini)";
   if (model == DrivingCameraModel::AdaptiveMini) return "Adaptive fusion (Mini)";
   if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
@@ -187,7 +190,7 @@ const char* DrivingLidarModelID(DrivingCameraModel model)
 
 bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model)
 {
-  if (model == DrivingCameraModel::TwoSweepMini)
+  if (UsesTwoSweeps(model))
     return SupportsDrivingModel(scene, DrivingCameraModel::OfflineMini) && scene.frames.size() > 1 &&
            IsFile(scene.recording->manifest.parent_path() / "import.json");
   if (model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::OfflineMini)
@@ -267,7 +270,7 @@ bool DrivingPerceptionRun::VerifyCompletion(const fs::path& folder) const
   if (!IsFile(path)) return false;
   try {
     const auto report = ReadFile(path, 1024 * 1024);
-    if (model_ == DrivingCameraModel::TwoSweepMini) {
+    if (UsesTwoSweeps(model_)) {
       const auto& sources = report.at("scan_pairs");
       if (!sources.is_array() || sources.empty() || sources.size() >= indexes_.size()) return false;
       const auto metadata = ReadFile(manifest_.parent_path() / "import.json", 1024 * 1024);
@@ -298,9 +301,10 @@ void DrivingPerceptionRun::Poll()
   worker_.Poll();
   AdvanceCount();
   if (worker_.Running()) {
-    if (!cancelled && !ready_ && (model_ == DrivingCameraModel::OfflineMini || model_ == DrivingCameraModel::TwoSweepMini)) {
+    if (!cancelled && !ready_ && (model_ == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model_))) {
       const auto message = LastLine(worker_.LogTail(300));
-      if (message.rfind("Perception ", 0) == 0 || message.rfind("Refining ", 0) == 0) status_ = message;
+      if (message.rfind("Perception ", 0) == 0 || message.rfind("Refining ", 0) == 0 ||
+          message.rfind("Pedestrian crops ", 0) == 0) status_ = message;
     }
     return;
   }
@@ -361,6 +365,30 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         item.iou = Number(entry, "iou", 0., 1.);
       }
       result.alignment.emplace(channel, item);
+    }
+  }
+  const auto camera_hit = [&](const Json& evidence) {
+    const auto channel = evidence.at("camera").get<std::string>();
+    const auto found = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
+      return camera.channel == channel;
+    });
+    const auto bounds = evidence.at("bounds").get<std::array<double,4>>();
+    if (found == frame.cameras.end() || !FittingRect(bounds, *found))
+      throw std::runtime_error("Invalid supporting camera detection.");
+    return FusionCameraEvidence{channel, bounds, Number(evidence, "iou", 0, 1), Number(evidence, "score", 0, 1)};
+  };
+  const auto count_returns = [&](const Json& count) {
+    if (!count.is_number_unsigned() || count < 1 || count > result.lidar_points)
+      throw std::runtime_error("Invalid pedestrian return count.");
+    return count.get<std::size_t>();
+  };
+  if (data.contains("untracked_pedestrians")) {
+    const auto& rows = data.at("untracked_pedestrians");
+    if (!rows.is_array()) throw std::runtime_error("Invalid pedestrian detections.");
+    for (const auto& row : rows) {
+      const auto xy = row.at("ego_xy").get<std::array<double,2>>();
+      if (!(std::hypot(xy[0], xy[1]) <= 31.)) throw std::runtime_error("Invalid pedestrian distance.");
+      result.pedestrians.push_back({camera_hit(row.at("evidence")), xy, count_returns(row.at("returns"))});
     }
   }
   std::set<std::string> ids;
@@ -524,14 +552,13 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         !std::isfinite(track.ego_xy[0]) || !std::isfinite(track.ego_xy[1]))
       throw std::runtime_error("Invalid object in perception result.");
     for (const auto& evidence : row.at("camera_evidence")) {
-      const auto channel = evidence.at("camera").get<std::string>();
-      const auto found = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
-        return camera.channel == channel;
-      });
-      const auto bounds = evidence.at("bounds").get<std::array<double,4>>();
-      if (found == frame.cameras.end() || !FittingRect(bounds, *found) || track.coasting)
-        throw std::runtime_error("Invalid supporting camera detection.");
-      track.evidence.push_back({channel, bounds, Number(evidence, "iou", 0, 1), Number(evidence, "score", 0, 1)});
+      if (track.coasting) throw std::runtime_error("Unexpected camera detection on a predicted track.");
+      track.evidence.push_back(camera_hit(evidence));
+    }
+    if (row.contains("detail_returns")) {
+      if (filtered || track.box.label != "pedestrian" || track.evidence.empty())
+        throw std::runtime_error("Invalid pedestrian detail evidence.");
+      track.detail_returns = count_returns(row.at("detail_returns"));
     }
     if (row.contains("surface_review") != filtered)
       throw std::runtime_error("Filtered tracks must be separate from evaluated objects.");

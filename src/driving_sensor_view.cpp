@@ -22,6 +22,7 @@ constexpr ImU32 Filtered = IM_COL32(252, 146, 144, 255);
 constexpr ImU32 Selected = IM_COL32(130, 192, 255, 255);
 constexpr ImU32 Frustum = IM_COL32(194, 161, 255, 255);
 constexpr ImU32 Reference = IM_COL32(245, 248, 252, 150);
+constexpr ImU32 DetailColor = IM_COL32(255, 187, 91, 255);
 constexpr ImU32 Comparison = IM_COL32(250, 111, 201, 245);
 
 void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
@@ -42,6 +43,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
+  if (object.detail_returns) return "Detail";
   if (object.previous_sweep) return "Two scans";
   if (object.sparse_probability) return "Sparse";
   return object.frustum ? "Frustum" : object.evidence.empty() ? "LiDAR" : "Fused";
@@ -126,7 +128,7 @@ std::uint64_t DrivingSensorView::RequestFrame(CameraFrameLoader& loader, const S
   const auto lidar = scan ? std::optional<FrameHandle>{} : std::optional<FrameHandle>{MakeLidarFrame(frame)};
   const auto overlay = mount_only_ && MountCalibration(frame, camera) ? CameraPointOverlay::MountOnly
                                                                     : CameraPointOverlay::CaptureAligned;
-  const auto resolution = follow_id_.empty() ? CameraImageResolution::Playback : CameraImageResolution::Detail;
+  const auto resolution = follow_id_.empty() && !detail_index_ ? CameraImageResolution::Playback : CameraImageResolution::Detail;
   return loader.Request(camera.image, camera.geometry->image_size, lidar, scan, resolution,
                         image_points_ ? camera.geometry : std::nullopt, overlay);
 }
@@ -157,6 +159,8 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
     viewport_.Reset();
   }
   if (frame.scene != scene_ || frame.token != token_) {
+    if (detail_index_) viewport_.Reset();
+    detail_index_.reset();
     scan_.reset();
     scan_ego_points_.reset();
   }
@@ -182,7 +186,7 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
   camera_ = static_cast<std::size_t>(camera - frame.cameras.data());
   if (prefetched && prefetched->frame == &frame && prefetched->camera == camera && prefetched->request &&
       prefetched->points == image_points_ && prefetched->mount == mount_only_ &&
-      (prefetched->detail || follow_id_.empty())) {
+      (prefetched->detail || (follow_id_.empty() && !detail_index_))) {
     loader_.swap(prefetch_loader_);
     request_ = prefetched->request;
     Poll();
@@ -211,6 +215,7 @@ void DrivingSensorView::Reset()
   mount_only_ = false;
   follow_context_ = false;
   follow_id_.clear();
+  detail_index_.reset();
   preferred_.clear();
   shown_channel_.clear();
   token_.clear();
@@ -290,7 +295,8 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
         ImGui::PushID(static_cast<int>(i));
         const auto& view = frame.cameras[i];
         if (ImGui::Selectable(CameraName(view), i == camera_, Readable(view) ? 0 : ImGuiSelectableFlags_Disabled)) {
-          if (!follow_id_.empty()) viewport_.Reset();
+          if (!follow_id_.empty() || detail_index_) viewport_.Reset();
+          detail_index_.reset();
           follow_id_.clear();
           Select(frame, view.channel);
         }
@@ -374,10 +380,19 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const ImVec2 source_size{float(width), float(height)};
   if (!follow_id_.empty() && focus.camera == &camera)
     viewport_.Focus(texture_, area, focus.normalized_bounds, source_size);
+  if (detail_index_ && prediction && *detail_index_ < prediction->pedestrians.size()) {
+    const auto& hit = prediction->pedestrians[*detail_index_].evidence;
+    const auto& [l, t, r, b] = hit.bounds;
+    if (hit.channel == shown_channel_)
+      viewport_.Focus(texture_, area, {float(l / width), float(t / height), float(r / width), float(b / height)}, source_size);
+  }
   const auto placement = viewport_.Draw(texture_, area, ImGuiButtonFlags_MouseButtonLeft, source_size);
   if (!placement) return;
   if ((ImGui::IsItemHovered() && (ImGui::GetIO().MouseWheel != 0.f || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) ||
-      (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) follow_id_.clear();
+      (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) {
+    follow_id_.clear();
+    detail_index_.reset();
+  }
   const auto origin = placement->origin;
   const auto scale = placement->scale;
   const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
@@ -420,6 +435,15 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   std::vector<std::array<float, 4>> captions;
   const bool isolate = !follow_id_.empty() && !follow_context_;
+  if (details_ && !isolate && (object_class_.empty() || object_class_ == "pedestrian")) {
+    for (std::size_t i = 0; i < prediction->pedestrians.size(); ++i) {
+      const auto& hit = prediction->pedestrians[i].evidence;
+      if (hit.channel != shown_channel_) continue;
+      const auto& [l, t, r, b] = hit.bounds;
+      draw->AddRect(screen(l, t), screen(r, b), DetailColor, 1.f, 0, detail_index_ == i ? 2.5f : 1.5f);
+      if (detail_index_ == i) draw->AddText(screen(l, t), DetailColor, "No ID");
+    }
+  }
   const ReviewBox* pick = nullptr;
   double depth = std::numeric_limits<double>::infinity();
   for (const auto& object : prediction->objects) {
@@ -603,6 +627,13 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   if (prediction) {
     const auto mouse = ImGui::GetIO().MousePos;
     const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    if (details_ && (object_class_.empty() || object_class_ == "pedestrian")) {
+      for (std::size_t i = 0; i < prediction->pedestrians.size(); ++i) {
+        const auto& [x, y] = prediction->pedestrians[i].ego_xy;
+        if (!visible(x, y)) continue;
+        draw->AddCircle(screen(x, y), detail_index_ == i ? 8.f : 4.f, DetailColor, 12, 2.f);
+      }
+    }
     double best = 14.0;
     for (const auto& object : prediction->objects) {
       if (!object_class_.empty() && object.box.label != object_class_) continue;
@@ -673,6 +704,32 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     ImGui::EndCombo();
   }
   if (details_ && (object_class_.empty() || object_class_ == "pedestrian")) {
+    for (std::size_t i = 0; i < prediction->pedestrians.size(); ++i) {
+      const auto& candidate = prediction->pedestrians[i];
+      const auto& [x, y] = candidate.ego_xy;
+      const bool active = detail_index_ == i;
+      char label[48];
+      std::snprintf(label, sizeof(label), "%s  %.1f m", active ? "Reset view" : "No ID", std::hypot(x, y));
+      ImGui::PushID(static_cast<int>(i));
+      SameLineIfFits(label);
+      ImGui::PushStyleColor(ImGuiCol_Text, DetailColor);
+      if (ImGui::SmallButton(label)) {
+        selected.clear();
+        follow_id_.clear();
+        viewport_.Reset();
+        detail_index_.reset();
+        if (!active) {
+          image_boxes_ = true;
+          detail_index_ = i;
+          Select(frame, candidate.evidence.channel);
+        }
+      }
+      ImGui::PopStyleColor();
+      ImGui::SetItemTooltip("Pedestrian detection without a track ID. This frame only.\n"
+                            "Camera %.0f%% · %zu current LiDAR returns · projected IoU %.2f",
+                            100. * candidate.evidence.confidence, candidate.returns, candidate.evidence.overlap);
+      ImGui::PopID();
+    }
     for (const auto& item : prediction->review_candidates) {
       const auto& id = item.box.id;
       const bool active = selected == id;
@@ -757,6 +814,10 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     } else if (!object.joined_from.empty()) {
       ImGui::TextDisabled("Joined from #%s", object.joined_from.c_str());
       ImGui::SetItemTooltip("Original ID for this part of the trajectory before offline association.");
+    }
+    if (object.detail_returns) {
+      ImGui::TextDisabled("Native crop  ·  %zu LiDAR returns", object.detail_returns);
+      ImGui::SetItemTooltip("An original-resolution camera crop confirms a pedestrian at this position.");
     }
     if (object.temporal_support) {
       const auto& support = *object.temporal_support;
@@ -869,6 +930,8 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("Estimated between two observations using later frames.");
     else if (object.backfilled)
       ImGui::SetItemTooltip("An earlier detection confirmed by a later observation.");
+    else if (object.detail_returns)
+      ImGui::SetItemTooltip("Native camera crop and %zu current LiDAR returns.", object.detail_returns);
     else if (object.previous_sweep && !object.coasting)
       ImGui::SetItemTooltip("Updated using the current and previous scans. Ray counts use only the current scan.");
     else if (object.sparse_probability)
@@ -896,6 +959,11 @@ void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult
 {
   // Display a filtered track only during explicit inspection. Keep model
   // outputs and object counts unchanged for evaluation and comparisons.
+  if (detail_index_ && (!prediction || *detail_index_ >= prediction->pedestrians.size() || !selected.empty() ||
+      !details_ || (!object_class_.empty() && object_class_ != "pedestrian"))) {
+    detail_index_.reset();
+    viewport_.Reset();
+  }
   std::optional<DrivingFrameResult> review;
   if (prediction && !selected.empty()) {
     for (const auto& item : prediction->review_candidates) if (item.box.id == selected) {
