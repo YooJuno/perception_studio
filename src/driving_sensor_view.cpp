@@ -704,6 +704,33 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
     if (road->show_paint) {
       for (const auto& mark : road->paint) for (const auto& p : mark.matches)
         if (visible(p[2], p[3])) draw->AddCircleFilled(screen(p[2], p[3]), 2.2f, Paint, 7);
+      for (const auto& trace : road->traces) {
+        const bool left = trace.offset > 0.;
+        const auto color = left ? IM_COL32(104, 247, 211, 255) : IM_COL32(198, 177, 255, 255);
+        std::vector<ImVec2> points;
+        for (const auto& p : trace.samples)
+          if (visible(p[0], p[1])) points.push_back(screen(p[0], p[1]));
+        if (points.size() >= 2) {
+          draw->AddPolyline(points.data(), int(points.size()), IM_COL32(10, 20, 30, 230), 0, 5.f);
+          draw->AddPolyline(points.data(), int(points.size()), color, 0, 2.4f);
+        }
+        if (!visible(10., trace.offset)) continue;
+        const auto anchor = screen(10., trace.offset);
+        char label[48];
+        std::snprintf(label, sizeof(label), "%s %.1f m", left ? "L" : "R", std::abs(trace.offset));
+        const auto size = ImGui::CalcTextSize(label);
+        const ImVec2 origin{left ? anchor.x-size.x-14.f : anchor.x+8.f, anchor.y-size.y*.5f-3.f};
+        const ImVec2 end{origin.x+size.x+6.f, origin.y+size.y+6.f};
+        draw->AddCircleFilled(anchor, 3.6f, color);
+        draw->AddRectFilled(origin, end, IM_COL32(10, 20, 30, 225), 3.f);
+        draw->AddText({origin.x+3.f, origin.y+3.f}, color, label);
+        if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(origin, end) && ImGui::BeginTooltip()) {
+          ImGui::Text("%s marking · %.2f m from center at 10 m ahead", left ? "Left" : "Right", std::abs(trace.offset));
+          ImGui::Text("%zu returns in %zu bands · max fit error %.2f m", trace.returns, trace.samples.size(), trace.max_error);
+          ImGui::TextDisabled("A local estimate from this scan. No lane assignment.");
+          ImGui::EndTooltip();
+        }
+      }
     }
     for (const auto& hit : road->objects) {
       if (!hit.cluster || (hit.Signal() ? !road->show_signals : !road->show_signs)) continue;

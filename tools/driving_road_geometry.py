@@ -99,6 +99,63 @@ def markings(road, lane, scan):
     return result
 
 
+def _row_centers(xy):
+    # Collapse dense near-field rings. Transverse strokes must not become a row of fit votes.
+    centers = []
+    for band in np.unique(xy[:, 0] // 2):
+        row = xy[xy[:, 0] // 2 == band]
+        row = row[np.argsort(row[:, 1])]
+        for part in np.split(row, np.flatnonzero(np.diff(row[:, 1]) > .32) + 1):
+            if np.ptp(part[:, 1]) <= .68:
+                centers.append([band, *np.median(part, axis=0), len(part)])
+    return np.asarray(centers)
+
+
+def lane_traces(marks):
+    """Trace one longitudinal marking per side. Offsets apply only at 10 m in front of the ego origin."""
+    if not marks:
+        return []
+    points = np.array([p[2:] for m in marks for p in m["matches"]], dtype=float).reshape(-1, 2)
+    rows = _row_centers(points[(points[:, 0] <= 26.) & (abs(points[:, 1]) <= 6.)])
+    # Refuse pathological masks before computing the pairwise hypotheses.
+    if not 4 <= len(rows) <= 72:
+        return []
+    band, x, y, count = rows.T
+    # Deterministic two-point proposals instead of a random sample.
+    a, b = np.nonzero(x[None, :] - x[:, None] >= 5.)
+    slope = (y[b] - y[a]) / (x[b] - x[a])
+    offset = y[a] - slope * (x[a] - 10.)
+    use = (abs(slope) < .30) & (abs(offset) < 3.6) & (abs(offset) > .45)
+    diff = abs(y[None, :] - offset[use, None] - slope[use, None] * (x[None, :] - 10.))
+    best = {}
+    seen = set()
+    for error in diff:
+        support = np.flatnonzero(error <= .24)
+        if len(support) < 4:
+            continue
+        chosen = support[np.argsort(error[support])]
+        indices = chosen[np.unique(band[chosen], return_index=True)[1]]
+        if len(indices) < 4 or tuple(indices) in seen:
+            continue
+        seen.add(tuple(indices))
+        xs, ys = x[indices], y[indices]
+        votes = int(count[indices].sum())
+        if xs[0] > 10. or xs[-1] < 10. or np.max(np.diff(xs)) > 7. or np.ptp(xs) < 5. or votes < 7:
+            continue
+        m, c = np.linalg.lstsq(np.column_stack([xs - 10., np.ones(len(xs))]), ys, rcond=None)[0]
+        residual = np.abs(ys - (m * (xs - 10.) + c))
+        if residual.max() > .25 or not .5 < abs(c) < 3.5 or abs(m) > .30 or np.any(ys * c <= 0.):
+            continue
+        side = "left" if c > 0 else "right"
+        cost = (-len(xs), round(abs(c), 1), residual.mean())
+        if side in best and cost >= best[side][0]:
+            continue
+        trace = np.column_stack([xs, ys])
+        best[side] = cost, dict(side=side, samples=trace.round(3).tolist(), offset_m=round(float(c), 3),
+                                slope=float(m), returns=votes, max_error_m=float(residual.max()))
+    return [best[side][1] for side in ("left", "right") if side in best]
+
+
 def fuse(scan, hits, masks):
-    return dict(objects=[region_support(hit, scan) for hit in hits],
-                markings=markings(*masks, scan) if masks is not None else [])
+    marks = markings(*masks, scan) if masks is not None else []
+    return dict(objects=[region_support(hit, scan) for hit in hits], markings=marks, traces=lane_traces(marks))

@@ -51,7 +51,7 @@ def forward(frame, camera):
 def analyze(frame, channel, cache, predict, signature):
     result = dict(type="RoadFrame", schema_version=1, scene=frame["scene"], camera=channel,
                   frame=frame["frame"], index=frame["index"], timestamp_ns=frame["timestamp_ns"],
-                  available=False, objects=[], markings=[], cached=False)
+                  available=False, objects=[], markings=[], traces=[], cached=False)
     camera = next((view for view in frame["cameras"] if view["camera_id"] == channel), None)
     if camera is None:
         return result
@@ -97,13 +97,18 @@ def run(args):
         counts["cached"] += int(result["cached"])
         counts["paint_returns"] += sum(b["returns"] for b in result["markings"])
         counts["paint_frames"] += bool(result["markings"])
+        counts["traced_frames"] += bool(result["traces"])
+        counts["paired_frames"] += len(result["traces"]) == 2
         for hit in result["objects"]:
             counts[hit["kind"]] += 1
             counts["ranged"] += "range_m" in hit
             if hit["kind"] == "signal":
                 counts[hit["state"]] += 1
-        if result["objects"]:
-            events.append(dict(index=frame["index"], kinds=sorted({b["kind"] for b in result["objects"]})))
+        kinds = {b["kind"] for b in result["objects"]}
+        if result["traces"]:
+            kinds.add("trace")
+        if kinds:
+            events.append(dict(index=frame["index"], kinds=sorted(kinds)))
         print(f"Road review {n+1}/{len(frames)}", flush=True)
     atomic_json(output / "report.json",
                 dict(type="RoadReview", schema_version=1, scene=args.scene, camera=args.camera, frames=len(frames),

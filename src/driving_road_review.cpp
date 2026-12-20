@@ -84,6 +84,29 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
       Require(inside(p[0], p[1]) && p[2] >= 2 && p[2] <= 44 && std::abs(p[3]) <= 9);
     layer.paint.push_back(std::move(paint));
   }
+  Require(data.at("traces").is_array() && data.at("traces").size() <= (layer.forward ? 2u : 0u));
+  for (const auto& raw : data.at("traces")) {
+    RoadTrace trace;
+    trace.offset = raw.at("offset_m").get<double>();
+    trace.max_error = raw.at("max_error_m").get<double>();
+    trace.returns = raw.at("returns").get<std::size_t>();
+    trace.samples = raw.at("samples").get<decltype(trace.samples)>();
+    const double slope = raw.at("slope").get<double>();
+    Require(std::abs(trace.offset) >= .5 && std::abs(trace.offset) <= 3.5 &&
+            raw.at("side") == (trace.offset > 0 ? "left" : "right") && std::abs(slope) <= .30 &&
+            (layer.traces.empty() || layer.traces.front().offset * trace.offset < 0) &&
+            trace.max_error >= 0. && trace.max_error <= .25 && trace.returns >= 7 && trace.returns <= marked &&
+            trace.samples.size() >= 4 && trace.samples.size() <= 13 &&
+            trace.samples.front()[0] <= 10. && trace.samples.back()[0] >= 10.);
+    double previous = 0.;
+    for (const auto& [x, y] : trace.samples) {
+      Require(x >= 2. && x <= 26. && x > previous && (!previous || x - previous <= 7.001) &&
+              std::abs(y) <= 6. && y * trace.offset >= 0. &&
+              std::abs(y - trace.offset - slope * (x - 10.)) <= trace.max_error + .002);
+      previous = x;
+    }
+    layer.traces.push_back(std::move(trace));
+  }
   return layer;
 }
 
@@ -105,6 +128,7 @@ void DrivingRoadReview::Reset()
   channel_.clear();
   signal_frames_.clear();
   sign_frames_.clear();
+  trace_frames_.clear();
   status_.clear();
   enabled_ = false;
 }
@@ -127,6 +151,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   layer_ = {};
   signal_frames_.clear();
   sign_frames_.clear();
+  trace_frames_.clear();
 }
 
 void DrivingRoadReview::Poll()
@@ -146,6 +171,7 @@ void DrivingRoadReview::Poll()
     for (const auto& row : report.at("events")) {
       for (const auto& kind : row.at("kinds")) {
         if (kind == "signal") signal_frames_.push_back(row.at("index").get<std::size_t>());
+        if (kind == "trace") trace_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "sign") sign_frames_.push_back(row.at("index").get<std::size_t>());
       }
     }
@@ -211,7 +237,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   if (layer_.forward) {
     SameLineIfFits("Lane paint");
     ImGui::Checkbox("Lane paint", &paint_);
-    ImGui::SetItemTooltip("Blue contours are image predictions. Bright points are measured at road height.");
+    ImGui::SetItemTooltip("Blue outlines are camera predictions. Bright points are near road height.\nLines join observed groups on either side. The offset is measured 10 m ahead.");
   }
   SameLineIfFits("Signals");
   ImGui::Checkbox("Signals", &signals_);
@@ -237,6 +263,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
     }
     ImGui::SetItemTooltip("%zu frames with detections. Wraps to the first match.", rows.size());
   };
+  next("Next line", trace_frames_, paint_);
   next("Next signal", signal_frames_, signals_);
   next("Next sign", sign_frames_, signs_);
   if (jump) { loaded_.reset(); layer_ = {}; }
@@ -248,10 +275,12 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
       ranged += object.cluster > 0;
     }
     SameLineIfFits("12 signals · 8 signs · 121 paint hits");
-    ImGui::TextDisabled("%zu signals · %zu signs", lights, layer_.objects.size()-lights);
+    const auto sign_count = layer_.objects.size() - lights;
+    ImGui::TextDisabled("%zu signal%s · %zu sign%s", lights, lights == 1 ? "" : "s",
+                        sign_count, sign_count == 1 ? "" : "s");
     if (layer_.forward) {
       ImGui::SameLine();
-      ImGui::TextDisabled("· %zu paint hits", returns);
+      ImGui::TextDisabled("· %zu paint hit%s", returns, returns == 1 ? "" : "s");
     }
     ImGui::SetItemTooltip("This frame has %zu boxes with a compact LiDAR cluster. Other boxes have no range.\n"
                           "Hover an image box for its evidence. Counts are observations in this frame.", ranged);

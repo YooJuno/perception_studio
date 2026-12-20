@@ -10,7 +10,7 @@ import numpy as np
 
 from tools import driving_road as road
 from tools import driving_road_models as networks
-from tools.driving_road_geometry import ProjectedScan, fuse, project, region_support, road_surface
+from tools.driving_road_geometry import ProjectedScan, fuse, lane_traces, project, region_support, road_surface
 
 
 def setup_camera():
@@ -121,6 +121,27 @@ class RoadGeometryTest(unittest.TestCase):
         self.assertEqual(mark["returns"], 5)
         self.assertEqual(mark["matches"][0], [80., 60., 10., 0.])
         self.assertEqual(fuse(scan, [], None)["markings"], [])
+
+    def test_offsets_for_two_lines_with_crosswalk_and_distant_clutter(self):
+        marks = []
+        for offset in (1.62, -1.8, 4.5):
+            matches = [[80, 60, x, offset + .08*(x-10.) + dy]
+                       for x in (5, 7, 9, 11, 13, 15) for dy in (-.03, .03)]
+            marks.append(dict(matches=matches))
+        marks.append(dict(matches=[[80, 60, 17., y] for y in np.arange(-5., 5., .10)]))
+        result = lane_traces(marks)
+        self.assertEqual([m["side"] for m in result], ["left", "right"])
+        self.assertEqual([m["offset_m"] for m in result], [1.62, -1.8])
+        for m in result:
+            self.assertEqual(len(m["samples"]), 6)
+            self.assertEqual(m["returns"], 12)
+            self.assertLess(m["max_error_m"], .001)
+        self.assertEqual(lane_traces(marks[:1]), result[:1])
+
+    def test_no_trace_for_gaps_one_ring_or_extrapolated_paint(self):
+        for xs in ([4, 6, 8, 18], [4, 5, 6, 7], [12, 14, 16, 18], [2, 4, 6, 8], [9]*50):
+            matches = [[80., 60., x, 1.7] for x in xs for _ in range(3)]
+            self.assertEqual(lane_traces([dict(matches=matches)]), [])
 
     def test_round_trip_packed_masks_with_padding(self):
         layers = np.arange(30, dtype=np.uint8).reshape(2, 3, 5) % 2

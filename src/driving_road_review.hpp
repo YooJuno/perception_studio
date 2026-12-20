@@ -24,9 +24,16 @@ struct RoadPaint {
   std::size_t returns{};
 };
 
+struct RoadTrace {
+  std::vector<std::array<double, 2>> samples;
+  std::size_t returns{};
+  double offset{}, max_error{};
+};
+
 struct RoadObservation {
   std::string channel;
   std::vector<RoadPaint> paint;
+  std::vector<RoadTrace> traces;
   std::vector<RoadObject> objects;
   bool available{}, forward{}, show_paint{}, show_signals{}, show_signs{};
 };
@@ -45,7 +52,7 @@ private:
   lidar_viewer::TrainingJob worker_;
   std::filesystem::path folder_;
   std::string channel_, status_;
-  std::vector<std::size_t> signal_frames_, sign_frames_;
+  std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_;
   std::optional<std::size_t> loaded_;
   RoadObservation layer_;
   bool enabled_{}, signs_ = true, signals_ = true, paint_ = true;
