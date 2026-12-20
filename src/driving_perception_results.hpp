@@ -27,6 +27,7 @@ struct DrivingSurfaceReview {
 
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
+  std::string gap_support;
   std::optional<DrivingRaySupport> rays;
   std::optional<double> sparse_probability;
   ReviewBox box;

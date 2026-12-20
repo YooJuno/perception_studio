@@ -86,6 +86,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_sweeps.py");
     append(ToolsDirectory() / "fusion_static.py");
     append(ToolsDirectory() / "fusion_surface.py");
+    append(ToolsDirectory() / "fusion_gaps.py");
     append(scene.recording->manifest.parent_path() / "import.json");
   }
   if (offline) append(ToolsDirectory() / "fusion_offline.py");
@@ -379,6 +380,12 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
       throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();
+    if (row.contains("gap_support")) {
+      track.gap_support = row.at("gap_support").get<std::string>();
+      if (!track.interpolated || track.box.label != "pedestrian" || filtered || track.recovered ||
+          (track.gap_support != "camera" && track.gap_support != "lidar" && track.gap_support != "occluded"))
+        throw std::runtime_error("Invalid pedestrian gap evidence.");
+    }
     track.frustum = row.value("frustum", false);
     track.frustum_returns = row.value("lidar_returns", std::size_t{0});
     if (row.contains("sparse_probability") && !track.coasting)

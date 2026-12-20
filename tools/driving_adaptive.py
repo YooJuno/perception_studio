@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from . import fusion_offline, fusion_static, fusion_surface
+    from . import fusion_gaps, fusion_offline, fusion_static, fusion_surface
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -17,6 +17,7 @@ if __package__:
     from .fusion_visibility import SweepVisibility
     from .perception_data import rotation_xyzw
 else:
+    import fusion_gaps
     import fusion_offline
     import fusion_static
     import fusion_surface
@@ -44,6 +45,8 @@ class AdaptiveSceneTracker:
         self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
         if self.guard is not None:
             self.surface = fusion_surface.SurfaceReview()
+            self.views = []
+            self.provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             self.provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()
             self.provenance["static_guard_sha256"] = sha256(Path(fusion_static.__file__).read_bytes()).hexdigest()
         if offline:
@@ -91,19 +94,23 @@ class AdaptiveSceneTracker:
         tracked, _ = self.tracker.scan(stamp, candidates, world)
         if self.guard is not None:
             self.surface.observe(stamp, tracked, world, ego, views, points)
+            self.views.append(views)
         if self.offline:
             self.published.append(tracked)
             self.tentative.append([t.output() for t in self.tracker.live if not t.confirmed and t.last_lidar == stamp])
             return None
         return self.for_display(frame, tracked, points)
 
-    def refine(self, frames):
+    def refine(self, frames, read_points=None):
         if not self.offline:
             raise ValueError("Select offline tracking before analyzing the scene")
         tracks, stats = fusion_offline.refine([f["timestamp_ns"] for f in frames], self.published, self.tentative)
         if self.guard is not None:
             stats["static_candidates_rejected"] = self.guard.discarded
             self.surface.finish(tracks, stats, retain=True)
+            if read_points is None:
+                raise ValueError("Two-scan offline tracking requires LiDAR returns for gap review")
+            stats["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, self.views, read_points)
         return tracks, stats
 
     def for_display(self, frame, tracks, points):

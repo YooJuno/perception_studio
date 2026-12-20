@@ -474,7 +474,7 @@ def run(args):
         if offline:
             print("Refining recorded tracks…", flush=True)
             started = perf_counter()
-            refined, refinement = tracker.refine(frames)
+            refined, refinement = tracker.refine(frames, read_points)
             refinement["refinement_ms"] = (perf_counter() - started) * 1000.
             for frame, row, tracks in zip(frames, buffered, refined, strict=True):
                 started = perf_counter()

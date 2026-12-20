@@ -671,6 +671,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
+    if (!object.gap_support.empty()) {
+      const auto* cue = object.gap_support == "camera" ? "Camera overlap" :
+                        object.gap_support == "lidar" ? "LiDAR returns" : "Blocked rays + motion";
+      ImGui::TextDisabled("Support  %s", cue);
+      ImGui::SetItemTooltip("Estimated between two measurements of the same pedestrian.\n"
+                            "Blocked rays require consistent motion on both sides of the gap.");
+    }
     if (object.surface_review) {
       const auto& info = *object.surface_review;
       ImGui::TextDisabled("Repeated surface %zu/%zu  ·  Camera %zu/%zu", info.repeated, info.visible,

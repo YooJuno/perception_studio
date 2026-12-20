@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 if __package__:
-    from . import fusion_identity, fusion_routing, fusion_static, fusion_surface
+    from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -29,6 +29,7 @@ if __package__:
     from .research_results import scene_payload
     from .surround_metrics import match_centers
 else:
+    import fusion_gaps
     import fusion_identity
     import fusion_routing
     import fusion_static
@@ -237,6 +238,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                                     [row["tracks"] for row in output], tentative)
         if surface is not None:
             surface.finish(tracks, refinement)
+            if recovery:
+                refinement["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, [c for c, _ in inputs], scan_points)
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6
@@ -379,6 +382,7 @@ def run(args):
         model += " + previous scan"
         provenance["sweep_sha256"] = sha256(Path(__file__).with_name("fusion_sweeps.py").read_bytes()).hexdigest()
         if offline:
+            provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()
             provenance["static_guard_sha256"] = sha256(Path(fusion_static.__file__).read_bytes()).hexdigest()
     if offline:

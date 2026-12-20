@@ -82,7 +82,8 @@ class AdaptiveTests(unittest.TestCase):
             frames.append(f)
             boxes.append([person(12. - .5*i, .25)])
             tracker.update(f, boxes[-1], [view], [[]], self.points)
-        tracks, stats = tracker.refine(frames)
+        tracks, stats = tracker.refine(frames, lambda _: self.points)
+        self.assertEqual(stats["pedestrian_gaps"]["added"], 0)
         streams = {"lidar": boxes, "sweeps": [[] for _ in frames]}
         args = frames, [[] for _ in frames], streams, load_weights(), ("all", 1, 3, 2., 150)
         policy = mini_policy(pedestrian_motion=True)
