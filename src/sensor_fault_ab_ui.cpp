@@ -528,6 +528,9 @@ void DrawResults()
                         summary.at("matched").get<std::size_t>());
     if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
       ImGui::Text("Crops replaced %zu predicted positions with measurements.", summary.at("measured").get<std::size_t>());
+      if (summary.value("extended", 0u))
+        ImGui::Text("Track starts and ends gained %zu measured hits from all views.",
+                    summary.at("extended").get<std::size_t>());
       if (summary.contains("neighbors")) {
         const auto& pairs = summary.at("neighbors");
         ImGui::Text("Close pairs · %zu more detections · %zu linked · %zu predictions replaced",

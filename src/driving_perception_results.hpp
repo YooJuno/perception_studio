@@ -76,6 +76,12 @@ struct PedestrianLink {
   std::size_t observations{};
 };
 
+struct PedestrianExtension {
+  double offset_seconds{}, residual_m{};
+  std::size_t observations{};
+  std::string source;
+};
+
 struct PedestrianDetection {
   FusionCameraEvidence evidence;
   std::array<double, 2> ego_xy;
@@ -97,6 +103,7 @@ struct DrivingObject {
   bool heading_uncertain{};
   std::optional<DrivingTemporalSupport> temporal_support;
   std::optional<PedestrianLink> detail_link;
+  std::optional<PedestrianExtension> detail_extension;
   std::optional<DrivingPedestrianMotion> pedestrian_motion;
   std::optional<DrivingRaySupport> rays;
   std::optional<double> sparse_probability;

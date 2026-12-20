@@ -44,6 +44,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
   if (object.detail_link) return "Rejoined";
+  if (object.detail_extension) return "Extended";
   if (object.pair_separation) return "Pair";
   if (object.detail_returns) return "Detail";
   if (object.previous_sweep) return "Two scans";
@@ -863,6 +864,14 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                           object.detail_link->observations);
       ImGui::SetItemTooltip("Motion agreed across the gap. This crop has %zu current LiDAR returns.",
                             object.detail_returns);
+    } else if (object.detail_extension) {
+      const auto& ext = *object.detail_extension;
+      ImGui::TextDisabled("%s  ·  %.2f s  ·  %.0f cm from fit", ext.offset_seconds < 0 ? "Earlier hit" : "Later hit",
+                          std::abs(ext.offset_seconds), ext.residual_m * 100.);
+      const char* source = ext.source == "full" ? "Full view" : ext.source == "pair" ? "Close pair" : "Camera crop";
+      ImGui::SetItemTooltip("%s and %zu LiDAR returns. Motion fit uses %zu other measurements.\n"
+                            "Time is relative to the nearest measurement, excluding predictions.",
+                            source, object.detail_returns, ext.observations);
     } else if (object.pair_separation) {
       ImGui::TextDisabled("Pair  ·  %.0f cm apart  ·  %zu returns",object.pair_separation*100.,object.detail_returns);
       ImGui::SetItemTooltip("Two image detections with separate LiDAR points in the same camera.");
@@ -984,6 +993,9 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     else if (object.detail_link)
       ImGui::SetItemTooltip("Reconnected to this ID after %.2f s using %zu consecutive camera and LiDAR measurements.",
                             object.detail_link->gap_seconds, object.detail_link->observations);
+    else if (object.detail_extension)
+      ImGui::SetItemTooltip("Track extended by one measured frame. Position is %.0f cm from the fit over %zu hits.",
+                            object.detail_extension->residual_m * 100., object.detail_extension->observations);
     else if (object.pair_separation)
       ImGui::SetItemTooltip("Two pedestrians %.0f cm apart · %zu separate LiDAR returns",
                             100. * object.pair_separation, object.detail_returns);

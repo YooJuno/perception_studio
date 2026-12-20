@@ -177,12 +177,13 @@ def timeline(frames, mode, settings, paired):
     return sorted(events), inputs
 
 
-def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global_assignment=False):
+def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global_assignment=False, include_evidence=False):
     if mode == "lidar" or not cameras or (paired is not None and degraded):
         return boxes, "lidar"
     if paired is not None:
         return paired, "paired"
-    rescored, confirmed = rescore(boxes, cameras, weights, ego_xy, global_assignment=global_assignment)
+    rescored, confirmed = rescore(boxes, cameras, weights, ego_xy, global_assignment=global_assignment,
+                                  include_evidence=include_evidence)
     if mode == "confirmed":
         return confirmed, "confirmed"
     return rescored, "adaptive"
@@ -227,7 +228,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             paired = streams["fusion"][i] if "fusion" in streams else None
             ego_xy = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
             boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy,
-                                      global_assignment=policy.global_assignment)
+                                      global_assignment=policy.global_assignment,
+                                      include_evidence=zoom is not None)
             if recovery and source == "adaptive":
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
             if "sweeps" in streams and mode != "confirmed":

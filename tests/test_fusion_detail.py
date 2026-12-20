@@ -31,6 +31,27 @@ def candidate(y=0., score=.2):
 
 
 class DetailTests(unittest.TestCase):
+    def test_full_view_endpoint_requires_current_returns_and_uses_world_coordinates(self):
+        world = np.eye(4)
+        world[1, 3] = 14.
+        frame = dict(world_from_lidar=world)
+        model = Mock(position=[20., 14., .7])
+        raw = dict(candidate(score=.5), camera_evidence=[dict(score=.8, iou=.7)])
+        original = deepcopy(raw)
+        points = np.array([[19.8, .03, .7], [19.8, -.04, .7]])
+
+        def observations(box, scan, taken=()):
+            return list(detail.endpoint_observations(frame, [model], [box], [0., 0.], taken, lambda _: scan))
+
+        observed, = observations(raw, points)
+        np.testing.assert_allclose(observed["center"], [20., 14., .7])
+        self.assertEqual(observed["detail_returns"], 2)
+        self.assertEqual(observations(raw, points[:1]), [])
+        self.assertEqual(observations(raw, points * 1.5), [])
+        self.assertEqual(observations(raw, points, [observed]), [])
+        self.assertEqual(observations(dict(raw, camera_evidence=[]), points), [])
+        self.assertEqual(raw, original)
+
     def test_pending_excludes_strong_and_merges_scans_without_adding_confidence(self):
         raw = [candidate(), candidate(6.), dict(candidate(), center=[31., 0., .7]), car(20.)]
         paired = [candidate(.12, .30)]

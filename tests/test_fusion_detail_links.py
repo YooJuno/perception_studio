@@ -1,7 +1,7 @@
 from copy import deepcopy
 import unittest
 
-from tools.fusion_detail_links import reconnect
+from tools.fusion_detail_links import extend, reconnect
 
 
 def pedestrian(key, i, y=0., x=0.):
@@ -80,6 +80,87 @@ class DetailLinksTests(unittest.TestCase):
         groups = [[] for _ in frames]
         self.assertEqual(reconnect(frames, groups, extra), 0)
         self.assertFalse(any(groups))
+
+
+def endpoints_case():
+    frames = [dict(timestamp_ns=i * 500_000_000) for i in range(8)]
+    groups = [[] for _ in frames]
+    extra = [[] for _ in frames]
+    for i in range(8):
+        track = dict(pedestrian("track-5", i), size=[.55, .6, 1.7])
+        if 2 <= i <= 5:
+            groups[i].append(track)
+        else:
+            extra[i].append(dict(track, id="detail-0", detail_score=.31, detail_returns=4))
+    return frames, groups, extra
+
+
+class EndpointTests(unittest.TestCase):
+    def test_one_measured_frame_per_side_without_recursion(self):
+        frames, groups, extra = endpoints_case()
+        original = deepcopy(groups)
+        self.assertEqual(extend(frames, groups, extra), 2)
+        self.assertEqual(groups[2:6], original[2:6])
+        self.assertEqual(extend(frames, groups, extra), 0)
+        self.assertFalse(groups[0] or groups[7])
+        for i, offset in [(1, -.5), (6, .5)]:
+            track, = groups[i]
+            self.assertEqual(track["id"], "track-5")
+            self.assertFalse(track["coasting"])
+            self.assertEqual(extra[i][0]["detail_track"], track["id"])
+            self.assertEqual(extra[i][0]["id"], "detail-0")
+            self.assertEqual(track["detail_extension"]["source"], "crop")
+            self.assertAlmostEqual(track["detail_extension"]["offset_s"], offset)
+            self.assertAlmostEqual(track["detail_extension"]["residual_m"], 0.)
+            self.assertEqual(track["detail_extension"]["observations"], 4)
+
+    def test_prediction_is_never_an_independent_observation(self):
+        for mode in ("consistent", "drift", "gap", "few"):
+            with self.subTest(mode=mode):
+                frames, groups, extra = endpoints_case()
+                for row in extra[:2]:
+                    row.clear()
+                groups[5][0]["coasting"] = True
+                if mode == "drift":
+                    groups[5][0]["center"][1] += .7
+                if mode == "few":
+                    groups[4][0]["coasting"] = True
+                if mode == "gap":
+                    groups[5].clear()
+                self.assertEqual(extend(frames, groups, extra), int(mode == "consistent"))
+                if mode == "consistent":
+                    self.assertEqual(groups[6][0]["detail_extension"]["observations"], 3)
+                    self.assertEqual(groups[6][0]["detail_extension"]["offset_s"], 1.)
+                    self.assertTrue(groups[5][0]["coasting"])
+
+    def test_near_ties_existing_id_and_invalid_geometry_abstain(self):
+        for case in ("tie", "rival", "size", "height", "time", "late", "assigned", "existing"):
+            with self.subTest(case=case):
+                frames, groups, extra = endpoints_case()
+                extra[1].clear()
+                box = extra[6][0]
+                if case == "tie":
+                    extra[6].append(dict(box, id="detail-1", center=[3., .15, 1.]))
+                if case == "rival":
+                    for group in groups[2:6]:
+                        other = deepcopy(group[0])
+                        other["center"][1] += .15
+                        group.append(dict(other, id="track-9"))
+                if case == "size":
+                    box["size"][0] *= 2
+                if case == "height":
+                    box["center"][2] += 1.
+                if case == "time":
+                    frames[6]["timestamp_ns"] = frames[5]["timestamp_ns"]
+                if case == "late":
+                    frames[6]["timestamp_ns"] += 300_000_000
+                if case == "assigned":
+                    box["detail_track"] = "track-9"
+                if case == "existing":
+                    groups[6].append(dict(pedestrian("track-5", 6), surface_review={}))
+                before = deepcopy((groups, extra))
+                self.assertEqual(extend(frames, groups, extra), 0)
+                self.assertEqual((groups, extra), before)
 
 
 if __name__ == "__main__":

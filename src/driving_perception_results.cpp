@@ -595,6 +595,19 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         throw std::runtime_error("Invalid pedestrian link evidence.");
       track.detail_link = PedestrianLink{Number(link, "gap_s", .000001, 2.1), count.get<std::size_t>()};
     }
+    if (row.contains("detail_extension")) {
+      const auto& extension = row.at("detail_extension");
+      const auto& count = extension.at("observations");
+      const double offset = Number(extension, "offset_s", -1.55, 1.55);
+      const auto source = extension.at("source").get<std::string>();
+      if ((source != "crop" && source != "full" && source != "pair") ||
+          (source == "pair") != (track.pair_separation > 0.) ||
+          !track.detail_returns || track.coasting || track.detail_link || !count.is_number_unsigned() ||
+          count < 3 || offset == 0.)
+        throw std::runtime_error("Invalid pedestrian endpoint evidence.");
+      track.detail_extension = PedestrianExtension{
+        offset, Number(extension, "residual_m", 0., .24 + .10 * std::abs(offset)), count.get<std::size_t>(), source};
+    }
     if (row.contains("surface_review") != filtered)
       throw std::runtime_error("Filtered tracks must be separate from evaluated objects.");
     if (filtered) {

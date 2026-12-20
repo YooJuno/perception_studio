@@ -1,5 +1,6 @@
-"""Recover an ended pedestrian ID only from an unambiguous run of camera and LiDAR hits."""
+"""Offline pedestrian links from unambiguous camera and LiDAR observations."""
 from collections import defaultdict
+from dataclasses import dataclass
 from math import dist, hypot
 
 import numpy as np
@@ -129,3 +130,97 @@ def reconnect(frames, groups, extra):
             groups[at].append(dict(box, id=key, coasting=False, detail_link=info))
             count += 1
     return count
+
+
+@dataclass(frozen=True)
+class Endpoint:
+    key: str
+    target: int
+    anchor: dict
+    offset: float
+    position: np.ndarray
+    velocity: np.ndarray
+    hits: int
+
+
+def endpoints(stamps, groups):
+    """Predict just the adjacent missing frame. Coasting positions can veto a fit but cannot support it."""
+    tracks = defaultdict(list)
+    for i, group in enumerate(groups):
+        for box in group:
+            if box["class_name"] == "pedestrian" and "surface_review" not in box:
+                tracks[box["id"]].append((i, box))
+    for key, sequence in tracks.items():
+        observed = [(i, b) for i, b in sequence if not b["coasting"] and "detail_extension" not in b]
+        if len(observed) < 3:
+            continue
+        for edge, direction in ((0, -1), (-1, 1)):
+            i, anchor = observed[edge]
+            boundary = sequence[edge][0]
+            target = boundary + direction
+            if not 0 <= target < len(groups) or any(b["id"] == key for b in groups[target]):
+                continue
+            dt = stamps[target] - stamps[i]
+            if not 0. < dt * direction <= 1.55 or not 0. < (stamps[target] - stamps[boundary]) * direction <= .75:
+                continue
+            local = [(j, b) for j, b in observed if abs(stamps[j] - stamps[i]) <= 1.6]
+            if len(local) < 3 or stamps[local[-1][0]] - stamps[local[0][0]] < .8:
+                continue
+            pos, speed = fit(stamps, local, stamps[i])
+            if hypot(*speed[:2]) > 2.6:
+                continue
+            # A missing timestamp or a turn between the last hit and a predicted
+            # position is enough to abstain. Never chain a previous extension.
+            tail = [(j, b) for j, b in sequence if (j-i) * direction > 0]
+            if len(tail) != abs(boundary-i) or any(not b["coasting"] for _, b in tail):
+                continue
+            if any(dist(b["center"][:2], pos[:2] + speed[:2] * (stamps[j]-stamps[i])) > .28
+                   for j, b in local + tail):
+                continue
+            yield Endpoint(key, target, anchor, dt, pos + speed * dt, speed[:2], len(local))
+
+
+def extend(frames, groups, extra, *, full_view=None):
+    """Attach one observed hit per end to an existing ID, leaving unresolved candidates untracked."""
+    if len(frames) < 4 or (full_view is None and not any("detail_track" not in b for row in extra for b in row)):
+        return 0
+    stamps = [(f["timestamp_ns"] - frames[0]["timestamp_ns"]) * 1.e-9 for f in frames]
+    if any(t >= u for t, u in zip(stamps, stamps[1:])):
+        return 0
+    predictions = defaultdict(list)
+    for model in endpoints(stamps, groups):
+        predictions[model.target].append(model)
+    accepted = 0
+    for i, models in predictions.items():
+        pending = [b for b in extra[i] if "detail_track" not in b]
+        if full_view is not None:
+            pending.extend(full_view(i, models))
+        if not pending:
+            continue
+        # Check both margins before speed and size gating. A second plausible
+        # position must still count as ambiguous if its velocity just misses a gate.
+        costs = np.array([[dist(b["center"][:2], m.position[:2]) for b in pending] for m in models])
+        for r, col in enumerate(costs.argmin(axis=1)):
+            if (np.count_nonzero(costs[r] <= costs[r, col] + .20) > 1 or
+                    np.count_nonzero(costs[:, col] <= costs[r, col] + .20) > 1):
+                continue
+            model, box = models[r], pending[col]
+            residual = float(costs[r, col])
+            if residual > .24 + .10 * abs(model.offset):
+                continue
+            center = np.asarray(box["center"])
+            if (any(other["class_name"] == "pedestrian" and dist(other["center"][:2], center[:2]) < .65
+                    for other in groups[i]) or any(other is not box and dist(other["center"][:2], center[:2]) < .65
+                                                  for other in pending)):
+                continue
+            ratio = np.divide(box["size"], model.anchor["size"])
+            velocity = (center[:2] - model.anchor["center"][:2]) / model.offset
+            if (abs(center[2] - model.position[2]) > .55 or np.max(np.abs(np.log(ratio))) > .42 or
+                    dist(velocity, model.velocity) > .75):
+                continue
+            source = "pair" if "pair_separation_m" in box else "crop" if "detail_score" in box else "full"
+            info = dict(offset_s=model.offset, observations=model.hits, residual_m=residual, source=source)
+            box.update(detail_track=model.key, velocity=model.velocity.tolist())
+            groups[i].append(dict(box, id=model.key, coasting=False, detail_extension=info))
+            accepted += 1
+    return accepted

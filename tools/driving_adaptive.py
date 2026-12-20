@@ -183,7 +183,7 @@ class AdaptiveSceneTracker:
             speed = ego[:2, :2] @ track["velocity"]
             # Never attach the forward EKF covariance to a smoothed point.
             if self.offline:
-                known_speed = (len(path) >= 3 or "vehicle_motion" in track or
+                known_speed = (len(path) >= 3 or "vehicle_motion" in track or "detail_extension" in track or
                                track.get("pedestrian_motion", {}).get("velocity", False) or
                                track.get("vehicle_shape", {}).get("stationary", False))
             else:

@@ -223,6 +223,26 @@ def confirmed(candidates, views, predict, budget=MAX_TILES):
     return added
 
 
+def endpoint_observations(frame, models, fixed, ego, taken, read_points):
+    """Reuse full-image detections at track boundaries without reporting a second detection."""
+    world = np.asarray(frame["world_from_lidar"])
+    visibility = None
+    for box in fixed:
+        if (dist(box["center"][:2], ego) > 30. or
+                not any(hit["score"] * hit["iou"] >= .18 for hit in box.get("camera_evidence", []))):
+            continue
+        observed = transform_box(dict(box, class_name="pedestrian"), world)
+        xy = observed["center"][:2]
+        if (not any(dist(xy, model.position[:2]) <= .60 for model in models) or
+                any(other["class_name"] == "pedestrian" and dist(xy, other["center"][:2]) < .65 for other in taken)):
+            continue
+        if visibility is None:
+            visibility = SweepVisibility(read_points(frame), world)
+        rays = visibility.check(observed)
+        if rays.surface >= 2 and max(rays.blocked, rays.through) <= 2 * rays.surface:
+            yield dict(observed, detail_returns=rays.surface)
+
+
 class DetailReview:
     """Check observations after association. Additional pixels cannot displace a confirmed ID."""
 
@@ -292,7 +312,17 @@ class DetailReview:
                     gaps[key] += value
         counts["tiles"] = self.tiles
         if read_points is not None:
-            counts["neighbors"] = self.neighbors(frames, groups, temporal, extras, read_points)
+            pairs = self.neighbors(frames, groups, temporal, extras, read_points)
+            counts["neighbors"] = pairs
+
+            def full_view(i, models):
+                fixed, ego = self.fixed[i]
+                return endpoint_observations(frames[i], models, fixed, ego, groups[i] + extras[i], read_points)
+
+            counts["extended"] = fusion_detail_links.extend(frames, groups, extras, full_view=full_view)
+            for source, pair in ((counts, False), (pairs, True)):
+                source["matched"] = sum("detail_track" in b for row in extras for b in row
+                                        if ("pair_separation_m" in b) == pair)
         return extras, counts
 
     def neighbors(self, frames, groups, temporal, extras, read_points):
