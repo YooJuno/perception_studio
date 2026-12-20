@@ -88,6 +88,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_surface.py");
     append(ToolsDirectory() / "fusion_gaps.py");
     append(ToolsDirectory() / "fusion_temporal.py");
+    append(ToolsDirectory() / "fusion_vehicle_review.py");
     append(scene.recording->manifest.parent_path() / "import.json");
   }
   if (offline) append(ToolsDirectory() / "fusion_offline.py");
@@ -381,6 +382,24 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
       throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();
+    if (row.contains("input_id")) {
+      const auto input = row.at("input_id").get<std::string>();
+      if (input.rfind("track-", 0) != 0 || input.size() <= 6 || input.size() > 26 ||
+          input.find_first_not_of("0123456789", 6) != std::string::npos)
+        throw std::runtime_error("Invalid original track ID.");
+      if (input.substr(6) != track.box.id) track.joined_from = input.substr(6);
+    }
+    if (row.contains("vehicle_review")) {
+      const auto& info = row.at("vehicle_review");
+      const auto& votes = info.at("support");
+      const auto& scans = info.at("observed");
+      if (!votes.is_number_unsigned() || !scans.is_number_unsigned() || votes < 4 ||
+          votes > scans || votes.get<std::uint64_t>() < scans.get<std::uint64_t>() - votes.get<std::uint64_t>() ||
+          info.at("original") != "car" || track.box.label != "truck" || filtered)
+        throw std::runtime_error("Invalid vehicle class review.");
+      track.vehicle_review = DrivingVehicleReview{votes.get<std::size_t>(), scans.get<std::size_t>(),
+                                                  Number(info, "share", .70, 1.)};
+    }
     if (row.contains("temporal_support")) {
       const auto& info = row.at("temporal_support");
       const auto& count = info.at("observations");

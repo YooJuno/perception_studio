@@ -442,10 +442,12 @@ void DrawResults()
         ImGui::Text("%zu", row.at("joined").get<std::size_t>());
         const auto gaps = row.value("pedestrian_gaps", Json::object());
         ImGui::SetItemTooltip("Joined ID pairs in the full scene.\n"
+                              "%zu vehicle classifications revised before joining\n"
                               "%zu first observations restored · %zu vehicle gaps filled (frames)\n"
                               "Pedestrians · %zu missing positions filled · %zu predictions corrected\n"
                               "%zu short tracks discarded · %zu pedestrian speeds refined\n"
                               "%.0f ms offline pass",
+                              row.contains("vehicle_review") ? row.at("vehicle_review").size() : std::size_t{},
                               row.at("backfilled").get<std::size_t>(), row.at("interpolated").get<std::size_t>(),
                               gaps.value("added", std::size_t{}), gaps.value("corrected", std::size_t{}),
                               row.at("discarded").get<std::size_t>(), row.value("pedestrian_velocities", std::size_t{}),

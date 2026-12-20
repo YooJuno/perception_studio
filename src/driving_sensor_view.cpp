@@ -671,6 +671,17 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
+    if (object.vehicle_review) {
+      const auto& review = *object.vehicle_review;
+      ImGui::TextDisabled("Car to truck  ·  %zu/%zu scans", review.support, review.observed);
+      ImGui::SetItemTooltip("Truck received %.0f%% of the weighted image evidence.\n"
+                            "One vote per scan, checked against the median 3D dimensions.\n"
+                            "Large vans and construction vehicles can be confused with trucks.", 100. * review.share);
+    }
+    if (!object.joined_from.empty()) {
+      ImGui::TextDisabled("Joined from #%s", object.joined_from.c_str());
+      ImGui::SetItemTooltip("Original ID for this part of the trajectory before offline association.");
+    }
     if (object.temporal_support) {
       const auto& support = *object.temporal_support;
       ImGui::TextDisabled("Detection %.2f  ·  %zu nearby hits avg %.2f", support.measurement, support.observations,

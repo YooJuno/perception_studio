@@ -14,6 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
+    from . import fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -35,6 +36,7 @@ else:
     import fusion_static
     import fusion_surface
     import fusion_temporal
+    import fusion_vehicle_review
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_offline import refine
     from fusion_velocity import VelocityReview, reference_velocities
@@ -194,6 +196,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     guard = (fusion_static.StaticPedestrianGuard(policy.weak_score)
              if offline and "sweeps" in streams and mode not in ("lidar", "confirmed") else None)
     surface = fusion_surface.SurfaceReview() if guard is not None else None
+    vehicles = fusion_vehicle_review.VehicleReview() if guard is not None else None
     temporal = fusion_temporal.TemporalReview() if guard is not None else None
     router = fusion_routing.SparseRouter(routing) if routing is not None else None
     metrics = SceneMetrics()
@@ -228,6 +231,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             if surface is not None:
                 surface.observe(stamp, tracks, world, ego_xy, cameras, points)
                 temporal.observe(stamp, tracker.live)
+                vehicles.observe(frame, tracker.live, cameras)
             output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong))
             if offline:
                 tentative.append([t.output() for t in tracker.live if not t.confirmed and t.last_lidar == stamp])
@@ -237,9 +241,12 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     refinement = {}
     if offline:
         start = perf_counter_ns()
-        tracks, refinement = refine([f["timestamp_ns"] for f in frames],
-                                    [row["tracks"] for row in output], tentative)
+        published = [row["tracks"] for row in output]
+        if vehicles is not None:
+            decisions = vehicles.review(published, tentative, [row["detected"] for row in output])
+        tracks, refinement = refine([f["timestamp_ns"] for f in frames], published, tentative)
         if surface is not None:
+            refinement["vehicle_review"] = decisions
             surface.finish(tracks, refinement)
             additions = temporal.finish(frames, tracks)
             refinement["temporal_detections"] = sum(map(len, additions))
@@ -389,6 +396,7 @@ def run(args):
         model += " + previous scan"
         provenance["sweep_sha256"] = sha256(Path(__file__).with_name("fusion_sweeps.py").read_bytes()).hexdigest()
         if offline:
+            provenance["vehicle_review_sha256"] = sha256(Path(fusion_vehicle_review.__file__).read_bytes()).hexdigest()
             provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()

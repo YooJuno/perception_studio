@@ -9,6 +9,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_offline, fusion_static, fusion_surface, fusion_temporal
+    from . import fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -22,6 +23,7 @@ else:
     import fusion_static
     import fusion_surface
     import fusion_temporal
+    import fusion_vehicle_review
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_recovery import recover
     from fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -47,7 +49,9 @@ class AdaptiveSceneTracker:
         if self.guard is not None:
             self.surface = fusion_surface.SurfaceReview()
             self.temporal = fusion_temporal.TemporalReview()
+            self.vehicles = fusion_vehicle_review.VehicleReview()
             self.views = []
+            self.provenance["vehicle_review_sha256"] = sha256(Path(fusion_vehicle_review.__file__).read_bytes()).hexdigest()
             self.provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             self.provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             self.provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()
@@ -99,6 +103,7 @@ class AdaptiveSceneTracker:
             self.surface.observe(stamp, tracked, world, ego, views, points)
             self.views.append(views)
             self.temporal.observe(stamp, self.tracker.live)
+            self.vehicles.observe(frame, self.tracker.live, views)
         if self.offline:
             self.published.append(tracked)
             self.tentative.append([t.output() for t in self.tracker.live if not t.confirmed and t.last_lidar == stamp])
@@ -108,8 +113,11 @@ class AdaptiveSceneTracker:
     def refine(self, frames, read_points=None):
         if not self.offline:
             raise ValueError("Select offline tracking before analyzing the scene")
+        if self.guard is not None:
+            decisions = self.vehicles.review(self.published, self.tentative)
         tracks, stats = fusion_offline.refine([f["timestamp_ns"] for f in frames], self.published, self.tentative)
         if self.guard is not None:
+            stats["vehicle_review"] = decisions
             stats["static_candidates_rejected"] = self.guard.discarded
             self.surface.finish(tracks, stats, retain=True)
             stats["temporal_detections"] = sum(map(len, self.temporal.finish(frames, tracks)))
