@@ -23,7 +23,7 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
                            std::function<void()> edit_labels = {},
                            std::string_view preferred_camera = {}, std::string_view notice = {},
                            const std::filesystem::path& baseline = {}, std::string_view focus = {},
-                           std::optional<CameraYawFault> yaw_fault = {});
+                           std::optional<CameraYawFault> yaw_fault = {}, bool focus_baseline = false);
 void DrawCameraLidarPreview(const std::filesystem::path& reports_root);
 void ReleaseCameraLidarPreviewImages();
 }

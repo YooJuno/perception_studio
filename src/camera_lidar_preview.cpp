@@ -200,7 +200,7 @@ struct CameraLidarPreview {
   std::filesystem::path road_file;
   std::filesystem::path bundled_labels;
   std::filesystem::path failure_predictions, failure_reference, failure_baseline;
-  bool failure_review{};
+  bool failure_review{}, focus_baseline{};
   std::string failure_notice, failure_focus;
   std::function<void()> edit_failure_labels;
   std::size_t failure_frame_index{};
@@ -858,7 +858,8 @@ void RefreshBoxes(CameraLidarPreview& state)
       try {
         const auto saved = LoadLabelReview(state.frame, root, false);
         for (const auto& box : saved.boxes) {
-          const bool focus = root == state.failure_predictions && !state.failure_focus.empty() &&
+          const bool focus = root == (state.focus_baseline ? state.failure_baseline : state.failure_predictions) &&
+                             !state.failure_focus.empty() &&
                              box.id == state.failure_focus;
           add(box, {}, focus ? FocusTrackColor : color, label, {}, {}, false, focus);
         }
@@ -2433,7 +2434,7 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
                            const std::filesystem::path& predictions, bool show_reference,
                            std::function<void()> edit_labels,
                            std::string_view preferred_camera, std::string_view notice, const std::filesystem::path& baseline,
-                           std::string_view focus, std::optional<CameraYawFault> yaw_fault)
+                           std::string_view focus, std::optional<CameraYawFault> yaw_fault, bool focus_baseline)
 {
   if (!baseline.empty() || yaw_fault) {
     // A/B outputs belong to one scene. Navigation and frame numbers follow that scene.
@@ -2450,9 +2451,11 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
     session = std::move(scoped);
   }
   const auto reference = LocalSessionLabels(*session);
-  if (!focus.empty() && !predictions.empty()) {
+  focus_baseline = focus_baseline && !focus.empty() && !baseline.empty();
+  const auto& focus_root = focus_baseline ? baseline : predictions;
+  if (!focus.empty() && !focus_root.empty()) {
     const auto& capture = session->frames.at(frame_index);
-    const auto labels = LoadLabelReview(capture, predictions, false);
+    const auto labels = LoadLabelReview(capture, focus_root, false);
     const auto found = std::find_if(labels.boxes.begin(), labels.boxes.end(),
                                     [&](const auto& box) { return box.id == focus; });
     if (found != labels.boxes.end()) {
@@ -2463,7 +2466,8 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   OpenCameraLidarPreview(std::move(session), frame_index, preferred_camera);
   preview->failure_predictions = predictions;
   preview->failure_baseline = baseline;
-  preview->show_failure_baseline = false;
+  preview->focus_baseline = focus_baseline;
+  preview->show_failure_baseline = focus_baseline;
   preview->failure_reference = reference;
   preview->failure_review = true;
   preview->failure_notice = notice;
@@ -2475,7 +2479,7 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   preview->results.reset();
   preview->issue.reset();
   preview->show_road = preview->show_bev = false;
-  preview->show_failure_predictions = !baseline.empty() || !show_reference || reference.empty();
+  preview->show_failure_predictions = !focus_baseline && (!baseline.empty() || !show_reference || reference.empty());
   preview->show_failure_reference = focus.empty() && show_reference && !reference.empty();
   preview->show_points = focus.empty();
   preview->show_image_labels = false;
@@ -2499,8 +2503,9 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (!state.failure_notice.empty()) {
     std::string notice = state.failure_notice;
     if (!state.failure_focus.empty()) {
-      notice += "    Selected B track: " + state.failure_focus;
-      if (!state.show_failure_predictions) notice += " (B tracks hidden)";
+      notice += (state.focus_baseline ? "    Selected A track " : "    Selected B track ") + state.failure_focus;
+      if (!(state.focus_baseline ? state.show_failure_baseline : state.show_failure_predictions))
+        notice += state.focus_baseline ? " (A tracks hidden)" : " (B tracks hidden)";
       else if (std::none_of(state.boxes.begin(), state.boxes.end(), [](const auto& box) { return box.focused; }))
         notice += " (outside this view or missing)";
     }

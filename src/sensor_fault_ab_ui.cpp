@@ -42,7 +42,8 @@ struct Dialog {
   std::vector<std::size_t> indices;
   bool show{}, running{}, cancelled{};
   fs::path report, log;
-  Json result;
+  Json result, selected_changes;
+  int change_frame{};
   std::string error;
 };
 
@@ -84,6 +85,7 @@ void Start(const fs::path& directory)
   worker.StartCommand(command, dialog.log);
   dialog.result = nullptr;
   dialog.error.clear();
+  dialog.selected_changes = nullptr;
   dialog.running = true;
   dialog.cancelled = false;
 }
@@ -298,6 +300,21 @@ void DrawVelocityReview(const Json& totals)
   ImGui::TreePop();
 }
 
+void OpenRecoveredTrack(const Json& row, bool previous)
+{
+  try {
+    const bool baseline = row.at("source") == "A";
+    const auto& id = row.at(previous ? "previous_id" : "current_id").get_ref<const std::string&>();
+    const int number = previous ? row.at("previous_frame").get<int>() : dialog.change_frame;
+    const auto root = dialog.report.parent_path();
+    const auto notice = std::string("A: Yaw    B: Yaw recovery    ·    ") +
+      (baseline ? "A only" : "B only") + "    " + row.at("previous_id").get<std::string>() +
+      " to " + row.at("current_id").get<std::string>();
+    OpenFailureCameraLidar(dialog.session,dialog.indices.at(number-1),root / "recovered",false,
+                           {},{},notice,root / "yaw",id,{},baseline);
+  } catch (const std::exception& error) { dialog.error = error.what(); }
+}
+
 void DrawYawRecovery(const Json& totals)
 {
   if (!totals.contains("recovered")) return;
@@ -344,12 +361,18 @@ void DrawYawRecovery(const Json& totals)
       const int hover = ImGui::IsItemHovered()
         ? std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - origin.x) / step), 0, dialog.frames - 1) : -1;
       std::vector<int> changes(dialog.frames);
-      for (const auto& item : after.at("changes"))
-        changes.at(item.at("frame").get<std::size_t>()-1) = item.at("delta").value(field,0);
+      std::vector<const Json*> examples(dialog.frames);
+      for (const auto& item : after.at("changes")) {
+        const auto index = item.at("frame").get<std::size_t>()-1;
+        changes.at(index) = item.at("delta").value(field,0);
+        if (item.contains("examples") && item.at("examples").contains(field))
+          examples.at(index) = &item.at("examples").at(field);
+      }
       for (int i = 0; i < dialog.frames; ++i) {
         const auto delta = changes[i];
         auto color = ImGui::GetColorU32(i+1 >= first && i+1 < end ? ImGuiCol_HeaderHovered : ImGuiCol_FrameBg);
         if (delta) color = delta < 0 ? IM_COL32(35,166,161,255) : IM_COL32(242,168,75,255);
+        else if (examples[i]) color = IM_COL32(162,141,228,255);
         if (i == hover) color = ImGui::GetColorU32(ImGuiCol_CheckMark);
         const float x = origin.x + step*i;
         ImGui::GetWindowDrawList()->AddRectFilled({x,origin.y},
@@ -357,14 +380,45 @@ void DrawYawRecovery(const Json& totals)
       }
       if (hover >= 0) {
         const bool clicked = ImGui::IsItemClicked();
-        ImGui::SetTooltip("Frame %d  ·  %s %s%d",hover+1,label,changes[hover]>0 ? "+" : "",changes[hover]);
+        const auto* events = examples[hover];
+        if (ImGui::BeginTooltip()) {
+          ImGui::Text("Frame %d  ·  %s %s%d",hover+1,label,changes[hover]>0 ? "+" : "",changes[hover]);
+          if (events) {
+            if (!changes[hover]) ImGui::TextDisabled("Same count, different objects");
+            for (const auto& row : *events)
+              ImGui::Text("%s only  ·  %s  ·  %s to %s",row.at("source").get_ref<const std::string&>().c_str(),
+                          row.at("category").get_ref<const std::string&>().c_str(),
+                          row.at("previous_id").get_ref<const std::string&>().c_str(),
+                          row.at("current_id").get_ref<const std::string&>().c_str());
+          }
+          ImGui::EndTooltip();
+        }
         if (clicked) {
-          try { ViewTracks("recovered","Yaw recovery",static_cast<std::size_t>(hover)); }
-          catch (const std::exception& error) { dialog.error = error.what(); }
+          dialog.change_frame = hover+1;
+          dialog.selected_changes = events ? *events : Json{};
+          if (events && !events->empty()) OpenRecoveredTrack(events->front(),false);
+          else {
+            try { ViewTracks("recovered","Yaw recovery",static_cast<std::size_t>(hover)); }
+            catch (const std::exception& error) { dialog.error = error.what(); }
+          }
         }
       }
     }
     ImGui::EndTable();
+  }
+  int index = 0;
+  for (const auto& row : dialog.selected_changes) {
+    ImGui::PushID(index++);
+    ImGui::Text("%s only  ·  %s",row.at("source").get_ref<const std::string&>().c_str(),
+                row.at("category").get_ref<const std::string&>().c_str());
+    for (const bool previous : {true,false}) {
+      const auto frame = previous ? row.at("previous_frame").get<int>() : dialog.change_frame;
+      const auto button = std::string("Frame ") + std::to_string(frame) + "  ·  " +
+                          row.at(previous ? "previous_id" : "current_id").get<std::string>();
+      ImGui::SameLine();
+      if (ImGui::SmallButton(button.c_str())) OpenRecoveredTrack(row,previous);
+    }
+    ImGui::PopID();
   }
   ImGui::TreePop();
 }

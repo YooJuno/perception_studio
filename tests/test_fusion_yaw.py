@@ -6,7 +6,7 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 from tools import fusion_yaw
-from tools.fusion_replay import timeline, yaw_plan
+from tools.fusion_replay import recovery_changes, timeline, yaw_plan
 from test_fusion_replay import camera, car
 
 
@@ -77,6 +77,21 @@ class YawReviewTests(unittest.TestCase):
                     obs["T_camera_source"] = extrinsic
         _, inputs = timeline(frames, "normal", ("all", 5, 12, .8, 180), False)
         self.assertEqual(yaw_plan(frames, detections, inputs)["reason"], "no_stable_step")
+
+    def test_equal_switch_counts_reveal_different_people_and_previous_frames(self):
+        def track(obj, first, last, token):
+            return dict(events=dict(missed={}, false_positive={}, id_switch={obj: token}, track_gap={}),
+                        transitions={obj: dict(previous_id=first, current_id=last, category="person")})
+
+        frames = [dict(frame=token) for token in ("a", "b", "c")]
+        same = track("one", "track-1", "track-2", "a")
+        prior = track("two", "track-3", "track-4", "a")
+        later = track("three", "track-5", "track-6", "b")
+        change, = recovery_changes(frames, [same, same, prior], [same, same, later])
+        self.assertEqual(change["frame"], 3)
+        self.assertEqual(change["delta"], {})
+        self.assertEqual([(r["source"], r["previous_frame"], r["current_id"])
+                          for r in change["examples"]["id_switch"]], [("B", 2, "track-6"), ("A", 1, "track-4")])
 
     def test_disagreement_and_clock_gaps_do_not_produce_a_correction(self):
         frames, detections = recording()

@@ -302,6 +302,28 @@ def yaw_plan(frames, detections, inputs):
                                [cameras for cameras, _ in inputs], detections)
 
 
+def recovery_changes(frames, original, recovered):
+    """Keep per-object ID events even when an improvement cancels out a regression."""
+    numbers = {f["frame"]: i for i, f in enumerate(frames, 1)}
+    changes = []
+    for i, (a, b) in enumerate(zip(original, recovered, strict=True), 1):
+        before, after = a["events"], b["events"]
+        delta = {k: len(after[k]) - len(before[k]) for k in METRICS if len(before[k]) != len(after[k])}
+        examples = {}
+        for field in ("id_switch", "track_gap"):
+            rows = []
+            for source, own, other in (("B", b, a), ("A", a, b)):
+                events = own["events"][field]
+                for target in sorted(events.keys() - other["events"][field].keys()):
+                    rows.append(dict(source=source, previous_frame=numbers[events[target]],
+                                     **own["transitions"][target]))
+            if rows:
+                examples[field] = rows
+        if delta or examples:
+            changes.append(dict(frame=i, delta=delta, examples=examples))
+    return changes
+
+
 def alignment_trace(frames, detections, settings, mode):
     """Compare accepted inputs outside the timed tracking loop. No access to labels."""
     _, inputs = timeline(frames, mode, settings, False)
@@ -357,13 +379,9 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
                                      recovery=recovery, routing=routing, progress=progress, offline=True,
                                      velocity_review=review, detail=detail, correction=plan)
             recovered["velocity_error_mps"] = review.compare(motion["yaw"])
-            recovered["changes"] = []
-            for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
+            recovered["changes"] = recovery_changes(frames, runs["yaw"], rows)
+            for frame, row in zip(frames, rows, strict=True):
                 save_tracks(folder / "recovered", frame, row["tracks"], model + " + yaw recovery")
-                before, after = runs["yaw"][i]["events"], row["events"]
-                delta = {k: len(after[k]) - len(before[k]) for k in METRICS if len(before[k]) != len(after[k])}
-                if delta:
-                    recovered["changes"].append(dict(frame=i+1, delta=delta))
             runs["recovered"], totals["recovered"] = rows, recovered
     records = []
     for i, frame in enumerate(frames):
