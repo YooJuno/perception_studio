@@ -10,6 +10,7 @@ import cv2
 import numpy as np
 
 if __package__:
+    from . import fusion_detail_links, fusion_gaps
     from .camera_confirmation import MIN_IOU, overlap
     from .camera_cuboid_projection import image_box
     from .driving_inference_cache import InferenceCache
@@ -18,6 +19,8 @@ if __package__:
     from .fusion_tracker import transform_box
     from .fusion_visibility import SweepVisibility
 else:
+    import fusion_detail_links
+    import fusion_gaps
     from camera_confirmation import MIN_IOU, overlap
     from camera_cuboid_projection import image_box
     from driving_inference_cache import InferenceCache
@@ -93,7 +96,8 @@ class CropPredictor:
 
 
 def provenance():
-    return dict(detail_sha256=sha256(Path(__file__).read_bytes()).hexdigest(), detail_tiles=MAX_TILES)
+    return dict(detail_sha256=sha256(Path(__file__).read_bytes()).hexdigest(), detail_tiles=MAX_TILES,
+                detail_links_sha256=sha256(Path(fusion_detail_links.__file__).read_bytes()).hexdigest())
 
 
 def distinct(box, others):
@@ -237,9 +241,10 @@ class DetailReview:
                     ready.append(dict(box, detail_returns=rays.surface))
         self.samples.append((ready, views))
 
-    def finish(self, frames, groups, temporal):
+    def finish(self, frames, groups, temporal, *, read_points=None, gaps=None):
         extras = []
         counts = dict(detections=0, matched=0, measured=0)
+
         def infer(view, tile):
             self.tiles += 1
             return self.predict(view, tile)
@@ -273,5 +278,13 @@ class DetailReview:
                         counts["measured"] += 1
                 recovered.append(box)
             counts["detections"] += len(recovered)
+        counts["reconnected"] = fusion_detail_links.reconnect(frames, groups, extras)
+        counts["matched"] += counts["reconnected"]
+        if counts["reconnected"] and read_points is not None:
+            updates = fusion_gaps.bridge(frames, groups, [v for _, v in self.samples], read_points,
+                                         detail_only=True)
+            if gaps is not None:
+                for key, value in updates.items():
+                    gaps[key] += value
         counts["tiles"] = self.tiles
         return extras, counts

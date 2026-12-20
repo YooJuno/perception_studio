@@ -65,6 +65,11 @@ struct DrivingSurfaceReview {
   std::size_t observed{}, visible{}, repeated{}, camera_support{};
 };
 
+struct PedestrianLink {
+  double gap_seconds{};
+  std::size_t observations{};
+};
+
 struct PedestrianDetection {
   FusionCameraEvidence evidence;
   std::array<double, 2> ego_xy;
@@ -82,6 +87,7 @@ struct DrivingObject {
   std::optional<DrivingVehicleMotion> vehicle_motion;
   bool heading_uncertain{};
   std::optional<DrivingTemporalSupport> temporal_support;
+  std::optional<PedestrianLink> detail_link;
   std::optional<DrivingRaySupport> rays;
   std::optional<double> sparse_probability;
   ReviewBox box;

@@ -14,9 +14,11 @@ else:
     from fusion_visibility import SweepVisibility
 
 
-def proposals(stamps, history):
+def proposals(stamps, history, *, detail_only=False):
     """Use only measured endpoints, with a consistent approach or departure."""
     for j, ((start, a), (end, b)) in enumerate(zip(history, history[1:])):
+        if detail_only and ("detail_link" not in b or "detail_link" in a):
+            continue
         duration = stamps[end] - stamps[start]
         if end <= start + 1 or not 0 < duration <= 2.1:
             continue
@@ -65,7 +67,7 @@ def support(box, sensor, local, cameras, consistent_both):
     return None
 
 
-def bridge(frames, groups, views, read_points):
+def bridge(frames, groups, views, read_points, *, detail_only=False):
     """Repair only missing or coasting boxes. Never change the measured positions or IDs."""
     history = defaultdict(list)
     timestamps = []
@@ -76,7 +78,7 @@ def bridge(frames, groups, views, read_points):
                 history[box["id"]].append((i, box))
     pending = defaultdict(list)
     for samples in history.values():
-        for index, box, consistent in proposals(timestamps, samples):
+        for index, box, consistent in proposals(timestamps, samples, detail_only=detail_only):
             pending[index].append((box, consistent))
 
     counts = Counter(added=0, corrected=0, camera=0, lidar=0, occluded=0)

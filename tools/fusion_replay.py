@@ -261,7 +261,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             if recovery:
                 refinement["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, [c for c, _ in inputs], scan_points)
                 if zoom is not None:
-                    extra, refinement["detail"] = zoom.finish(frames, tracks, additions)
+                    extra, refinement["detail"] = zoom.finish(frames, tracks, additions, read_points=scan_points,
+                                                              gaps=refinement["pedestrian_gaps"])
                     for row, added in zip(output, extra, strict=True):
                         row["detected"].extend(added)
                 if vehicle_geometry:

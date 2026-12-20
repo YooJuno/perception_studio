@@ -23,6 +23,19 @@ class PedestrianGapTests(unittest.TestCase):
     def run_pass(self, points):
         return bridge(self.frames, self.tracks, self.views, lambda _: points)
 
+    def test_second_pass_checks_only_the_entrance_to_a_reconnected_fragment(self):
+        def no_new_scan(_):
+            self.fail("Unrelated gaps must not be retested")
+
+        bridge(self.frames, self.tracks, self.views, no_new_scan, detail_only=True)
+        self.tracks[3][0]["detail_link"] = dict(observations=3, gap_s=1.)
+        before = deepcopy(self.tracks)
+        stats = bridge(self.frames, self.tracks, self.views, lambda _: self.points, detail_only=True)
+        self.assertEqual(stats["added"], 1)
+        self.assertEqual(self.tracks[2][0]["gap_support"], "lidar")
+        self.assertEqual(self.tracks[3:], before[3:])
+        self.assertNotIn("detail_link", self.tracks[2][0])
+
     def test_camera_projection_supports_interpolation_without_copying_image_evidence(self):
         self.views[2] = [self.view]
         old = deepcopy(self.tracks)

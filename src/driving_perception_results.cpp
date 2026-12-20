@@ -83,7 +83,10 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   const bool offline = model == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model);
   const bool mini = model == DrivingCameraModel::AdaptiveMini || offline;
   if (UsesTwoSweeps(model)) {
-    if (model == DrivingCameraModel::DetailMini) append(ToolsDirectory() / "fusion_detail.py");
+    if (model == DrivingCameraModel::DetailMini) {
+      append(ToolsDirectory() / "fusion_detail.py");
+      append(ToolsDirectory() / "fusion_detail_links.py");
+    }
     append(ToolsDirectory() / "fusion_sweeps.py");
     append(ToolsDirectory() / "fusion_static.py");
     append(ToolsDirectory() / "fusion_surface.py");
@@ -559,6 +562,13 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())
         throw std::runtime_error("Invalid pedestrian detail evidence.");
       track.detail_returns = count_returns(row.at("detail_returns"));
+    }
+    if (row.contains("detail_link")) {
+      const auto& link = row.at("detail_link");
+      const auto& count = link.at("observations");
+      if (!track.detail_returns || track.coasting || !count.is_number_unsigned() || count < 3)
+        throw std::runtime_error("Invalid pedestrian link evidence.");
+      track.detail_link = PedestrianLink{Number(link, "gap_s", .000001, 2.1), count.get<std::size_t>()};
     }
     if (row.contains("surface_review") != filtered)
       throw std::runtime_error("Filtered tracks must be separate from evaluated objects.");

@@ -43,6 +43,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
+  if (object.detail_link) return "Rejoined";
   if (object.detail_returns) return "Detail";
   if (object.previous_sweep) return "Two scans";
   if (object.sparse_probability) return "Sparse";
@@ -815,7 +816,12 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::TextDisabled("Joined from #%s", object.joined_from.c_str());
       ImGui::SetItemTooltip("Original ID for this part of the trajectory before offline association.");
     }
-    if (object.detail_returns) {
+    if (object.detail_link) {
+      ImGui::TextDisabled("Rejoined after %.2f s  ·  %zu hits", object.detail_link->gap_seconds,
+                          object.detail_link->observations);
+      ImGui::SetItemTooltip("Motion agreed across the gap. This crop has %zu current LiDAR returns.",
+                            object.detail_returns);
+    } else if (object.detail_returns) {
       ImGui::TextDisabled("Native crop  ·  %zu LiDAR returns", object.detail_returns);
       ImGui::SetItemTooltip("An original-resolution camera crop confirms a pedestrian at this position.");
     }
@@ -930,6 +936,9 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("Estimated between two observations using later frames.");
     else if (object.backfilled)
       ImGui::SetItemTooltip("An earlier detection confirmed by a later observation.");
+    else if (object.detail_link)
+      ImGui::SetItemTooltip("Reconnected to this ID after %.2f s using %zu consecutive camera and LiDAR measurements.",
+                            object.detail_link->gap_seconds, object.detail_link->observations);
     else if (object.detail_returns)
       ImGui::SetItemTooltip("Native camera crop and %zu current LiDAR returns.", object.detail_returns);
     else if (object.previous_sweep && !object.coasting)

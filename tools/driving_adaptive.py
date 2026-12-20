@@ -137,7 +137,8 @@ class AdaptiveSceneTracker:
                 raise ValueError("Two-scan offline tracking requires LiDAR returns for gap review")
             stats["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, self.views, read_points)
             if self.detail is not None:
-                self.extra, stats["detail"] = self.detail.finish(frames, tracks, additions)
+                self.extra, stats["detail"] = self.detail.finish(frames, tracks, additions, read_points=read_points,
+                                                                gaps=stats["pedestrian_gaps"])
             stats.update(self.vehicles.refine(frames, tracks, read_points))
         return tracks, stats
 
