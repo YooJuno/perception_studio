@@ -11,6 +11,7 @@ from tools.driving_adaptive import AdaptiveSceneTracker
 from tools.fusion_scores import load_weights
 from tools.fusion_tracker import mini_policy, transform_box
 from test_fusion_replay import camera, car
+from test_fusion_sweeps import person
 
 
 def frame(index):
@@ -70,6 +71,30 @@ class AdaptiveTests(unittest.TestCase):
             self.assertEqual(set(observed), {o["id"] for o in variant["tracks"]})
             for reference in variant["tracks"]:
                 np.testing.assert_allclose(observed[reference["id"]]["center"], reference["center"], atol=1e-9)
+
+    def test_repeated_stationary_proposals_match_ab_only_in_two_scan_offline(self):
+        tracker = AdaptiveSceneTracker(self.tracker.provenance["yolox_sha256"], offline=True, two_sweeps=True)
+        frames, boxes = [], []
+        for i in range(6):
+            f = frame(i)
+            view = dict(camera(f["timestamp_ns"]), detections=[])
+            f["cameras"] = [view]
+            frames.append(f)
+            boxes.append([person(12. - .5*i, .25)])
+            tracker.update(f, boxes[-1], [view], [[]], self.points)
+        tracks, stats = tracker.refine(frames)
+        streams = {"lidar": boxes, "sweeps": [[] for _ in frames]}
+        args = frames, [[] for _ in frames], streams, load_weights(), ("all", 1, 3, 2., 150)
+        rows, totals = fusion_replay.replay(*args, "normal", mini_policy(), offline=True)
+        self.assertEqual(stats["static_candidates_rejected"], 3)
+        self.assertEqual(totals["static_candidates_rejected"], 3)
+        self.assertEqual([[b["id"] for b in group] for group in tracks],
+                         [[b["id"] for b in row["tracks"]] for row in rows])
+        self.assertEqual([len(row["detected"]) for row in rows], [1, 1, 1, 0, 0, 0])
+        _, online = fusion_replay.replay(*args, "normal", mini_policy())
+        self.assertNotIn("static_candidates_rejected", online)
+        _, lidar = fusion_replay.replay(*args, "lidar", mini_policy(), offline=True)
+        self.assertNotIn("static_candidates_rejected", lidar)
 
     def test_offline_waits_for_the_scene_and_never_reuses_a_forward_covariance(self):
         tracker = AdaptiveSceneTracker(self.tracker.provenance["yolox_sha256"], offline=True)

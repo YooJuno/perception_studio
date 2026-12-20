@@ -84,6 +84,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   const bool mini = model == DrivingCameraModel::AdaptiveMini || offline;
   if (model == DrivingCameraModel::TwoSweepMini) {
     append(ToolsDirectory() / "fusion_sweeps.py");
+    append(ToolsDirectory() / "fusion_static.py");
     append(scene.recording->manifest.parent_path() / "import.json");
   }
   if (offline) append(ToolsDirectory() / "fusion_offline.py");

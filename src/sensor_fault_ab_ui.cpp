@@ -363,7 +363,7 @@ void DrawResults()
   ImGui::TextWrapped("%s", dialog.result.at("model").get_ref<const std::string&>().c_str());
   const bool offline = tracked && dialog.result.value("offline_refinement", false);
   if (offline)
-    ImGui::TextWrapped("Offline tracking uses later frames. Detection counts stay unchanged. Hover Joined for details.");
+    ImGui::TextWrapped("Offline tracking uses later frames. Hover Joined for details.");
   const bool appearance = tracked && dialog.result.value("provenance", Json::object()).contains("appearance_sha256");
   if (appearance) {
     const auto& provenance = dialog.result.at("provenance");
@@ -406,6 +406,10 @@ void DrawResults()
       if (!tracked) continue;
       ImGui::TableNextColumn();
       ImGui::Text("%zu", row.at("false_positive").get<std::size_t>());
+      if (row.contains("static_candidates_rejected"))
+        ImGui::SetItemTooltip("%zu recurring pedestrian candidates were filtered before tracking.\n"
+                              "Includes low-score updates. A person standing still may also be filtered.",
+                              row.at("static_candidates_rejected").get<std::size_t>());
       ImGui::TableNextColumn();
       ImGui::Text("%zu", row.at("track_gap").get<std::size_t>());
       if (recovery) {

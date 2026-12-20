@@ -8,7 +8,7 @@ from pathlib import Path
 import numpy as np
 
 if __package__:
-    from . import fusion_offline
+    from . import fusion_offline, fusion_static
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -18,6 +18,7 @@ if __package__:
     from .perception_data import rotation_xyzw
 else:
     import fusion_offline
+    import fusion_static
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_recovery import recover
     from fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -32,13 +33,16 @@ def compact_covariance(matrix):
 
 
 class AdaptiveSceneTracker:
-    def __init__(self, camera_sha256, *, offline=False):
+    def __init__(self, camera_sha256, *, offline=False, two_sweeps=False):
         self.provenance = dict(yolox_sha256=camera_sha256, score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest(),
                                routing_sha256=sha256(ROUTING_MODEL.read_bytes()).hexdigest())
         self.router = SparseRouter(load_router(provenance=self.provenance))
         self.weights = load_weights()
         self.tracker = FusionTracker(mini_policy())
         self.offline = offline
+        self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
+        if self.guard is not None:
+            self.provenance["static_guard_sha256"] = sha256(Path(fusion_static.__file__).read_bytes()).hexdigest()
         if offline:
             self.published, self.tentative = [], []
             self.provenance["refinement_sha256"] = sha256(Path(fusion_offline.__file__).read_bytes()).hexdigest()
@@ -79,6 +83,8 @@ class AdaptiveSceneTracker:
             else:
                 from fusion_sweeps import supplement
             candidates = supplement(candidates, paired, views, self.weights, ego)
+        if self.guard is not None:
+            candidates = self.guard.filter(stamp, candidates, views, world, ego)
         tracked, _ = self.tracker.scan(stamp, candidates, world)
         if self.offline:
             self.published.append(tracked)
@@ -89,7 +95,10 @@ class AdaptiveSceneTracker:
     def refine(self, frames):
         if not self.offline:
             raise ValueError("Select offline tracking before analyzing the scene")
-        return fusion_offline.refine([f["timestamp_ns"] for f in frames], self.published, self.tentative)
+        tracks, stats = fusion_offline.refine([f["timestamp_ns"] for f in frames], self.published, self.tentative)
+        if self.guard is not None:
+            stats["static_candidates_rejected"] = self.guard.discarded
+        return tracks, stats
 
     def for_display(self, frame, tracks, points):
         if points is not None and tracks:

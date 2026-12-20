@@ -13,7 +13,7 @@ import cv2
 import numpy as np
 
 if __package__:
-    from . import fusion_identity, fusion_routing
+    from . import fusion_identity, fusion_routing, fusion_static
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -31,6 +31,7 @@ if __package__:
 else:
     import fusion_identity
     import fusion_routing
+    import fusion_static
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_offline import refine
     from fusion_velocity import VelocityReview, reference_velocities
@@ -187,6 +188,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         else:
             from fusion_sweeps import supplement
     tracker = FusionTracker(policy)
+    guard = (fusion_static.StaticPedestrianGuard(policy.weak_score)
+             if offline and "sweeps" in streams and mode not in ("lidar", "confirmed") else None)
     router = fusion_routing.SparseRouter(routing) if routing is not None else None
     metrics = SceneMetrics()
     events, inputs = timeline(frames, mode, settings, "fusion" in streams)
@@ -213,6 +216,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
             if "sweeps" in streams and mode != "confirmed":
                 boxes = supplement(boxes, streams["sweeps"][i], cameras, weights, ego_xy)
+            if guard is not None:
+                boxes = guard.filter(stamp, boxes, cameras, world, ego_xy)
             features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
             tracks, strong = tracker.scan(stamp, boxes, world, allow_weak=mode != "confirmed", features=features)
             output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong))
@@ -229,6 +234,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6
+    if guard is not None:
+        refinement["static_candidates_rejected"] = guard.discarded
     for index, (frame, targets, row) in enumerate(zip(frames, truth, output, strict=True)):
         row["events"] = metrics.score(frame, targets, row["detected"], row["tracks"])
         row["transitions"] = metrics.transitions
@@ -328,6 +335,7 @@ def run(args):
     preset, policy = tracker_settings(args)
     sparse = getattr(args, "sparse_recovery", False)
     recovery = getattr(args, "recover_frustums", False) or sparse
+    offline = preset == "mini-offline"
     two_sweeps = getattr(args, "previous_sweep", False)
     if two_sweeps and (not sparse or preset not in ("mini", "mini-offline")):
         raise ValueError("Previous-scan recovery requires Mini tracking and sparse recovery.")
@@ -362,7 +370,8 @@ def run(args):
             args.sweep_cache or cache / "sweep-inference")
         model += " + previous scan"
         provenance["sweep_sha256"] = sha256(Path(__file__).with_name("fusion_sweeps.py").read_bytes()).hexdigest()
-    offline = preset == "mini-offline"
+        if offline:
+            provenance["static_guard_sha256"] = sha256(Path(fusion_static.__file__).read_bytes()).hexdigest()
     if offline:
         model += " (Mini offline)"
         provenance["refinement_sha256"] = sha256(Path(__file__).with_name("fusion_offline.py").read_bytes()).hexdigest()

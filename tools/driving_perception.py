@@ -425,7 +425,7 @@ def run(args):
             from .driving_adaptive import AdaptiveSceneTracker
         else:
             from driving_adaptive import AdaptiveSceneTracker
-        tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline)
+        tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline, two_sweeps=two_sweeps)
     else:
         tracker = SceneTracker(frames[0]["timestamp_ns"])
     try:

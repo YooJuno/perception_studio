@@ -649,6 +649,7 @@ void DrawControls(const fs::path& datasets)
       }
       if (model == DrivingCameraModel::TwoSweepMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Experimental. Adds a second detector pass with the preceding nuScenes scan.\n"
+                          "Filters recurring pedestrian boxes without camera support. Check stationary pedestrians.\n"
                           "Uses later frames to refine tracks. The original sweeps folder is required.");
       else if (model == DrivingCameraModel::OfflineMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Recorded nuScenes scenes only. Uses future frames to refine tracks after the entire scene is analyzed.");
