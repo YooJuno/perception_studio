@@ -14,6 +14,8 @@
 #include "nuscenes_import_ui.hpp"
 #include "nuscenes_track_review_ui.hpp"
 #include "session_detection_ui.hpp"
+#include "failure_review.hpp"
+#include "sensor_fault_ab_ui.hpp"
 #include "session_review_bundle_ui.hpp"
 #include "session_labels.hpp"
 #include "camera_lidar_preview.hpp"
@@ -856,6 +858,7 @@ void DrawSessionMenu(bool busy)
 {
   const bool available = !busy && !picker.Active() && !loading.valid();
   DrawDrivingExamples(available);
+  if (ImGui::MenuItem("Failure review…", nullptr, false, available && !DrivingDatasets().empty())) OpenFailureReview();
   if (ImGui::MenuItem("Surround tracking…", nullptr, false, available)) OpenSurroundTracking();
   if (ImGui::MenuItem("OccTrack360 occupancy tracking…", nullptr, false, available)) OpenOccTrack360();
   const bool recording_menu = active_session && ImGui::BeginMenu("Recording", available);
@@ -874,6 +877,10 @@ void DrawSessionMenu(bool busy)
       }
       if (CanPreviewCameraLidar(active) && ImGui::MenuItem("Driving perception…", nullptr, false, available)) {
         OpenDrivingStudio(true);
+      }
+      if (ImGui::MenuItem("Sensor fault A/B…", nullptr, false, available && !DrivingDatasets().empty() &&
+                         CanRunSensorFaultAB(*active_session, active_frame))) {
+        OpenSensorFaultAB(active_session, active_frame);
       }
     }
     if (ImGui::MenuItem("Inspect session quality...", nullptr, false, available && !SessionQualityBusy()))
@@ -992,6 +999,11 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
     found |= DrawToolGroup("Perception and labels", search, issue, {
       {"Camera and LiDAR preview", "Project sensor returns and review object boxes on camera images", available && paired,
         [] { OpenCurrentCameraLidarPreview(); }},
+      {"Sensor fault A/B", "Compare camera dropout, yaw and delay against normal fusion on a labeled nuScenes scene",
+        data_available && frame && CanRunSensorFaultAB(*active_session, active_frame),
+        [] { OpenSensorFaultAB(active_session, active_frame); }},
+      {"Failure review", "Review missed detections, false positives, track gaps and ID changes",
+        data_available, [] { OpenFailureReview(); }},
       {"Scene processing", "Run 3D detection and dataset processing queues", available && detection,
         [] { OpenPreparedSessionReview(SessionReview::SceneDetection); }},
       {"Review 3D labels", "Inspect and edit candidate boxes for the current recording", available && labels,
@@ -1115,6 +1127,8 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   }
   DrawLabelReview();
   DrawCameraLidarPreview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "fusion-reports");
+  DrawFailureReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
+  DrawSensorFaultAB(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "sensor-fault-ab");
   DrawSceneDetection(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "detection-runs");
   DrawNuScenesTrackReview(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "static-scenes");
   DrawReviewedSceneExport(datasets.empty() ? std::filesystem::path{} : datasets.parent_path() / "road-labels");

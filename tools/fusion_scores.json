@@ -1,0 +1,41 @@
+{
+  "features": [
+    "bias",
+    "lidar_logit",
+    "log_range",
+    "pedestrian",
+    "log_volume",
+    "visible",
+    "camera_iou",
+    "camera_score",
+    "camera_agreement",
+    "log_pixels"
+  ],
+  "coefficients": [
+    10.612139935908582,
+    1.2433862666858666,
+    -0.9216513670781372,
+    -3.3990135605441414,
+    -1.231430144475795,
+    0.011883624375684054,
+    1.5353640144164382,
+    3.0852017098078397,
+    -0.09413292158090922,
+    -0.4484057082860317
+  ],
+  "scenes": [
+    "scene-0061",
+    "scene-0553",
+    "scene-0655",
+    "scene-0757",
+    "scene-0796",
+    "scene-1077",
+    "scene-1094",
+    "scene-1100"
+  ],
+  "proposals": 4207,
+  "positives": 2511,
+  "yolox_sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+  "detector": "Autoware CenterPoint tiny v4.1",
+  "range_m": 30.0
+}

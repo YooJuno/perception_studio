@@ -15,6 +15,7 @@ struct ReviewBox {
   std::array<double, 4> source_rotation;
   double yaw_deg{};
   enum class State { Pending, Accepted, Rejected } state{State::Pending};
+  std::string reference_id;
 };
 
 struct ReviewCamera {
@@ -46,18 +47,23 @@ struct BoxProjection {
 nlohmann::json ReadSessionLabelScene(const std::filesystem::path& scene, const SessionFrame& frame);
 void RequireSameLabelFrame(const nlohmann::json& review, const SessionFrame& frame);
 LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::path& root, bool restore_saved = true);
+std::size_t AddLabelReviewBox(LabelReview& review, ReviewBox box, std::string reference_id = {});
+std::optional<std::size_t> FindCaseLabelRevision(const SessionFrame& frame, const std::filesystem::path& root,
+                                                 std::string_view case_id);
 bool ValidReviewBox(const ReviewBox& box);
 std::array<double, 4> ReviewBoxOrientation(const ReviewBox& box);
 std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const ReviewCamera& camera);
 std::filesystem::path WriteVersionedReview(const std::filesystem::path& revisions,
                                            const char* filename, nlohmann::json data);
-std::filesystem::path ExportLabelReview(const LabelReview& review);
+std::filesystem::path ExportLabelReview(const LabelReview& review, std::string_view case_id = {});
 nlohmann::json LabelReviewSnapshot(const LabelReview& review);
 void OpenLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
                      const std::filesystem::path& root, const std::filesystem::path& comparison = {});
 void OpenProjectedLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
                               const std::filesystem::path& root, std::string_view camera, std::string_view object,
                               std::function<void(std::size_t,std::string_view)> resume_camera);
+void OpenCaseLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
+                         const std::filesystem::path& root, std::string case_id, std::function<void()> resume);
 void DrawLabelReview();
 void ReleaseLabelReviewImages();
 }

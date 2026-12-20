@@ -1,0 +1,301 @@
+"""Replay timestamped cameras and 3D proposals under a bounded input delay."""
+import argparse
+from collections import Counter
+from hashlib import sha256
+import signal
+from tempfile import TemporaryDirectory
+from pathlib import Path
+from time import perf_counter_ns
+
+import cv2
+import numpy as np
+
+if __package__:
+    from .fusion_inputs import native_boxes, paired_boxes
+    from .fusion_scores import WEIGHTS, load_weights, rescore
+    from .nuscenes_download import install_lock
+    from .sensor_fault_ab import fault_frame, read_scene, validate_fault
+    from .surround_observations import detect_frames
+    from .fusion_tracker import FusionTracker, transform_box
+    from .perception_data import validate_scene
+    from .processing_queue import write_json
+    from .research_results import scene_payload
+    from .surround_metrics import match_centers
+else:
+    from fusion_inputs import native_boxes, paired_boxes
+    from fusion_scores import WEIGHTS, load_weights, rescore
+    from nuscenes_download import install_lock
+    from sensor_fault_ab import fault_frame, read_scene, validate_fault
+    from surround_observations import detect_frames
+    from fusion_tracker import FusionTracker, transform_box
+    from perception_data import validate_scene
+    from processing_queue import write_json
+    from research_results import scene_payload
+    from surround_metrics import match_centers
+
+WAIT_NS = 100_000_000
+ANGLE_LIMIT_DEG = 1.
+METRICS = ("missed", "false_positive", "id_switch", "track_gap")
+FAULTS = ("dropout", "yaw", "delay")
+
+
+def camera_events(frame, mode, channel, angle, delay_ms):
+    """Keep capture time immutable. Sort eligible observations inside a 100 ms reorder buffer."""
+    altered = fault_frame(frame, mode, channel, angle) if mode == "yaw" else frame
+    logs, cameras = [], []
+    for expected, camera in zip(frame["cameras"], altered["cameras"], strict=True):
+        affected = channel in ("all", camera["camera_id"])
+        stamp = camera["timestamp_ns"]
+        arrival = stamp + (delay_ms * 1_000_000 if affected and mode == "delay" else 0)
+        relative = np.asarray(camera["T_camera_source"])[:3, :3] @ np.asarray(expected["T_camera_source"])[:3, :3].T
+        error = np.rad2deg(np.arccos(np.clip((relative.trace() - 1) * .5, -1, 1)))
+        status = "accepted"
+        if mode == "dropout" and affected:
+            status, arrival = "missing", None
+        elif arrival > frame["timestamp_ns"] + WAIT_NS:
+            status = "late"
+        elif error > ANGLE_LIMIT_DEG + 1.e-6:
+            status = "calibration"
+        else:
+            cameras.append(camera)
+        logs.append(dict(channel=camera["camera_id"], capture_ns=stamp, arrival_ns=arrival, status=status))
+    return cameras, logs
+
+
+def local_objects(boxes, frame):
+    ego = np.asarray(frame["world_from_ego"])[:2, 3]
+    rows = []
+    for box in boxes:
+        kind = box["class_name"]
+        xy = np.asarray(box["center"][:2])
+        if kind in ("car", "pedestrian") and np.linalg.norm(xy - ego) <= 30.:
+            rows.append(dict(kind="person" if kind == "pedestrian" else kind, xy=xy, id=box["id"]))
+    return rows
+
+
+class SceneMetrics:
+    def __init__(self):
+        self.last = {}
+        self.previous = {}
+        self.gaps = set()
+        self.totals = Counter(dict.fromkeys(METRICS, 0))
+
+    def score(self, frame, targets, detected, tracks):
+        detections = local_objects(detected, frame)
+        _, _, pairs = match_centers(targets, detections)
+        seen = {targets[i]["id"] for i, _ in pairs}
+        used = {j for _, j in pairs}
+        missed = {target["id"]: None for target in targets if target["id"] not in seen}
+        false = {box["id"]: None for j, box in enumerate(detections) if j not in used}
+        estimates = local_objects(tracks, frame)
+        _, _, pairs = match_centers(targets, estimates, self.previous)
+        current = {targets[i]["id"]: estimates[j]["id"] for i, j in pairs}
+        switches, recovered = {}, {}
+        for gt, identity in current.items():
+            if gt in self.last:
+                previous, token = self.last[gt]
+                if identity != previous:
+                    switches[gt] = token
+                if gt in self.gaps:
+                    recovered[gt] = token
+            self.last[gt] = identity, frame["frame"]
+        present = {t["id"] for t in targets}
+        self.gaps = (self.last.keys() & present) - current.keys()
+        self.last = {key: value for key, value in self.last.items() if key in present}
+        self.previous = current
+        scores = dict(missed=missed, false_positive=false, id_switch=switches, track_gap=recovered)
+        self.totals.update({name: len(events) for name, events in scores.items()})
+        return scores
+
+
+def compare_events(frame, mode, baseline, actual):
+    for key, events in actual.items():
+        before = baseline[key]
+        if len(events) <= len(before):
+            continue
+        added = sorted(events.keys() - before.keys())
+        row = dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"], mode=mode, kind=key,
+                   normal=len(before), fault=len(events), new_ids=added)
+        if key in ("id_switch", "track_gap"):
+            row["previous_frames"] = {obj: events[obj] for obj in added}
+        yield row
+
+
+def save_tracks(folder, frame, tracks, model):
+    payload = scene_payload(frame, model, "lidar_flu")
+    local = np.linalg.inv(frame["world_from_lidar"])
+    payload["boxes"] = [transform_box({k: v for k, v in box.items() if k not in ("velocity", "coasting", "source", "provenance")}, local)
+                        for box in tracks]
+    write_json(folder / frame["scene"] / frame["frame"] / "scene.json", validate_scene(payload), compact=True)
+
+
+def timeline(frames, mode, settings, paired):
+    events, inputs = [], []
+    channel, first, count, angle, delay_ms = settings
+    for i, frame in enumerate(frames):
+        fault = mode if first <= i + 1 < first + count else "normal"
+        cameras, log = camera_events(frame, fault, channel, angle, delay_ms)
+        # Precomputed results are bound to the exact inputs used at inference.
+        if mode == "lidar" or (paired and fault in FAULTS and (fault == "yaw" or len(cameras) != len(log))):
+            cameras = []
+        inputs.append((cameras, log))
+        if mode not in ("lidar", "confirmed"):
+            for j, camera in enumerate(cameras):
+                events.append((camera["timestamp_ns"], 0, i, j))
+        events.append((frame["timestamp_ns"], 1, i, None))
+    return sorted(events), inputs
+
+
+def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy):
+    if mode == "lidar" or not cameras or (paired is not None and degraded):
+        return boxes, "lidar"
+    if paired is not None:
+        return paired, "paired"
+    rescored, confirmed = rescore(boxes, cameras, weights, ego_xy)
+    if mode == "confirmed":
+        return confirmed, "confirmed"
+    return rescored, "adaptive"
+
+
+def replay(frames, truth, streams, weights, settings, mode):
+    tracker = FusionTracker()
+    metrics = SceneMetrics()
+    events, inputs = timeline(frames, mode, settings, "fusion" in streams)
+    times = np.zeros(len(frames))
+    output = []
+    for stamp, is_lidar, i, j in events:
+        start = perf_counter_ns()
+        frame = frames[i]
+        cameras, log = inputs[i]
+        world = np.asarray(frame["world_from_lidar"])
+        degraded = len(cameras) != len(frame["cameras"])
+        if not is_lidar:
+            tracker.camera(cameras[j], world)
+        else:
+            paired = streams["fusion"][i] if "fusion" in streams else None
+            ego_xy = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
+            boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy)
+            strong, weak = [], []
+            for box in boxes:
+                score = box["confidence"]
+                if score >= .35:
+                    strong.append(transform_box(box, world))
+                elif score >= .15 and mode != "confirmed":
+                    weak.append(transform_box(box, world))
+            tracks = tracker.lidar(stamp, strong, weak)
+            velocities = {track.box["id"]: track.state[3:].tolist() for track in tracker.live
+                          if track.last_lidar == stamp}
+            for box in strong:
+                box["velocity"] = velocities[box["id"]]
+            output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong))
+        times[i] += (perf_counter_ns() - start) / 1.e6
+    for frame, targets, row in zip(frames, truth, output, strict=True):
+        row["events"] = metrics.score(frame, targets, row["detected"], row["tracks"])
+    return output, dict(metrics.totals, camera_updates=tracker.camera_updates,
+                        lidar_frames=sum(row["source"] == "lidar" for row in output),
+                        replay_p95_ms=float(np.percentile(times, 95)))
+
+
+def evaluate(frames, truth, streams, weights, settings, folder, model):
+    modes = ["lidar", "normal", *FAULTS]
+    if "fusion" not in streams:
+        modes.insert(1, "confirmed")
+    totals, runs, cases = {}, {}, []
+    for mode in modes:
+        print(f"Tracking {mode} · {len(frames)} keyframes", flush=True)
+        rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode)
+        runs[mode] = rows
+        for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
+            if mode in FAULTS or mode == "normal":
+                reference = "lidar" if mode == "normal" else "normal"
+                cases.extend(compare_events(frame, mode, runs[reference][i]["events"], row["events"]))
+            if mode != "confirmed":
+                save_tracks(folder / mode, frame, row["tracks"], model)
+    records = []
+    for i, frame in enumerate(frames):
+        records.append(dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"],
+                            sample_token=frame["sample_token"], variants={k: v[i] for k, v in runs.items()}))
+    write_json(folder / "replay.json", records, compact=True)
+    return totals, cases
+
+
+def run(args):
+    manifest = args.manifest.resolve(strict=True)
+    content = manifest.read_bytes()
+    frames, truth = read_scene(manifest, content, args.scene)
+    validate_fault(frames, args.camera, args.first_frame, args.frame_count, args.yaw_deg)
+    if not 1 <= args.delay_ms <= 2000:
+        raise ValueError("Camera delay must be 1 to 2000 ms")
+    settings = args.camera, args.first_frame, args.frame_count, args.yaw_deg, args.delay_ms
+    folder = args.output.resolve().parent
+    if args.output.name != "summary.json" or folder.exists():
+        raise ValueError("Choose a new result directory ending in /summary.json")
+    folder.parent.mkdir(parents=True, exist_ok=True)
+    cache = args.cache.resolve()
+    cache.mkdir(parents=True, exist_ok=True)
+    if args.lidar_json or args.fusion_json:
+        if not args.lidar_json or not args.fusion_json:
+            raise ValueError("Select both LiDAR-only and camera-LiDAR predictions")
+        streams, provenance = paired_boxes(frames, args.lidar_json, args.fusion_json)
+        model = "Paired 3D detections + asynchronous EKF"
+        weights = None
+    else:
+        if not (args.runner and args.python_root and args.detector_config):
+            raise ValueError("Select a Studio runner and installed CenterPoint tiny runtime")
+        weights = load_weights()
+        native = native_boxes(cache, frames, args.runner, args.python_root, args.detector_config)
+        streams = {"lidar": native["boxes"]}
+        model = "CenterPoint tiny + YOLOX-s + learned fusion + asynchronous EKF"
+        provenance = dict(native_sha256=native["version"], providers=native["providers"],
+                          detector_p95_ms=float(np.percentile(native["detector_ms"], 95)),
+                          score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest())
+    cv2.setNumThreads(4)
+    with install_lock(cache / ".lock", wait=True):
+        provenance["yolox_sha256"] = detect_frames(cache, frames)
+    with TemporaryDirectory(dir=folder.parent, prefix=".fusion-") as temp:
+        stage = Path(temp) / "result"
+        totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model)
+        if manifest.read_bytes() != content:
+            raise ValueError("Recording changed during replay")
+        summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),
+                       prepared_sha256=sha256(content).hexdigest(), scene=args.scene, frames=len(frames),
+                       camera=args.camera, first_frame=args.first_frame, frame_count=args.frame_count,
+                       yaw_deg=args.yaw_deg, delay_ms=args.delay_ms, wait_ms=WAIT_NS // 1_000_000,
+                       angle_limit_deg=ANGLE_LIMIT_DEG, range_m=30., match_distance_m=2.,
+                       pipeline="paired" if weights is None else "adaptive", model=model,
+                       replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
+                       provenance=provenance, totals=totals, cases=cases)
+        write_json(stage / "summary.json", summary)
+        stage.rename(folder)
+    return summary
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--scene", required=True)
+    parser.add_argument("--camera", default="CAM_FRONT")
+    parser.add_argument("--first-frame", type=int, required=True)
+    parser.add_argument("--frame-count", type=int, required=True)
+    parser.add_argument("--yaw-deg", type=float, default=2.)
+    parser.add_argument("--delay-ms", type=int, default=180)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--cache", type=Path, required=True)
+    for name in ("runner", "python-root", "detector-config", "lidar-json", "fusion-json"):
+        parser.add_argument("--" + name, type=Path)
+    args = parser.parse_args()
+
+    def cancel(*_):
+        raise KeyboardInterrupt
+
+    signal.signal(signal.SIGTERM, cancel)
+    try:
+        run(args)
+    except KeyboardInterrupt:
+        parser.exit(130, "Comparison cancelled.\n")
+    except (OSError, ValueError, RuntimeError, KeyError, TypeError, np.linalg.LinAlgError) as error:
+        parser.exit(1, f"3D replay: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

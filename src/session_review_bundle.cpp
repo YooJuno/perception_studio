@@ -252,16 +252,25 @@ Json ExportFrame(const PreparedSession& session, const fs::path& root, Json reco
   snapshot["boxes"] = Json::array();
   const auto& originals = review.original.at("boxes");
   const auto& decisions = views.at("decisions");
-  for (std::size_t index = 0; index < originals.size(); ++index) {
-    const auto& decision = decisions[index];
-    if (decision.at("review_state") != "accepted") continue;
+  const auto append_approved = [&](Json box, const Json& decision) {
+    if (decision.at("review_state") != "accepted") return;
     for (const auto& dimension : decision.at("size")) {
       const auto size = dimension.get<double>();
       if (size < 1e-6 || size > 100'000.) throw std::runtime_error("An approved box exceeds the Vision scene size limits.");
     }
-    auto box = originals[index];
     for (const auto* key : {"class_name", "center", "size", "orientation_xyzw"}) box[key] = decision.at(key);
     snapshot["boxes"].push_back(std::move(box));
+  };
+  for (std::size_t index = 0; index < originals.size(); ++index) {
+    append_approved(originals[index], decisions[index]);
+  }
+  if (const auto added = views.find("added_boxes"); added != views.end()) {
+    for (const auto& decision : *added) {
+      Json provenance{{"producer", "perception_studio.label_review"},
+                      {"notes", "Manually added during label review."}};
+      Json box{{"id", decision.at("id")}, {"provenance", std::move(provenance)}};
+      append_approved(std::move(box), decision);
+    }
   }
   const auto annotation = relative_labels / "scene.json";
   const auto camera_labels = relative_labels / "cameras.json";

@@ -303,7 +303,8 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const auto area = ImGui::GetContentRegionAvail();
   const auto placement = viewport_.Draw(texture_, area, ImGuiButtonFlags_MouseButtonLeft, ImVec2{float(width), float(height)});
   if (!placement) return;
-  const auto [origin, scale] = *placement;
+  const auto origin = placement->origin;
+  const auto scale = placement->scale;
   const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
   const auto screen = [&](double x, double y) { return ImVec2{origin.x + float(x) * scale, origin.y + float(y) * scale}; };
   auto* draw = ImGui::GetWindowDrawList();

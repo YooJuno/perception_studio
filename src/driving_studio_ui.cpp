@@ -1,6 +1,8 @@
 #include "driving_studio_ui.hpp"
 
 #include "camera_lidar_preview.hpp"
+#include "failure_review.hpp"
+#include "sensor_fault_ab_ui.hpp"
 #include "driving_calibration_ui.hpp"
 #include "driving_data_catalog.hpp"
 #include "driving_perception_results.hpp"
@@ -654,6 +656,22 @@ void DrawControls(const fs::path& datasets)
     } catch (const std::exception& problem) { state.error = problem.what(); }
   }
   ImGui::EndDisabled();
+  const auto index = state.base_scene->frames.at(state.cursor);
+  const auto& recording = state.base_scene->recording;
+  SameLineIfFits("Sensor fault A/B");
+  ImGui::BeginDisabled(running || setting_up || !CanRunSensorFaultAB(*recording, index));
+  if (ImGui::Button("Sensor fault A/B")) {
+    state.playing = false;
+    OpenSensorFaultAB(recording, index);
+  }
+  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("Compare fusion, dropout, calibration yaw and latency on the original labeled nuScenes recording.");
+  ImGui::EndDisabled();
+  SameLineIfFits("Failure review");
+  if (ImGui::Button("Failure review")) {
+    state.playing = false;
+    OpenFailureReview();
+  }
   if (state.replay.Count()) {
     ImGui::TextDisabled("Analyzed %zu / %zu", state.replay.Count(), scene.frames.size());
     if (state.result) {

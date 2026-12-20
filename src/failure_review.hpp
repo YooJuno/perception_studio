@@ -1,0 +1,43 @@
+#pragma once
+
+#include "perception/session.hpp"
+
+#include <memory>
+
+namespace perception {
+enum class FailureKind { Missed, FalsePositive, IdSwitch, TrackGap };
+enum class FailureStatus { Pending, NeedsCorrection, Reviewed };
+
+struct SensorFaultComparison {
+  std::string mode, camera;
+  std::size_t normal, fault, first, length;
+  double yaw_deg;
+  std::size_t delay_ms{};
+  bool tracked{};
+};
+
+struct FailureCase {
+  std::string id;
+  std::shared_ptr<const PreparedSession> session;
+  std::filesystem::path run;
+  std::string model;
+  FailureKind kind;
+  std::size_t frame, count;
+  std::optional<std::size_t> previous;
+  std::string category, previous_id, current_id;
+  std::optional<SensorFaultComparison> sensor_fault;
+};
+
+struct FailureQueue {
+  std::vector<FailureCase> cases;
+  std::size_t scenes{}, skipped_reports{};
+};
+
+const char* FailureKindLabel(FailureKind kind);
+FailureQueue ReadFailureQueue(const std::filesystem::path& cache);
+FailureStatus ReadFailureStatus(const std::filesystem::path& directory, const FailureCase& item);
+void SaveFailureStatus(const std::filesystem::path& directory, const FailureCase& item, FailureStatus status);
+
+void OpenFailureReview(const std::filesystem::path& fault_report = {});
+void DrawFailureReview(const std::filesystem::path& cache);
+}

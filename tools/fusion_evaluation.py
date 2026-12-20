@@ -1,0 +1,107 @@
+"""Score complete Studio fusion replay splits with official nuScenes detection and tracking metrics."""
+import argparse
+import math
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+if __package__:
+    from .fusion_comparison import read_json, sha256, write_json
+    from .nuscenes_official_metrics import recording_source, score_recording
+    from .research_results import records
+else:
+    from fusion_comparison import read_json, sha256, write_json
+    from nuscenes_official_metrics import recording_source, score_recording
+    from research_results import records
+
+
+def submission_box(sample, scene, box, tracking):
+    x, y, z, w = box["orientation_xyzw"]
+    length, width, height = box["size"]
+    kind = box["class_name"]
+    velocity = box["velocity"]
+    entry = dict(sample_token=sample, translation=box["center"], rotation=[w, x, y, z],
+                 size=[width, length, height], velocity=velocity)
+    if tracking:
+        entry.update(tracking_id=f'{scene}/{box["id"]}', tracking_name=kind, tracking_score=box["confidence"])
+    else:
+        moving = math.hypot(*velocity) > .5
+        if kind == "pedestrian":
+            attribute = "pedestrian.moving" if moving else "pedestrian.standing"
+        elif kind in ("bicycle", "motorcycle"):
+            attribute = "cycle.with_rider" if moving else "cycle.without_rider"
+        elif kind in ("traffic_cone", "barrier"):
+            attribute = ""
+        else:
+            attribute = "vehicle.moving" if moving else "vehicle.parked"
+        entry.update(detection_name=kind, detection_score=box["confidence"], attribute_name=attribute)
+    return entry
+
+
+def collect(manifest, runs, mode):
+    captured = {frame["sample_token"]: (frame["scene"], frame["frame"], frame["timestamp_ns"])
+                for frame in records(manifest)}
+    fingerprint = sha256(manifest)
+    detections, tracks = {}, {}
+    pipeline = None
+    for run in runs:
+        report = read_json(run / "summary.json")
+        if (report["type"] != "NuScenesSensorFaultAB" or report["version"] != 1
+                or report["prepared_sha256"] != fingerprint or report["replay_sha256"] != sha256(run / "replay.json")):
+            raise ValueError("Replay does not match its source recording")
+        settings = (report["pipeline"], report["provenance"].get("score_model_sha256"),
+                    report["camera"], report["first_frame"], report["frame_count"], report["yaw_deg"],
+                    report["delay_ms"])
+        if pipeline is not None and settings != pipeline:
+            raise ValueError("Use one replay configuration across the split")
+        pipeline = settings
+        scene = report["scene"]
+        for row in read_json(run / "replay.json"):
+            key = row["sample_token"]
+            if key in detections or captured.get(key) != (scene, row["frame"], row["timestamp_ns"]):
+                raise ValueError("Duplicate or stale replay sample")
+            result = row["variants"][mode]
+            detections[key] = [submission_box(key, scene, box, False) for box in result["detected"]]
+            tracks[key] = [submission_box(key, scene, box, True) for box in result["tracks"]
+                           if box["class_name"] in ("car", "truck", "bus", "pedestrian", "bicycle", "trailer", "motorcycle")]
+    if detections.keys() != captured.keys():
+        raise ValueError("Provide one replay for every recorded scene")
+    meta = dict(use_camera=mode != "lidar", use_lidar=True, use_radar=False, use_map=False, use_external=True)
+    return dict(meta=meta, results=detections), dict(meta=meta, results=tracks)
+
+
+def evaluate(recording, runs, mode, output):
+    from nuscenes.eval.common.config import config_factory
+    from nuscenes.eval.tracking.evaluate import TrackingEval
+
+    manifest, root, release, split = recording_source(recording, None, None)
+    if output.exists():
+        raise FileExistsError("Choose a new evaluation directory")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as temp:
+        stage = Path(temp) / "metrics"
+        stage.mkdir()
+        detection, tracking = collect(manifest, runs, mode)
+        write_json(stage / "detection.json", detection)
+        write_json(stage / "tracking.json", tracking)
+        scores = score_recording(recording, stage / "detection.json", stage / "detection")
+        scores.pop("output")
+        tracker = TrackingEval(config=config_factory("tracking_nips_2019"),
+                               result_path=str(stage / "tracking.json"), eval_set=split,
+                               output_dir=str(stage / "tracking"), nusc_version=release,
+                               nusc_dataroot=str(root), verbose=False)
+        result = tracker.main(render_curves=False)
+        scores.update({k: result[k] for k in ("amota", "ids", "frag")})
+        scores.update(mode=mode, runs=[sha256(run / "summary.json") for run in runs])
+        write_json(stage / "scores.json", scores)
+        stage.rename(output)
+    return scores
+
+
+if __name__ == "__main__":
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("recording", type=Path)
+    parser.add_argument("--run", type=Path, required=True, action="append", help="Replay result directory, once per scene")
+    parser.add_argument("--mode", choices=("lidar", "confirmed", "normal", "dropout", "delay", "yaw"), default="normal")
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    print(evaluate(args.recording, args.run, args.mode, args.output))

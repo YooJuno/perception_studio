@@ -88,18 +88,42 @@ const char* StateName(ReviewBox::State state)
 Json BoxJson(const ReviewBox& box)
 {
   const auto rotation = Orientation(box);
-  return {{"id", box.id}, {"class_name", box.label}, {"center", box.center}, {"size", box.size},
+  Json row{{"id", box.id}, {"class_name", box.label}, {"center", box.center}, {"size", box.size},
           {"orientation_xyzw", std::array<double, 4>{rotation.x(), rotation.y(), rotation.z(), rotation.w()}},
           {"review_state", StateName(box.state)}};
+  if (!box.reference_id.empty()) row["reference_id"] = box.reference_id;
+  return row;
 }
 
-void RestoreLatestReview(LabelReview& review)
+std::optional<ReviewBox> ReadBox(const Json& row, bool decision)
+{
+  ReviewBox box{row.at("id").get<std::string>(), row.at("class_name").get<std::string>(),
+    row.at("center").get<std::array<double, 3>>(), row.at("size").get<std::array<double, 3>>(),
+    row.at("orientation_xyzw").get<std::array<double, 4>>()};
+  const auto& q = box.source_rotation;
+  const Eigen::Quaterniond source(q[3], q[0], q[1], q[2]);
+  if (box.id.empty() || box.label.empty() || !ValidReviewBox(box) ||
+      !std::isfinite(source.norm()) || std::abs(source.norm() - 1.) > 1e-5) return {};
+  const auto orientation = source.normalized();
+  box.source_rotation = {orientation.x(), orientation.y(), orientation.z(), orientation.w()};
+  const auto direction = orientation * Eigen::Vector3d::UnitX();
+  box.yaw_deg = std::atan2(direction.y(), direction.x()) / radians_per_degree;
+  if (decision) {
+    const auto state = row.value("review_state", "");
+    if (state == "accepted") box.state = ReviewBox::State::Accepted;
+    else if (state == "rejected") box.state = ReviewBox::State::Rejected;
+    else if (state != "unreviewed") return {};
+    box.reference_id = row.value("reference_id", "");
+  }
+  return box;
+}
+
+namespace fs = std::filesystem;
+std::vector<std::pair<std::size_t, fs::path>> LabelRevisionFiles(const fs::path& directory)
 {
   std::error_code error;
-  const auto directory = review.directory / "reviews";
-  if (!std::filesystem::is_directory(directory, error)) return;
-  std::size_t newest = 0;
-  std::filesystem::path snapshot;
+  if (!fs::is_directory(directory, error)) return {};
+  std::vector<std::pair<std::size_t, fs::path>> files;
   for (const auto& entry : std::filesystem::directory_iterator(directory)) {
     const auto name = entry.path().filename().u8string();
     if (name.size() < 2 || name.front() != 'v') continue;
@@ -107,39 +131,39 @@ void RestoreLatestReview(LabelReview& review)
     const auto end = name.data() + name.size();
     const auto parsed = std::from_chars(name.data()+1, end, number);
     const auto file = entry.path() / "review.json";
-    if (parsed.ec == std::errc{} && parsed.ptr == end && number > newest &&
-        std::filesystem::is_regular_file(file)) {
-      newest = number;
-      snapshot = file;
-    }
+    if (parsed.ec == std::errc{} && parsed.ptr == end && number && fs::is_regular_file(file))
+      files.emplace_back(number, file);
   }
-  if (snapshot.empty()) return;
+  std::sort(files.rbegin(), files.rend());
+  return files;
+}
+
+void RestoreLatestReview(LabelReview& review)
+{
+  const auto files = LabelRevisionFiles(review.directory / "reviews");
+  if (files.empty()) return;
+  const auto& [newest, snapshot] = files.front();
   std::ifstream stream(snapshot);
   auto data = Json::parse(stream);
   if (data.value("type", "") != "ReviewedLabelFrame" || data.value("version", std::size_t{}) != newest ||
       data.at("source_snapshot") != review.original) return;
   const auto& decisions = data.at("decisions");
   if (!decisions.is_array() || decisions.size() != review.boxes.size()) return;
-  auto restored = review.boxes;
-  for (std::size_t index = 0; index < restored.size(); ++index) {
-    auto& box = restored[index];
-    const auto& decision = decisions[index];
-    if (decision.value("id", "") != box.id) return;
-    box.label = decision.at("class_name").get<std::string>();
-    box.center = decision.at("center").get<std::array<double, 3>>();
-    box.size = decision.at("size").get<std::array<double, 3>>();
-    const auto q = decision.at("orientation_xyzw").get<std::array<double, 4>>();
-    const Eigen::Quaterniond corrected(q[3], q[0], q[1], q[2]);
-    if (!std::isfinite(corrected.norm()) || std::abs(corrected.norm() - 1.) > 1e-5) return;
-    const auto orientation = corrected.normalized();
-    box.source_rotation = {orientation.x(), orientation.y(), orientation.z(), orientation.w()};
-    const auto direction = orientation * Eigen::Vector3d::UnitX();
-    box.yaw_deg = std::atan2(direction.y(), direction.x()) / radians_per_degree;
-    if (!ValidReviewBox(box) || box.label.empty()) return;
-    const auto state = decision.value("review_state", "");
-    if (state == "accepted") box.state = ReviewBox::State::Accepted;
-    else if (state == "rejected") box.state = ReviewBox::State::Rejected;
-    else if (state != "unreviewed") return;
+  std::vector<ReviewBox> restored;
+  std::set<std::string> ids;
+  for (std::size_t index = 0; index < review.boxes.size(); ++index) {
+    auto box = ReadBox(decisions[index], true);
+    if (!box || box->id != review.boxes[index].id) return;
+    ids.insert(box->id);
+    restored.push_back(std::move(*box));
+  }
+  if (const auto added = data.find("added_boxes"); added != data.end()) {
+    if (!added->is_array()) return;
+    for (const auto& row : *added) {
+      auto box = ReadBox(row, true);
+      if (!box || !ids.insert(box->id).second) return;
+      restored.push_back(std::move(*box));
+    }
   }
   review.boxes = std::move(restored);
   review.revision = SavedLabelRevision{newest, std::move(data)};
@@ -168,22 +192,11 @@ LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::pa
   review.original = ReadSessionLabelScene(review.directory / "scene.json", frame);
   std::set<std::string> ids;
   for (const auto& source : review.original.at("boxes")) {
-    auto& box = review.boxes.emplace_back();
-    box.id = source.at("id").get<std::string>();
-    box.label = source.at("class_name").get<std::string>();
-    box.center = source.at("center").get<std::array<double, 3>>();
-    box.size = source.at("size").get<std::array<double, 3>>();
-    box.source_rotation = source.at("orientation_xyzw").get<std::array<double, 4>>();
-    const auto& q = box.source_rotation;
-    Eigen::Quaterniond orientation(q[3], q[0], q[1], q[2]);
-    if (!ids.emplace(box.id).second || box.id.empty() || box.label.empty() ||
-        !ValidReviewBox(box) || !std::isfinite(orientation.norm()) || std::abs(orientation.norm()-1.) > 1e-5) {
+    auto box = ReadBox(source, false);
+    if (!box || !ids.insert(box->id).second) {
       throw std::runtime_error("Invalid or duplicate source 3D box");
     }
-    orientation.normalize();
-    box.source_rotation = {orientation.x(), orientation.y(), orientation.z(), orientation.w()};
-    const auto direction = orientation * Eigen::Vector3d::UnitX();
-    box.yaw_deg = std::atan2(direction.y(), direction.x()) / radians_per_degree;
+    review.boxes.push_back(std::move(*box));
   }
   if (restore_saved) RestoreLatestReview(review);
   std::error_code status;
@@ -204,6 +217,39 @@ LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::pa
     }
   }
   return review;
+}
+
+std::size_t AddLabelReviewBox(LabelReview& review, ReviewBox box, std::string reference_id)
+{
+  if (review.archived || review.original.at("source") != "prediction")
+    throw std::runtime_error("Open detector predictions to add a 3D box.");
+  std::size_t number = review.boxes.size();
+  do {
+    box.id = "manual-" + std::to_string(++number);
+  } while (std::any_of(review.boxes.begin(), review.boxes.end(), [&](const auto& candidate) {
+    return candidate.id == box.id;
+  }));
+  box.state = ReviewBox::State::Pending;
+  box.reference_id = std::move(reference_id);
+  review.boxes.push_back(std::move(box));
+  return review.boxes.size() - 1;
+}
+
+std::optional<std::size_t> FindCaseLabelRevision(const SessionFrame& frame, const fs::path& root,
+                                                 std::string_view case_id)
+{
+  const auto directory = SessionLabelDirectory(frame, root);
+  for (const auto& [version, file] : LabelRevisionFiles(directory / "reviews")) {
+    std::ifstream stream(file);
+    const auto data = Json::parse(stream, nullptr, false);
+    if (!data.is_object() || data.find("failure_case_id") == data.end() || data["failure_case_id"] != case_id) continue;
+    if (data.at("type") != "ReviewedLabelFrame" || data.at("version") != version ||
+        data.at("scene") != frame.scene || data.at("frame") != frame.token ||
+        data.at("source_snapshot") != ReadSessionLabelScene(directory / "scene.json", frame))
+      throw std::runtime_error("The linked label revision belongs to a different capture.");
+    return version;
+  }
+  return std::nullopt;
 }
 
 std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const ReviewCamera& camera)
@@ -256,15 +302,23 @@ std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const Review
 Json LabelReviewSnapshot(const LabelReview& review)
 {
   Json decisions = Json::array();
+  Json added = Json::array();
   Json accepted = Json::array();
   Json images = Json::array();
   std::size_t decisions_count = 0;
-  for (const auto& box : review.boxes) {
+  const auto& originals = review.original.at("boxes");
+  if (review.boxes.size() < originals.size()) throw std::runtime_error("Source boxes are missing from the review.");
+  std::set<std::string> ids;
+  for (std::size_t index = 0; index < review.boxes.size(); ++index) {
+    const auto& box = review.boxes[index];
     if (!ValidReviewBox(box) || box.label.empty()) throw std::runtime_error("Each box needs finite, positive dimensions and a class");
+    if (box.id.empty() || !ids.insert(box.id).second ||
+        (index < originals.size() && originals[index].at("id") != box.id))
+      throw std::runtime_error("A review box does not have a unique, consistent ID.");
     auto row = BoxJson(box);
     if (box.state == ReviewBox::State::Accepted) accepted.push_back(row);
     if (box.state != ReviewBox::State::Pending) ++decisions_count;
-    decisions.push_back(std::move(row));
+    (index < originals.size() ? decisions : added).push_back(std::move(row));
   }
   if (!decisions_count) throw std::runtime_error("Accept or reject a box before exporting a revision");
   for (const auto& camera : review.cameras) {
@@ -283,16 +337,20 @@ Json LabelReviewSnapshot(const LabelReview& review)
                       {"camera_from_lidar_row_major", camera.geometry.camera_from_lidar}, {"boxes", std::move(projections)}});
   }
 
-  return {{"schema_version", 1}, {"type", "ReviewedLabelFrame"},
+  Json snapshot{{"schema_version", 1}, {"type", "ReviewedLabelFrame"},
           {"dataset", review.frame.dataset}, {"scene", review.frame.scene}, {"frame", review.frame.token},
           {"timestamp_ns", *review.frame.timestamp_ns}, {"timestamp_domain", review.frame.timestamp_domain},
           {"frame_id", "lidar_flu"}, {"units", "meters"}, {"source_snapshot", review.original},
           {"decisions", std::move(decisions)}, {"accepted_boxes", std::move(accepted)}, {"cameras", std::move(images)}};
+  if (!added.empty()) snapshot["added_boxes"] = std::move(added);
+  return snapshot;
 }
 
-std::filesystem::path ExportLabelReview(const LabelReview& review)
+std::filesystem::path ExportLabelReview(const LabelReview& review, std::string_view case_id)
 {
-  return WriteVersionedReview(review.directory / "reviews", "review.json", LabelReviewSnapshot(review));
+  auto snapshot = LabelReviewSnapshot(review);
+  if (!case_id.empty()) snapshot["failure_case_id"] = case_id;
+  return WriteVersionedReview(review.directory / "reviews", "review.json", std::move(snapshot));
 }
 
 std::filesystem::path WriteVersionedReview(const std::filesystem::path& revisions,

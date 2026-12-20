@@ -101,9 +101,12 @@ class ReviewedSceneDataset:
                 or saved["version"] != review["revision"] or saved["source_snapshot"]["scene_id"] != frame["frame"]
                 or (saved["source_snapshot"]["timestamp_ns"], saved["source_snapshot"]["timestamp_domain"]) != stamp):
             raise ValueError(f"Review and sensors disagree for {frame['frame']}")
-        approved = {box["id"]: box for box in saved["decisions"] if box["review_state"] == "accepted"}
+        decisions = [*saved["decisions"], *saved.get("added_boxes", [])]
+        accepted = [box for box in decisions if box["review_state"] == "accepted"]
+        approved = {box["id"]: box for box in accepted}
         boxes = annotation["boxes"]
-        if not boxes or len(approved) != len(boxes) or len({box["id"] for box in boxes}) != len(boxes):
+        if (not boxes or len(approved) != len(accepted) or len(approved) != len(boxes)
+                or len({box["id"] for box in boxes}) != len(boxes)):
             raise ValueError(f"Incomplete approved box list for {frame['frame']}")
         for box in boxes:
             original = approved.get(box["id"])

@@ -16,6 +16,12 @@ else:
 
 
 def detect_all(cache, root, *, include_mount=False):
+    frames = list(nusc_frames(root, "v1.0-mini", None, None, include_mount=include_mount))
+    return frames, detect_frames(cache, frames)
+
+
+def detect_frames(cache, frames):
+    """Populate image detections once so replay variants can reuse them."""
     vision = Path(__file__).resolve().parents[1] / "modules/vision/python"
     sys.path.insert(0, str(vision))
     import studio_models
@@ -26,7 +32,6 @@ def detect_all(cache, root, *, include_mount=False):
     directory = cache / "detections" / version
     directory.mkdir(parents=True, exist_ok=True)
     # Original calibrated keyframes. No point clouds or instance labels enter the detector.
-    frames = list(nusc_frames(root, "v1.0-mini", None, None, include_mount=include_mount))
     for i, frame in enumerate(frames, 1):
         for camera in frame["cameras"]:
             content = Path(camera["image"]).read_bytes()
@@ -42,7 +47,7 @@ def detect_all(cache, root, *, include_mount=False):
                 temp.replace(file)
             camera["detections"] = json.loads(file.read_text())
         print(f"YOLOX-s · {i}/{len(frames)}", flush=True)
-    return frames, weights
+    return weights
 
 
 def ground_point(camera, world_from_camera, ground_z, detection):

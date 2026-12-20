@@ -24,6 +24,11 @@
 #include "nuscenes_import_ui.hpp"
 #include "session_review_bundle.hpp"
 
+#ifdef __linux__
+#define GLFW_INCLUDE_NONE
+#include <GLFW/glfw3.h>
+#endif
+
 #include <csignal>
 #include <charconv>
 #include <cstdlib>
@@ -430,6 +435,13 @@ int Run(std::vector<std::string> args)
   OpenSessionArgument(args, workspace);
   if (driving_studio) perception::OpenDrivingStudio(driving_recording);
   SetVisionStateDirectory();
+#if defined(__linux__) && defined(GLFW_PLATFORM_X11)
+  const auto* session_type = std::getenv("XDG_SESSION_TYPE");
+  const auto* display = std::getenv("DISPLAY");
+  // The Linux GLEW loader uses GLX. Use XWayland when the desktop provides it.
+  if (session_type && std::string_view(session_type) == "wayland" && display && *display &&
+      glfwPlatformSupported(GLFW_PLATFORM_X11)) glfwInitHint(GLFW_PLATFORM, GLFW_PLATFORM_X11);
+#endif
   struct StudioLifetime { ~StudioLifetime() { perception::FinishStudioWindow(); } } lifetime;
   std::vector<char*> argv;
   for (auto& arg : args) argv.push_back(arg.data());

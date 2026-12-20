@@ -1,0 +1,68 @@
+# 녹화 기반 카메라·LiDAR 융합과 추적
+
+## 한 창에서 검수하기
+
+1. **Driving perception → Data**에서 라벨이 있는 nuScenes 녹화를 열고 **Perception** 탭에서 구간을 찾는다.
+2. **Sensor fault A/B**에서 카메라, 씬 안의 시작 프레임과 길이, yaw 오차와 지연을 정한다. 주황색 표시가 장애를 넣는 구간이다. 원본 녹화와 원본 보정을 기준으로 실행하며, 임시 보정 프로필은 적용하지 않는다.
+3. **Run comparison**으로 같은 씬을 반복 재생한다. 프레임 누락, 각도 오차, 도착 지연을 각각 독립적으로 적용한다. 표의 p95는 검출기 추론과 디스크 읽기·쓰기를 제외한 프레임별 융합과 추적 시간이다.
+4. **View**에서 A와 B의 트랙을 켜고 끈다. Fusion 행은 A가 LiDAR 단독이고 B가 융합이다. 각 장애 행은 A가 정상 융합이고 B가 장애 결과다. 트랙 번호는 실행별로 부여된다. 서로 다른 실행에서 번호 자체가 달라지는 것은 ID 변경으로 세지 않는다.
+5. **Open in Failure review**에서 미검출·오검출·ID 변경·추적 공백이 증가한 프레임을 선택하고 **Open frame**으로 확인한다. **Previous observation**은 ID 변경이나 공백 전 마지막 관측을 연다. **Back** 또는 **Esc**로 돌아간다. 저장된 다른 실행은 **Tools → Failure review**에서 연다.
+
+앱 안의 표는 차량 중 승용차와 보행자를 대상으로 자차 중심 30 m 이내에서 같은 종류의 정답과 수평거리 2 m 이내의 예측을 일대일로 연결한다. 미검출과 오검출은 검출 후보, ID 변경과 공백은 추적 결과로 계산한다. 공백은 정답이 연속해서 존재하는 동안 잠시 놓친 트랙이 다시 연결될 때 집계한다. 데이터셋 정답은 평가에만 사용한다. 장애 구간 이후의 악화도 기록한다.
+
+## 실행 방식
+
+- **Camera + LiDAR depth**는 기존 영상 검출과 투영 깊이 기반 KF를 사용한다.
+- **Adaptive 3D**는 Studio의 CenterPoint tiny와 YOLOX-s를 사용한다. 카메라 투영 박스와 영상 검출을 일대일로 연결하고, 검출 점수·거리·크기·투영 면적·IoU를 사용해 3D 후보 신뢰도를 재계산한다. `tools/fusion_scores.json`은 nuScenes Mini 학습용 8개 씬의 후보 4,207개로 학습했다. 카메라가 보지 못하는 후보, 범위 밖 후보와 다른 종류는 원래 LiDAR 점수를 사용한다.
+- **Paired 3D**는 LiDAR 단독과 카메라·LiDAR 융합 결과 두 개를 표준 nuScenes 검출 JSON으로 받는다. 두 파일 모두 선택한 씬의 모든 샘플을 포함해야 한다. 외부 모델의 입력이 달라지는 경우 해당 프레임을 LiDAR 단독으로 처리한다. 이 경로에서 장애에 대한 수치는 대체 동작의 성능이다.
+
+3D 추적기는 세계 좌표계에서 위치와 수평 속도를 추정한다. 최대 100 ms의 입력 대기 구간을 두고 키프레임에 연결된 카메라와 LiDAR 관측을 촬영 시각 순서로 처리한다. 카메라는 영상 평면 잔차로 EKF를 갱신한다. LiDAR는 종류·거리·공분산·크기로 연관시킨다. 점수 0.35 이상은 검출로 집계하고, 0.15 이상 0.35 미만의 후보는 관측 이력이 있는 트랙 유지에만 사용한다. 점수 0.7 미만의 새 트랙은 추가 관측 뒤에 공개한다. 관측 3회 이상인 트랙은 최대 3.5초 동안 재연결 후보로 남긴다.
+
+녹화 기준 보정과 1° 넘게 차이 나거나 LiDAR 시각보다 100 ms 넘게 늦게 도착한 카메라는 제외한다. 원본 보정을 아는 오프라인 시험이며 실제 장착 오차를 자동으로 알아내는 기능은 포함하지 않는다. 누락과 지연, 큰 각도 오차가 모두 같은 입력을 제외하면 결과도 같을 수 있다. 각 센서의 시각과 제외 사유는 `result/replay.json`에 남는다.
+
+## Mini 재현
+
+빌드와 CenterPoint tiny 설치 후 실행한다. `val`은 앱이 가져온 mini_val 2개 씬의 녹화 폴더이고, `work`는 새 결과 폴더다. 학습을 재현하려면 같은 명령의 공통 인수와 mini_train 8개 씬을 사용한다.
+
+```bash
+studio_data="$HOME/.local/share/perception-studio"
+common=(--runner "$PWD/build/perception_studio" --python-root "$PWD/modules/lidar/python"
+        --detector-config "$HOME/.config/lidar_viewer/detector.cfg" --cache "$studio_data/surround-tracking")
+# .venv/bin/python tools/fusion_scores.py "$train" "${common[@]}" --output tools/fusion_scores.json
+for scene in scene-0103 scene-0916
+do
+  .venv/bin/python tools/fusion_replay.py "$val/frames.jsonl" "${common[@]}" \
+    --scene "$scene" --camera CAM_FRONT --first-frame 14 --frame-count 4 --yaw-deg 2 --delay-ms 180 \
+    --output "$work/$scene/result/summary.json" || exit
+done
+python3 -m venv .venv-nuscenes-eval
+.venv-nuscenes-eval/bin/python -m pip install nuscenes-devkit==1.2.0 motmetrics==1.4.0 'pandas<3' 'opencv-python-headless<4.12' ijson certifi rosbags==0.10.11
+for mode in lidar confirmed normal
+do
+  .venv-nuscenes-eval/bin/python tools/fusion_evaluation.py "$val" --mode "$mode" \
+    --run "$work/scene-0103/result" --run "$work/scene-0916/result" --output "$work/scores/$mode" || exit
+done
+```
+
+공식 devkit 평가는 전체 분할의 모든 샘플이 필요하다. 앱의 30 m 통계와 대상 종류·거리·임계값이 다르다. Mini 결과는 두 씬에 대한 개발용 측정치로, 전체 검증 분할이나 실차 성능을 대표하지 않는다.
+
+## Autoware BEVFusion 교환
+
+[Autoware 공개 모델과 실행 환경](https://huggingface.co/AutowareFoundation/bevfusion)에 맞춘 ROS 2 녹화를 만든다. GPU 추론은 해당 모델의 TensorRT 실행 환경에서 별도로 수행한다. 생성한 입력과 외부 추론 결과를 서로 다른 폴더에 둔다.
+
+```bash
+for mode in lidar fusion
+do
+  .venv-nuscenes-eval/bin/python tools/autoware_bevfusion.py "$val/frames.jsonl" \
+    --scene scene-0103 --mode "$mode" --output "$work/inputs/$mode" || exit
+done
+# 외부에서 모델별 DetectedObjects 출력 토픽을 녹화한 뒤 실행
+for mode in lidar fusion
+do
+  .venv-nuscenes-eval/bin/python tools/autoware_bevfusion.py "$val/frames.jsonl" \
+    --scene scene-0103 --mode "$mode" --results-bag "$work/outputs/$mode" \
+    --topic /objects --output "$work/$mode.json" || exit
+done
+```
+
+카메라 순서는 기본적으로 전방, 전방 왼쪽, 전방 오른쪽, 후방, 후방 왼쪽, 후방 오른쪽이다. 모델 구성에 맞게 `--camera-order`로 바꿀 수 있다. 융합용 입력에는 카메라 보정 초기화를 위한 첫 스캔 1회가 추가된다. 결과는 원본 LiDAR 시각별로 `base_link` 기준 메시지 하나가 필요하며 빈 프레임도 포함한다. 변환한 두 JSON을 **Paired 3D**에서 선택한다.

@@ -1,0 +1,138 @@
+import argparse
+import json
+from pathlib import Path
+import tempfile
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from tools import fusion_replay as replay
+from tools.fusion_evaluation import collect
+from tools.fusion_inputs import paired_boxes
+from tools.fusion_scores import rescore, FEATURES
+from tools.fusion_tracker import FusionTracker
+from test_sensor_fault_ab import recording, CAMERA_TRANSFORM, DETECTION
+
+
+def car(x=10., score=.9):
+    return dict(id="car", class_name="car", center=[x, 0., .7], size=[4., 2., 1.5],
+                orientation_xyzw=[0., 0., 0., 1.], confidence=score)
+
+
+def camera(stamp, channel="CAM_FRONT"):
+    return dict(camera_id=channel, timestamp_ns=stamp, T_camera_source=CAMERA_TRANSFORM,
+                K=[[500, 0, 320], [0, 500, 200], [0, 0, 1]], image_size=[640, 400],
+                detections=[DETECTION])
+
+
+class FusionReplayTests(unittest.TestCase):
+    def test_independent_clocks_and_calibration_gate(self):
+        front, back = camera(965_000_000), camera(1_025_000_000, "CAM_BACK")
+        frame = dict(timestamp_ns=1_000_000_000, cameras=[back, front])
+        events, inputs = replay.timeline([frame], "delay", ("CAM_FRONT", 1, 1, 2., 135), False)
+        self.assertEqual([event[0] for event in events], [965_000_000, 1_000_000_000, 1_025_000_000])
+        self.assertEqual(inputs[0][1][1]["arrival_ns"], 1_100_000_000)
+        self.assertEqual(inputs[0][1][1]["capture_ns"], front["timestamp_ns"])
+        for mode, status in [("delay", "late"), ("yaw", "calibration"), ("dropout", "missing")]:
+            active, events = replay.camera_events(frame, mode, "CAM_FRONT", 2., 136)
+            self.assertEqual(active, [back])
+            self.assertEqual(events[1]["status"], status)
+        active, _ = replay.camera_events(frame, "yaw", "CAM_FRONT", .8, 0)
+        self.assertFalse(np.allclose(active[1]["T_camera_source"], CAMERA_TRANSFORM))
+        self.assertEqual(front["T_camera_source"], CAMERA_TRANSFORM)
+        _, paired = replay.timeline([frame], "yaw", ("CAM_FRONT", 1, 1, .8, 0), True)
+        self.assertFalse(paired[0][0])
+
+    def test_weak_detections_only_continue_established_tracks(self):
+        tracker = FusionTracker()
+        self.assertFalse(tracker.lidar(0, [], [car(score=.2)]))
+        identity = tracker.lidar(500_000_000, [car()], [])[0]["id"]
+        tracker.camera(camera(600_000_000), np.eye(4))
+        self.assertEqual(tracker.camera_updates, 1)
+        tracker.lidar(1_000_000_000, [car(10.5)], [])
+        state = tracker.lidar(1_500_000_000, [], [car(11., .25)])[0]
+        self.assertEqual(state["id"], identity)
+        self.assertFalse(state["coasting"])
+        self.assertGreater(state["velocity"][0], 0.)
+        self.assertTrue(tracker.lidar(2_000_000_000, [], [])[0]["coasting"])
+        self.assertFalse(tracker.lidar(2_500_000_000, [], []))
+        self.assertNotEqual(tracker.lidar(3_500_000_000, [car()], [])[0]["id"], identity)
+
+    def test_delayed_confirmation_and_recovery_do_not_steal_a_live_track(self):
+        tracker = FusionTracker()
+        self.assertFalse(tracker.lidar(0, [car(score=.5)], []))
+        initial = tracker.lidar(500_000_000, [car(score=.5)], [])[0]["id"]
+        tracker.lidar(1_000_000_000, [car()], [])
+        self.assertFalse(tracker.lidar(3_000_000_000, [], []))
+        self.assertEqual(tracker.lidar(3_500_000_000, [car()], [])[0]["id"], initial)
+        other = tracker.lidar(5_500_000_000, [car(20.)], [])[0]
+        self.assertNotEqual(other["id"], initial)
+        self.assertEqual(tracker.lidar(6_000_000_000, [car(20.)], [])[0]["id"], other["id"])
+
+    def test_camera_score_requires_visibility(self):
+        weights = np.zeros(len(FEATURES))
+        weights[FEATURES.index("camera_agreement")] = 10.
+        boxes = [car(), car(-10., .2)]
+        fused, confirmed = rescore(boxes, [camera(0)], weights)
+        self.assertEqual(confirmed, boxes[:1])
+        self.assertGreater(fused[0]["confidence"], .5)
+        self.assertEqual(fused[1]["confidence"], .2)
+
+    def test_paired_replay_fallback_and_post_gap_review(self):
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            scene, manifest = recording(root)
+            frames = [json.loads(line) for line in manifest.read_text().splitlines()]
+            for i, frame in enumerate(frames):
+                frame["sample_token"] = f"{i:032x}"
+            manifest.write_text("".join(json.dumps(frame) + "\n" for frame in frames))
+            lidar, fusion = root / "lidar.json", root / "fusion.json"
+            for path in [lidar, fusion]:
+                results = {}
+                for frame in frames:
+                    sample = frame["sample_token"]
+                    box = dict(sample_token=sample, translation=[10., 0., .7], size=[2., 4., 1.5],
+                               rotation=[1., 0., 0., 0.], velocity=[0., 0.], detection_name="car",
+                               detection_score=.92, attribute_name="vehicle.parked")
+                    results[sample] = [box] if path == fusion else []
+                meta = dict(use_lidar=True, use_camera=path == fusion, use_radar=False, use_map=False, use_external=False)
+                path.write_text(json.dumps(dict(meta=meta, results=results)))
+
+            def detect(_cache, frames):
+                for frame in frames:
+                    frame["cameras"][0]["detections"] = [DETECTION]
+                return "fixture"
+
+            result = root / "run" / "result"
+            args = argparse.Namespace(manifest=manifest, scene=scene, camera="CAM_FRONT", first_frame=3,
+                                      frame_count=3, yaw_deg=2., delay_ms=180, lidar_json=lidar, fusion_json=fusion,
+                                      output=result / "summary.json", cache=root / "cache")
+            with patch.object(replay, "detect_frames", side_effect=detect):
+                summary = replay.run(args)
+            self.assertEqual(summary["totals"]["normal"]["missed"], 0)
+            for mode in replay.FAULTS:
+                row = summary["totals"][mode]
+                self.assertEqual([row[key] for key in ("missed", "id_switch", "track_gap", "lidar_frames")],
+                                 [3, 1, 1, 3])
+                case = next(c for c in summary["cases"] if c["kind"] == "id_switch" and c["mode"] == mode)
+                self.assertEqual(case["frame"], "scan-6")
+                self.assertEqual(case["previous_frames"], {"car-1": "scan-3"})
+            labels = json.loads((result / "normal" / scene / "scan-6" / "scene.json").read_text())
+            self.assertEqual(labels["boxes"][0]["id"], "track-1")
+            detections, tracks = collect(manifest, [result], "dropout")
+            self.assertFalse(detections["results"][frames[2]["sample_token"]])
+            self.assertEqual(tracks["results"][frames[5]["sample_token"]][0]["tracking_id"], scene + "/track-2")
+            with self.assertRaises(ValueError):
+                paired_boxes(frames, fusion, lidar)
+            results.pop(sample)
+            fusion.write_text(json.dumps(dict(meta=meta, results=results)))
+            with self.assertRaises(ValueError):
+                paired_boxes(frames, lidar, fusion)
+            (result / "replay.json").write_text("[]")
+            with self.assertRaises(ValueError):
+                collect(manifest, [result], "normal")
+
+
+if __name__ == "__main__":
+    unittest.main()

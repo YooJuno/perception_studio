@@ -193,6 +193,13 @@ struct CameraLidarPreview {
   std::filesystem::path results_file;
   std::filesystem::path road_file;
   std::filesystem::path bundled_labels;
+  std::filesystem::path failure_predictions, failure_reference, failure_baseline;
+  std::function<void()> return_to_failure_queue;
+  std::string failure_back_label;
+  std::string failure_notice;
+  std::function<void()> edit_failure_labels;
+  std::size_t failure_frame_index{};
+  bool show_failure_predictions{}, show_failure_reference{}, show_failure_baseline{};
   std::filesystem::path single_submission, pending_single_submission;
   std::string error;
   std::string boxes_error;
@@ -344,6 +351,22 @@ void DrawPreviewLayers(CameraLidarPreview& state)
 {
   const bool has_image_labels = !state.image_labels_file.empty();
   if (state.show_image_labels) state.show_boxes = false;
+  if (state.return_to_failure_queue) {
+    SameLineIfWidthFits(CheckboxWidth("LiDAR points"));
+    ImGui::Checkbox("LiDAR points", &state.show_points);
+    const auto layer = [&](const char* label, bool& visible, const std::filesystem::path& root) {
+      if (root.empty()) return;
+      SameLineIfWidthFits(CheckboxWidth(label));
+      if (ImGui::Checkbox(label, &visible)) {
+        state.show_boxes = state.show_failure_predictions || state.show_failure_reference || state.show_failure_baseline;
+        state.project_boxes = true;
+      }
+    };
+    layer("A tracks", state.show_failure_baseline, state.failure_baseline);
+    layer(state.failure_baseline.empty() ? "Detector boxes" : "B tracks", state.show_failure_predictions, state.failure_predictions);
+    layer("Dataset boxes", state.show_failure_reference, state.failure_reference);
+    return;
+  }
   if (!state.report) {
     constexpr char label[] = "LiDAR points";
     SameLineIfWidthFits(CheckboxWidth(label));
@@ -822,6 +845,24 @@ void RefreshBoxes(CameraLidarPreview& state)
     if (found == annotations.end()) return {};
     return ReferenceBoxPreview{found->box,box.match->center_error_m,false,{}};
   };
+
+  if (state.return_to_failure_queue) {
+    const auto layer = [&](const std::filesystem::path& root, bool visible, ImU32 color, const char* label) {
+      if (!visible || root.empty()) return;
+      try {
+        const auto saved = LoadLabelReview(state.frame, root, false);
+        for (const auto& box : saved.boxes) add(box, {}, color, label);
+      } catch (const std::exception& problem) {
+        if (!state.boxes_error.empty()) state.boxes_error += "\n";
+        state.boxes_error += problem.what();
+      }
+    };
+    layer(state.failure_baseline, state.show_failure_baseline, IM_COL32(255,181,45,255), "A track");
+    layer(state.failure_predictions, state.show_failure_predictions, SourceColor(ComparisonSource::Lidar),
+          state.failure_baseline.empty() ? "Detector box" : "B track");
+    layer(state.failure_reference, state.show_failure_reference, SourceColor(ComparisonSource::Dataset), "Dataset box");
+    return;
+  }
 
   if (!state.results) {
     if (!state.report && !state.bundled_labels.empty()) {
@@ -1552,7 +1593,9 @@ void DrawBoxNames(const std::vector<ProjectedBox>& boxes, ImDrawList& draw, ImVe
     const float center = origin.x + float((b[0] + b[2]) * .5) * scale;
     const float top = origin.y + float(b[1]) * scale;
     char text[96];
-    std::snprintf(text,sizeof(text),"%s  %.0f m",
+    if (box.source.id.rfind("track-", 0) == 0)
+      std::snprintf(text,sizeof(text),"%s #%s  %.0f m",box.source.label.c_str(),box.source.id.c_str()+6,box.range);
+    else std::snprintf(text,sizeof(text),"%s  %.0f m",
                   box.source.label == "pedestrian" ? "person" : box.source.label.c_str(),box.range);
     const auto size = ImGui::CalcTextSize(text);
     const float w = size.x + 12.f, h = size.y + 6.f;
@@ -2051,7 +2094,7 @@ void DrawImage(CameraLidarPreview& state, const std::filesystem::path& crop_root
   }
   if (state.show_boxes) {
     DrawBoxes(state,*draw,origin,scale,state.issue ? 2.5f : 1.5f);
-    if (state.show_names && state.results && state.results->fusion && !state.issue)
+    if (state.show_names && ((state.results && state.results->fusion) || !state.failure_baseline.empty()) && !state.issue)
       DrawBoxNames(state.boxes, *draw, origin, scale);
   }
   if (image_labels) DrawImageLabelBoxes(state,*image_labels,*draw,origin,scale);
@@ -2328,6 +2371,35 @@ void OpenCameraLidarTimingReview(std::shared_ptr<const PreparedSession> session,
   preview->return_to_quality = true;
 }
 
+void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std::size_t frame_index,
+                           const std::filesystem::path& predictions, bool show_reference,
+                           std::function<void()> return_to_queue, std::function<void()> edit_labels,
+                           std::string_view preferred_camera, std::string_view notice, const std::filesystem::path& baseline,
+                           std::string_view back_label)
+{
+  const auto reference = LocalSessionLabels(*session);
+  OpenCameraLidarPreview(std::move(session), frame_index, preferred_camera);
+  preview->failure_predictions = predictions;
+  preview->failure_baseline = baseline;
+  preview->show_failure_baseline = false;
+  preview->failure_reference = reference;
+  preview->return_to_failure_queue = std::move(return_to_queue);
+  preview->failure_notice = notice;
+  preview->failure_back_label = back_label;
+  preview->edit_failure_labels = std::move(edit_labels);
+  preview->failure_frame_index = frame_index;
+  preview->report.reset();
+  preview->results.reset();
+  preview->issue.reset();
+  preview->show_road = preview->show_bev = false;
+  preview->show_failure_predictions = !baseline.empty() || !show_reference || reference.empty();
+  preview->show_failure_reference = show_reference && !reference.empty();
+  preview->show_points = true;
+  preview->show_image_labels = false;
+  preview->show_boxes = true;
+  preview->project_boxes = true;
+}
+
 void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
 {
   PollPreviewReport();
@@ -2341,6 +2413,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (std::exchange(state.open, false)) OpenWorkspacePage(Title);
   const bool fusion_view = state.results && state.results->fusion;
   if (!BeginWorkspacePage(Title)) return;
+  if (!state.failure_notice.empty()) ImGui::TextWrapped("%s", state.failure_notice.c_str());
 
   if (auto selected = std::exchange(state.selected_box_camera,{})) {
     state.preferred_camera = state.frame.cameras.at(selected->index).channel;
@@ -2372,7 +2445,7 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   }
   DrawPreviewLayers(state);
   StartImageLabels(state);
-  if (fusion_view && state.show_boxes && !state.issue) {
+  if ((fusion_view || !state.failure_baseline.empty()) && state.show_boxes && !state.issue) {
     SameLineIfWidthFits(CheckboxWidth("Labels"));
     ImGui::Checkbox("Labels", &state.show_names);
     ImGui::SetItemTooltip("Object type and distance from the LiDAR to the 3D box center.");
@@ -2394,7 +2467,18 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("Show this recording frame and camera in the 3D workspace.");
   }
-  const auto* close_label = state.return_to_quality ? "Back to quality" : "Close";
+  if (state.edit_failure_labels && state.frame_index == state.failure_frame_index) {
+    SameLineIfFits("Edit 3D labels…");
+    if (ImGui::Button("Edit 3D labels…")) {
+      try {
+        state.edit_failure_labels();
+        EndWorkspacePage();
+        return;
+      } catch (const std::exception& problem) { state.transition_error = problem.what(); }
+    }
+  }
+  const auto* close_label = state.return_to_failure_queue ? state.failure_back_label.c_str() :
+    state.return_to_quality ? "Back to quality" : "Close";
   SameLineIfFits(close_label);
   ImGui::BeginDisabled(report_job.Active());
   const bool close = ImGui::Button(close_label);
@@ -2403,13 +2487,14 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
     CloseWorkspacePage();
     EndWorkspacePage();
     if (close && state.return_to_quality) ResumeSessionQuality();
+    if (close && state.return_to_failure_queue) state.return_to_failure_queue();
     return;
   }
   if (!state.transition_error.empty()) ImGui::TextWrapped("%s", state.transition_error.c_str());
 
   if (std::exchange(state.load_camera, false)) RequestCamera(state);
   FinishCamera(state);
-  if (const auto* summary = DrawComparison(state, reports_root)) {
+  if (const auto* summary = state.return_to_failure_queue ? nullptr : DrawComparison(state, reports_root)) {
     DrawReportSummary(state, *summary);
     EndWorkspacePage();
     return;

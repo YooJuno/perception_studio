@@ -22,7 +22,7 @@ def write_json(path, data):
     path.write_text(json.dumps(data), encoding="utf-8")
 
 
-def write_revision(labels, frame, edition, statuses):
+def write_revision(labels, frame, edition, statuses, *, added=(), case_id=None):
     folder = labels / frame["scene"] / frame["frame"]
     snapshot = json.loads((folder / "scene.json").read_text())
     decisions = [{**box, "review_state": status} for box, status in zip(snapshot["boxes"], statuses, strict=True)]
@@ -36,13 +36,18 @@ def write_revision(labels, frame, edition, statuses):
                         "image_timestamp_ns": camera["timestamp_ns"], "image_timestamp_domain": camera["timestamp_domain"],
                         "image_size": camera["image_size"], "intrinsics_row_major": intrinsic,
                         "camera_from_lidar_row_major": transform})
-    write_json(folder / "reviews" / f"v{edition}" / "review.json", {
+    revision = {
         "schema_version": 1, "type": "ReviewedLabelFrame", "dataset": frame["dataset"], "scene": frame["scene"],
         "frame": frame["frame"], "timestamp_ns": frame["timestamp_ns"], "timestamp_domain": frame["timestamp_domain"],
         "frame_id": "lidar_flu", "units": "meters", "version": edition, "source_snapshot": snapshot,
-        "decisions": decisions, "accepted_boxes": [box for box in decisions if box["review_state"] == "accepted"],
+        "decisions": decisions, "accepted_boxes": [box for box in [*decisions, *added] if box["review_state"] == "accepted"],
         "cameras": cameras,
-    })
+    }
+    if added:
+        revision["added_boxes"] = added
+    if case_id:
+        revision["failure_case_id"] = case_id
+    write_json(folder / "reviews" / f"v{edition}" / "review.json", revision)
 
 
 def fixture(root):
@@ -250,6 +255,30 @@ def check_review_bundle(executable):
         assert opened.returncode == 0 and "selected frame 3 points" in opened.stdout, opened
 
 
+def check_added_boxes_bundle(executable):
+    with TemporaryDirectory() as temp:
+        root = Path(temp)
+        scene, recording, labels, frames = fixture(root)
+        frame = frames[1]
+        added = {"id": "manual-1", "class_name": "car", "center": [12., 1., 0.], "size": [4., 2., 2.],
+                 "orientation_xyzw": [0., 0., 0., 1.], "reference_id": "dataset-car", "review_state": "accepted"}
+        pending = {**added, "id": "manual-2", "review_state": "unreviewed"}
+        write_revision(labels, frame, 3, ["rejected", "rejected", "rejected"],
+                       added=[added, pending], case_id="missed-case")
+        output = root / "corrected export"
+        subprocess.run([executable, "--export-reviewed-scene", str(recording), "--labels", str(labels),
+                        "--scene", scene, "--frame", frame["frame"], "--output", str(output)],
+                       check=True, capture_output=True, text=True)
+        sample = ReviewedSceneDataset(output)[0]
+        assert [box["id"] for box in sample["boxes_3d"]] == ["manual-1"]
+        assert [box["id"] for box in sample["cameras"]["CAM_FRONT"]["boxes_2d"]] == ["manual-1"]
+        review = sample["frame"]["review"]
+        parsed = load_scene(output / review["boxes_3d"])
+        assert parsed["boxes"][0]["provenance"]["producer"] == "perception_studio.label_review"
+        saved = json.loads((output / review["receipt"]).read_text())
+        assert saved["failure_case_id"] == "missed-case" and saved["added_boxes"][0]["reference_id"] == "dataset-car"
+
+
 def check_track_bundle(executable):
     with TemporaryDirectory() as temp:
         root = Path(temp)
@@ -295,5 +324,6 @@ def check_track_bundle(executable):
 
 if __name__ == "__main__":
     check_review_bundle(sys.argv[1])
+    check_added_boxes_bundle(sys.argv[1])
     check_road_bundle(sys.argv[1])
     check_track_bundle(sys.argv[1])

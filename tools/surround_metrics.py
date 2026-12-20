@@ -27,6 +27,22 @@ def position_uncertainty(track, reference_xy):
     return nees, axes_m, angle
 
 
+def match_centers(targets, predictions, previous=None):
+    """Match same-class XY centers within 2 m, preferring surviving track IDs."""
+    distances = np.zeros((len(targets), len(predictions)))
+    if not targets or not predictions:
+        return distances, distances.copy(), []
+    distances = cdist([row["xy"] for row in targets], [row["xy"] for row in predictions])
+    same = np.equal.outer([row["kind"] for row in targets], [row["kind"] for row in predictions])
+    similarity = np.where(same, np.maximum(0., 1. - distances / 4.), 0.)
+    priority = 0 if previous is None else np.equal.outer(
+        np.asarray([previous.get(row["id"]) for row in targets], dtype=object),
+        np.asarray([row["id"] for row in predictions], dtype=object))
+    cost = np.where(similarity >= .5 - np.finfo(float).eps, similarity + priority * 1000, 0.)
+    matches = [(i, j) for i, j in zip(*linear_sum_assignment(-cost)) if cost[i, j] > 0]
+    return distances, similarity, matches
+
+
 
 def occlusion_review(sequences):
     """Consecutive in-range labels, >=60% visible at both ends, <=40% at least once."""
@@ -112,18 +128,10 @@ def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None)
             matched_views = {}
             matched = 0
             parked_count += sum(o["kind"] == "car" and o["parked"] for o in gt)
-            sim = np.zeros((len(gt), len(tracks)))
+            d, sim, pairs = match_centers(gt, tracks, previous)
             if gt and tracks:
-                d = cdist([o["xy"] for o in gt], [o["xy"] for o in tracks])
-                same = np.equal.outer([o["kind"] for o in gt], [o["kind"] for o in tracks])
-                sim = np.where(same, np.maximum(0., 1. - d / 4.), 0.)
-                # Mirror CLEAR's preference only to locate events, then verify totals below.
-                priority = np.equal.outer([previous.get(o["id"], -1) for o in gt], [o["id"] for o in tracks])
-                cost = np.where(sim >= .5 - np.finfo(float).eps, sim + priority * 1000, 0.)
                 previous = {}
-                for i, j in zip(*linear_sum_assignment(-cost)):
-                    if cost[i, j] == 0:
-                        continue
+                for i, j in pairs:
                     matched += 1
                     token, track = gt[i]["id"], tracks[j]
                     ident = track["id"]

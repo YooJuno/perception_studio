@@ -1,0 +1,338 @@
+#include "sensor_fault_ab_ui.hpp"
+#include "failure_review.hpp"
+#include "camera_lidar_preview.hpp"
+#include "perception/workspace.hpp"
+#include "perception/runtime_paths.hpp"
+
+#include <imgui.h>
+#include <lidar_viewer/config.hpp>
+#include <lidar_viewer/file_dialog.hpp>
+#include <lidar_viewer/learned_detector.hpp>
+#include <lidar_viewer/platform.hpp>
+#include <lidar_viewer/training_job.hpp>
+#include <nlohmann/json.hpp>
+
+#include <algorithm>
+#include <cstdlib>
+#include <fstream>
+#include <stdexcept>
+#include <tuple>
+#include <utility>
+
+namespace perception {
+namespace {
+namespace fs = std::filesystem;
+using Json = nlohmann::json;
+constexpr char Title[] = "Sensor fault A/B";
+
+struct Dialog {
+  std::shared_ptr<const PreparedSession> session;
+  std::string scene;
+  std::vector<std::string> cameras;
+  int frames{}, first{1}, count{1}, camera{};
+  float yaw{2.f};
+  int pipeline{}, delay{180};
+  bool tiny{}, choosing_fusion{};
+  fs::path lidar_json, fusion_json;
+  std::vector<std::size_t> indices;
+  bool show{}, running{}, cancelled{};
+  fs::path report, log;
+  Json result;
+  std::string error;
+};
+
+Dialog dialog;
+lidar_viewer::TrainingJob worker;
+lidar_viewer::FileDialog picker;
+
+void Start(const fs::path& directory)
+{
+  std::size_t index = 1;
+  fs::create_directories(directory);
+  auto run = directory / "run1";
+  while (!fs::create_directory(run)) run.replace_filename("run" + std::to_string(++index));
+  dialog.report = run / "result" / "summary.json";
+  dialog.log = run / "run.log";
+  const auto script = ToolsDirectory() / (dialog.pipeline == 0 ? "sensor_fault_ab.py" : "fusion_replay.py");
+  std::vector<std::string> command{PythonExecutable().u8string(), "-u", script.u8string(), dialog.session->manifest.u8string(),
+    "--scene", dialog.scene, "--camera", dialog.cameras.at(dialog.camera),
+    "--first-frame", std::to_string(dialog.first), "--frame-count", std::to_string(dialog.count),
+    "--yaw-deg", std::to_string(dialog.yaw), "--output", dialog.report.u8string(),
+    "--cache", (directory.parent_path() / "surround-tracking").u8string()};
+  if (dialog.pipeline) command.insert(command.end(), {"--delay-ms", std::to_string(dialog.delay)});
+  if (dialog.pipeline == 1) {
+    command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
+      "--python-root", lidar_viewer::ProjectResourcePath("python").u8string(),
+      "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string()});
+  } else if (dialog.pipeline == 2) {
+    command.insert(command.end(), {"--lidar-json", dialog.lidar_json.u8string(),
+                                   "--fusion-json", dialog.fusion_json.u8string()});
+  }
+  worker.StartCommand(command, dialog.log);
+  dialog.result = nullptr;
+  dialog.error.clear();
+  dialog.running = true;
+  dialog.cancelled = false;
+}
+
+void Poll()
+{
+  if (!dialog.running) return;
+  worker.Poll();
+  if (worker.Running()) return;
+  dialog.running = false;
+  const auto code = worker.ExitCode().value_or(1);
+  if (code != 0) {
+    if (!dialog.cancelled) {
+      dialog.error = worker.LogTail(2200);
+      if (dialog.error.empty()) dialog.error = "The replay exited before producing a comparison.";
+    }
+    return;
+  }
+  std::ifstream file(dialog.report);
+  auto result = Json::parse(file);
+  if (result.at("type") != "NuScenesSensorFaultAB" || result.at("version") != 1 || result.at("scene") != dialog.scene)
+    throw std::runtime_error("The saved comparison does not match the selected scene.");
+  dialog.result = std::move(result);
+  dialog.cancelled = false;
+}
+
+void DrawPredictionFile(const char* label, bool fusion)
+{
+  const auto& path = fusion ? dialog.fusion_json : dialog.lidar_json;
+  if (ImGui::Button(label)) {
+    try {
+      dialog.choosing_fusion = fusion;
+      picker.OpenFile(path.empty() ? dialog.session->manifest.parent_path() : path.parent_path());
+    } catch (const std::exception& error) { dialog.error = error.what(); }
+  }
+  if (!path.empty()) {
+    ImGui::SameLine();
+    ImGui::TextUnformatted(path.filename().u8string().c_str());
+    ImGui::SetItemTooltip("%s", path.u8string().c_str());
+  }
+}
+
+void ViewTracks(const char* mode, const char* label)
+{
+  const bool nominal = std::string_view(mode) == "normal";
+  const auto frame = dialog.indices.at(dialog.result.at("first_frame").get<std::size_t>() - 1);
+  const auto camera = dialog.result.at("camera").get<std::string>();
+  const auto root = dialog.report.parent_path();
+  const auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
+  OpenFailureCameraLidar(dialog.session, frame, root / mode, false, [] { dialog.show = true; }, {},
+                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"),
+                         "Back to comparison");
+}
+
+void DrawResults()
+{
+  const auto& totals = dialog.result.at("totals");
+  const bool tracked = totals.contains("lidar");
+  ImGui::SeparatorText("Scene totals");
+  ImGui::TextWrapped("%s", dialog.result.at("model").get_ref<const std::string&>().c_str());
+  if (ImGui::BeginTable("Replay results", tracked ? 7 : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+    ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthStretch, 1.7f);
+    ImGui::TableSetupColumn("Missed");
+    ImGui::TableSetupColumn("ID changes", ImGuiTableColumnFlags_WidthStretch, 1.35f);
+    if (tracked) {
+      ImGui::TableSetupColumn("False +");
+      ImGui::TableSetupColumn("Gaps");
+      ImGui::TableSetupColumn("p95 ms");
+      ImGui::TableSetupColumn("Tracks");
+    }
+    ImGui::TableHeadersRow();
+    for (const auto& [key, label] : {std::pair{"lidar", "LiDAR only"}, {"confirmed", "Camera check"},
+        {"normal", tracked ? "Fusion" : "Normal"}, {"dropout", "Dropout"}, {"yaw", "Yaw"}, {"delay", "Delay"}}) {
+      if (!totals.contains(key)) continue;
+      const auto& row = totals.at(key);
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(label);
+      ImGui::TableNextColumn();
+      ImGui::Text("%zu", row.at("missed").get<std::size_t>());
+      ImGui::TableNextColumn();
+      ImGui::Text("%zu", row.at("id_switch").get<std::size_t>());
+      if (!tracked) continue;
+      ImGui::TableNextColumn();
+      ImGui::Text("%zu", row.at("false_positive").get<std::size_t>());
+      ImGui::TableNextColumn();
+      ImGui::Text("%zu", row.at("track_gap").get<std::size_t>());
+      ImGui::TableNextColumn();
+      ImGui::Text("%.1f", row.at("replay_p95_ms").get<double>());
+      ImGui::SetItemTooltip("Fusion and tracking per keyframe, excluding detector inference and file I/O.");
+      ImGui::TableNextColumn();
+      if (std::string_view(key) == "confirmed" || std::string_view(key) == "lidar") continue;
+      ImGui::PushID(key);
+      if (ImGui::SmallButton("View")) {
+        try { ViewTracks(key, label); }
+        catch (const std::exception& error) { dialog.error = error.what(); }
+      }
+      ImGui::PopID();
+    }
+    ImGui::EndTable();
+  }
+  if (tracked) {
+    ImGui::TextWrapped("Review compares fusion with LiDAR, then each fault with fusion. p95 excludes inference.");
+  }
+  const auto count = dialog.result.at("cases").size();
+  if (!count) ImGui::TextDisabled("No frame-level regressions.");
+  else {
+    ImGui::Text("%zu regressions by frame, input and metric", count);
+    if (PrimaryAction("Open in Failure review")) {
+      OpenFailureReview(dialog.report);
+    }
+  }
+}
+}
+
+bool CanRunSensorFaultAB(const PreparedSession& session, std::size_t frame)
+{
+  const auto& capture = session.frames.at(frame);
+  std::error_code error;
+  return capture.dataset == "nuscenes" && !capture.cameras.empty() && capture.world_from_ego &&
+    capture.world_from_lidar && fs::is_regular_file(SessionLabelDirectory(capture,
+      session.manifest.parent_path() / "labels") / "scene.json", error);
+}
+
+void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size_t frame)
+{
+  if (!dialog.running) {
+    Dialog next;
+    next.scene = session->frames.at(frame).scene;
+    next.cameras.emplace_back("all");
+    for (std::size_t i = 0; i < session->frames.size(); ++i) {
+      const auto& capture = session->frames[i];
+      if (capture.scene != next.scene || capture.dataset != "nuscenes") continue;
+      next.indices.push_back(i);
+      ++next.frames;
+      if (i == frame) next.first = next.frames;
+      for (const auto& camera : capture.cameras) {
+        if (std::find(next.cameras.begin(), next.cameras.end(), camera.channel) == next.cameras.end())
+          next.cameras.push_back(camera.channel);
+      }
+    }
+    const auto front = std::find(next.cameras.begin(), next.cameras.end(), "CAM_FRONT");
+    if (front != next.cameras.end()) next.camera = static_cast<int>(front - next.cameras.begin());
+    if (next.first == 1 && next.frames >= 5) next.first = next.frames / 3 + 1;
+    next.count = std::min(4, next.frames - next.first + 1);
+    try {
+      const auto installed = lidar_viewer::LearnedDetector::ModelInstallations(lidar_viewer::ProjectResourcePath("python"));
+      const auto tiny = installed.find("tiny");
+      next.tiny = tiny != installed.end() && tiny->second != lidar_viewer::DetectorModelInstallation::Missing;
+      if (next.tiny && fs::is_regular_file(session->manifest.parent_path() / "import.json")) next.pipeline = 1;
+    } catch (const std::exception& error) { next.error = error.what(); }
+    next.session = std::move(session);
+    dialog = std::move(next);
+  }
+  dialog.show = true;
+}
+
+void DrawSensorFaultAB(const fs::path& directory)
+{
+  if (directory.empty() || !dialog.session) return;
+  if (auto file = picker.Poll()) {
+    if (!file->error.empty()) dialog.error = file->error;
+    if (!file->path.empty()) {
+      (dialog.choosing_fusion ? dialog.fusion_json : dialog.lidar_json) = file->path;
+      dialog.result = nullptr;
+      dialog.error.clear();
+    }
+  }
+  try { Poll(); }
+  catch (const std::exception& problem) { dialog.error = problem.what(); }
+  if (std::exchange(dialog.show, false)) OpenWorkspacePage(Title);
+  if (!BeginWorkspacePage(Title)) return;
+  const bool columns = ImGui::GetContentRegionAvail().x >= 1180.f &&
+    ImGui::BeginTable("Fault comparison", 2, ImGuiTableFlags_BordersInnerV);
+  if (columns) {
+    ImGui::TableSetupColumn("Settings", ImGuiTableColumnFlags_WidthFixed, 485.f);
+    ImGui::TableSetupColumn("Comparison", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableNextColumn();
+  }
+  ImGui::Text("%s · %d keyframes", dialog.scene.c_str(), dialog.frames);
+  ImGui::TextWrapped("Cars and pedestrians within 30 m. Each fault runs separately over the same keyframes.");
+  ImGui::BeginDisabled(dialog.running || picker.Active());
+  ImGui::SetNextItemWidth(332.f);
+  if (ImGui::Combo("Pipeline", &dialog.pipeline,
+                   "Camera + LiDAR depth (KF)\0Adaptive 3D (CenterPoint + YOLOX)\0Paired 3D (BEVFusion / nuScenes JSON)\0")) {
+    dialog.result = nullptr;
+    dialog.error.clear();
+  }
+  if (dialog.pipeline == 1 && !dialog.tiny) ImGui::TextWrapped("Install CenterPoint tiny under LiDAR > Objects.");
+  if (dialog.pipeline == 2) {
+    DrawPredictionFile("LiDAR JSON…", false);
+    DrawPredictionFile("Fusion JSON…", true);
+    ImGui::TextWrapped("Changed inputs invalidate paired predictions. The tracker then uses LiDAR alone.");
+  }
+  const auto previous = std::make_tuple(dialog.camera, dialog.first, dialog.count, dialog.yaw, dialog.delay);
+  ImGui::SetNextItemWidth(190.f);
+  const auto camera_label = [](const std::string& channel) { return channel == "all" ? "All cameras" : channel.c_str(); };
+  if (ImGui::BeginCombo("Camera", camera_label(dialog.cameras.at(dialog.camera)))) {
+    for (std::size_t i = 0; i < dialog.cameras.size(); ++i)
+      if (ImGui::Selectable(camera_label(dialog.cameras[i]), i == static_cast<std::size_t>(dialog.camera)))
+        dialog.camera = static_cast<int>(i);
+    ImGui::EndCombo();
+  }
+  ImGui::SetNextItemWidth(190.f);
+  ImGui::InputInt("First fault frame", &dialog.first);
+  dialog.first = std::clamp(dialog.first, 1, std::max(1, dialog.frames));
+  ImGui::SetNextItemWidth(190.f);
+  ImGui::InputInt("Fault length (frames)", &dialog.count);
+  dialog.count = std::clamp(dialog.count, 1, std::max(1, dialog.frames - dialog.first + 1));
+  ImGui::SetNextItemWidth(190.f);
+  ImGui::SliderFloat("Calibration yaw (°)", &dialog.yaw, -15.f, 15.f, "%+.1f", ImGuiSliderFlags_AlwaysClamp);
+  if (dialog.pipeline) {
+    ImGui::SetNextItemWidth(190.f);
+    ImGui::SliderInt("Camera delay (ms)", &dialog.delay, 1, 2000, "%d", ImGuiSliderFlags_AlwaysClamp);
+    ImGui::TextWrapped("Reject cameras arriving over 100 ms after LiDAR or rotated over 1° from recorded calibration.");
+  }
+  if (previous != std::make_tuple(dialog.camera, dialog.first, dialog.count, dialog.yaw, dialog.delay))
+    dialog.result = nullptr;
+  const bool ready = dialog.pipeline == 0 || (dialog.pipeline == 1 && dialog.tiny) ||
+                     (dialog.pipeline == 2 && !dialog.lidar_json.empty() && !dialog.fusion_json.empty());
+  ImGui::BeginDisabled(dialog.yaw == 0.f || !ready);
+  if (ImGui::Button("Run comparison")) {
+    try { Start(directory); }
+    catch (const std::exception& problem) { dialog.error = problem.what(); }
+  }
+  ImGui::EndDisabled();
+  ImGui::EndDisabled();
+  if (columns) ImGui::TableNextColumn();
+  if (dialog.running) {
+    ImGui::SeparatorText("Running comparison");
+    ImGui::BeginDisabled(dialog.cancelled);
+    if (ImGui::Button("Cancel")) { dialog.cancelled = true; worker.Cancel(); }
+    ImGui::EndDisabled();
+    auto log = worker.LogTail(450);
+    const auto end = log.find_last_not_of("\r\n");
+    if (end != std::string::npos) log = log.substr(log.find_last_of("\r\n", end) + 1);
+    ImGui::TextWrapped("%s", dialog.cancelled ? "Stopping replay…" : log.empty() ? "Loading camera detections…" : log.c_str());
+  } else if (dialog.cancelled) {
+    ImGui::TextDisabled("Comparison cancelled.");
+  } else if (!dialog.result.is_null()) {
+    DrawResults();
+  }
+  if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());
+  if (!dialog.running && dialog.result.is_null() && dialog.error.empty()) {
+    ImGui::SeparatorText("Comparison plan");
+    ImGui::Text("Scene frames %d–%d of %d", dialog.first, dialog.first + dialog.count - 1, dialog.frames);
+    const auto start = ImGui::GetCursorScreenPos();
+    const float width = ImGui::GetContentRegionAvail().x;
+    const float step = width / std::max(1, dialog.frames);
+    auto* draw = ImGui::GetWindowDrawList();
+    for (int i = 0; i < dialog.frames; ++i) {
+      const bool fault = i >= dialog.first - 1 && i < dialog.first - 1 + dialog.count;
+      draw->AddRectFilled({start.x + i * step, start.y}, {start.x + (i + 1) * step - std::min(2.f, step * .1f), start.y + 22.f},
+                          fault ? IM_COL32(244, 174, 74, 255) : IM_COL32(49, 139, 161, 255), 2.f);
+    }
+    ImGui::Dummy({width, 27.f});
+    ImGui::TextWrapped("Orange marks the fault window. Review also checks later frames for ID changes.");
+    ImGui::BulletText("Dropout · %s", camera_label(dialog.cameras.at(dialog.camera)));
+    ImGui::BulletText("Calibration yaw · %+.1f°", dialog.yaw);
+    if (dialog.pipeline) ImGui::BulletText("Camera delay · %d ms", dialog.delay);
+    if (ImGui::Button("Review saved failures")) OpenFailureReview();
+  }
+  if (columns) ImGui::EndTable();
+  EndWorkspacePage();
+}
+}

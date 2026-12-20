@@ -83,6 +83,12 @@ scene="scene-0103"
 
 `--scene`을 여러 번 지정할 수 있다. `driving_benchmark.py aggregate`는 공통 모델의 개별 씬 보고서를 받아 전체 IDF1·정밀도·재현율을 다시 계산한다. 공식 3D 주석이 없는 샘플에서는 `run --perception-only`로 추론·추적을 실행한다. [실제 데이터 평가 결과](docs/experiments/driving-perception-workbench.json)
 
+### 녹화 기반 센서 장애 A/B와 실패 프레임 검수
+
+라벨이 있는 nuScenes 녹화를 열고 **Driving perception → Perception → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
+
+[3D 융합, 비동기 추적, nuScenes 평가와 Autoware 데이터 교환](docs/fusion-replay.md)
+
 ### 앱 실행 범위
 
 | 실행 방식 | 대상과 조건 |

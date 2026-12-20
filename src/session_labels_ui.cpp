@@ -30,6 +30,12 @@ std::string error;
 std::string saved_path;
 std::string frame_note;
 std::function<void(std::size_t,std::string_view)> resume_camera;
+struct CaseEditor {
+  std::string id;
+  std::vector<ReviewBox> references;
+  std::function<void()> resume;
+};
+std::optional<CaseEditor> case_editor;
 bool draft{};
 bool show_review{};
 bool camera_load_failed{};
@@ -166,7 +172,7 @@ void DrawCamera()
     camera_projections.clear();
     camera_projections.reserve(review->boxes.size());
     for (const auto& box : review->boxes) camera_projections.push_back(ProjectReviewBox(box, camera));
-    if (!camera_projections.empty() && !camera_projections[box_index]) {
+    if (!draft && !reveal_selected_box && !camera_projections.empty() && !camera_projections[box_index]) {
       const auto visible = std::find_if(camera_projections.begin(), camera_projections.end(),
                                         [](const auto& box) {return box && !box->edges.empty();});
       if (visible != camera_projections.end()) box_index = static_cast<std::size_t>(visible - camera_projections.begin());
@@ -224,6 +230,38 @@ void DrawCamera()
 void DrawBoxEditor()
 {
   auto& boxes = review->boxes;
+  if (case_editor) {
+    const auto add = [&](ReviewBox box, std::string reference = {}) {
+      box_index = AddLabelReviewBox(*review, std::move(box), std::move(reference));
+      reveal_selected_box = draft = true;
+      camera_projections.clear();
+    };
+    if (ImGui::Button("Add box")) {
+      ReviewBox box{"", "car", {10., 0., 0.}, {4., 1.8, 1.6}, {0., 0., 0., 1.}};
+      add(std::move(box));
+    }
+    if (!case_editor->references.empty()) {
+      SameLineIfFits("Add from dataset…");
+      if (ImGui::Button("Add from dataset…")) ImGui::OpenPopup("Dataset boxes");
+      if (ImGui::BeginPopup("Dataset boxes")) {
+        for (const auto& reference : case_editor->references) {
+          const auto used = std::any_of(boxes.begin(), boxes.end(), [&](const auto& box) {
+            return box.reference_id == reference.id && box.state != ReviewBox::State::Rejected;
+          });
+          char position[80];
+          std::snprintf(position, sizeof(position), " · %.1f, %.1f, %.1f m",
+                        reference.center[0], reference.center[1], reference.center[2]);
+          ImGui::PushID(reference.id.c_str());
+          ImGui::BeginDisabled(used);
+          if (ImGui::Selectable((reference.label + position).c_str())) add(reference, reference.id);
+          ImGui::EndDisabled();
+          ImGui::SetItemTooltip("Dataset ID %s", reference.id.c_str());
+          ImGui::PopID();
+        }
+        ImGui::EndPopup();
+      }
+    }
+  }
   if (boxes.empty()) {
     ImGui::TextDisabled("No 3D boxes in this frame.");
     return;
@@ -288,6 +326,7 @@ void OpenLabelReview(std::shared_ptr<const PreparedSession> source, std::size_t 
   label_root = root;
   comparison_root = comparison;
   resume_camera = {};
+  case_editor.reset();
   review.reset();
   saved_path.clear();
   frame_note.clear();
@@ -334,6 +373,36 @@ void OpenProjectedLabelReview(std::shared_ptr<const PreparedSession> source, std
   box_index = selected_box;
   reveal_selected_box = true;
   resume_camera = std::move(resume);
+  case_editor.reset();
+  show_review = true;
+}
+
+void OpenCaseLabelReview(std::shared_ptr<const PreparedSession> source, std::size_t frame,
+                         const std::filesystem::path& root, std::string case_id, std::function<void()> resume)
+{
+  if (draft) throw std::runtime_error("Finish the open 3D label draft first.");
+  const auto& capture = source->frames.at(frame);
+  auto next = LoadLabelReview(capture, root);
+  if (next.archived || IsGroundTruth(next)) throw std::runtime_error("The case needs the detector's editable labels.");
+  std::vector<ReviewBox> references;
+  std::string reference_error;
+  const auto reference_root = LocalSessionLabels(*source);
+  if (!reference_root.empty() &&
+      std::filesystem::is_regular_file(SessionLabelDirectory(capture, reference_root) / "scene.json")) {
+    try {
+      auto reference = LoadLabelReview(capture, reference_root, false);
+      if (IsGroundTruth(reference)) references = std::move(reference.boxes);
+    } catch (const std::exception& problem) {
+      reference_error = std::string("Dataset boxes: ") + problem.what();
+    }
+  }
+  session = std::move(source);
+  label_root = root;
+  comparison_root.clear();
+  resume_camera = {};
+  ApplyFrame(std::move(next), frame);
+  case_editor = CaseEditor{std::move(case_id), std::move(references), std::move(resume)};
+  error = std::move(reference_error);
   show_review = true;
 }
 
@@ -342,17 +411,21 @@ void DrawLabelReview()
   if (std::exchange(show_review, false)) OpenWorkspacePage("Review 3D labels");
   if (!BeginWorkspacePage("Review 3D labels")) return;
 
+  bool close_after_save{};
   if (review) {
     ImGui::Text("%s  |  Frame %zu / %zu", review->frame.scene.c_str(), frame_index + 1, session->frames.size());
     ImGui::SameLine();
     ImGui::TextDisabled("%s", review->archived ? "Reviewed export" :
                         IsGroundTruth(*review) ? "Dataset annotations" : "Detector predictions");
     if (!frame_note.empty()) ImGui::TextDisabled("%s", frame_note.c_str());
-    ImGui::BeginDisabled(draft);
-    const bool previous = ImGui::SmallButton("Previous labeled");
-    ImGui::SameLine();
-    const bool next = ImGui::SmallButton("Next labeled");
-    ImGui::EndDisabled();
+    bool previous{}, next{};
+    if (!case_editor) {
+      ImGui::BeginDisabled(draft);
+      previous = ImGui::SmallButton("Previous labeled");
+      ImGui::SameLine();
+      next = ImGui::SmallButton("Next labeled");
+      ImGui::EndDisabled();
+    }
     try {
       if (previous || next) MoveFrame(previous ? -1 : 1);
       if (!comparison_root.empty()) {
@@ -378,10 +451,11 @@ void DrawLabelReview()
     }
     if (!review->archived) {
       ImGui::BeginDisabled(!draft);
-      if (ImGui::Button("Export revision")) {
+      if (ImGui::Button(case_editor ? "Save revision and return" : "Export revision")) {
         try {
-          saved_path = ExportLabelReview(*review).u8string();
+          saved_path = ExportLabelReview(*review, case_editor ? std::string_view(case_editor->id) : std::string_view{}).u8string();
           draft = false;
+          close_after_save = case_editor.has_value();
           error.clear();
         } catch (const std::exception& problem) {
           error = problem.what();
@@ -392,18 +466,23 @@ void DrawLabelReview()
     }
   }
 
-  if (ImGui::Button(draft ? "Discard draft" : resume_camera ? "Back to camera" : "Close")) {
+  const auto* close_label = case_editor ? (draft ? "Discard draft and return" : "Back to failure review") :
+    (draft ? "Discard draft" : resume_camera ? "Back to camera" : "Close");
+  if (ImGui::Button(close_label) || close_after_save) {
     try {
+      if (case_editor) case_editor->resume();
       if (resume_camera && review) {
         const std::string_view channel = review->cameras.empty() ? std::string_view{} : review->cameras[camera_index].stream.channel;
         resume_camera(frame_index,channel);
       }
       resume_camera = {};
+      case_editor.reset();
       draft = false;
       review.reset();
       session.reset();
       ReleaseLabelReviewImages();
       CloseWorkspacePage();
+      if (close_after_save) saved_path.clear();
     } catch (const std::exception& problem) {
       error = problem.what();
     }

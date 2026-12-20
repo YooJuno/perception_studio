@@ -33,8 +33,9 @@ add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
 add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp
-  src/track_review.cpp src/track_world_path.cpp src/fusion_results.cpp src/road_label_results.cpp src/object_gaps.cpp src/vehicle_returns.cpp)
-target_include_directories(perception_review_core PUBLIC include)
+  src/track_review.cpp src/track_world_path.cpp src/fusion_results.cpp src/failure_review.cpp
+  src/road_label_results.cpp src/object_gaps.cpp src/vehicle_returns.cpp)
+target_include_directories(perception_review_core PUBLIC include PRIVATE modules/lidar/include)
 target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json
   PRIVATE ${OpenCV_LIBS} OpenSSL::Crypto)
 
@@ -54,6 +55,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/camera_frame_loader.cpp src/camera_box_support.cpp
   src/driving_data_catalog.cpp src/driving_perception_results.cpp src/driving_sensor_view.cpp src/driving_studio_ui.cpp
   src/driving_calibration.cpp src/driving_calibration_ui.cpp src/driving_road_map.cpp
+  src/failure_review_ui.cpp src/sensor_fault_ab_ui.cpp
   src/camera_point_projection.cpp src/camera_image_labels.cpp src/camera_coco_export.cpp
   src/fusion_report_job.cpp src/session_review_bundle_ui.cpp
   src/track_review_ui.cpp src/track_world_path_ui.cpp src/tracking_evaluation.cpp src/tracking_evaluation_ui.cpp
@@ -136,6 +138,10 @@ if(BUILD_TESTING)
   target_include_directories(perception_fusion_issues_test PRIVATE src)
   target_link_libraries(perception_fusion_issues_test PRIVATE perception_review_core)
   add_test(NAME perception_fusion_issues COMMAND perception_fusion_issues_test)
+  add_executable(perception_failure_review_test tests/check_failure_review.cpp)
+  target_include_directories(perception_failure_review_test PRIVATE src)
+  target_link_libraries(perception_failure_review_test PRIVATE perception_review_core)
+  add_test(NAME perception_failure_review COMMAND perception_failure_review_test)
   add_executable(perception_grasp_validation_test tests/check_grasp_validation.cpp src/grasp_validation.cpp)
   target_include_directories(perception_grasp_validation_test PRIVATE src)
   target_link_libraries(perception_grasp_validation_test PRIVATE nlohmann_json::nlohmann_json OpenSSL::Crypto)

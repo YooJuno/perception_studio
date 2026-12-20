@@ -20,6 +20,8 @@ struct ExportDialog {
   std::string scene, error;
   std::vector<ReviewedFrameSelection> frames;
   std::vector<bool> selected;
+  std::optional<std::size_t> initial_frame;
+  std::function<void()> resume;
   bool open{}, finished{}, picking_road_labels{};
 };
 
@@ -65,7 +67,8 @@ void PollExport()
   using namespace std::chrono_literals;
   if (reading.valid() && reading.wait_for(0ms) == std::future_status::ready) {
     dialog.frames = reading.get();
-    dialog.selected.assign(dialog.frames.size(), true);
+    for (const auto& frame : dialog.frames)
+      dialog.selected.push_back(!dialog.initial_frame || frame.index == *dialog.initial_frame);
   }
   if (const auto path = picker.Poll()) {
     const bool roads = std::exchange(dialog.picking_road_labels, false);
@@ -117,7 +120,8 @@ void DrawFrames()
 }
 
 void OpenReviewedSceneExport(std::shared_ptr<const PreparedSession> session, const fs::path& labels, std::string scene,
-                             const fs::path& track_revision)
+                             const fs::path& track_revision, std::optional<std::size_t> initial_frame,
+                             std::function<void()> resume)
 {
   if (!reading.valid() && !writing.valid() && !picker.Active()) {
     dialog = {};
@@ -125,6 +129,10 @@ void OpenReviewedSceneExport(std::shared_ptr<const PreparedSession> session, con
     dialog.labels = labels;
     dialog.scene = std::move(scene);
     dialog.track_revision = track_revision;
+    dialog.initial_frame = initial_frame;
+    dialog.resume = std::move(resume);
+  } else if (resume) {
+    throw std::runtime_error("Finish the current label export first.");
   }
   dialog.open = true;
 }
@@ -182,9 +190,11 @@ void DrawReviewedSceneExport(const fs::path& road_reports_root)
     }
   }
   ImGui::SameLine();
-  if (ImGui::Button("Close")) {
+  if (ImGui::Button(dialog.resume ? "Back to failure review" : "Close")) {
+    auto resume = std::move(dialog.resume);
     CloseWorkspacePage();
     dialog = {};
+    if (resume) resume();
   }
   ImGui::EndDisabled();
   if (dialog.finished) {
