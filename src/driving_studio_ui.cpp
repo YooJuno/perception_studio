@@ -695,7 +695,8 @@ void DrawControls(const fs::path& datasets)
   }
   state.sensors.DrawLayoutControls();
   if (scene.synchronized_frames && scene.detector_ready == scene.frames.size()) {
-    if (const auto next = state.road.Controls(scene, datasets.parent_path(), state.cursor, state.sensors.Channel())) {
+    if (const auto next = state.road.Controls(scene, datasets.parent_path(), state.cursor, state.sensors.Channel(),
+                                              state.sensors.Details())) {
       state.playing = false;
       state.selected.clear();
       SetPosition(*next);

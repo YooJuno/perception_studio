@@ -47,6 +47,25 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
   layer.forward = data.at("lanes").get<bool>();
   Require(points <= 10'000'000 && data.at("objects").is_array() && data.at("objects").size() <= 48 &&
           data.at("markings").is_array() && data.at("markings").size() <= (layer.forward ? 32u : 0u));
+  const auto& excluded = data.at("ground_signs");
+  Require(excluded.is_array() && excluded.size() + data.at("objects").size() <= 48 &&
+          (excluded.empty() || layer.forward));
+  for (const auto& raw : excluded) {
+    GroundSign sign;
+    sign.bounds = raw.at("bounds").get<std::array<double,4>>();
+    const auto& [x, y, r, b] = sign.bounds;
+    sign.ground = raw.at("ground").get<std::size_t>();
+    sign.returns = raw.at("returns").get<std::size_t>();
+    sign.score = raw.at("score").get<double>();
+    sign.spread = raw.at("spread_m").get<double>();
+    sign.coverage = raw.at("coverage").get<double>();
+    sign.road_share = raw.at("road_share").get<double>();
+    Require(inside(x,y) && inside(r,b) && r > x && b > y && sign.score >= 0 && sign.score <= 1 &&
+            sign.spread >= .45 && sign.spread <= 42. && sign.coverage >= .30 && sign.coverage <= 1. &&
+            sign.road_share >= .5 && sign.road_share <= 1. && sign.ground >= 8 &&
+            sign.ground <= sign.returns && sign.returns <= points && sign.ground >= .55 * sign.returns);
+    layer.ground_signs.push_back(sign);
+  }
   for (const auto& raw : data.at("objects")) {
     RoadObject object;
     object.bounds = raw.at("bounds").get<std::array<double, 4>>();
@@ -295,6 +314,7 @@ void DrivingRoadReview::Reset()
   trace_frames_.clear();
   pair_frames_.clear();
   text_frames_.clear();
+  ground_frames_.clear();
   selected_ = 0;
   status_.clear();
   enabled_ = false;
@@ -322,6 +342,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   trace_frames_.clear();
   pair_frames_.clear();
   text_frames_.clear();
+  ground_frames_.clear();
   selected_ = 0;
 }
 
@@ -343,6 +364,7 @@ void DrivingRoadReview::Poll()
     for (const auto& row : report.at("events")) {
       for (const auto& kind : row.at("kinds")) {
         if (kind == "signal") signal_frames_.push_back(row.at("index").get<std::size_t>());
+        if (kind == "ground_sign") ground_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "text") text_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "pair") pair_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "trace") trace_frames_.push_back(row.at("index").get<std::size_t>());
@@ -371,7 +393,7 @@ const RoadObservation* DrivingRoadReview::Layer() const
 }
 
 std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& scene, const fs::path& root,
-                                                        std::size_t cursor, std::string_view channel)
+                                                        std::size_t cursor, std::string_view channel, bool details)
 {
   SameLineIfFits("Road layers");
   ImGui::Checkbox("Road layers", &enabled_);
@@ -421,7 +443,8 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   ImGui::SetItemTooltip("Vertical signals only. Hover a box to inspect the lamp evidence or the reason for an unknown color.");
   SameLineIfFits("Signs");
   ImGui::Checkbox("Signs", &signs_);
-  ImGui::SetItemTooltip("English text appears after the full reading agrees in at least three views. Symbols are not classified.");
+  ImGui::SetItemTooltip("English text appears after the full reading agrees in at least three views.\n"
+                        "Open Details to inspect candidates excluded by ground returns.");
   layer_.show_paint = paint_;
   layer_.show_signals = signals_;
   layer_.show_signs = signs_;
@@ -445,6 +468,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   next("Next signal", signal_frames_, signals_);
   next("Next sign", sign_frames_, signs_);
   next("Next text", text_frames_, signs_);
+  if (details) next("Excluded signs", ground_frames_, signs_);
   if (jump) selected_ = 0;
   if (!histories_.empty()) {
     SameLineIfFits("Tracks (999)      ");

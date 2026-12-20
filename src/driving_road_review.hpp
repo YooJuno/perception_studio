@@ -40,6 +40,12 @@ struct RoadObject {
   bool Signal() const { return !state.empty(); }
 };
 
+struct GroundSign {
+  std::array<double, 4> bounds{};
+  std::size_t ground{}, returns{};
+  double score{}, spread{}, coverage{}, road_share{};
+};
+
 struct RoadPaint {
   std::vector<std::array<double, 2>> outline;
   // Observed u, v, forward, left in the original camera and LiDAR-time ego frames.
@@ -66,6 +72,7 @@ struct RoadObservation {
   std::vector<RoadTrace> traces;
   std::optional<RoadPair> pair;
   std::vector<RoadObject> objects;
+  std::vector<GroundSign> ground_signs;
   bool available{}, forward{}, show_paint{}, show_signals{}, show_signs{};
 };
 
@@ -75,7 +82,7 @@ public:
   void Poll();
   void Pick(std::size_t id) { selected_ = id; }
   std::optional<std::size_t> Controls(const DrivingSceneData& scene, const std::filesystem::path& root,
-                                      std::size_t cursor, std::string_view channel);
+                                      std::size_t cursor, std::string_view channel, bool details);
   const RoadObservation* Layer() const;
 
 private:
@@ -84,7 +91,7 @@ private:
   lidar_viewer::TrainingJob worker_;
   std::filesystem::path folder_;
   std::string channel_, status_;
-  std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_, pair_frames_, text_frames_;
+  std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_, pair_frames_, text_frames_, ground_frames_;
   std::optional<std::size_t> loaded_;
   RoadObservation layer_;
   std::vector<RoadHistory> histories_;

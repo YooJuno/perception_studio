@@ -55,7 +55,7 @@ def forward(frame, camera):
 def analyze(frame, channel, cache, predict, signature):
     result = dict(type="RoadFrame", schema_version=1, scene=frame["scene"], camera=channel,
                   frame=frame["frame"], index=frame["index"], timestamp_ns=frame["timestamp_ns"],
-                  available=False, objects=[], markings=[], traces=[], cached=False)
+                  available=False, objects=[], ground_signs=[], markings=[], traces=[], cached=False)
     camera = next((view for view in frame["cameras"] if view["camera_id"] == channel), None)
     if camera is None:
         return result
@@ -101,6 +101,7 @@ def run(args):
     for n, frame in enumerate(frames[first:] + frames[:first]):
         result = analyze(frame, args.camera, cache, networks.infer, signature)
         atomic_json(output / "frames" / f"{frame['index']}.json", result)
+        counts["ground_signs"] += len(result["ground_signs"])
         counts["available"] += int(result["available"])
         counts["cached"] += int(result["cached"])
         counts["paint_returns"] += sum(b["returns"] for b in result["markings"])
@@ -116,6 +117,8 @@ def run(args):
             camera = next(c for c in frame["cameras"] if c["camera_id"] == args.camera)
             sights.extend(observations(frame, camera, result["objects"]))
         kinds = {b["kind"] for b in result["objects"]}
+        if result["ground_signs"]:
+            kinds.add("ground_sign")
         if result["markings"]:
             paint[frame["index"]] = PaintScan.collect(frame, result)
         if result["traces"]:

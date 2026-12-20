@@ -181,6 +181,42 @@ class RoadGeometryTest(unittest.TestCase):
             with self.assertRaises(ValueError):
                 road.decode(dict(packed, shape=shape))
 
+    def test_ground_sign_filter_requires_calibrated_depth_and_road_mask(self):
+        xy = np.column_stack((np.full(12, 45.), np.linspace(45., 76., 12)))
+        cloud = np.column_stack((np.linspace(8.1, 9.8, 12), np.full(12, .5), np.zeros(12)))
+        scan = ProjectedScan(xy, cloud, (100, 100))
+        road = np.ones((100, 100), np.uint8)
+        blank = np.zeros_like(road)
+        hit = dict(kind="sign", bounds=[30., 40., 60., 80.], score=.85)
+        layer = fuse(scan, [hit], (road, blank))
+        self.assertEqual(layer["objects"], [])
+        evidence, = layer["ground_signs"]
+        self.assertEqual(evidence["ground"], 12)
+        self.assertAlmostEqual(evidence["spread_m"], 1.7)
+        self.assertEqual(hit.keys(), {"kind", "bounds", "score"})
+        for masks in (None, (blank, blank)):
+            self.assertEqual(len(fuse(scan, [hit], masks)["objects"]), 1)
+        for safe in (dict(hit, kind="signal"), dict(hit, reading="SCHOOL ZONE")):
+            self.assertEqual(len(fuse(scan, [safe], (road, blank))["objects"]), 1)
+
+    def test_preserve_upright_single_ring_and_sparse_candidates(self):
+        hit = dict(kind="sign", bounds=[15., 20., 80., 80.], score=.9)
+        masks = (np.ones((100, 100), np.uint8), np.zeros((100, 100), np.uint8))
+        for case in ("upright", "narrow", "shallow", "sparse"):
+            with self.subTest(case=case):
+                n = 7 if case == "sparse" else 12
+                xy = np.column_stack((np.full(n, 45.), np.linspace(25., 73., n)))
+                cloud = np.column_stack((np.linspace(8.1, 9.8, n), np.zeros((n, 2))))
+                if case == "upright":
+                    cloud[-1, 2] = 1.7
+                if case == "narrow":
+                    xy[:, 1] = 44.
+                if case == "shallow":
+                    cloud[:, 0] = 8.3
+                layer = fuse(ProjectedScan(xy, cloud, (100, 100)), [hit], masks)
+                self.assertEqual(len(layer["objects"]), 1)
+                self.assertEqual(layer["ground_signs"], [])
+
     def test_image_cache_does_not_reuse_lidar_or_calibration(self):
         frame, camera = setup_camera()
         with TemporaryDirectory() as folder, patch.object(road, "read_points") as read:

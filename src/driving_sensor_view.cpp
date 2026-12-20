@@ -446,6 +446,24 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
           draw->AddCircleFilled(screen(point[0], point[1]), 1.8f, PaintHit, 6);
       }
     }
+    if (details_ && road->show_signs && !mount_only_) {
+      for (const auto& sign : road->ground_signs) {
+        const auto a = screen(sign.bounds[0], sign.bounds[1]), b = screen(sign.bounds[2], sign.bounds[3]);
+        if (b.x < low.x || b.y < low.y || a.x > high.x || a.y > high.y) continue;
+        const auto color = IM_COL32(247, 166, 82, 255);
+        draw->AddRect(a, b, color, 2.f, 0, 1.5f);
+        draw->AddLine(a, b, color, 1.f);
+        draw->AddLine({a.x, b.y}, {b.x, a.y}, color, 1.f);
+        if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(a, b) && ImGui::BeginTooltip()) {
+          ImGui::Text("Excluded sign · %.0f%% camera score", 100. * sign.score);
+          ImGui::Text("Ground · %zu of %zu returns over %.2f m", sign.ground, sign.returns, sign.spread);
+          ImGui::Text("Road mask · %.0f%% of box · ground spans %.0f%% of height",
+                      100. * sign.road_share, 100. * sign.coverage);
+          ImGui::TextDisabled("Excluded from sign tracks and text consensus.");
+          ImGui::EndTooltip();
+        }
+      }
+    }
     std::vector<ImVec2> labels;
     for (const auto& hit : road->objects) {
       if (hit.Signal() ? !road->show_signals : !road->show_signs) continue;

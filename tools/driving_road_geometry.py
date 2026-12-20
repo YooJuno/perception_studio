@@ -71,12 +71,10 @@ def road_surface(xyz, road):
     return surface
 
 
-def markings(road, lane, scan):
+def markings(lane, scan, surface, u, v):
     """Trace visible paint in the image. Keep only actual projected ground returns in the top view."""
     h, w = lane.shape
-    u, v = np.minimum((scan.pixels * [w, h] / scan.size).astype(int), [w-1, h-1]).T
     labels, masks, stats, _ = cv2.connectedComponentsWithStats(lane, connectivity=8)
-    surface = road_surface(scan.xyz, (road[v, u] > 0) | (lane[v, u] > 0))
     result = []
     scale = np.array(scan.size) / [w, h]
     for index in sorted(range(1, labels), key=lambda k: -stats[k, cv2.CC_STAT_AREA]):
@@ -160,6 +158,48 @@ def fit_markings(points):
     return [best[side][1] for side in ("left", "right") if side in best]
 
 
+def ground_evidence(hit, scan, road, surface):
+    """Separate pavement markings from upright signs using the full calibrated image box."""
+    if hit["kind"] != "sign" or hit.get("reading"):
+        return None
+    x, y, r, b = hit["bounds"]
+    if x >= r or y >= b:
+        return None
+    u, v = scan.pixels.T
+    inside = (u >= x) & (u < r) & (v >= y) & (v < b)
+    on_road = inside & surface
+    count, total = int(on_road.sum()), int(inside.sum())
+    if count < max(8, .55 * total) or np.max(np.abs(scan.xyz[inside, 2])) > .30:
+        return None
+    # A single ring near a signpost can be on the road even when the sign is real.
+    spread = float(np.ptp(scan.xyz[on_road, 0]))
+    coverage = float(np.ptp(v[on_road]) / (b-y))
+    if spread < .45 or coverage < .30:
+        return None
+    h, w = road.shape
+    scale = np.array([w, h]) / scan.size
+    left, top = np.floor([x, y] * scale).astype(int).clip(0)
+    right, bottom = np.ceil([r, b] * scale).astype(int)
+    region = road[top:bottom, left:right]
+    if not region.size or region.mean() < .5:
+        return None
+    return dict(bounds=hit["bounds"], score=hit["score"], ground=count, returns=total,
+                spread_m=spread, coverage=coverage, road_share=float(region.mean()))
+
+
 def fuse(scan, hits, masks):
-    marks = markings(*masks, scan) if masks is not None else []
-    return dict(objects=[region_support(hit, scan) for hit in hits], markings=marks, traces=lane_traces(marks))
+    marks, objects, excluded = [], [], []
+    if masks is not None:
+        road, lane = masks
+        h, w = lane.shape
+        drivable = (road > 0) | (lane > 0)
+        u, v = np.minimum((scan.pixels * [w, h] / scan.size).astype(int), [w-1, h-1]).T
+        surface = road_surface(scan.xyz, drivable[v, u])
+        marks = markings(lane, scan, surface, u, v)
+    for hit in hits:
+        evidence = ground_evidence(hit, scan, drivable, surface) if masks is not None else None
+        if evidence is None:
+            objects.append(region_support(hit, scan))
+        else:
+            excluded.append(evidence)
+    return dict(objects=objects, ground_signs=excluded, markings=marks, traces=lane_traces(marks))
