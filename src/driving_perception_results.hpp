@@ -1,10 +1,13 @@
 #pragma once
 
 #include "driving_data_catalog.hpp"
+#include "driving_track_history.hpp"
 #include "fusion_results.hpp"
 
 #include <lidar_viewer/training_job.hpp>
 
+#include <atomic>
+#include <future>
 #include <map>
 
 namespace perception {
@@ -45,6 +48,19 @@ struct DrivingFrameResult {
   double processing_ms{}, lidar_ms{};
   bool lidar_cached{}, pair_cached{};
   double previous_scan_ms{};
+};
+
+class DrivingTrackReader {
+public:
+  const DrivingTrackHistory* Find(const std::filesystem::path& run, const DrivingSceneData& scene,
+                                  const std::string& id);
+  void Clear();
+
+private:
+  std::filesystem::path directory_;
+  std::future<DrivingTrackIndex> reading_;
+  std::shared_ptr<std::atomic_bool> cancel_;
+  DrivingTrackIndex tracks_;
 };
 
 class DrivingPerceptionRun {

@@ -706,7 +706,7 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       }
     }
   } else if (!selected.empty()) {
-    ImGui::TextDisabled("Track #%s is outside this frame", selected.c_str());
+    ImGui::TextDisabled("No result for track #%s in this frame", selected.c_str());
   }
   if (!ImGui::BeginTable("##DrivingObjects", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
                         ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchSame)) return;

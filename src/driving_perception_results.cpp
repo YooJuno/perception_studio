@@ -315,12 +315,12 @@ bool DrivingPerceptionRun::HasFrame(std::size_t index) const
   return !output_.empty() && IsFile(FrameFile(output_, index));
 }
 
-std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame& frame, std::size_t index) const
+static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& scene,
+                                     const SessionFrame& frame, std::size_t index)
 {
-  if (!HasFrame(index)) return {};
-  const auto data = ReadFile(FrameFile(output_, index), 8 * 1024 * 1024);
+  const auto data = ReadFile(FrameFile(folder, index), 8 * 1024 * 1024);
   if (data.at("type") != "DrivingPerceptionFrame" || data.at("schema_version") != 1 ||
-      data.at("scene") != frame.scene || data.at("scene") != scene_ || data.at("frame") != frame.token ||
+      data.at("scene") != frame.scene || data.at("scene") != scene || data.at("frame") != frame.token ||
       !frame.timestamp_ns || data.at("timestamp_ns") != *frame.timestamp_ns || data.at("frame_index") != index ||
       !data.at("objects").is_array()) throw std::runtime_error("Perception result does not match the selected sensor frame.");
   DrivingFrameResult result;
@@ -421,5 +421,53 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
     result.objects.push_back(std::move(track));
   }
   return result;
+}
+
+std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame& frame, std::size_t index) const
+{
+  if (!HasFrame(index)) return {};
+  return ReadResult(output_, scene_, frame, index);
+}
+
+void DrivingTrackReader::Clear()
+{
+  if (cancel_) cancel_->store(true);
+  tracks_.clear();
+  directory_.clear();
+}
+
+const DrivingTrackHistory* DrivingTrackReader::Find(const fs::path& run, const DrivingSceneData& scene,
+                                                     const std::string& id)
+{
+  if (directory_ != run) Clear();
+  if (reading_.valid()) {
+    if (reading_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return nullptr;
+    if (cancel_->load()) reading_ = {};
+    else tracks_ = reading_.get();
+  }
+  if (run.empty() || id.empty()) return nullptr;
+  if (directory_ != run) {
+    // Decode once per complete run, off the playback thread. Never read from
+    // the currently selected session through the UI state in this worker.
+    directory_ = run;
+    cancel_ = std::make_shared<std::atomic_bool>(false);
+    reading_ = std::async(std::launch::async, [run, scene, cancel = cancel_] {
+      DrivingTrackIndex index;
+      for (std::size_t i = 0; i < scene.frames.size(); ++i) {
+        if (cancel->load()) return DrivingTrackIndex{};
+        const auto source = scene.frames[i];
+        const auto data = ReadResult(run, scene.scene, scene.recording->frames.at(source), source);
+        for (const auto& object : data.objects) {
+          const auto sample = object.coasting || object.interpolated ? TrackSample::Predicted :
+                              object.evidence.empty() ? TrackSample::Lidar : TrackSample::Fused;
+          index[object.box.id].Append(i, sample);
+        }
+      }
+      return index;
+    });
+    return nullptr;
+  }
+  const auto found = tracks_.find(id);
+  return found == tracks_.end() ? nullptr : &found->second;
 }
 }

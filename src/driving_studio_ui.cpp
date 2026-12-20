@@ -46,6 +46,7 @@ struct State {
   std::optional<DrivingSceneData> base_scene, scene;
   DrivingCalibrationEditor calibration;
   DrivingPerceptionRun replay, comparison_replay;
+  DrivingTrackReader history;
   DrivingSensorView sensors, calibration_preview;
   std::optional<std::tuple<fs::path, std::string, std::string>> calibration_preview_key;
   lidar_viewer::FileDialog picker;
@@ -737,6 +738,68 @@ void DrawControls(const fs::path& datasets)
   if (state.sensors.Details() || state.comparison_model) DrawComparisonControls(datasets);
 }
 
+void DrawGapNavigation(const DrivingTrackHistory& track)
+{
+  const auto& style = ImGui::GetStyle();
+  const auto gaps = track.gaps.size();
+  char label[112];
+  std::snprintf(label, sizeof(label), "#%s   %zu–%zu   %zu %s", state.selected.c_str(),
+                track.intervals.front().first + 1, track.intervals.back().last + 1, gaps, gaps == 1 ? "gap" : "gaps");
+  auto room = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x -
+              ImGui::GetItemRectMax().x - style.ItemSpacing.x;
+  if (room < ImGui::CalcTextSize(label).x) return;
+  ImGui::SameLine();
+  ImGui::TextDisabled("%s", label);
+  ImGui::SetItemTooltip("First and last frames with this ID. A gap is a run without measured boxes between two observations.");
+  room -= ImGui::CalcTextSize(label).x;
+  if (!gaps || room < ImGui::CalcTextSize("Prev gapNext gap").x + 4.f * style.FramePadding.x + 2.f * style.ItemSpacing.x)
+    return;
+  for (bool forward : {false, true}) {
+    const auto target = track.Gap(state.cursor, forward);
+    ImGui::SameLine();
+    ImGui::BeginDisabled(!target);
+    if (ImGui::SmallButton(forward ? "Next gap" : "Prev gap") && target) {
+      SetPosition(*target);
+      state.playing = false;
+    }
+    ImGui::EndDisabled();
+    if (target) ImGui::SetItemTooltip("Go to frame %zu  (%s)", *target + 1, forward ? "]" : "[");
+  }
+}
+
+void DrawTrackStrip(const DrivingTrackHistory& track, int frames)
+{
+  const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+  // Use the same grab centers as the integer frame slider.
+  const float width = hi.x - lo.x - 4.f;
+  if (width <= 0.f || frames < 1) return;
+  const auto grab = std::min(width, std::max(ImGui::GetStyle().GrabMinSize, width / frames));
+  const float step = frames > 1 ? (width - grab) / (frames - 1) : 0.f;
+  const float origin = lo.x + 2.f + grab * .5f;
+  const auto hover = ImGui::IsItemHovered();
+  const float mouse = ImGui::GetIO().MousePos.x;
+  auto* draw = ImGui::GetWindowDrawList();
+  for (const auto& interval : track.intervals) {
+    ImU32 color{};
+    const char* name = "";
+    switch (interval.sample) {
+      case TrackSample::Fused: color = IM_COL32(76, 237, 203, 255); name = "Camera + LiDAR"; break;
+      case TrackSample::Lidar: color = IM_COL32(255, 183, 88, 255); name = "LiDAR"; break;
+      case TrackSample::Predicted: color = IM_COL32(151, 167, 189, 255); name = "Predicted or interpolated"; break;
+      case TrackSample::Missing: color = IM_COL32(247, 100, 112, 255); name = "Missing from results"; break;
+    }
+    const float x0 = interval.first == 0 ? lo.x + 2.f : origin + (float(interval.first) - .5f) * step;
+    const float x1 = interval.last + 1 == std::size_t(frames) ? hi.x - 2.f : origin + (float(interval.last) + .5f) * step;
+    draw->AddRectFilled({x0, hi.y - 5.f}, {x1, hi.y - 1.f}, color);
+    if (hover && x0 <= mouse && mouse < x1) {
+      if (interval.first == interval.last)
+        ImGui::SetTooltip("#%s   %s   ·   Frame %zu", state.selected.c_str(), name, interval.first + 1);
+      else
+        ImGui::SetTooltip("#%s   %s   ·   Frames %zu–%zu", state.selected.c_str(), name, interval.first + 1, interval.last + 1);
+    }
+  }
+}
+
 void DrawPlaybackTransport()
 {
   const auto& scene = *state.scene;
@@ -773,6 +836,17 @@ void DrawPlaybackTransport()
   ImGui::Checkbox("Analyze on play", &state.analyze_on_play);
   ImGui::SetItemTooltip("Start perception in the background when playback begins.");
   ImGui::EndDisabled();
+  const auto* history = state.history.Find(state.replay.Complete() ? state.replay.Directory() : fs::path{},
+                                           scene, state.selected);
+  if (history) {
+    if (keyboard && (ImGui::IsKeyPressed(ImGuiKey_LeftBracket) || ImGui::IsKeyPressed(ImGuiKey_RightBracket))) {
+      if (const auto target = history->Gap(state.cursor, ImGui::IsKeyPressed(ImGuiKey_RightBracket))) {
+        SetPosition(*target);
+        state.playing = false;
+      }
+    }
+    DrawGapNavigation(*history);
+  }
   const int maximum = static_cast<int>(scene.frames.size());
   int position = static_cast<int>(state.cursor + 1);
   auto label = "Frame %d / " + std::to_string(maximum);
@@ -788,6 +862,7 @@ void DrawPlaybackTransport()
     SetPosition(static_cast<std::size_t>(position - 1));
     state.playing = false;
   }
+  if (history) DrawTrackStrip(*history, maximum);
 }
 
 void RefreshModels(const fs::path& datasets)
@@ -1421,6 +1496,7 @@ void ReleaseDrivingStudio()
   state.playing = false;
   state.picker.Cancel();
   state.replay.Cancel();
+  state.history.Clear();
   state.acquisition.Cancel();
   state.evaluator.Cancel();
   state.event_finder.Cancel();

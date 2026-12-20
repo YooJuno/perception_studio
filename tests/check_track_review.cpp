@@ -1,5 +1,6 @@
 #include "track_review.hpp"
 #include "review_camera_selection.hpp"
+#include "driving_track_history.hpp"
 #include "track_world_path.hpp"
 
 #include <algorithm>
@@ -82,6 +83,24 @@ int main(int argc, char** argv)
   const TestDirectory directory;
   const auto manifest = directory.path / "frames.jsonl";
   const auto source = directory.path / "tracklets.jsonl";
+  {
+    DrivingTrackHistory track;
+    track.Append(1, TrackSample::Fused);
+    track.Append(2, TrackSample::Fused);
+    track.Append(3, TrackSample::Predicted);
+    track.Append(6, TrackSample::Lidar);
+    track.Append(8, TrackSample::Fused);
+    track.Append(9, TrackSample::Predicted);
+    Check(track.intervals.size() == 7 && track.intervals[0].last == 2 &&
+          track.intervals[2].sample == TrackSample::Missing &&
+          track.intervals[2].first == 4 && track.intervals[2].last == 5, "Keep a sparse observation timeline");
+    Check(track.gaps == std::vector<std::size_t>{3, 7}, "Join adjacent predicted and missing frames into a single gap");
+    Check(track.Gap(2, true) == 3 && track.Gap(3, true) == 7 && track.Gap(7, false) == 3 &&
+          !track.Gap(7, true) && !track.Gap(3, false), "Gap navigation must advance without wrapping");
+    bool duplicate = false;
+    try { track.Append(9, TrackSample::Fused); } catch (const std::runtime_error&) { duplicate = true; }
+    Check(duplicate, "Reject duplicate track observations for the same frame");
+  }
   MakeManifest(manifest);
   {
     SessionCamera camera;
