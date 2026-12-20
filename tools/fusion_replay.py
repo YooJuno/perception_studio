@@ -1,7 +1,9 @@
 """Replay timestamped cameras and 3D proposals under a bounded input delay."""
 import argparse
 from collections import Counter
+from dataclasses import asdict
 from hashlib import sha256
+import json
 import signal
 from tempfile import TemporaryDirectory
 from pathlib import Path
@@ -16,7 +18,7 @@ if __package__:
     from .nuscenes_download import install_lock
     from .sensor_fault_ab import fault_frame, read_scene, validate_fault
     from .surround_observations import detect_frames
-    from .fusion_tracker import FusionTracker, transform_box
+    from .fusion_tracker import FusionTracker, TrackerPolicy, transform_box
     from .perception_data import validate_scene
     from .processing_queue import write_json
     from .research_results import scene_payload
@@ -27,7 +29,7 @@ else:
     from nuscenes_download import install_lock
     from sensor_fault_ab import fault_frame, read_scene, validate_fault
     from surround_observations import detect_frames
-    from fusion_tracker import FusionTracker, transform_box
+    from fusion_tracker import FusionTracker, TrackerPolicy, transform_box
     from perception_data import validate_scene
     from processing_queue import write_json
     from research_results import scene_payload
@@ -157,8 +159,8 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy):
     return rescored, "adaptive"
 
 
-def replay(frames, truth, streams, weights, settings, mode):
-    tracker = FusionTracker()
+def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy()):
+    tracker = FusionTracker(policy)
     metrics = SceneMetrics()
     events, inputs = timeline(frames, mode, settings, "fusion" in streams)
     times = np.zeros(len(frames))
@@ -180,7 +182,7 @@ def replay(frames, truth, streams, weights, settings, mode):
                 score = box["confidence"]
                 if score >= .35:
                     strong.append(transform_box(box, world))
-                elif score >= .15 and mode != "confirmed":
+                elif score >= policy.weak_score and mode != "confirmed":
                     weak.append(transform_box(box, world))
             tracks = tracker.lidar(stamp, strong, weak)
             velocities = {track.box["id"]: track.state[3:].tolist() for track in tracker.live
@@ -196,14 +198,14 @@ def replay(frames, truth, streams, weights, settings, mode):
                         replay_p95_ms=float(np.percentile(times, 95)))
 
 
-def evaluate(frames, truth, streams, weights, settings, folder, model):
+def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy()):
     modes = ["lidar", "normal", *FAULTS]
     if "fusion" not in streams:
         modes.insert(1, "confirmed")
     totals, runs, cases = {}, {}, []
     for mode in modes:
         print(f"Tracking {mode} · {len(frames)} keyframes", flush=True)
-        rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode)
+        rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy)
         runs[mode] = rows
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
             if mode in FAULTS or mode == "normal":
@@ -231,6 +233,8 @@ def run(args):
     if args.output.name != "summary.json" or folder.exists():
         raise ValueError("Choose a new result directory ending in /summary.json")
     folder.parent.mkdir(parents=True, exist_ok=True)
+    policy_path = getattr(args, "tracker_config", None)
+    policy = TrackerPolicy(**json.loads(policy_path.read_text())) if policy_path else TrackerPolicy()
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     if args.lidar_json or args.fusion_json:
@@ -254,7 +258,7 @@ def run(args):
         provenance["yolox_sha256"] = detect_frames(cache, frames)
     with TemporaryDirectory(dir=folder.parent, prefix=".fusion-") as temp:
         stage = Path(temp) / "result"
-        totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model)
+        totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model, policy)
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),
@@ -264,7 +268,7 @@ def run(args):
                        angle_limit_deg=ANGLE_LIMIT_DEG, range_m=30., match_distance_m=2.,
                        pipeline="paired" if weights is None else "adaptive", model=model,
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
-                       provenance=provenance, totals=totals, cases=cases)
+                       tracker_policy=asdict(policy), provenance=provenance, totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
         stage.rename(folder)
     return summary
@@ -281,6 +285,7 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=180)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--tracker-config", type=Path, help="Frozen 3D tracker policy JSON")
     for name in ("runner", "python-root", "detector-config", "lidar-json", "fusion-json"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()

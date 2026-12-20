@@ -48,7 +48,8 @@ def collect(manifest, runs, mode):
         if (report["type"] != "NuScenesSensorFaultAB" or report["version"] != 1
                 or report["prepared_sha256"] != fingerprint or report["replay_sha256"] != sha256(run / "replay.json")):
             raise ValueError("Replay does not match its source recording")
-        settings = (report["pipeline"], report["provenance"].get("score_model_sha256"),
+        settings = (report["pipeline"], report.get("tracker_policy"), report["provenance"].get("yolox_sha256"),
+                    report["provenance"].get("score_model_sha256"),
                     report["camera"], report["first_frame"], report["frame_count"], report["yaw_deg"],
                     report["delay_ms"])
         if pipeline is not None and settings != pipeline:

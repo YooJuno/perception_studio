@@ -1,5 +1,6 @@
 """Causal 3D cuboid tracking with timestamped camera bearings and LiDAR positions."""
 import math
+from dataclasses import dataclass
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -16,6 +17,33 @@ else:
     from perception_data import _rotation_quaternion, rotation_xyzw
 
 
+@dataclass(frozen=True)
+class TrackerPolicy:
+    """Motion and association parameters, shared unchanged by all variants of an A/B run."""
+    birth_score: float = .70
+    coast_s: float = .8
+    retention_s: float = 3.5
+    heading_cost: float = 0.
+    lateral_sigma: float = 0.
+    camera_scale: float = 1.
+    weak_score: float = .15
+
+    def __post_init__(self):
+        bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
+                  (0., self.heading_cost, 8.), (0., self.lateral_sigma, 5.),
+                  (.5, self.camera_scale, 5.), (.1, self.weak_score, .35))
+        if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
+            raise ValueError("Invalid 3D tracker policy")
+
+
+def vehicle_axis(box):
+    if box["class_name"] not in ("car", "bus", "truck"):
+        return None
+    axis = rotation_xyzw(box["orientation_xyzw"])[:2, 0]
+    norm = np.linalg.norm(axis)
+    return axis / norm if norm > .5 else None
+
+
 def transform_box(box, transform):
     rotation = transform[:3, :3]
     center = rotation @ box["center"] + transform[:3, 3]
@@ -29,7 +57,8 @@ def center(rect):
 
 class CuboidTrack:
     """World-frame [x, y, z, vx, vy]. Size and orientation come from measured cuboids."""
-    def __init__(self, identity, box, stamp):
+    def __init__(self, identity, box, stamp, policy=TrackerPolicy()):
+        self.policy = policy
         self.identity = identity
         self.box = box
         self.state = np.r_[box["center"], 0., 0.]
@@ -38,7 +67,7 @@ class CuboidTrack:
         self.cov = np.diag([.25, .25, .16, speed**2, speed**2])
         self.stamp = self.last_lidar = stamp
         self.hits = 1
-        self.confirmed = box["confidence"] >= .7
+        self.confirmed = box["confidence"] >= policy.birth_score
         self.anchor = self.state[:3].copy()
         self.last_camera = None
 
@@ -78,7 +107,7 @@ class CuboidTrack:
         jac[:, :3] = (projection[:2, :3] - np.outer(uvw[:2] / uvw[2], projection[2, :3])) / uvw[2]
         residual = center(match["bounds"]) - center(footprint)
         scale = np.maximum(5., (footprint[2:] - footprint[:2]) * .18)
-        noise = np.diag(scale**2 / max(.1, match["score"]))
+        noise = np.diag((scale * self.policy.camera_scale)**2 / max(.1, match["score"]))
         if residual @ np.linalg.solve(jac @ self.cov @ jac.T + noise, residual) > 9.21:
             return False
         self.update(residual, jac, noise)
@@ -88,6 +117,14 @@ class CuboidTrack:
     def observe_lidar(self, box):
         sigma = .16 + .35 * (1. - box["confidence"])
         self.update(box["center"] - self.state[:3], np.eye(3, 5), np.diag([sigma**2, sigma**2, .16]))
+        if self.policy.lateral_sigma > 0 and (axis := vehicle_axis(box)) is not None:
+            # Cars usually move along their length. Use a soft zero lateral velocity observation.
+            # The residual is invariant to a 180 degree flip of the estimated heading.
+            h = np.array([[0., 0., 0., -axis[1], axis[0]]])
+            residual = -(h @ self.state)
+            sigma = self.policy.lateral_sigma + .12 * np.linalg.norm(self.state[3:])
+            if residual[0] ** 2 <= 9. * ((h @ self.cov @ h.T)[0, 0] + sigma ** 2):
+                self.update(residual, h, np.array([[sigma ** 2]]))
         self.box = box
         self.last_lidar = self.stamp
         self.hits += 1
@@ -102,7 +139,8 @@ class CuboidTrack:
 
 
 class FusionTracker:
-    def __init__(self):
+    def __init__(self, policy=TrackerPolicy()):
+        self.policy = policy
         self.live = []
         self.next_id = 1
         self.camera_updates = 0
@@ -113,7 +151,7 @@ class FusionTracker:
         def lifetime(track):
             if not track.confirmed:
                 return 800_000_000
-            return 3_500_000_000 if track.hits >= 3 else 1_600_000_000
+            return self.policy.retention_s * 1.e9 if track.hits >= 3 else 1_600_000_000
 
         self.live = [t for t in self.live if stamp - t.last_lidar <= lifetime(t)]
         for track in self.live:
@@ -135,8 +173,10 @@ class FusionTracker:
 
     def associate_lidar(self, indices, boxes, weak=False, dormant=False):
         costs = np.full((len(indices), len(boxes)), 1.e6)
+        axes = [vehicle_axis(box) for box in boxes] if self.policy.heading_cost else None
         for row, i in enumerate(indices):
             track = self.live[i]
+            heading = vehicle_axis(track.box) if axes is not None else None
             position = track.state[:3]
             if dormant and np.linalg.norm(track.state[3:]) < .5:
                 position = track.anchor
@@ -158,6 +198,8 @@ class FusionTracker:
                 if dormant and np.max(np.abs(size_error)) > .35:
                     continue
                 costs[row, j] = d2 + 2. * (size_error @ size_error) + np.linalg.slogdet(innovation)[1]
+                if heading is not None and axes[j] is not None:
+                    costs[row, j] += self.policy.heading_cost * (1. - (heading @ axes[j]) ** 2)
         matched, used = set(), set()
         for row, j in zip(*linear_sum_assignment(costs)):
             if costs[row, j] < 1.e6:
@@ -185,8 +227,8 @@ class FusionTracker:
         if tentative and births:
             _, births = self.associate_lidar(tentative, births)
         for box in births:
-            self.live.append(CuboidTrack(f"track-{self.next_id}", box, stamp))
+            self.live.append(CuboidTrack(f"track-{self.next_id}", box, stamp, self.policy))
             self.next_id += 1
         return [t.output() for t in self.live if t.confirmed and (t.last_lidar == stamp or
-                (t.hits >= 2 and (stamp - t.last_lidar <= 800_000_000 or
+                (t.hits >= 2 and (stamp - t.last_lidar <= self.policy.coast_s * 1.e9 or
                                  (t.last_camera is not None and stamp - t.last_camera < 150_000_000))))]
