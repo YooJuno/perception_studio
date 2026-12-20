@@ -281,6 +281,22 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     SameLineIfFits("Model boxes");
     ImGui::Checkbox("Model boxes", &image_boxes_);
   }
+  if (controls && prediction && (details_ || prediction->review_alignment)) {
+    const auto alignment = prediction->alignment.find(camera.channel);
+    if (prediction->review_alignment) {
+      ImGui::TextColored({1.f, .72f, .37f, 1.f}, "Check camera alignment");
+      ImGui::SetItemTooltip("Several cameras show a persistent horizontal shift. Inspect calibration and timing.");
+    }
+    if (details_ && alignment != prediction->alignment.end()) {
+      const auto& stats = alignment->second;
+      if (stats.scans >= 2)
+        ImGui::TextDisabled("Box offset  H %+.2f°  V %+.2f°  ·  %zu pairs  ·  IoU %.2f",
+                            stats.horizontal, stats.vertical, stats.pairs, stats.iou);
+      else ImGui::TextDisabled("Box offset  ·  Too few observations");
+      ImGui::SetItemTooltip("Projected LiDAR center minus camera detection center over the last five scans.\n"
+                            "Positive values point right or down. Timing and detection errors also affect the offset.");
+    }
+  }
   if (reload && controls && !details_ && !mount_only_) Select(frame);
   if (image_points_ && (!controls || details_ || mount_only_)) {
     const bool mount_available = MountCalibration(frame, camera) != nullptr;

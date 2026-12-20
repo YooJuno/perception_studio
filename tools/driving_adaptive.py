@@ -9,6 +9,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_offline
+    from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
     from .fusion_scores import load_weights, rescore, WEIGHTS
@@ -17,6 +18,7 @@ if __package__:
     from .perception_data import rotation_xyzw
 else:
     import fusion_offline
+    from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_recovery import recover
     from fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
     from fusion_scores import load_weights, rescore, WEIGHTS
@@ -40,6 +42,8 @@ class AdaptiveSceneTracker:
         if offline:
             self.published, self.tentative = [], []
             self.provenance["refinement_sha256"] = sha256(Path(fusion_offline.__file__).read_bytes()).hexdigest()
+        self.monitor = AlignmentMonitor()
+        self.alignment = None
         self.pending = []
         self.paths = {}
         self.scene = self.stamp = None
@@ -50,6 +54,7 @@ class AdaptiveSceneTracker:
             raise ValueError("Adaptive fusion requires one ordered scene")
         world = np.asarray(frame["world_from_lidar"])
         views = [dict(camera, detections=objects) for camera, objects in zip(cameras, detections, strict=True)]
+        self.alignment = self.monitor.update(stamp, correspondences(boxes, views))
         # A view can be paired with a LiDAR sweep while its bearing belongs
         # just after the scan. Defer the EKF event until the next update.
         events = self.pending + [(camera, world) for camera in views]

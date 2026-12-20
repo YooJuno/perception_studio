@@ -215,6 +215,66 @@ void DrawRegressionTimeline()
   ImGui::EndTable();
 }
 
+void DrawAlignment(const Json& totals)
+{
+  if (!totals.contains("yaw") || !totals.at("yaw").contains("alignment")) return;
+  const auto& a = totals.at("normal").at("alignment");
+  const auto& b = totals.at("yaw").at("alignment");
+  if (a.size() != dialog.indices.size() || b.size() != a.size()) return;
+  const auto flagged = std::count_if(b.begin(), b.end(), [](const Json& frame) { return frame.value("review", false); });
+  if (!ImGui::TreeNode("##AlignmentReview", "Camera alignment  ·  %td flagged in yaw replay", flagged)) return;
+  ImGui::TextWrapped("Select a frame to compare tracks. Amber marks persistent shifts across cameras. Gray means too few matches.");
+  if (ImGui::BeginTable("##AlignmentTimeline", 2)) {
+    ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed, 80.f);
+    ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch);
+    for (const bool nominal : {true, false}) {
+      const auto& trace = nominal ? a : b;
+      const char* label = nominal ? "Normal" : "Yaw";
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(label);
+      ImGui::TableNextColumn();
+      const auto start = ImGui::GetCursorScreenPos();
+      const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+      const float height = ImGui::GetTextLineHeight() + 3.f;
+      const float step = width / static_cast<float>(trace.size());
+      ImGui::InvisibleButton(label, {width, height});
+      const int hover = ImGui::IsItemHovered()
+        ? std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - start.x) / step), 0, dialog.frames - 1) : -1;
+      for (int i = 0; i < dialog.frames; ++i) {
+        const auto& row = trace.at(i);
+        const bool measured = row.at("horizontal_deg").is_number();
+        auto color = measured ? IM_COL32(44, 122, 145, 255) : ImGui::GetColorU32(ImGuiCol_FrameBg);
+        if (row.at("review").get<bool>()) color = IM_COL32(242, 168, 75, 255);
+        if (i == hover) color = ImGui::GetColorU32(ImGuiCol_CheckMark);
+        const float x = start.x + i * step;
+        ImGui::GetWindowDrawList()->AddRectFilled({x, start.y}, {x + step - std::min(1.5f, .1f * step), start.y + height}, color, 1.f);
+        if (i != hover) continue;
+        const bool clicked = ImGui::IsItemClicked();
+        if (ImGui::BeginTooltip()) {
+          ImGui::Text("%s · Frame %d", label, i + 1);
+          if (measured)
+            ImGui::Text("Horizontal offset  %+.2f°  ·  %zu cameras", row.at("horizontal_deg").get<double>(),
+                        row.at("channels").get<std::size_t>());
+          else ImGui::TextDisabled("Too few views for a multi-camera check");
+          for (const auto& [camera, item] : row.at("views").items()) {
+            if (item.at("scans").get<int>() < 2) continue;
+            ImGui::Text("%s  %+.2f°  ·  %zu pairs", camera.c_str(), item.at("horizontal_deg").get<double>(),
+                        item.at("pairs").get<std::size_t>());
+          }
+          ImGui::EndTooltip();
+        }
+        if (clicked) {
+          try { ViewTracks(nominal ? "normal" : "yaw", label, static_cast<std::size_t>(i)); }
+          catch (const std::exception& problem) { dialog.error = problem.what(); }
+        }
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::TreePop();
+}
+
 void DrawResults()
 {
   const auto& totals = dialog.result.at("totals");
@@ -308,6 +368,7 @@ void DrawResults()
     ImGui::TextWrapped("Review compares fusion with LiDAR, then each fault with fusion. p95 excludes inference.");
   }
   const auto count = dialog.result.at("cases").size();
+  if (tracked) DrawAlignment(totals);
   if (tracked && count) DrawRegressionTimeline();
   if (!count) ImGui::TextDisabled("No frame-level regressions.");
   else {

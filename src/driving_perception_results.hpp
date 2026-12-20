@@ -5,6 +5,8 @@
 
 #include <lidar_viewer/training_job.hpp>
 
+#include <map>
+
 namespace perception {
 enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini, OfflineMini };
 const char* DrivingCameraModelLabel(DrivingCameraModel model);
@@ -30,7 +32,14 @@ struct DrivingObject {
   bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{};
 };
 
+struct DrivingCameraAlignment {
+  std::size_t pairs{}, scans{};
+  double horizontal{}, vertical{}, iou{};
+};
+
 struct DrivingFrameResult {
+  std::map<std::string, DrivingCameraAlignment> alignment;
+  bool review_alignment{};
   std::vector<DrivingObject> objects;
   std::size_t lidar_points{}, camera_views{}, camera_cache_hits{};
   double processing_ms{}, lidar_ms{};

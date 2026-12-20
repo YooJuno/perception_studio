@@ -14,6 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_identity, fusion_routing
+    from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_inputs import native_boxes, paired_boxes
     from .fusion_recovery import recover, scan_points
@@ -29,6 +30,7 @@ if __package__:
 else:
     import fusion_identity
     import fusion_routing
+    from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_offline import refine
     from fusion_inputs import native_boxes, paired_boxes
     from fusion_recovery import recover, scan_points
@@ -229,6 +231,16 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                         replay_p95_ms=float(np.percentile(times, 95)))
 
 
+def alignment_trace(frames, detections, settings, mode):
+    """Compare accepted inputs outside the timed tracking loop. No access to labels."""
+    _, inputs = timeline(frames, mode, settings, False)
+    monitor = AlignmentMonitor()
+    trace = []
+    for frame, boxes, (cameras, _) in zip(frames, detections, inputs, strict=True):
+        trace.append(monitor.update(frame["timestamp_ns"], correspondences(boxes, cameras)))
+    return trace
+
+
 def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy(), *, recovery=False, routing=None, offline=False):
     modes = ["lidar", "normal", *FAULTS]
     if "fusion" not in streams:
@@ -242,6 +254,8 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
         progress(0, len(frames))
         rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy,
                                     recovery=recovery, routing=routing, progress=progress, offline=offline)
+        if "fusion" not in streams and mode in ("normal", "yaw"):
+            totals[mode]["alignment"] = alignment_trace(frames, streams["lidar"], settings, mode)
         runs[mode] = rows
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
             if mode in FAULTS or mode == "normal":

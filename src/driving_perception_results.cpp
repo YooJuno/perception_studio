@@ -88,7 +88,8 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   }
   if (mini) {
     for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py",
-                               "fusion_recovery.py", "fusion_scores.py", "fusion_visibility.py", "fusion_motion_mini.json",
+                               "fusion_recovery.py", "fusion_scores.py", "fusion_visibility.py", "fusion_alignment.py",
+                               "fusion_motion_mini.json",
                                "fusion_scores.json", "fusion_routing.json", "camera_cuboid_projection.py"})
       append(ToolsDirectory() / source);
   }
@@ -306,6 +307,23 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
   if (result.camera_cache_hits > result.camera_views) throw std::runtime_error("Invalid cached camera count.");
   result.lidar_ms = Number(data, "lidar_ms", 0, 1.e8);
   result.processing_ms = Number(data, "processing_ms", 0, 1.e8);
+  if (data.contains("alignment")) {
+    const auto& stats = data.at("alignment");
+    result.review_alignment = stats.at("review").get<bool>();
+    for (const auto& [channel, entry] : stats.at("views").items()) {
+      DrivingCameraAlignment item;
+      item.pairs = entry.at("pairs").get<std::size_t>();
+      item.scans = entry.at("scans").get<std::size_t>();
+      if (item.scans > 5 || item.scans > item.pairs || item.pairs > 5 * 4096 || (!!item.scans != !!item.pairs))
+        throw std::runtime_error("Invalid calibration observation counts.");
+      if (item.pairs) {
+        item.horizontal = Number(entry, "horizontal_deg", -180., 180.);
+        item.vertical = Number(entry, "vertical_deg", -180., 180.);
+        item.iou = Number(entry, "iou", 0., 1.);
+      }
+      result.alignment.emplace(channel, item);
+    }
+  }
   std::set<std::string> ids;
   for (const auto& row : data.at("objects")) {
     DrivingObject track;

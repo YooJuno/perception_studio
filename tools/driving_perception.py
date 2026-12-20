@@ -419,6 +419,8 @@ def run(args):
                                   lidar_points=raw["point_count"], camera_views=len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
                                   processing_ms=(perf_counter() - started) * 1000.)
+                if adaptive:
+                    frame_data["alignment"] = tracker.alignment
                 if offline:
                     buffered.append(frame_data)
                 else:

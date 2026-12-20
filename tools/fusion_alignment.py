@@ -1,0 +1,109 @@
+"""Monitor cross-sensor detection alignment without labels, tracks or a nominal transform."""
+from collections import defaultdict, deque
+from statistics import median
+
+import numpy as np
+from scipy.optimize import linear_sum_assignment
+
+if __package__:
+    from .camera_confirmation import overlap
+    from .fusion_scores import category
+    from .perception_data import box_corners
+else:
+    from camera_confirmation import overlap
+    from fusion_scores import category
+    from perception_data import box_corners
+
+
+CATEGORIES = ("car", "truck", "bus", "pedestrian")
+WINDOW = 5
+
+
+def camera_pairs(camera, boxes, corners):
+    """MiCaDe §4.1–2. Keep one-to-one matches, even at reduced IoU under drift."""
+    images = [d for d in camera["detections"] if category(d) in CATEGORIES and d["confidence"] >= .35]
+    if not boxes or not images:
+        return []
+    transform = np.asarray(camera["T_camera_source"])
+    xyz = corners @ transform[:3, :3].T + transform[:3, 3]
+    valid = np.flatnonzero(xyz[:, :, 2].min(axis=1) > 1.)
+    if not len(valid):
+        return []
+    k = np.asarray(camera["K"])
+    pixels = xyz[valid] @ k.T
+    pixels = pixels[:, :, :2] / pixels[:, :, 2:]
+    # Clipping a projected extent can shift its apparent center by many pixels.
+    inside = np.all((pixels >= 2.) & (pixels < np.asarray(camera["image_size"]) - 2.), axis=(1, 2))
+    valid, pixels = valid[inside], pixels[inside]
+    if not len(valid):
+        return []
+    bounds = np.column_stack((pixels.min(axis=1), pixels.max(axis=1)))
+    scores = np.zeros((len(valid), len(images)))
+    for i, index in enumerate(valid):
+        for j, obj in enumerate(images):
+            if category(boxes[index]) == category(obj):
+                scores[i, j] = overlap(bounds[i], obj["bbox_xyxy"])
+    samples = []
+    for i, j in zip(*linear_sum_assignment(scores, maximize=True)):
+        index = valid[i]
+        if scores[i, j] < .15 or xyz[index, :, 2].mean() <= 5.:
+            continue
+        projected = bounds[i]
+        image = np.asarray(images[j]["bbox_xyxy"])
+        size = image[2:] - image[:2]
+        if (size < 4.).any() or (image[:2] < 2.).any() or (image[2:] >= np.asarray(camera["image_size"]) - 2.).any():
+            continue
+        ratio = size / np.maximum(.001, projected[2:] - projected[:2])
+        if not (.45 < ratio[0] < 1.8 and .45 < ratio[1] < 1.8):
+            continue
+        def bearing(rect):
+            return np.arctan(((rect[:2] + rect[2:]) * .5 - k[:2, 2]) / np.diag(k)[:2])
+        dx, dy = np.rad2deg(bearing(projected) - bearing(image))
+        samples.append((float(dx), float(dy), float(scores[i, j])))
+    return samples
+
+
+def correspondences(boxes, cameras):
+    selected = [b for b in boxes if category(b) in CATEGORIES and b["confidence"] >= .35]
+    corners = np.asarray([box_corners(b) for b in selected])
+    return {c["camera_id"]: camera_pairs(c, selected, corners) for c in cameras}
+
+
+class AlignmentMonitor:
+    """Robust multi-view consensus over recent scans. Each camera has one vote."""
+    def __init__(self):
+        self.window = deque(maxlen=WINDOW)
+        self.last = None
+        self.streak = 0
+
+    def update(self, stamp, pairs):
+        if self.last is not None and not 0 < stamp - self.last <= 800_000_000:
+            self.window.clear()
+            self.streak = 0
+        self.last = stamp
+        self.window.append(pairs)
+        observations = defaultdict(list)
+        for frame in self.window:
+            for channel, rows in frame.items():
+                if rows:
+                    observations[channel].append(rows)
+        views, votes = {}, []
+        for channel in pairs:
+            groups = observations[channel]
+            summary = dict(pairs=sum(map(len, groups)), scans=len(groups))
+            if groups:
+                dx, dy, iou = [median(median(row[i] for row in group) for group in groups) for i in range(3)]
+                summary.update(horizontal_deg=dx, vertical_deg=dy, iou=iou)
+                if len(groups) >= 2:
+                    votes.append(dx)
+            views[channel] = summary
+        enough = len(votes) >= 3 and len(self.window) == WINDOW
+        shift = median(votes) if enough else None
+        direction = 1 if shift and shift > 0 else -1
+        agreeing = sum(value * direction > .35 for value in votes) if enough else 0
+        if enough and abs(shift) >= .60 and agreeing >= max(3, .75 * len(votes)):
+            self.streak = direction * (max(0, direction * self.streak) + 1)
+        else:
+            self.streak = 0
+        return dict(views=views, horizontal_deg=shift, channels=len(votes), agreeing=agreeing,
+                    review=abs(self.streak) >= 3)
