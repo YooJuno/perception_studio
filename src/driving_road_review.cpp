@@ -68,6 +68,29 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
       Require(object.range > 0 && object.range < 85 && object.cluster >= 3 && object.cluster <= object.returns &&
               height >= .45 && height <= 10. && std::abs(std::hypot(forward, left)-object.range) < .001);
     }
+    if (raw.contains("link")) {
+      const auto& link = raw.at("link");
+      auto& track = object.track;
+      track.id = link.at("id").get<std::size_t>();
+      track.count = link.at("count").get<std::size_t>();
+      track.position = link.at("position").get<std::size_t>();
+      track.measured = link.at("measured").get<std::size_t>();
+      track.source = link.at("source").get<std::string>();
+      if (link.contains("previous")) track.previous = link.at("previous").get<std::size_t>();
+      if (link.contains("next")) track.next = link.at("next").get<std::size_t>();
+      Require(track.id && track.count >= 3 && track.position && track.position <= track.count &&
+              track.measured <= track.count && bool(track.previous) == (track.position > 1) &&
+              bool(track.next) == (track.position < track.count) && (!track.previous || *track.previous < index) &&
+              (!track.next || *track.next > index) && std::none_of(layer.objects.begin(), layer.objects.end(),
+                [&](const RoadObject& other) { return other.track.id == track.id; }));
+      if (track.source != "bearing") {
+        Require((track.source == "lidar" && track.measured >= 2) || track.source == "triangulated");
+        track.point = link.at("ego_xyz").get<std::array<double, 3>>();
+        track.range = link.at("range_m").get<double>();
+        Require(track.range > 0. && track.range <= 160. && track.point[2] >= .25 && track.point[2] <= 12. &&
+                std::abs(std::hypot(track.point[0], track.point[1])-track.range) < .001);
+      }
+    }
     layer.objects.push_back(std::move(object));
   }
   std::size_t marked = 0;
@@ -129,6 +152,7 @@ void DrivingRoadReview::Reset()
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
+  selected_ = 0;
   status_.clear();
   enabled_ = false;
 }
@@ -152,6 +176,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
+  selected_ = 0;
 }
 
 void DrivingRoadReview::Poll()
@@ -175,6 +200,7 @@ void DrivingRoadReview::Poll()
         if (kind == "sign") sign_frames_.push_back(row.at("index").get<std::size_t>());
       }
     }
+    loaded_.reset(); // Previously opened frames now have their across-frame links.
     status_ = "Road review complete";
   }
 }
@@ -201,7 +227,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   SameLineIfFits("Road layers");
   ImGui::Checkbox("Road layers", &enabled_);
   ImGui::SetItemTooltip("Show lane markings, traffic light colors and sign candidates for the selected camera.");
-  if (!enabled_) return {};
+  if (!enabled_) { selected_ = 0; return {}; }
   const auto index = scene.frames.at(cursor);
   const auto& frame = scene.recording->frames.at(index);
   const bool same = !folder_.empty() && channel_ == channel;
@@ -225,6 +251,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
     }
   }
   if (channel_ != channel || folder_.empty()) {
+    selected_ = 0;
     loaded_.reset();
     layer_ = {};
     return {};
@@ -266,8 +293,39 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   next("Next line", trace_frames_, paint_);
   next("Next signal", signal_frames_, signals_);
   next("Next sign", sign_frames_, signs_);
+  if (jump) selected_ = 0;
+  if (selected_) {
+    const auto current = std::find_if(layer_.objects.begin(), layer_.objects.end(), [&](const RoadObject& item) {
+      return item.track.id == selected_ && (item.Signal() ? signals_ : signs_);
+    });
+    if (current == layer_.objects.end()) selected_ = 0;
+    else {
+      const auto& link = current->track;
+      ImGui::Text("%s #%zu · %zu / %zu", current->Signal() ? "Signal" : "Sign", link.id, link.position, link.count);
+      const auto step = [&](const char* label, std::optional<std::size_t> target) {
+        SameLineIfFits(label);
+        ImGui::BeginDisabled(!target);
+        if (ImGui::Button(label) && target) {
+          const auto it = std::lower_bound(scene.frames.begin(), scene.frames.end(), *target);
+          if (it != scene.frames.end() && *it == *target) jump = std::size_t(it - scene.frames.begin());
+        }
+        ImGui::EndDisabled();
+      };
+      step("Previous sighting", link.previous);
+      step("Next sighting", link.next);
+      SameLineIfFits("Clear selection");
+      if (ImGui::Button("Clear selection##Road")) selected_ = 0;
+      SameLineIfFits("Estimated from 100 views");
+      if (link.source == "triangulated") ImGui::TextDisabled("Triangulated · %.1f m", link.range);
+      else if (link.source == "lidar") ImGui::TextDisabled("LiDAR across %zu scans · %.1f m", link.measured, link.range);
+      else ImGui::TextDisabled("No stable 3D position");
+      ImGui::SetItemTooltip("Same stationary target across camera views. Range is relative to this frame.\n"
+                            "Colors are read separately in each frame. Missing frames are skipped.");
+    }
+  }
+  layer_.selected = selected_;
   if (jump) { loaded_.reset(); layer_ = {}; }
-  if (loaded_ && layer_.available) {
+  if (loaded_ && layer_.available && !selected_) {
     std::size_t returns = 0, lights = 0, ranged = 0;
     for (const auto& marking : layer_.paint) returns += marking.returns;
     for (const auto& object : layer_.objects) {
@@ -282,7 +340,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
       ImGui::SameLine();
       ImGui::TextDisabled("· %zu paint hit%s", returns, returns == 1 ? "" : "s");
     }
-    ImGui::SetItemTooltip("This frame has %zu boxes with a compact LiDAR cluster. Other boxes have no range.\n"
+    ImGui::SetItemTooltip("This frame has %zu boxes with a compact LiDAR cluster. Click a linked box to step through its observations.\n"
                           "Hover an image box for its evidence. Counts are observations in this frame.", ranged);
   }
   return jump;

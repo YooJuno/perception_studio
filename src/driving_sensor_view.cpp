@@ -229,6 +229,7 @@ void DrivingSensorView::Reset()
   projection_.clear();
   projection_shift_.reset();
   mount_only_ = false;
+  road_pick_ = 0;
   follow_context_ = false;
   follow_id_.clear();
   detail_index_.reset();
@@ -452,14 +453,18 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       if (b.x < low.x || b.y < low.y || a.x > high.x || a.y > high.y) continue;
       const auto color = RoadColor(hit);
       const bool hovered = ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(a, b);
-      draw->AddRect(a, b, color, 2.f, 0, hovered ? 2.8f : 1.8f);
+      const bool focused = hit.track.id && hit.track.id == road->selected;
+      if (hovered && hit.track.id && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) road_pick_ = hit.track.id;
+      if (focused) draw->AddRect({a.x-3.f, a.y-3.f}, {b.x+3.f, b.y+3.f}, IM_COL32_WHITE, 4.f, 0, 1.5f);
+      draw->AddRect(a, b, color, 2.f, 0, hovered || focused ? 2.8f : 1.8f);
       const char* title = !hit.Signal() ? "Sign ?" : hit.state == "unknown" ? "Signal ?" : hit.state.c_str();
       char text[64];
-      if (hit.cluster && !mount_only_) std::snprintf(text, sizeof(text), "%s · %.1f m", title, hit.range);
+      if (focused) std::snprintf(text, sizeof(text), "#%zu · %s", hit.track.id, title);
+      else if (hit.cluster && !mount_only_) std::snprintf(text, sizeof(text), "%s · %.1f m", title, hit.range);
       else std::snprintf(text, sizeof(text), "%s", title);
       const auto size = ImGui::CalcTextSize(text);
       const ImVec2 pos{std::clamp(a.x, low.x, std::max(low.x, high.x-size.x-6.f)), std::max(low.y, a.y-size.y-5.f)};
-      if (hovered || std::none_of(labels.begin(), labels.end(), [&](ImVec2 other) {
+      if (hovered || focused || std::none_of(labels.begin(), labels.end(), [&](ImVec2 other) {
             return std::abs(other.x-pos.x) < 85.f && std::abs(other.y-pos.y) < size.y+4.f;
           })) {
         labels.push_back(pos);
@@ -474,7 +479,16 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
         } else ImGui::TextUnformatted("Sign type not classified");
         if (mount_only_) ImGui::TextDisabled("Return to motion alignment for range.");
         else if (hit.cluster) ImGui::Text("Box range · %.1f m · %zu of %zu returns", hit.range, hit.cluster, hit.returns);
-        else ImGui::TextDisabled("Camera only · %zu returns in box", hit.returns);
+        else ImGui::TextDisabled("No single-scan range · %zu returns in box", hit.returns);
+        if (hit.track.id) {
+          ImGui::Separator();
+          ImGui::Text("Track #%zu · sighting %zu of %zu", hit.track.id, hit.track.position, hit.track.count);
+          if (!mount_only_ && hit.track.source == "triangulated")
+            ImGui::Text("Triangulated · %.1f m from camera views", hit.track.range);
+          if (!mount_only_ && hit.track.source == "lidar")
+            ImGui::Text("LiDAR across %zu scans · %.1f m", hit.track.measured, hit.track.range);
+          if (!focused) ImGui::TextDisabled("Click to inspect this track");
+        }
         ImGui::EndTooltip();
       }
     }
@@ -522,7 +536,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     return;
   }
   const auto mouse = ImGui::GetIO().MousePos;
-  const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  const bool click = !road_pick_ && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   std::vector<std::array<float, 4>> captions;
   const bool isolate = !follow_id_.empty() && !follow_context_;
   if (details_ && !isolate && (object_class_.empty() || object_class_ == "pedestrian")) {
@@ -733,12 +747,20 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       }
     }
     for (const auto& hit : road->objects) {
-      if (!hit.cluster || (hit.Signal() ? !road->show_signals : !road->show_signs)) continue;
-      const auto& p = hit.position;
+      if (hit.Signal() ? !road->show_signals : !road->show_signs) continue;
+      const bool focus = hit.track.id && hit.track.id == road->selected && hit.track.range > 0.;
+      if (!hit.cluster && !focus) continue;
+      const auto& p = focus ? hit.track.point : hit.position;
       if (!visible(p[0], p[1])) continue;
       const auto point = screen(p[0], p[1]);
-      draw->AddCircleFilled(point, 4.f, RoadColor(hit));
-      draw->AddText({point.x+5.f, point.y-8.f}, RoadColor(hit), hit.Signal() ? "Light" : "Sign ?");
+      if (focus) {
+        draw->AddCircle(point, 6.f, RoadColor(hit), 12, 2.f);
+        draw->AddText({point.x+8.f, point.y-8.f}, RoadColor(hit),
+                      hit.track.source == "triangulated" ? "Triangulated" : "Multi-scan");
+      } else {
+        draw->AddCircleFilled(point, 4.f, RoadColor(hit));
+        draw->AddText({point.x+5.f, point.y-8.f}, RoadColor(hit), hit.Signal() ? "Light" : "Sign ?");
+      }
     }
   }
   draw->AddTriangleFilled({center.x, center.y - 10}, {center.x - 5, center.y + 5}, {center.x + 5, center.y + 5}, IM_COL32_WHITE);

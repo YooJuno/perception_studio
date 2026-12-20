@@ -8,7 +8,16 @@
 #include <string_view>
 
 namespace perception {
+struct RoadLink {
+  std::size_t id{}, position{}, count{}, measured{};
+  std::string source;
+  std::optional<std::size_t> previous, next;
+  std::array<double, 3> point{};
+  double range{};
+};
+
 struct RoadObject {
+  RoadLink track;
   std::string state;
   std::array<double, 4> bounds{};
   double score{}, state_score{}, range{};
@@ -32,6 +41,7 @@ struct RoadTrace {
 
 struct RoadObservation {
   std::string channel;
+  std::size_t selected{};
   std::vector<RoadPaint> paint;
   std::vector<RoadTrace> traces;
   std::vector<RoadObject> objects;
@@ -42,6 +52,7 @@ class DrivingRoadReview {
 public:
   void Reset();
   void Poll();
+  void Pick(std::size_t id) { selected_ = id; }
   std::optional<std::size_t> Controls(const DrivingSceneData& scene, const std::filesystem::path& root,
                                       std::size_t cursor, std::string_view channel);
   const RoadObservation* Layer() const;
@@ -55,6 +66,7 @@ private:
   std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_;
   std::optional<std::size_t> loaded_;
   RoadObservation layer_;
+  std::size_t selected_{};
   bool enabled_{}, signs_ = true, signals_ = true, paint_ = true;
 };
 }

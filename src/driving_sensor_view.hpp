@@ -22,10 +22,12 @@ public:
   void Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
   void DrawLayoutControls();
+  std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
   bool Details() const { return details_; }
   void DrawCalibrationPreview(const SessionFrame& frame);
 
 private:
+  std::size_t road_pick_{};
   int layout_{};
   bool details_{};
   struct PrefetchedFrame {

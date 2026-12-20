@@ -14,11 +14,13 @@ if __package__:
     from .driving_inference_cache import InferenceCache
     from .driving_perception import atomic_json, load_recording, read_points
     from .driving_road_geometry import fuse, project
+    from .driving_road_tracks import observations, write_links
 else:
     import driving_road_models as models
     from driving_inference_cache import InferenceCache
     from driving_perception import atomic_json, load_recording, read_points
     from driving_road_geometry import fuse, project
+    from driving_road_tracks import observations, write_links
 
 
 def encode(hits, masks):
@@ -90,6 +92,7 @@ def run(args):
     (output / "frames").mkdir(parents=True, exist_ok=False)
     counts = Counter()
     events = []
+    sights = []
     for n, frame in enumerate(frames[first:] + frames[:first]):
         result = analyze(frame, args.camera, cache, networks.infer, signature)
         atomic_json(output / "frames" / f"{frame['index']}.json", result)
@@ -104,12 +107,17 @@ def run(args):
             counts["ranged"] += "range_m" in hit
             if hit["kind"] == "signal":
                 counts[hit["state"]] += 1
+        if result["objects"]:
+            camera = next(c for c in frame["cameras"] if c["camera_id"] == args.camera)
+            sights.extend(observations(frame, camera, result["objects"]))
         kinds = {b["kind"] for b in result["objects"]}
         if result["traces"]:
             kinds.add("trace")
         if kinds:
             events.append(dict(index=frame["index"], kinds=sorted(kinds)))
         print(f"Road review {n+1}/{len(frames)}", flush=True)
+    print("Road review · linking observations", flush=True)
+    counts.update(write_links(output, sights, atomic_json))
     atomic_json(output / "report.json",
                 dict(type="RoadReview", schema_version=1, scene=args.scene, camera=args.camera, frames=len(frames),
                      counts=dict(counts), weights=weights, events=sorted(events, key=lambda r: r["index"])))

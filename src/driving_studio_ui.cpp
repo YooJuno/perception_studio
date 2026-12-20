@@ -1505,6 +1505,10 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
                 state.sensors.Draw(frame, state.result ? &*state.result : nullptr, state.selected,
                                    state.show_reference && state.reference ? &*state.reference : nullptr,
                                    state.comparison_result ? &*state.comparison_result : nullptr, state.road.Layer());
+                if (const auto road_pick = state.sensors.TakeRoadPick()) {
+                  state.playing = false;
+                  state.road.Pick(road_pick);
+                }
               }
             }
             const bool visible = ImGui::BeginChild("##PlaybackTransport", {0.f, transport_height}, ImGuiChildFlags_Borders);
