@@ -197,7 +197,7 @@ FailureQueue ReadFailureQueue(const fs::path& cache)
   std::map<fs::path, std::shared_ptr<const PreparedSession>> sessions;
   std::map<fs::path, std::string> manifest_digests;
   std::set<std::pair<fs::path, std::string>> scenes;
-  std::set<std::pair<fs::path, std::string>> detector_scenes;
+  std::set<std::pair<fs::path, std::string>> detector_scenes, compared_scenes;
   for (const auto& file : FindReports(cache)) {
     try {
       const auto bytes = ReadReport(file.path);
@@ -228,6 +228,15 @@ FailureQueue ReadFailureQueue(const fs::path& cache)
         if (digest.empty()) digest = ContentSha256(ReadReport(manifest, 128 * 1024 * 1024));
         if (report.at("prepared_sha256") != digest) throw std::runtime_error("The sensor fault recording changed.");
         auto cases = ReadSensorFaultCases(report, bytes, run, session, frames);
+        SavedComparison comparison{file.path, scene, report.value("pipeline", ""),
+            report.value("tracker_preset", ""), report.at("camera").get<std::string>(),
+            Count(report.at("first_frame")), Count(report.at("frame_count")), cases.size(), false,
+            report.value("frustum_recovery", false), report.value("sparse_recovery", false)};
+        // Reports arrive newest first. A clean run with no cases also supersedes
+        // the preceding run, without discarding any prior decisions.
+        comparison.latest = compared_scenes.insert(source).second;
+        for (auto& item : cases) item.sensor_fault->comparison_index = queue.comparisons.size();
+        queue.comparisons.push_back(std::move(comparison));
         queue.cases.insert(queue.cases.end(), std::make_move_iterator(cases.begin()), std::make_move_iterator(cases.end()));
         scenes.insert(source);
         continue;

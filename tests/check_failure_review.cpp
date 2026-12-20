@@ -187,6 +187,21 @@ void CheckSensorFaultReports(const fs::path& root)
   Require(changes.size() == 1 && changes[0].previous_frame == 0 && changes[0].previous_id == "track-7" &&
           changes[0].current_id == "track-12" && changes[0].previous_still_visible,
           "Expected the selected object's earlier and current track numbers.");
+  const auto newer = root / "sensor-fault-ab" / "run2" / "result" / "summary.json";
+  auto clean = data;
+  clean["cases"] = Json::array();
+  clean["tracker_preset"] = "mini";
+  clean["frustum_recovery"] = clean["sparse_recovery"] = true;
+  Write(newer, clean.dump());
+  fs::last_write_time(newer, fs::last_write_time(report) + std::chrono::seconds(5));
+  const auto history = ReadFailureQueue(cache);
+  Require(history.comparisons.size() == 2 && history.comparisons.front().latest &&
+          !history.comparisons.back().latest && history.comparisons.front().cases == 0 &&
+          history.comparisons.front().tracker == "mini" && history.comparisons.front().sparse &&
+          history.cases.size() == tracked.cases.size() && history.cases[0].sensor_fault->comparison_index == 1 &&
+          history.cases[0].id == tracked.cases[0].id,
+          "A clean comparison must remain selectable without reviving old cases or resetting their identity.");
+  fs::remove(newer);
   auto invalid = data;
   invalid["cases"][1]["track_transitions"]["car-1"]["current_id"] = "track-7";
   Write(report, invalid.dump());

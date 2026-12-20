@@ -21,6 +21,7 @@ struct SensorFaultComparison {
   std::size_t delay_ms{};
   bool tracked{};
   std::vector<TrackTransition> transitions{};
+  std::size_t comparison_index{};
 };
 
 struct FailureCase {
@@ -35,9 +36,17 @@ struct FailureCase {
   std::optional<SensorFaultComparison> sensor_fault;
 };
 
+struct SavedComparison {
+  std::filesystem::path report;
+  std::string scene, pipeline, tracker, camera;
+  std::size_t first{}, length{}, cases{};
+  bool latest{}, recovery{}, sparse{};
+};
+
 struct FailureQueue {
   std::vector<FailureCase> cases;
   std::size_t scenes{}, skipped_reports{};
+  std::vector<SavedComparison> comparisons;
 };
 
 const char* FailureKindLabel(FailureKind kind);
