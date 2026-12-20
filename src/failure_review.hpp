@@ -8,12 +8,19 @@ namespace perception {
 enum class FailureKind { Missed, FalsePositive, IdSwitch, TrackGap };
 enum class FailureStatus { Pending, NeedsCorrection, Reviewed };
 
+struct TrackTransition {
+  std::string category, previous_id, current_id;
+  std::size_t previous_frame;
+  bool previous_still_visible;
+};
+
 struct SensorFaultComparison {
   std::string mode, camera;
   std::size_t normal, fault, first, length;
   double yaw_deg;
   std::size_t delay_ms{};
   bool tracked{};
+  std::vector<TrackTransition> transitions{};
 };
 
 struct FailureCase {

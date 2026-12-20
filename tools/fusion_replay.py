@@ -82,6 +82,7 @@ class SceneMetrics:
         self.last = {}
         self.previous = {}
         self.gaps = set()
+        self.transitions = {}
         self.totals = Counter(dict.fromkeys(METRICS, 0))
 
     def score(self, frame, targets, detected, tracks):
@@ -95,6 +96,9 @@ class SceneMetrics:
         _, _, pairs = match_centers(targets, estimates, self.previous)
         current = {targets[i]["id"]: estimates[j]["id"] for i, j in pairs}
         switches, recovered = {}, {}
+        self.transitions = {}
+        visible_ids = {box["id"] for box in estimates}
+        categories = {target["id"]: target["kind"] for target in targets}
         for gt, identity in current.items():
             if gt in self.last:
                 previous, token = self.last[gt]
@@ -102,6 +106,9 @@ class SceneMetrics:
                     switches[gt] = token
                 if gt in self.gaps:
                     recovered[gt] = token
+                if gt in switches or gt in recovered:
+                    self.transitions[gt] = dict(category=categories[gt], previous_id=previous,
+                                                current_id=identity, previous_still_visible=previous in visible_ids)
             self.last[gt] = identity, frame["frame"]
         present = {t["id"] for t in targets}
         self.gaps = (self.last.keys() & present) - current.keys()
@@ -112,7 +119,7 @@ class SceneMetrics:
         return scores
 
 
-def compare_events(frame, mode, baseline, actual):
+def compare_events(frame, mode, baseline, actual, transitions):
     for key, events in actual.items():
         before = baseline[key]
         if len(events) <= len(before):
@@ -122,6 +129,7 @@ def compare_events(frame, mode, baseline, actual):
                    normal=len(before), fault=len(events), new_ids=added)
         if key in ("id_switch", "track_gap"):
             row["previous_frames"] = {obj: events[obj] for obj in added}
+            row["track_transitions"] = {obj: transitions[obj] for obj in added}
         yield row
 
 
@@ -203,6 +211,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         times[i] += (perf_counter_ns() - start) / 1.e6
     for frame, targets, row in zip(frames, truth, output, strict=True):
         row["events"] = metrics.score(frame, targets, row["detected"], row["tracks"])
+        row["transitions"] = metrics.transitions
     restored = sum(bool(box.get("frustum")) for row in output for box in row["detected"])
     return output, dict(metrics.totals, camera_updates=tracker.camera_updates, recovered_boxes=restored,
                         lidar_frames=sum(row["source"] == "lidar" for row in output),
@@ -221,7 +230,8 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
             if mode in FAULTS or mode == "normal":
                 reference = "lidar" if mode == "normal" else "normal"
-                cases.extend(compare_events(frame, mode, runs[reference][i]["events"], row["events"]))
+                cases.extend(compare_events(frame, mode, runs[reference][i]["events"], row["events"],
+                                            row["transitions"]))
             if mode != "confirmed":
                 save_tracks(folder / mode, frame, row["tracks"], model)
     records = []

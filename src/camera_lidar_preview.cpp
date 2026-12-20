@@ -44,6 +44,7 @@
 namespace perception {
 namespace {
 constexpr char Title[] = "Camera + LiDAR";
+constexpr ImU32 FocusTrackColor = IM_COL32(168, 242, 101, 255);
 
 struct ReferenceBoxPreview {
   ReviewBox box;
@@ -64,6 +65,7 @@ struct ProjectedBox {
   std::optional<ReferenceBoxPreview> reference;
   bool dataset_annotation{};
   std::optional<std::vector<std::size_t>> views;
+  bool focused{};
 };
 
 enum class ComparisonSource { Lidar, Fusion, Camera, Candidate, Dataset };
@@ -195,7 +197,7 @@ struct CameraLidarPreview {
   std::filesystem::path bundled_labels;
   std::filesystem::path failure_predictions, failure_reference, failure_baseline;
   bool failure_review{};
-  std::string failure_notice;
+  std::string failure_notice, failure_focus;
   std::function<void()> edit_failure_labels;
   std::size_t failure_frame_index{};
   bool show_failure_predictions{}, show_failure_reference{}, show_failure_baseline{};
@@ -822,11 +824,12 @@ void RefreshBoxes(CameraLidarPreview& state)
   const ReviewCamera view{camera, *camera.geometry, "session_calibration"};
   const auto add = [&](const ReviewBox& box, std::optional<double> score, ImU32 color, const char* outcome,
                        std::optional<FusionCameraEvidence> match = {},
-                       std::optional<ReferenceBoxPreview> reference = {}, bool dataset_annotation = false) {
+                       std::optional<ReferenceBoxPreview> reference = {}, bool dataset_annotation = false,
+                       bool focused = false) {
     if (auto projection = ProjectReviewBox(box, view); projection && !projection->edges.empty()) {
       const auto& p = box.center;
       state.boxes.push_back({std::move(*projection),box,score,color,outcome,std::hypot(p[0],p[1],p[2]),{},
-                             std::move(match),std::move(reference),dataset_annotation,{}});
+                             std::move(match),std::move(reference),dataset_annotation,{},focused});
     }
   };
   const auto camera_match = [&](const FusionBox& box) -> std::optional<FusionCameraEvidence> {
@@ -850,7 +853,11 @@ void RefreshBoxes(CameraLidarPreview& state)
       if (!visible || root.empty()) return;
       try {
         const auto saved = LoadLabelReview(state.frame, root, false);
-        for (const auto& box : saved.boxes) add(box, {}, color, label);
+        for (const auto& box : saved.boxes) {
+          const bool focus = root == state.failure_predictions && !state.failure_focus.empty() &&
+                             box.id == state.failure_focus;
+          add(box, {}, focus ? FocusTrackColor : color, label, {}, {}, false, focus);
+        }
       } catch (const std::exception& problem) {
         if (!state.boxes_error.empty()) state.boxes_error += "\n";
         state.boxes_error += problem.what();
@@ -860,6 +867,9 @@ void RefreshBoxes(CameraLidarPreview& state)
     layer(state.failure_predictions, state.show_failure_predictions, SourceColor(ComparisonSource::Lidar),
           state.failure_baseline.empty() ? "Detector box" : "B track");
     layer(state.failure_reference, state.show_failure_reference, SourceColor(ComparisonSource::Dataset), "Dataset box");
+    if (!state.failure_focus.empty())
+      std::stable_partition(state.boxes.begin(), state.boxes.end(),
+                            [](const auto& box) { return box.focused; });
     return;
   }
 
@@ -1632,7 +1642,7 @@ void DrawBoxes(CameraLidarPreview& state, ImDrawList& draw, ImVec2 origin, float
     }
   };
   for (auto& box : state.boxes) {
-    outline(box.image,box.color,thickness);
+    outline(box.image,box.color,box.focused ? thickness + 2.f : thickness);
     if (box.source.id == state.highlighted_box) outline(box.image,IM_COL32(245,248,253,255),2.5f);
     if (inspect) {
       const auto& b = box.image.bounds;
@@ -2373,7 +2383,8 @@ void OpenCameraLidarTimingReview(std::shared_ptr<const PreparedSession> session,
 void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std::size_t frame_index,
                            const std::filesystem::path& predictions, bool show_reference,
                            std::function<void()> edit_labels,
-                           std::string_view preferred_camera, std::string_view notice, const std::filesystem::path& baseline)
+                           std::string_view preferred_camera, std::string_view notice, const std::filesystem::path& baseline,
+                           std::string_view focus)
 {
   if (!baseline.empty()) {
     // A/B outputs belong to one scene. Navigation and frame numbers follow that scene.
@@ -2390,6 +2401,31 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
     session = std::move(scoped);
   }
   const auto reference = LocalSessionLabels(*session);
+  if (!focus.empty() && !predictions.empty()) {
+    const auto& capture = session->frames.at(frame_index);
+    const auto labels = LoadLabelReview(capture, predictions, false);
+    const auto found = std::find_if(labels.boxes.begin(), labels.boxes.end(),
+                                    [&](const auto& box) { return box.id == focus; });
+    if (found != labels.boxes.end()) {
+      // Prefer the affected camera when it shows a comparable view. A sliver
+      // at the edge of a wide-angle frame is rarely useful for identity review.
+      double best = 0., requested_area = 0.;
+      const auto requested = preferred_camera;
+      for (const auto& camera : capture.cameras) {
+        if (!AvailableCamera(camera)) continue;
+        const auto projection = ProjectReviewBox(*found, {camera, *camera.geometry, "session_calibration"});
+        if (!projection || projection->edges.empty()) continue;
+        const auto& b = projection->bounds;
+        const auto area = (b[2] - b[0]) * (b[3] - b[1]);
+        if (requested == camera.channel) requested_area = area;
+        if (area > best) {
+          preferred_camera = camera.channel;
+          best = area;
+        }
+      }
+      if (requested_area > 0. && requested_area >= .75 * best) preferred_camera = requested;
+    }
+  }
   OpenCameraLidarPreview(std::move(session), frame_index, preferred_camera);
   preview->failure_predictions = predictions;
   preview->failure_baseline = baseline;
@@ -2397,6 +2433,7 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   preview->failure_reference = reference;
   preview->failure_review = true;
   preview->failure_notice = notice;
+  preview->failure_focus = focus;
   preview->edit_failure_labels = std::move(edit_labels);
   preview->failure_frame_index = frame_index;
   preview->report.reset();
@@ -2404,8 +2441,8 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   preview->issue.reset();
   preview->show_road = preview->show_bev = false;
   preview->show_failure_predictions = !baseline.empty() || !show_reference || reference.empty();
-  preview->show_failure_reference = show_reference && !reference.empty();
-  preview->show_points = true;
+  preview->show_failure_reference = focus.empty() && show_reference && !reference.empty();
+  preview->show_points = focus.empty();
   preview->show_image_labels = false;
   preview->show_boxes = true;
   preview->project_boxes = true;
@@ -2424,7 +2461,16 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   if (std::exchange(state.open, false)) OpenWorkspacePage(Title);
   const bool fusion_view = state.results && state.results->fusion;
   if (!BeginWorkspacePage(Title)) return;
-  if (!state.failure_notice.empty()) ImGui::TextWrapped("%s", state.failure_notice.c_str());
+  if (!state.failure_notice.empty()) {
+    std::string notice = state.failure_notice;
+    if (!state.failure_focus.empty()) {
+      notice += "    Selected B track: " + state.failure_focus;
+      if (!state.show_failure_predictions) notice += " (B tracks hidden)";
+      else if (std::none_of(state.boxes.begin(), state.boxes.end(), [](const auto& box) { return box.focused; }))
+        notice += " (outside this view or missing)";
+    }
+    ImGui::TextWrapped("%s", notice.c_str());
+  }
 
   if (auto selected = std::exchange(state.selected_box_camera,{})) {
     state.preferred_camera = state.frame.cameras.at(selected->index).channel;

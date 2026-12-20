@@ -147,18 +147,34 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     else throw std::runtime_error("Invalid replay metric.");
     if (!seen.emplace(frame, mode, issue).second) throw std::runtime_error("Repeated sensor fault case.");
     std::optional<std::size_t> previous;
+    SensorFaultComparison comparison{mode, camera, normal, fault, first, length, yaw, delay, tracked};
     if (issue == FailureKind::IdSwitch || issue == FailureKind::TrackGap) {
       const auto& earlier = row.at("previous_frames");
       if (!earlier.is_object() || earlier.empty()) throw std::runtime_error("Missing prior track observations.");
-      for (const auto& entry : earlier) {
+      const auto details = row.find("track_transitions");
+      if (details != row.end() && (!tracked || !details->is_object() || details->size() != earlier.size() ||
+                                   earlier.size() > fault || earlier.size() < fault - normal))
+        throw std::runtime_error("Mismatched track transitions.");
+      for (const auto& [object, entry] : earlier.items()) {
         const auto index = frames.at(entry.get<std::string>());
         if (index >= frame) throw std::runtime_error("Sensor fault tracking frames are out of order.");
         if (!previous || index > *previous) previous = index;
+        if (details == row.end()) continue;  // Older reports only store frame references.
+        const auto& detail = details->at(object);
+        TrackTransition transition{detail.at("category").get<std::string>(),
+                                   detail.at("previous_id").get<std::string>(),
+                                   detail.at("current_id").get<std::string>(), index,
+                                   detail.at("previous_still_visible").get<bool>()};
+        if (object.empty() || (transition.category != "car" && transition.category != "person") ||
+            transition.previous_id.empty() || transition.current_id.empty() ||
+            (issue == FailureKind::IdSwitch && transition.previous_id == transition.current_id))
+          throw std::runtime_error("Invalid track transition.");
+        comparison.transitions.push_back(std::move(transition));
       }
     }
     const auto id = ContentSha256(Json::array({run.u8string(), revision, row}).dump());
     cases.push_back({id, session, run, model, issue, frame, fault - normal, previous, {}, {}, {},
-                     SensorFaultComparison{mode, camera, normal, fault, first, length, yaw, delay, tracked}});
+                     std::move(comparison)});
   }
   return cases;
 }

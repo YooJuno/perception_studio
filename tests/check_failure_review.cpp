@@ -170,6 +170,9 @@ void CheckSensorFaultReports(const fs::path& root)
           "Expected metric deltas and the exact recorded frame for each case.");
   data["pipeline"] = "adaptive";
   data["delay_ms"] = 180;
+  data["cases"][1]["track_transitions"] = {
+    {"car-1", {{"category", "car"}, {"previous_id", "track-7"}, {"current_id", "track-12"},
+                {"previous_still_visible", true}}}};
   data["cases"].push_back({{"frame", "new"}, {"timestamp_ns", 20}, {"mode", "delay"},
                            {"kind", "track_gap"}, {"normal", 0}, {"fault", 1}, {"previous_frames", {{"car-1", "old"}}}});
   data["cases"].push_back({{"frame", "old"}, {"timestamp_ns", 10}, {"mode", "normal"},
@@ -180,6 +183,15 @@ void CheckSensorFaultReports(const fs::path& root)
           tracked.cases[3].sensor_fault->delay_ms == 180 && tracked.cases[3].sensor_fault->tracked &&
           tracked.cases[3].kind == FailureKind::TrackGap && tracked.cases[1].kind == FailureKind::FalsePositive,
           "Expected delayed recovery and LiDAR baseline comparisons.");
+  const auto& changes = tracked.cases[2].sensor_fault->transitions;
+  Require(changes.size() == 1 && changes[0].previous_frame == 0 && changes[0].previous_id == "track-7" &&
+          changes[0].current_id == "track-12" && changes[0].previous_still_visible,
+          "Expected the selected object's earlier and current track numbers.");
+  auto invalid = data;
+  invalid["cases"][1]["track_transitions"]["car-1"]["current_id"] = "track-7";
+  Write(report, invalid.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted identical IDs for an ID switch.");
+  Write(report, data.dump());
   Write(manifest, content + "\n");
   const auto stale = ReadFailureQueue(cache);
   Require(stale.cases.empty() && stale.skipped_reports == 1, "Changed recording left an openable stale comparison.");

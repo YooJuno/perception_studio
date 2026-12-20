@@ -134,6 +134,8 @@ class FusionReplayTests(unittest.TestCase):
                 case = next(c for c in summary["cases"] if c["kind"] == "id_switch" and c["mode"] == mode)
                 self.assertEqual(case["frame"], "scan-6")
                 self.assertEqual(case["previous_frames"], {"car-1": "scan-3"})
+                self.assertEqual(case["track_transitions"]["car-1"], dict(
+                    category="car", previous_id="track-1", current_id="track-2", previous_still_visible=False))
             labels = json.loads((result / "normal" / scene / "scan-6" / "scene.json").read_text())
             self.assertEqual(labels["boxes"][0]["id"], "track-1")
             detections, tracks = collect(manifest, [result], "dropout")

@@ -30,6 +30,7 @@ bool show{}, refresh{}, pending_only{};
 bool read_link{};
 int filter{}, input_filter{};
 std::string scene, selected, error;
+std::size_t selected_track{};
 fs::path report_filter;
 bool sensor_cases_only{};
 std::optional<std::size_t> linked_revision;
@@ -63,6 +64,14 @@ void EditLabels(const FailureCase& item)
                       [id = item.id] { ResumeCase(id); });
 }
 
+const TrackTransition* SelectedTransition(const FailureCase& item)
+{
+  if (!item.sensor_fault || item.sensor_fault->transitions.empty()) return nullptr;
+  const auto& transitions = item.sensor_fault->transitions;
+  if (selected_track >= transitions.size()) selected_track = 0;
+  return &transitions[selected_track];
+}
+
 void OpenFrame(const FailureCase& item, std::size_t frame)
 {
   const auto& capture = item.session->frames.at(frame);
@@ -88,9 +97,12 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
   } else if (frame == item.frame) {
     edit = [item] { EditLabels(item); };
   }
+  std::string_view focus;
+  if (const auto* track = SelectedTransition(item))
+    focus = frame == item.frame ? track->current_id : track->previous_id;
   OpenFailureCameraLidar(item.session, frame, predictions,
                          item.sensor_fault || item.kind == FailureKind::Missed,
-                         std::move(edit), camera, notice, baseline);
+                         std::move(edit), camera, notice, baseline, focus);
   error.clear();
 }
 
@@ -102,11 +114,11 @@ const char* VariantName(const std::string& mode)
   return "Yaw";
 }
 
-std::size_t FrameNumber(const FailureCase& item)
+std::size_t FrameNumber(const FailureCase& item, std::size_t index)
 {
-  if (!item.sensor_fault || !item.sensor_fault->tracked) return item.frame + 1;
+  if (!item.sensor_fault || !item.sensor_fault->tracked) return index + 1;
   const auto& frames = item.session->frames;
-  return std::count_if(frames.begin(), frames.begin() + item.frame + 1,
+  return std::count_if(frames.begin(), frames.begin() + index + 1,
                        [&](const auto& frame) { return frame.scene == frames[item.frame].scene; });
 }
 
@@ -126,6 +138,7 @@ void DrawCases()
       visible.push_back(i);
   }
   if (std::none_of(visible.begin(), visible.end(), [&](auto i){ return cases[i].id == selected; })) {
+    selected_track = 0;
     selected = visible.empty() ? "" : cases[visible.front()].id;
     read_link = true;
   }
@@ -155,13 +168,14 @@ void DrawCases()
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
       if (ImGui::Selectable(frame.scene.c_str(), selected == item.id, ImGuiSelectableFlags_SpanAllColumns)) {
+        if (selected != item.id) selected_track = 0;
         selected = item.id;
         read_link = true;
         try { OpenFrame(item, item.frame); }
         catch (const std::exception& problem) { error = problem.what(); }
       }
       ImGui::TableNextColumn();
-      ImGui::Text("%zu", FrameNumber(item));
+      ImGui::Text("%zu", FrameNumber(item, item.frame));
       ImGui::SetItemTooltip("%s", frame.token.c_str());
       ImGui::TableNextColumn();
       if (item.sensor_fault) {
@@ -180,6 +194,13 @@ void DrawCases()
   ImGui::EndTable();
 }
 
+std::string TransitionLabel(const FailureCase& item, const TrackTransition& track)
+{
+  const auto label = [](const std::string& id) { return id.rfind("track-", 0) == 0 ? "#" + id.substr(6) : id; };
+  return track.category + "  " + label(track.previous_id) + " to " + label(track.current_id) +
+         "    from frame " + std::to_string(FrameNumber(item, track.previous_frame));
+}
+
 void DrawSelection(const fs::path& cache)
 {
   const auto& cases = list.queue.cases;
@@ -196,7 +217,7 @@ void DrawSelection(const fs::path& cache)
   }
   auto& status = list.statuses[static_cast<std::size_t>(found - cases.begin())];
   ImGui::SeparatorText("Selected case");
-  ImGui::TextWrapped("%s · Frame %zu · %s · %s", frame.scene.c_str(), FrameNumber(item),
+  ImGui::TextWrapped("%s · Frame %zu · %s · %s", frame.scene.c_str(), FrameNumber(item, item.frame),
                      FailureKindLabel(item.kind), item.model.c_str());
   if (item.sensor_fault) {
     const auto& fault = *item.sensor_fault;
@@ -211,6 +232,29 @@ void DrawSelection(const fs::path& cache)
     else ImGui::Text("Normal %zu · With fault %zu (+%zu)", fault.normal, fault.fault, item.count);
   } else if (item.previous) ImGui::TextWrapped("%s · ID %s to %s", item.category.c_str(),
                                         item.previous_id.c_str(), item.current_id.c_str());
+  auto prior = item.previous;
+  if (const auto* transition = SelectedTransition(item)) {
+    const auto& changes = item.sensor_fault->transitions;
+    const auto title = TransitionLabel(item, *transition);
+    if (changes.size() > 1) {
+      ImGui::SetNextItemWidth(std::min(385.f, ImGui::GetContentRegionAvail().x));
+      if (ImGui::BeginCombo("##TrackTransition", title.c_str())) {
+        for (std::size_t i = 0; i < changes.size(); ++i) {
+          ImGui::PushID(static_cast<int>(i));
+          if (ImGui::Selectable(TransitionLabel(item, changes[i]).c_str(), selected_track == i))
+            selected_track = i;
+          ImGui::PopID();
+        }
+        ImGui::EndCombo();
+      }
+    } else ImGui::TextUnformatted(title.c_str());
+    const auto& active = changes[selected_track];
+    prior = active.previous_frame;
+    if (active.previous_still_visible && active.previous_id != active.current_id) {
+      SameLineIfFits("Previous ID still present");
+      ImGui::TextDisabled("Previous ID still present");
+    }
+  }
   if (linked_revision) ImGui::Text("Saved label revision v%zu", *linked_revision);
   ImGui::SetNextItemWidth(155.f);
   int next = static_cast<int>(status.value_or(FailureStatus::Pending));
@@ -238,12 +282,12 @@ void DrawSelection(const fs::path& cache)
     export_labels = ImGui::Button("Export reviewed frames…");
   }
   bool previous = false;
-  if (item.previous) {
+  if (prior) {
     SameLineIfFits("Previous observation");
     previous = ImGui::Button("Previous observation");
   }
   try {
-    if (current || previous) OpenFrame(item, previous ? *item.previous : item.frame);
+    if (current || previous) OpenFrame(item, previous ? *prior : item.frame);
     if (edit) {
       EditLabels(item);
       error.clear();
