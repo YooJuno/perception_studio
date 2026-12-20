@@ -740,7 +740,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                             "One vote per scan, checked against the median 3D dimensions.\n"
                             "Large vans and construction vehicles can be confused with trucks.", 100. * review.share);
     }
-    if (object.parked_link) {
+    if (object.identity_repair) {
+      const auto& info = *object.identity_repair;
+      ImGui::TextDisabled("ID corrected  ·  Was #%s  ·  %.1f m jump", object.joined_from.c_str(), info.step);
+      ImGui::SetItemTooltip("The previous track switched to an adjacent vehicle.\n"
+                            "The original footprint and its continuation overlap by %.0f%%.\n"
+                            "Both vehicles were observed together in at least three scans.", 100. * info.overlap);
+    } else if (object.parked_link) {
       const auto& link = *object.parked_link;
       ImGui::TextDisabled("Joined from #%s  ·  Parked  ·  %zu/%zu scans", object.joined_from.c_str(),
                           link.blocked + link.surface, link.scans);
@@ -759,7 +765,12 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("A weak 3D measurement retained using stronger observations within 2.1 s.\n"
                             "The original detection score, track ID and position are preserved.");
     }
-    if (object.gap_support == "vehicle") {
+    if (object.repair_returns) {
+      ImGui::TextDisabled("ID gap  ·  %zu points inside", object.repair_returns);
+      ImGui::SetItemTooltip("Position estimated across a corrected ID boundary.\n"
+                            "Counts LiDAR points inside the box, excluding the roof and road.\n"
+                            "The ray test below uses a smaller central region.");
+    } else if (object.gap_support == "vehicle") {
       ImGui::TextDisabled("Gap between nearby vehicle positions");
       ImGui::SetItemTooltip("Predicted position adjusted using two LiDAR measurements within 2.1 s.\n"
                             "No detection was added to this frame.");

@@ -92,6 +92,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_vehicle_shape.py");
     append(ToolsDirectory() / "fusion_vehicle_motion.py");
     append(ToolsDirectory() / "fusion_parked.py");
+    append(ToolsDirectory() / "fusion_vehicle_overlap.py");
     append(ToolsDirectory() / "fusion_heading.py");
     append(ToolsDirectory() / "fusion_vehicle_face.py");
     append(ToolsDirectory() / "fusion_vehicle_face.json");
@@ -394,6 +395,22 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
           input.find_first_not_of("0123456789", 6) != std::string::npos)
         throw std::runtime_error("Invalid original track ID.");
       if (input.substr(6) != track.box.id) track.joined_from = input.substr(6);
+    }
+    if (row.contains("repair_returns")) {
+      const auto& hits = row.at("repair_returns");
+      if (!hits.is_number_unsigned() || hits < 3 || hits > result.lidar_points ||
+          filtered || !track.interpolated || track.recovered ||
+          !(track.box.label == "car" || track.box.label == "truck" || track.box.label == "bus"))
+        throw std::runtime_error("Invalid evidence for the adjusted vehicle position.");
+      track.repair_returns = hits.get<std::size_t>();
+    }
+    if (row.contains("identity_repair")) {
+      const auto& info = row.at("identity_repair");
+      if (filtered || track.joined_from.empty() ||
+          !(track.box.label == "car" || track.box.label == "truck" || track.box.label == "bus"))
+        throw std::runtime_error("Invalid vehicle identity repair.");
+      track.identity_repair = DrivingIdentityRepair{Number(info, "step_m", 2., 100.),
+                                                   Number(info, "overlap", .5, 1.)};
     }
     if (row.contains("parked_link")) {
       const auto& link = row.at("parked_link");

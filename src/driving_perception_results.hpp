@@ -21,6 +21,10 @@ struct DrivingRaySupport {
   std::size_t surface{}, blocked{}, through{};
 };
 
+struct DrivingIdentityRepair {
+  double step{}, overlap{};
+};
+
 struct DrivingParkedLink {
   std::size_t blocked{}, surface{}, scans{};
 };
@@ -61,6 +65,7 @@ struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
   std::optional<DrivingParkedLink> parked_link;
+  std::optional<DrivingIdentityRepair> identity_repair;
   std::optional<DrivingVehicleReview> vehicle_review;
   std::optional<DrivingHeadingReview> heading_review;
   std::optional<DrivingVehicleShape> vehicle_shape;
@@ -76,7 +81,7 @@ struct DrivingObject {
   std::vector<std::array<double, 2>> trail;
   std::vector<FusionCameraEvidence> evidence;
   double confidence{}, distance{}, heading{};
-  std::size_t frustum_returns{};
+  std::size_t frustum_returns{}, repair_returns{};
   bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{}, previous_sweep{};
 };
 

@@ -244,7 +244,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         published = [row["tracks"] for row in output]
         if vehicles is not None:
             decisions = vehicles.review(published, tentative, [row["detected"] for row in output])
-        tracks, refinement = refine([f["timestamp_ns"] for f in frames], published, tentative)
+        scans = vehicles.scans if vehicles is not None and vehicle_geometry else None
+        tracks, refinement = refine([f["timestamp_ns"] for f in frames], published, tentative, vehicle_scans=scans)
         if surface is not None:
             refinement["vehicle_review"] = decisions
             surface.finish(tracks, refinement)

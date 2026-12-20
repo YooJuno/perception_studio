@@ -115,7 +115,9 @@ class AdaptiveSceneTracker:
             raise ValueError("Select offline tracking before analyzing the scene")
         if self.guard is not None:
             decisions = self.vehicles.review(self.published, self.tentative)
-        tracks, stats = fusion_offline.refine([f["timestamp_ns"] for f in frames], self.published, self.tentative)
+        scans = self.vehicles.scans if self.guard is not None else None
+        tracks, stats = fusion_offline.refine([f["timestamp_ns"] for f in frames], self.published, self.tentative,
+                                              vehicle_scans=scans)
         if self.guard is not None:
             stats["vehicle_review"] = decisions
             stats["static_candidates_rejected"] = self.guard.discarded

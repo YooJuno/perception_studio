@@ -146,13 +146,19 @@ def refine_pedestrian_velocities(stamps, groups):
     return count
 
 
-def refine(timestamps_ns, published, tentative):
+def refine(timestamps_ns, published, tentative, *, vehicle_scans=None):
     """Use future frames only for the explicitly selected recording pass."""
     if not timestamps_ns:
         raise ValueError("Offline tracking requires a nonempty recording")
     stamps = (np.asarray(timestamps_ns, dtype=np.int64) - timestamps_ns[0]) * 1.e-9
     if np.any(np.diff(stamps) <= 0):
         raise ValueError("Offline tracking requires increasing timestamps")
+    if vehicle_scans is not None:
+        if __package__:
+            from .fusion_vehicle_overlap import repair
+        else:
+            from fusion_vehicle_overlap import repair
+        published, tentative, repaired = repair(stamps, published, tentative, vehicle_scans)
     out = [[] for _ in stamps]
     records = defaultdict(dict)
     first = {}
@@ -171,6 +177,8 @@ def refine(timestamps_ns, published, tentative):
         for box in early:
             first[box["id"]] = i, box
     stats = dict(backfilled=0, discarded=0, joined=0, interpolated=0)
+    if vehicle_scans is not None:
+        stats["vehicle_reassignments"] = repaired
     observed = {}
     for key, sequence in records.items():
         samples = [(i, b) for i, b in sequence.items() if not b["coasting"]]
@@ -205,7 +213,7 @@ def refine(timestamps_ns, published, tentative):
         for i, box in sequence.items():
             if i > items[-1][0] and box["confidence"] < .35:
                 continue
-            new = dict(box, id=key, input_id=box["id"])
+            new = dict(box, id=key, input_id=box.get("input_id", box["id"]))
             if (items[0][0] <= i <= items[-1][0]
                     and (estimate := fit(stamps, items, stamps[i])) is not None):
                 pos, vel = estimate
