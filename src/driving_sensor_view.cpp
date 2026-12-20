@@ -950,12 +950,25 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       SameLineIfFits("100.0 m");
       ImGui::TextDisabled("%.1f m", object.distance);
     }
+    if (object.standing_link) {
+      const auto& link = *object.standing_link;
+      ImGui::TextDisabled("ID corrected  ·  Was #%s  ·  %.2f to %.2f m", link.previous.c_str(),
+                          link.original_step, link.linked_step);
+      ImGui::SetItemTooltip("Step between this frame and the previous scan, before and after pairing.\n%s",
+                            link.repeated ? "This position was measured repeatedly in a group of pedestrians."
+                                          : "The other pedestrian was repeatedly observed in the same position.");
+    }
+    if (object.standing_speed && (details_ || object.standing_link)) {
+      ImGui::TextDisabled("Speed refit  ·  %zu observations", object.standing_speed);
+      ImGui::SetItemTooltip("Speed from measured positions on the corrected path. Predictions do not count.");
+    }
     if (object.pedestrian_motion) {
       const auto& fit = *object.pedestrian_motion;
       if (details_ || fit.shift >= .20) {
         ImGui::TextDisabled("Motion fit  ·  %zu hits  ·  %.0f cm shift", fit.observed, fit.shift * 100.);
         ImGui::SetItemTooltip("Original measurement times, excluding predictions. Mean residual %.0f cm.\n%s",
-                              fit.residual * 100., fit.velocity ? "Speed from the fitted path." : "Five-frame speed retained.");
+                              fit.residual * 100., object.standing_speed ? "Speed from the corrected path." :
+                              fit.velocity ? "Speed from the fitted path." : "Five-frame speed retained.");
       }
     }
     if (object.heading_uncertain) {

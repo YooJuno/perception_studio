@@ -14,7 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_detail, fusion_pedestrian_motion, fusion_vehicle_review, fusion_yaw
+    from . import fusion_detail, fusion_pedestrian_motion, fusion_standing, fusion_vehicle_review, fusion_yaw
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -32,6 +32,7 @@ if __package__:
 else:
     import fusion_detail
     import fusion_pedestrian_motion
+    import fusion_standing
     import fusion_gaps
     import fusion_identity
     import fusion_routing
@@ -276,6 +277,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                     detected = [row["detected"] for row in output]
                     refinement.update(vehicles.refine(frames, tracks, scan_points, detected))
                     refinement["pedestrian_motion"] = fusion_pedestrian_motion.refine(frames, tracks)
+                    refinement["standing"] = fusion_standing.refine(frames, tracks)
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6
@@ -475,6 +477,7 @@ def run(args):
         if offline:
             provenance.update(fusion_vehicle_review.provenance())
             provenance["pedestrian_motion_sha256"] = sha256(Path(fusion_pedestrian_motion.__file__).read_bytes()).hexdigest()
+            provenance["standing_sha256"] = sha256(Path(fusion_standing.__file__).read_bytes()).hexdigest()
             provenance["yaw_review_sha256"] = sha256(Path(fusion_yaw.__file__).read_bytes()).hexdigest()
             provenance["alignment_sha256"] = sha256(Path(__file__).with_name("fusion_alignment.py").read_bytes()).hexdigest()
             provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()

@@ -71,6 +71,12 @@ struct DrivingPedestrianMotion {
   bool velocity{};
 };
 
+struct StandingTransition {
+  std::string previous;
+  double original_step{}, linked_step{};
+  bool repeated{};
+};
+
 struct PedestrianLink {
   double gap_seconds{};
   std::size_t observations{};
@@ -105,6 +111,8 @@ struct DrivingObject {
   std::optional<PedestrianLink> detail_link;
   std::optional<PedestrianExtension> detail_extension;
   std::optional<DrivingPedestrianMotion> pedestrian_motion;
+  std::optional<StandingTransition> standing_link;
+  std::size_t standing_speed{};
   std::optional<DrivingRaySupport> rays;
   std::optional<double> sparse_probability;
   ReviewBox box;

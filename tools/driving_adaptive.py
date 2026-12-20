@@ -9,7 +9,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_offline, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_detail, fusion_pedestrian_motion, fusion_vehicle_review
+    from . import fusion_detail, fusion_pedestrian_motion, fusion_standing, fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -25,6 +25,7 @@ else:
     import fusion_temporal
     import fusion_detail
     import fusion_pedestrian_motion
+    import fusion_standing
     import fusion_vehicle_review
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_recovery import recover
@@ -61,6 +62,7 @@ class AdaptiveSceneTracker:
             self.views = []
             self.provenance.update(fusion_vehicle_review.provenance())
             self.provenance["pedestrian_motion_sha256"] = sha256(Path(fusion_pedestrian_motion.__file__).read_bytes()).hexdigest()
+            self.provenance["standing_sha256"] = sha256(Path(fusion_standing.__file__).read_bytes()).hexdigest()
             self.provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             self.provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             self.provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()
@@ -143,6 +145,7 @@ class AdaptiveSceneTracker:
                                                                 gaps=stats["pedestrian_gaps"])
             stats.update(self.vehicles.refine(frames, tracks, read_points))
             stats["pedestrian_motion"] = fusion_pedestrian_motion.refine(frames, tracks)
+            stats["standing"] = fusion_standing.refine(frames, tracks)
         return tracks, stats
 
     def untracked(self, index, frame):
@@ -183,7 +186,7 @@ class AdaptiveSceneTracker:
             speed = ego[:2, :2] @ track["velocity"]
             # Never attach the forward EKF covariance to a smoothed point.
             if self.offline:
-                known_speed = (len(path) >= 3 or "vehicle_motion" in track or "detail_extension" in track or
+                known_speed = (len(path) >= 3 or "standing_speed" in track or "vehicle_motion" in track or "detail_extension" in track or
                                track.get("pedestrian_motion", {}).get("velocity", False) or
                                track.get("vehicle_shape", {}).get("stationary", False))
             else:

@@ -97,6 +97,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_vehicle_shape.py");
     append(ToolsDirectory() / "fusion_vehicle_motion.py");
     append(ToolsDirectory() / "fusion_pedestrian_motion.py");
+    append(ToolsDirectory() / "fusion_standing.py");
     append(ToolsDirectory() / "fusion_parked.py");
     append(ToolsDirectory() / "fusion_vehicle_overlap.py");
     append(ToolsDirectory() / "fusion_heading.py");
@@ -562,6 +563,23 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         throw std::runtime_error("Invalid pedestrian motion evidence.");
       track.pedestrian_motion = DrivingPedestrianMotion{count.get<std::size_t>(), Number(info, "residual", 0., .301),
                                                          Number(info, "shift", 0., .801), speed};
+    }
+    if (row.contains("standing_link")) {
+      const auto& info = row.at("standing_link");
+      const auto prior = info.at("previous").get<std::string>();
+      if (track.box.label != "pedestrian" || filtered || track.coasting || prior.rfind("track-", 0) != 0 ||
+          prior.size() <= 6 || prior.size() > 26 || prior.find_first_not_of("0123456789", 6) != std::string::npos ||
+          prior.substr(6) == track.box.id)
+        throw std::runtime_error("Invalid pedestrian ID transition.");
+      track.standing_link = StandingTransition{prior.substr(6), Number(info, "step_m", 0., 100.),
+                                            Number(info, "linked_m", 0., 1.601), info.at("repeated").get<bool>()};
+    }
+    if (row.contains("standing_speed")) {
+      const auto& count = row.at("standing_speed");
+      if (!count.is_number_unsigned() || count < 3 || count > 1000 || track.box.label != "pedestrian" || filtered ||
+          !track.velocity || track.velocity_refined || (track.pedestrian_motion && track.pedestrian_motion->velocity))
+        throw std::runtime_error("Invalid pedestrian velocity after ID correction.");
+      track.standing_speed = count.get<std::size_t>();
     }
     if (row.contains("position_covariance_ego")) {
       const auto covariance = row.at("position_covariance_ego").get<std::array<double,3>>();
