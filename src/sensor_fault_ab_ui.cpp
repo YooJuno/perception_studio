@@ -407,9 +407,10 @@ void DrawResults()
       ImGui::TableNextColumn();
       ImGui::Text("%zu", row.at("false_positive").get<std::size_t>());
       if (row.contains("static_candidates_rejected"))
-        ImGui::SetItemTooltip("%zu recurring pedestrian candidates were filtered before tracking.\n"
-                              "Includes low-score updates. A person standing still may also be filtered.",
-                              row.at("static_candidates_rejected").get<std::size_t>());
+        ImGui::SetItemTooltip("%zu recurring candidates removed before tracking, including low-score updates.\n"
+                              "%zu tracks excluded after surface review. Check for stationary people in Driving.",
+                              row.at("static_candidates_rejected").get<std::size_t>(),
+                              row.contains("surface_review") ? row.at("surface_review").size() : std::size_t{});
       ImGui::TableNextColumn();
       ImGui::Text("%zu", row.at("track_gap").get<std::size_t>());
       if (recovery) {

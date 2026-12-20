@@ -21,7 +21,12 @@ struct DrivingRaySupport {
   std::size_t surface{}, blocked{}, through{};
 };
 
+struct DrivingSurfaceReview {
+  std::size_t observed{}, visible{}, repeated{}, camera_support{};
+};
+
 struct DrivingObject {
+  std::optional<DrivingSurfaceReview> surface_review;
   std::optional<DrivingRaySupport> rays;
   std::optional<double> sparse_probability;
   ReviewBox box;
@@ -43,7 +48,7 @@ struct DrivingCameraAlignment {
 struct DrivingFrameResult {
   std::map<std::string, DrivingCameraAlignment> alignment;
   bool review_alignment{};
-  std::vector<DrivingObject> objects;
+  std::vector<DrivingObject> objects, review_candidates;
   std::size_t lidar_points{}, camera_views{}, camera_cache_hits{};
   double processing_ms{}, lidar_ms{};
   bool lidar_cached{}, pair_cached{};

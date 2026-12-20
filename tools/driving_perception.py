@@ -478,7 +478,10 @@ def run(args):
             refinement["refinement_ms"] = (perf_counter() - started) * 1000.
             for frame, row, tracks in zip(frames, buffered, refined, strict=True):
                 started = perf_counter()
-                row["objects"] = tracker.for_display(frame, tracks, read_points(frame))
+                objects = tracker.for_display(frame, tracks, read_points(frame))
+                row["objects"] = [b for b in objects if "surface_review" not in b]
+                if len(row["objects"]) != len(objects):
+                    row["review_candidates"] = [b for b in objects if "surface_review" in b]
                 row["processing_ms"] += (perf_counter() - started) * 1000. + refinement["refinement_ms"] / len(frames)
                 atomic_json(folder / f"{frame['index']}.json", row)
         with args.recording.open("rb") as stream:

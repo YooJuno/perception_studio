@@ -18,6 +18,7 @@ namespace {
 constexpr ImU32 Fused = IM_COL32(76, 237, 203, 255);
 constexpr ImU32 Lidar = IM_COL32(255, 183, 88, 255);
 constexpr ImU32 Predicted = IM_COL32(151, 167, 189, 255);
+constexpr ImU32 Filtered = IM_COL32(252, 146, 144, 255);
 constexpr ImU32 Selected = IM_COL32(130, 192, 255, 255);
 constexpr ImU32 Frustum = IM_COL32(194, 161, 255, 255);
 constexpr ImU32 Reference = IM_COL32(245, 248, 252, 150);
@@ -37,6 +38,7 @@ void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
 
 const char* EvidenceLabel(const DrivingObject& object)
 {
+  if (object.surface_review) return "Filtered";
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
@@ -47,6 +49,7 @@ const char* EvidenceLabel(const DrivingObject& object)
 
 ImU32 EvidenceColor(const DrivingObject& object)
 {
+  if (object.surface_review) return Filtered;
   return object.coasting ? Predicted : object.frustum ? Frustum : object.evidence.empty() ? Lidar : Fused;
 }
 
@@ -414,7 +417,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     const auto projected = ProjectReviewBox(object.box, calibrated);
     if (!projected || projected->edges.empty()) continue;
     const bool focused = object.box.id == selected;
-    const auto color = focused ? Selected : EvidenceColor(object);
+    const auto color = focused && !object.surface_review ? Selected : EvidenceColor(object);
     for (const auto& edge : projected->edges)
       draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), color, focused ? 2.6f : 1.5f);
     const auto& bounds = projected->bounds;
@@ -428,7 +431,8 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     }
     if (last.x - first.x < 14.f || last.y - first.y < 11.f || !Within(first, low, high)) continue;
     char label[96];
-    std::snprintf(label, sizeof(label), "%s #%s  %.1f m", object.box.label.c_str(), object.box.id.c_str(), object.distance);
+    std::snprintf(label, sizeof(label), "%s #%s  %.1f m", object.surface_review ? "Filtered" : object.box.label.c_str(),
+                  object.box.id.c_str(), object.distance);
     const auto size = ImGui::CalcTextSize(label);
     if (high.x - low.x < size.x + 8.f || high.y - low.y < size.y + 4.f) continue;
     const ImVec2 pos{std::min(first.x + 3.f, high.x - size.x - 4.f),
@@ -589,7 +593,7 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       const auto distance = std::hypot(p.x - mouse.x, p.y - mouse.y);
       if (click && distance < best) { selected = object.box.id; best = distance; }
       const bool focused = object.box.id == selected;
-      const auto color = focused ? Selected : EvidenceColor(object);
+      const auto color = focused && !object.surface_review ? Selected : EvidenceColor(object);
       for (std::size_t i = 1; i < object.trail.size(); ++i) {
         const auto& a = object.trail[i - 1];
         const auto& b = object.trail[i];
@@ -630,7 +634,7 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
 {
   if (!prediction) { ImGui::TextDisabled("Object list updates after analysis"); return; }
   const auto visible = std::count_if(prediction->objects.begin(), prediction->objects.end(), [&](const auto& object) {
-    return object_class_.empty() || object.box.label == object_class_;
+    return !object.surface_review && (object_class_.empty() || object.box.label == object_class_);
   });
   ImGui::AlignTextToFramePadding(); ImGui::Text("Objects (%td)", visible);
   SameLineIfFits("All classes");
@@ -642,6 +646,24 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     }
     ImGui::EndCombo();
   }
+  if (details_ && (object_class_.empty() || object_class_ == "pedestrian")) {
+    for (const auto& item : prediction->review_candidates) {
+      const auto& id = item.box.id;
+      const bool active = selected == id;
+      const auto label = (active ? "Hide filtered #" : "Follow filtered #") + id;
+      SameLineIfFits(label.c_str());
+      if (ImGui::SmallButton(label.c_str())) {
+        selected = active ? "" : id;
+        follow_id_ = selected;
+        viewport_.Reset();
+        if (!active) {
+          image_boxes_ = true;
+          if (const auto* camera = ProjectedCamera(frame, item.box, shown_channel_)) Select(frame, camera->channel);
+        }
+      }
+      ImGui::SetItemTooltip("Review a potential stationary false positive. Excluded from tracking scores.");
+    }
+  }
   const auto found = std::find_if(prediction->objects.begin(), prediction->objects.end(), [&](const auto& object) {
     return object.box.id == selected;
   });
@@ -649,7 +671,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
-    if (object.velocity) {
+    if (object.surface_review) {
+      const auto& info = *object.surface_review;
+      ImGui::TextDisabled("Repeated surface %zu/%zu  ·  Camera %zu/%zu", info.repeated, info.visible,
+                          info.camera_support, info.observed);
+      ImGui::SetItemTooltip("Visible scans that share returns with at least two other scans.\n"
+                            "Camera support counts even weak matches. A stationary person could be filtered.");
+    } else if (object.velocity) {
       ImGui::TextDisabled("%.1f m  ·  %.1f km/h%s", object.distance,
                           std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6,
                           object.velocity_refined ? "  ·  5 frames" : "");
@@ -716,7 +744,7 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
   ImGui::TableSetupColumn("Evidence", ImGuiTableColumnFlags_WidthStretch, 1.f);
   ImGui::TableHeadersRow();
   for (const auto& object : prediction->objects) {
-    if (!object_class_.empty() && object.box.label != object_class_) continue;
+    if (object.surface_review || (!object_class_.empty() && object.box.label != object_class_)) continue;
     ImGui::PushID(object.box.id.c_str());
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
@@ -748,12 +776,26 @@ void DrivingSensorView::DrawLayoutControls()
   }
   SameLineIfFits("Details");
   ImGui::Checkbox("Details", &details_);
-  ImGui::SetItemTooltip("Show reference labels, timing and projection controls");
+  ImGui::SetItemTooltip("Show reference labels, filtered tracks, timing and projection controls");
 }
 
 void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison)
 {
+  // Display a filtered track only during explicit inspection. Keep model
+  // outputs and object counts unchanged for evaluation and comparisons.
+  std::optional<DrivingFrameResult> review;
+  if (prediction && !selected.empty()) {
+    for (const auto& item : prediction->review_candidates) if (item.box.id == selected) {
+      if (!details_) selected.clear();
+      else {
+        review = *prediction;
+        review->objects.push_back(item);
+        prediction = &*review;
+      }
+      break;
+    }
+  }
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x >= 800.f && layout_ != 0) {
     ImGui::BeginChild("##FocusedSensor", {0.f, 0.f}, ImGuiChildFlags_Borders);

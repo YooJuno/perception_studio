@@ -54,6 +54,9 @@ def collect(manifest, runs, mode):
             raise ValueError("Inconsistent offline tracking configuration")
         if report.get("previous_sweep", False) != bool(report["provenance"].get("sweep_sha256")):
             raise ValueError("Inconsistent previous-scan configuration")
+        if ((report["provenance"].get("static_guard_sha256") or report["provenance"].get("surface_review_sha256"))
+                and not (report.get("offline_refinement") and report.get("previous_sweep"))):
+            raise ValueError("Pedestrian surface checks require two-scan offline tracking")
         settings = (report["pipeline"], report.get("frustum_recovery", False), report.get("tracker_policy"),
                     report["provenance"].get("yolox_sha256"),
                     report["provenance"].get("score_model_sha256"),
@@ -61,6 +64,9 @@ def collect(manifest, runs, mode):
                     report["provenance"].get("routing_sha256"),
                     report["provenance"].get("refinement_sha256"),
                     report["provenance"].get("sweep_sha256"),
+                    report["provenance"].get("tracker_sha256"),
+                    report["provenance"].get("static_guard_sha256"),
+                    report["provenance"].get("surface_review_sha256"),
                     report["provenance"].get("scan_pairs", {}).get("weights_sha256"),
                     report["camera"], report["first_frame"], report["frame_count"], report["yaw_deg"],
                     report["delay_ms"])

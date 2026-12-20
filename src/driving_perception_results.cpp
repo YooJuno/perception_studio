@@ -85,6 +85,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   if (model == DrivingCameraModel::TwoSweepMini) {
     append(ToolsDirectory() / "fusion_sweeps.py");
     append(ToolsDirectory() / "fusion_static.py");
+    append(ToolsDirectory() / "fusion_surface.py");
     append(scene.recording->manifest.parent_path() / "import.json");
   }
   if (offline) append(ToolsDirectory() / "fusion_offline.py");
@@ -353,7 +354,7 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     }
   }
   std::set<std::string> ids;
-  for (const auto& row : data.at("objects")) {
+  const auto decode = [&](const Json& row, bool filtered) {
     DrivingObject track;
     track.box.id = row.at("id").get<std::string>();
     track.box.label = row.at("class_name").get<std::string>();
@@ -418,7 +419,29 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         throw std::runtime_error("Invalid supporting camera detection.");
       track.evidence.push_back({channel, bounds, Number(evidence, "iou", 0, 1), Number(evidence, "score", 0, 1)});
     }
-    result.objects.push_back(std::move(track));
+    if (row.contains("surface_review") != filtered)
+      throw std::runtime_error("Filtered tracks must be separate from evaluated objects.");
+    if (filtered) {
+      const auto& values = row.at("surface_review");
+      const auto count = [&](const char* name) {
+        const auto& value = values.at(name);
+        if (!value.is_number_unsigned() || value.get<std::uint64_t>() > 64)
+          throw std::runtime_error("Invalid surface review count.");
+        return value.get<std::size_t>();
+      };
+      const DrivingSurfaceReview review{count("observed"), count("visible"), count("repeated"), count("camera_support")};
+      if (track.box.label != "pedestrian" || !review.repeated || review.repeated > review.visible ||
+          review.visible > review.observed || review.camera_support > review.observed)
+        throw std::runtime_error("Inconsistent surface review evidence.");
+      track.surface_review = review;
+    }
+    return track;
+  };
+  for (const auto& row : data.at("objects")) result.objects.push_back(decode(row, false));
+  if (data.contains("review_candidates")) {
+    const auto& candidates = data.at("review_candidates");
+    if (!candidates.is_array()) throw std::runtime_error("Invalid surface review list.");
+    for (const auto& row : candidates) result.review_candidates.push_back(decode(row, true));
   }
   return result;
 }
@@ -457,11 +480,13 @@ const DrivingTrackHistory* DrivingTrackReader::Find(const fs::path& run, const D
         if (cancel->load()) return DrivingTrackIndex{};
         const auto source = scene.frames[i];
         const auto data = ReadResult(run, scene.scene, scene.recording->frames.at(source), source);
-        for (const auto& object : data.objects) {
+        const auto record = [&](const DrivingObject& object) {
           const auto sample = object.coasting || object.interpolated ? TrackSample::Predicted :
                               object.evidence.empty() ? TrackSample::Lidar : TrackSample::Fused;
           index[object.box.id].Append(i, sample);
-        }
+        };
+        for (const auto& object : data.objects) record(object);
+        for (const auto& object : data.review_candidates) record(object);
       }
       return index;
     });

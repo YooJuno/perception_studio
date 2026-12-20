@@ -172,6 +172,12 @@ class FusionReplayTests(unittest.TestCase):
             fusion.write_text(json.dumps(dict(meta=meta, results=results)))
             with self.assertRaises(ValueError):
                 paired_boxes(frames, lidar, fusion)
+            self.assertIn("tracker_sha256", summary["provenance"])
+            incorrect = dict(summary, provenance=dict(summary["provenance"], surface_review_sha256="unexpected"))
+            (result / "summary.json").write_text(json.dumps(incorrect))
+            with self.assertRaisesRegex(ValueError, "two-scan offline"):
+                collect(manifest, [result], "normal")
+            (result / "summary.json").write_text(json.dumps(summary))
             (result / "replay.json").write_text("[]")
             with self.assertRaises(ValueError):
                 collect(manifest, [result], "normal")
