@@ -85,7 +85,8 @@ class AdaptiveTests(unittest.TestCase):
         tracks, stats = tracker.refine(frames)
         streams = {"lidar": boxes, "sweeps": [[] for _ in frames]}
         args = frames, [[] for _ in frames], streams, load_weights(), ("all", 1, 3, 2., 150)
-        rows, totals = fusion_replay.replay(*args, "normal", mini_policy(), offline=True)
+        policy = mini_policy(pedestrian_motion=True)
+        rows, totals = fusion_replay.replay(*args, "normal", policy, offline=True)
         self.assertEqual(stats["static_candidates_rejected"], 3)
         self.assertEqual(totals["static_candidates_rejected"], 3)
         self.assertEqual([[b["id"] for b in group] for group in tracks],

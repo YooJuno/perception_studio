@@ -38,7 +38,7 @@ class AdaptiveSceneTracker:
                                routing_sha256=sha256(ROUTING_MODEL.read_bytes()).hexdigest())
         self.router = SparseRouter(load_router(provenance=self.provenance))
         self.weights = load_weights()
-        self.tracker = FusionTracker(mini_policy())
+        self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps))
         self.offline = offline
         self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
         if self.guard is not None:

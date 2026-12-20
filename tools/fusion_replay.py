@@ -311,7 +311,8 @@ def tracker_settings(args):
     if preset is None:
         preset = "baseline" if args.lidar_json or args.fusion_json else "motion"
     if preset in ("mini", "mini-offline"):
-        return preset, mini_policy()
+        motion = preset == "mini-offline" and getattr(args, "previous_sweep", False)
+        return preset, mini_policy(pedestrian_motion=motion)
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")

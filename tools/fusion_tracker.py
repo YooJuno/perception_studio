@@ -1,6 +1,7 @@
 """Causal 3D cuboid tracking with timestamped camera bearings and LiDAR positions."""
 import json
 import math
+from collections import deque
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -37,21 +38,23 @@ class TrackerPolicy:
     global_assignment: bool = False
     axial_velocity_prior: bool = False
     appearance_recovery: bool = False
+    pedestrian_motion: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
                   (0., self.heading_cost, 8.), (0., self.lateral_sigma, 5.),
                   (.5, self.camera_scale, 5.), (.1, self.weak_score, .35))
         if any(type(flag) is not bool for flag in
-               (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior, self.appearance_recovery)):
+               (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
+                self.appearance_recovery, self.pedestrian_motion)):
             raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
 
-def mini_policy():
+def mini_policy(*, pedestrian_motion=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
-    return TrackerPolicy(**json.loads(path.read_text()))
+    return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion)
 
 
 def vehicle_axis(box):
@@ -99,6 +102,42 @@ class TrackEvidence:
             self.camera_support = support
 
 
+def lidar_sigma(box):
+    return .16 + .35 * (1. - box["confidence"])
+
+
+class PedestrianMotion:
+    """History of measured world positions, independent of EKF predictions."""
+    def __init__(self, stamp, box):
+        self.samples = deque(maxlen=4)
+        self.observe(stamp, box)
+
+    def observe(self, stamp, box):
+        self.samples.append((stamp, box["center"][:2], lidar_sigma(box)**2))
+
+    def stationary(self):
+        if len(self.samples) < 4 or self.samples[-1][0] - self.samples[0][0] > 2_500_000_000:
+            return False
+        # Taming Perception Jitter §III-B: treat each correlated pair as
+        # one observation. Use the EKF measurement model as a noise proxy.
+        a, b, c, d = self.samples
+        scale = math.sqrt((a[2] + b[2] + c[2] + d[2]) * .5)
+        shift = max(abs((a[1][k] + b[1][k]) - (c[1][k] + d[1][k])) * .5 for k in (0, 1))
+        return shift <= scale
+
+    def accepts(self, position, velocity, elapsed):
+        if len(self.samples) < 2 or elapsed <= .02:
+            return True
+        dx = position[0] - self.samples[-1][1][0]
+        dy = position[1] - self.samples[-1][1][1]
+        step = math.hypot(dx, dy)
+        # Permit fast motion when the measured step agrees with velocity.
+        if (step > .4 + 2. * elapsed and
+                math.hypot(dx - elapsed * velocity[0], dy - elapsed * velocity[1]) > .45 + 1.6 * elapsed):
+            return False
+        return step <= .45 + .75 * elapsed or not self.stationary()
+
+
 class CuboidTrack:
     """World-frame [x, y, z, vx, vy]. Size and orientation come from measured cuboids."""
     def __init__(self, identity, box, stamp, policy=TrackerPolicy()):
@@ -107,6 +146,7 @@ class CuboidTrack:
         self.box = box
         self.state = np.r_[box["center"], 0., 0.]
         self.pedestrian = category(box) == "pedestrian"
+        self.motion = PedestrianMotion(stamp, box) if self.pedestrian and policy.pedestrian_motion else None
         speed = 2. if self.pedestrian else 8.
         self.cov = np.diag([.25, .25, .16, speed**2, speed**2])
         if policy.axial_velocity_prior and (axis := vehicle_axis(box)) is not None:
@@ -166,7 +206,9 @@ class CuboidTrack:
         return True
 
     def observe_lidar(self, box):
-        sigma = .16 + .35 * (1. - box["confidence"])
+        if self.motion is not None:
+            self.motion.observe(self.stamp, box)
+        sigma = lidar_sigma(box)
         self.update(box["center"] - self.state[:3], np.eye(3, 5), np.diag([sigma**2, sigma**2, .16]))
         if self.policy.lateral_sigma > 0 and (axis := vehicle_axis(box)) is not None:
             # Cars usually move along their length. Use a soft zero lateral velocity observation.
@@ -257,6 +299,9 @@ class FusionTracker:
                 elapsed = (track.stamp - track.last_lidar) * 1.e-9
                 gate = (1. if track.pedestrian else 2.) if dormant else 1. + (3. if track.pedestrian else 18.) * elapsed
                 if np.linalg.norm(delta) > gate:
+                    continue
+                if (track.motion is not None and not dormant and
+                        not track.motion.accepts(box["center"], track.state[3:], elapsed)):
                     continue
                 innovation = track.cov[:3, :3] + np.diag([.25, .25, .36])
                 d2 = delta @ np.linalg.solve(innovation, delta)
