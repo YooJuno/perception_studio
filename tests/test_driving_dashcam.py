@@ -7,8 +7,8 @@ import cv2
 import numpy as np
 
 from tools.driving_dashcam import analyze, link, outlines, samples, source_key
-from tools.driving_road_korean import horizontal_lamp
-from tools.driving_road_text import korean_words
+from tools.driving_road_korean import horizontal_lamp, sign_symbol
+from tools.driving_road_text import korean_words, hangul_runs
 
 
 def housing(*lamps):
@@ -38,6 +38,15 @@ class KoreanRoadTest(unittest.TestCase):
         for image in (housing(), housing((105, red)), housing((15, green)), housing((105, green))[:8],
                       np.full((36, 120, 3), green, np.uint8), housing((105, (0, 58, 37)))):
             self.assertEqual(horizontal_lamp(image)[0], "unknown")
+
+    def test_mixed_alphabet_scores_are_local_to_the_hangul(self):
+        alphabet = ["", "하", "이", "패", "스", "H", "i"]
+        scores = np.eye(len(alphabet))[[1, 2, 3, 4, 5, 6]]
+        scores[4:] *= .45
+        self.assertEqual(list(hangul_runs(scores, alphabet)), [("하이패스", 1.)])
+        scores[:4] *= .5
+        scores[4:] = np.eye(len(alphabet))[[5, 6]]
+        self.assertEqual(list(hangul_runs(scores, alphabet)), [("하이패스", .5)])
 
     def test_recognition_keeps_separate_hangul_runs_and_excludes_uncertain_text(self):
         image = np.zeros((80, 260, 3), np.uint8)
@@ -97,3 +106,62 @@ class KoreanRoadTest(unittest.TestCase):
             self.assertNotEqual(key, source_key(path/"15.jpg", 0, 1, 2, {"ko": "other"}))
             (path/"15.jpg").write_bytes(b"changed")
             self.assertNotEqual(key, source_key(path/"15.jpg", 0, 1, 2, {}))
+
+    def test_symbol_must_repeat_and_conflicting_numbers_are_not_conflated(self):
+        hits = [dict(sign(.04), symbol=s) for s in ("speed:60", "speed:70", "speed:60", "speed:70")]
+        link([frame(.3*i, hit) for i, hit in enumerate(hits)])
+        self.assertTrue(all("symbol" not in hit or hit["views"] >= 2 for hit in hits))
+        self.assertNotEqual(hits[0]["id"], hits[1]["id"])
+        hits = [dict(sign(.04), symbol=s) for s in ("uturn", "uturn", "number:60")]
+        link([frame(.3*i, hit) for i, hit in enumerate(hits)])
+        self.assertEqual(hits[0]["symbol"], "uturn")
+        self.assertEqual(hits[1]["agreed"], 2)
+        self.assertNotIn("symbol", hits[2])
+
+    def test_fast_overhead_sign_requires_agreement_and_outward_motion(self):
+        def plaque(box, tag="speed:60"):
+            return dict(kind="sign", bounds=box, symbol=tag)
+        a = plaque([.57, .36, .595, .40], "number:60")
+        b = plaque([.60, .30, .63, .35])
+        c = plaque([.63, .21, .68, .27])
+        cross = plaque([.49, .21, .54, .27])
+        link([frame(0, a), frame(.333, b), frame(.666, cross, c)])
+        self.assertEqual((a["id"], b["id"]), (c["id"], c["id"]))
+        self.assertNotEqual(cross["id"], c["id"])
+        self.assertEqual(a["symbol"], "number:60")
+        self.assertEqual(c["symbol"], "speed:60")
+        self.assertEqual(c["agreed"], 2)
+
+    @patch("tools.driving_road_korean.recognize_row")
+    def test_numeric_sign_requires_an_annulus_and_two_matching_reads(self, read):
+        def numeric(color, line=False):
+            rgb = np.full((72, 72, 3), 220, np.uint8)
+            cv2.circle(rgb, (36, 36), 31, color, 7)
+            cv2.putText(rgb, "50", (16, 45), 0, 1, (8, 8, 8), 3)
+            if line:
+                cv2.line(rgb, (17, 51), (55, 51), (0, 0, 0), 3)
+            return sign_symbol(rgb, (0, 0, 72, 72), None, None)
+        read.return_value = ("50", .99)
+        red = (150, 9, 10)
+        self.assertIsNone(numeric((220, 220, 220)))
+        self.assertEqual(numeric(red), "speed:50")
+        self.assertEqual(numeric(red, True), "number:50")
+        self.assertEqual(numeric((26, 35, 80)), "number:50")
+        read.side_effect = [("50", .99), ("60", .99)]
+        self.assertIsNone(numeric(red))
+        read.side_effect = [("50", .71)]
+        self.assertIsNone(numeric(red))
+
+    def test_downward_hook_is_distinct_from_a_straight_arrow(self):
+        rgb = np.full((72, 72, 3), 180, np.uint8)
+        cv2.circle(rgb, (36, 36), 35, (10, 50, 140), -1)
+        straight = rgb.copy()
+        white = (230, 245, 255)
+        cv2.arrowedLine(straight, (36, 58), (36, 14), white, 7)
+        self.assertIsNone(sign_symbol(straight, (0, 0, 72, 72), None, None))
+        cv2.ellipse(rgb, (35, 28), (15, 17), 0, 180, 360, white, 7)
+        cv2.line(rgb, (50, 28), (50, 60), white, 7)
+        cv2.line(rgb, (20, 28), (20, 43), white, 7)
+        cv2.fillConvexPoly(rgb, np.array([[9, 39], [33, 39], [21, 59]]), white)
+        self.assertEqual(sign_symbol(rgb, (0, 0, 72, 72), None, None), "uturn")
+        self.assertIsNone(sign_symbol(rgb[:, ::-1], (0, 0, 72, 72), None, None))

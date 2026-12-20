@@ -34,13 +34,15 @@ struct Finding {
   int id{}, views{};
   Box bounds{};
   float score{};
-  std::string color, evidence;
+  std::string color, evidence, symbol;
+  int agreed{};
   std::vector<std::pair<std::string, int>> text;
   bool Signal() const { return !color.empty(); }
   bool Lit() const { return Signal() && color != "unknown"; }
   bool Ambiguous() const { return evidence == "third_green" || evidence == "compound"; }
   const char* Label() const
   {
+    if (!symbol.empty()) return symbol.c_str();
     if (!Signal()) return text.empty() ? "표지판 후보" : text.front().first.c_str();
     if (color == "green") return "녹색";
     if (color == "red") return "적색";
@@ -54,6 +56,7 @@ struct Finding {
     if (color == "green") return IM_COL32(74, 222, 161, 255);
     if (color == "red") return IM_COL32(255, 110, 100, 255);
     if (color == "yellow") return IM_COL32(255, 211, 85, 255);
+    if (!symbol.empty()) return IM_COL32(244, 195, 129, 255);
     if (!text.empty()) return IM_COL32(148, 197, 255, 255);
     if (Ambiguous()) return IM_COL32(229, 186, 131, 255);
     return IM_COL32(188, 197, 207, 220);
@@ -67,11 +70,19 @@ struct Sample {
   std::vector<std::vector<Point>> paint;
 };
 
+struct SignEvent {
+  int cursor{}, id{};
+  float area{};
+  std::string name;
+  bool symbol{};
+};
+
 struct Clip {
   fs::path folder;
   std::string name;
   int width{}, height{}, hz{};
   std::vector<Sample> frames;
+  std::vector<SignEvent> signs;
 };
 
 void Require(bool condition)
@@ -104,6 +115,7 @@ Clip ReadClip(const fs::path& folder)
           std::min(clip.width, clip.height) > 0 && std::max(clip.width, clip.height) <= 1600 &&
           frames.is_array() && !frames.empty() && frames.size() <= 300);
   const auto unit = [](float n) { return n >= 0 && n <= 1; };
+  std::map<std::pair<int, std::string>, SignEvent> events;
   for (const auto& row : frames) {
     Sample sample;
     sample.index = row.at("index").get<int>();
@@ -128,10 +140,29 @@ Clip ReadClip(const fs::path& folder)
         Require(hit.color == "red" || hit.color == "yellow" || hit.color == "green" || hit.color == "unknown");
       } else {
         Require(raw.at("kind") == "sign" && raw.at("text").is_array() && raw.at("text").size() <= 8);
+        const auto add = [&](const std::string& name, bool symbol) {
+          auto& event = events[{hit.id, name}];
+          const float area = (a-x)*(b-y);
+          if (event.area < area) event = {int(clip.frames.size()), hit.id, area, name, symbol};
+        };
+        if (raw.contains("symbol")) {
+          const auto tag = raw.at("symbol").get<std::string>();
+          hit.agreed = raw.at("agreed").get<int>();
+          Require(hit.agreed >= 2 && hit.agreed <= hit.views && raw.at("text").empty());
+          if (tag == "uturn") hit.symbol = "유턴 표지";
+          else if (tag.rfind("speed:", 0) == 0 && RoadNumber(tag.substr(6))) {
+            const int value = std::stoi(tag.substr(6));
+            Require(value <= 130 && value % 10 == 0);
+            hit.symbol = tag.substr(6) + " km/h 후보";
+          } else if (tag.rfind("number:", 0) == 0 && RoadNumber(tag.substr(7))) hit.symbol = "숫자 " + tag.substr(7);
+          else Require(false);
+          add(hit.symbol, true);
+        }
         for (const auto& word : raw.at("text")) {
           const auto name = word.at("word").get<std::string>();
           const auto votes = word.at("views").get<int>();
           Require(HangulSign(name) && votes >= 2 && votes <= hit.views);
+          add(name, false);
           hit.text.emplace_back(name, votes);
         }
       }
@@ -148,6 +179,10 @@ Clip ReadClip(const fs::path& folder)
     }
     clip.frames.push_back(std::move(sample));
   }
+  for (auto& item : events) clip.signs.push_back(std::move(item.second));
+  std::stable_sort(clip.signs.begin(), clip.signs.end(), [](const auto& a, const auto& b) {
+    return a.cursor < b.cursor;
+  });
   return clip;
 }
 
@@ -160,7 +195,7 @@ struct Review {
   lidar_viewer::TrainingJob worker;
   lidar_viewer::FileDialog picker;
   std::array<char, 4096> path{};
-  std::string status;
+  std::string status, selected_label;
   Clip clip;
   std::vector<Recent> recent;
   int start{}, seconds{30}, cursor{}, loaded{-1}, selected{};
@@ -181,6 +216,7 @@ void Select(Review& view, Clip clip)
   view.focus = view.playing = false;
   view.viewport.Reset();
   view.status.clear();
+  view.selected_label.clear();
 }
 
 void Rescan(Review& view, const fs::path& library)
@@ -328,12 +364,13 @@ void Controls(Review& view, const fs::path& root)
 bool Visible(const Review& view, const Finding& hit)
 {
   if (hit.Signal()) return view.lights && (hit.Lit() || hit.Ambiguous() || view.uncertain);
-  return view.signs && (!hit.text.empty() || view.uncertain);
+  return view.signs && (!hit.text.empty() || !hit.symbol.empty() || view.uncertain);
 }
 
 void Jump(Review& view, int cursor, int id = 0, bool zoom = false)
 {
   view.cursor = cursor;
+  view.selected_label.clear();
   view.focus = zoom;
   view.selected = id;
   view.playing = false;
@@ -378,13 +415,17 @@ void InspectImage(Review& view, const Sample& frame)
     if (left.x > high.x || left.y > high.y || right.x < low.x || right.y < low.y) continue;
     const bool hovered = hover && ImGui::IsMouseHoveringRect(left, right);
     if (hovered && ImGui::IsMouseClicked(0)) {
+      view.selected_label.clear();
       view.selected = hit.id;
       view.playing = false;
     }
     const bool selected = view.selected == hit.id;
     draw->AddRect(left, right, hit.Tint(), 2.f, 0, selected || hovered ? 3.f : 1.7f);
-    if (!selected && !hovered && !hit.Lit() && !hit.Ambiguous() && hit.text.empty()) continue;
-    const auto size = ImGui::CalcTextSize(hit.Label());
+    if (!selected && !hovered && !hit.Lit() && !hit.Ambiguous() && hit.text.empty() && hit.symbol.empty()) continue;
+    const auto* label = selected && !view.selected_label.empty() &&
+        std::any_of(hit.text.begin(), hit.text.end(), [&](const auto& t) { return t.first == view.selected_label; })
+        ? view.selected_label.c_str() : hit.Label();
+    const auto size = ImGui::CalcTextSize(label);
     const float u = std::clamp(left.x, low.x, std::max(low.x, high.x-size.x-9.f));
     const float v = std::max(low.y, left.y-size.y-6.f);
     const ImVec4 area{u,v,u+size.x+9.f,v+size.y+5.f};
@@ -393,7 +434,7 @@ void InspectImage(Review& view, const Sample& frame)
     })) continue;
     occupied.push_back(area);
     draw->AddRectFilled({area.x,area.y}, {area.z,area.w}, IM_COL32(10, 20, 32, 235), 3.f);
-    draw->AddText({u+4.f, v+2.f}, hit.Tint(), hit.Label());
+    draw->AddText({u+4.f, v+2.f}, hit.Tint(), label);
   }
   draw->PopClipRect();
 }
@@ -410,7 +451,8 @@ void Sidebar(Review& view, const Sample& frame)
     ImGui::PushID(hit.id);
     ++shown;
     char row[160];
-    std::snprintf(row, sizeof(row), "%s   %s      #%d", hit.Signal() ? "신호등" : "표지판", hit.Label(), hit.id);
+    std::snprintf(row, sizeof(row), "%s   %s      #%d", hit.Signal() ? "신호등" : "표지판",
+                  hit.text.size() > 1 ? "여러 지명" : hit.Label(), hit.id);
     ImGui::PushStyleColor(ImGuiCol_Text, hit.Tint());
     if (ImGui::Selectable(row, hit.id == view.selected)) Jump(view, view.cursor, hit.id, true);
     ImGui::PopStyleColor();
@@ -421,6 +463,11 @@ void Sidebar(Review& view, const Sample& frame)
         else if (hit.evidence == "horizontal") ImGui::TextDisabled("가로형  ·  점등 위치와 색상");
         else if (hit.Lit()) ImGui::TextDisabled("세로형  ·  모델과 색상 일치");
         else ImGui::TextDisabled("크기, 형태 또는 색상 불확실");
+      } else if (!hit.symbol.empty()) {
+        ImGui::TextDisabled("%d장 일치", hit.agreed);
+        if (hit.symbol.rfind("숫자", 0) == 0) ImGui::TextWrapped("테두리나 밑줄이 불분명해 숫자만 표시합니다.");
+        else if (hit.symbol == "유턴 표지") ImGui::TextWrapped("기호만 확인했습니다. 보조 표지의 조건은 원본에서 확인하세요.");
+        else ImGui::TextWrapped("적색 테두리와 숫자 판독 결과입니다. 적용 차로는 확인하지 않았습니다.");
       } else {
         for (const auto& word : hit.text) ImGui::TextDisabled("%s   ·   %d장 일치", word.first.c_str(), word.second);
       }
@@ -429,28 +476,23 @@ void Sidebar(Review& view, const Sample& frame)
   }
   if (!shown) ImGui::TextDisabled("표시할 신호나 문구가 없습니다.");
   ImGui::Spacing();
-  ImGui::SeparatorText("구간 내 한글 표지판");
-  struct Event { int cursor, id; float area; };
-  std::map<std::string, Event> signs;
-  for (int k = 0; k < int(view.clip.frames.size()); ++k) {
-    for (const auto& hit : view.clip.frames[k].items) {
-      const auto& [x,y,a,b] = hit.bounds;
-      for (const auto& word : hit.text) {
-        auto& entry = signs[word.first];
-        if ((a-x)*(b-y) > entry.area) entry = {k, hit.id, (a-x)*(b-y)};
-      }
-    }
-  }
-  for (const auto& [name, entry] : signs) {
-    char row[128];
-    std::snprintf(row, sizeof(row), "%5.1f초     %s", view.clip.frames[entry.cursor].time, name.c_str());
-    if (ImGui::Selectable(row, view.selected == entry.id && view.cursor == entry.cursor)) {
+  ImGui::SeparatorText("구간 내 표지판");
+  for (const auto& entry : view.clip.signs) {
+    char row[144];
+    std::snprintf(row, sizeof(row), "%5.1f초     %s", view.clip.frames[entry.cursor].time, entry.name.c_str());
+    ImGui::PushID(entry.id);
+    if (entry.symbol) ImGui::PushStyleColor(ImGuiCol_Text, IM_COL32(244, 195, 129, 255));
+    const bool active = view.selected == entry.id && view.cursor == entry.cursor && view.selected_label == entry.name;
+    if (ImGui::Selectable(row, active)) {
       view.signs = true;
       Jump(view, entry.cursor, entry.id, true);
+      view.selected_label = entry.name;
     }
-    ImGui::SetItemTooltip("같은 표지판에서 두 번 이상 읽은 문구입니다. 클릭하면 크게 보이는 장면으로 이동합니다.");
+    if (entry.symbol) ImGui::PopStyleColor();
+    ImGui::PopID();
+    ImGui::SetItemTooltip("같은 표지판에서 두 번 이상 확인했습니다. 클릭하면 크게 보이는 장면으로 이동합니다.");
   }
-  if (signs.empty()) ImGui::TextDisabled("반복해서 읽힌 문구가 없습니다.");
+  if (view.clip.signs.empty()) ImGui::TextDisabled("반복해서 읽힌 표지판이 없습니다.");
   ImGui::Spacing();
   ImGui::Separator();
   ImGui::TextDisabled("카메라 영상  ·  초당 %d장", view.clip.hz);
@@ -505,12 +547,12 @@ void Transport(Review& view)
     const float x = low.x+6.f + step*j;
     const float half = std::max(1.f, .42f*step);
     for (const auto& hit : frames[j].items) {
-      if (!hit.Lit() && hit.text.empty() && !hit.Ambiguous()) continue;
+      if (!hit.Lit() && hit.text.empty() && hit.symbol.empty() && !hit.Ambiguous()) continue;
       const float y = high.y + (hit.Signal() ? 1.f : 6.f);
       draw->AddRectFilled({std::max(low.x,x-half),y}, {std::min(high.x,x+half),y+3.f}, hit.Tint());
     }
   }
-  ImGui::SetItemTooltip("윗줄은 신호등 색상, 아랫줄은 반복 판독된 한글 문구입니다.");
+  ImGui::SetItemTooltip("윗줄은 신호등, 아랫줄은 표지판입니다. 파란색은 한글, 주황색은 기호와 숫자입니다.");
   ImGui::EndDisabled();
   ImGui::Dummy({0.f, 9.f});
 }

@@ -16,9 +16,16 @@ inline bool HangulSign(std::string_view text)
   return true;
 }
 
+inline bool RoadNumber(std::string_view text)
+{
+  return text.size() >= 2 && text.size() <= 3 && text[0] != '0' &&
+         text.find_first_not_of("0123456789") == std::string_view::npos;
+}
+
 inline bool ValidRoadText(std::string_view text)
 {
-  return HangulSign(text) || (text.size() >= 3 && text.size() <= 48 &&
+  if (text.size() > 5 && text.substr(text.size()-5) == " KM/H") return RoadNumber(text.substr(0, text.size()-5));
+  return RoadNumber(text) || HangulSign(text) || (text.size() >= 3 && text.size() <= 48 &&
          text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .'-") == std::string_view::npos);
 }
 }

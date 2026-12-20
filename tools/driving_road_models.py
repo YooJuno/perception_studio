@@ -9,10 +9,10 @@ import cv2
 import numpy as np
 
 if __package__:
-    from .driving_road_korean import horizontal_lamp
+    from .driving_road_korean import horizontal_lamp, sign_symbol
     from . import driving_road_text as sign_text
 else:
-    from driving_road_korean import horizontal_lamp
+    from driving_road_korean import horizontal_lamp, sign_symbol
     import driving_road_text as sign_text
 
 
@@ -237,6 +237,13 @@ class RoadNetworks:
                 hit["state"], hit["state_score"], hit["state_evidence"] = lamp_decision(
                     self.classify_lamp(crop), crop, self.classify_lamp)
             elif "ko" in self.models:
+                symbol = sign_symbol(rgb, hit["bounds"], self.models["ko"], self.alphabet)
+                if symbol:
+                    label = "유턴" if symbol == "uturn" else symbol.split(":")[1]
+                    if symbol.startswith("speed:"):
+                        label += " KM/H"
+                    hit.update(symbol=symbol, reading=label)
+                    continue
                 words = sign_text.korean_words(rgb, hit["bounds"], self.models["text"], self.models["ko"], self.alphabet)
                 if words:
                     hit.update(words=words, reading=words[0])

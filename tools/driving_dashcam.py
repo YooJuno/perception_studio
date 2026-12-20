@@ -3,7 +3,7 @@ import argparse
 from collections import Counter
 from hashlib import sha256
 import json
-import math
+import signal
 from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
@@ -53,12 +53,28 @@ def cost(track, time, hit):
     if scale > .68:
         return 10.
     reference = np.maximum(.5*(size+extent), [.02, .027])
+    # An overhead sign moves rapidly toward the edge as its apparent size grows.
+    # Require the same independently read symbol and outward flow. Never use this
+    # relaxation for nearby lights, text-only boards or a contradicting number.
+    last_tag, new_tag = last.get("symbol", ""), hit.get("symbol", "")
+    same = new_tag and last_tag and new_tag.split(":")[-1] == last_tag.split(":")[-1]
+    if new_tag and last_tag and not same:
+        return 10.
+    radial = False
+    if same and time-then <= .55:
+        direction = center - [.5, .55]
+        shift = target-center
+        norm = np.linalg.norm(direction)*np.linalg.norm(shift)
+        radial = (norm > .0002 and direction@shift > .89*norm and np.linalg.norm(shift) < .23
+                  and np.all(extent > .96*size) and extent.prod() > 1.12*size.prod())
     if len(track) > 1:
         prev, old = track[-2]
         move = (center-center_size(old)[0])*min(2., (time-then)/(then-prev))
         center += np.clip(move, -reference, reference)*.8
     delta = np.linalg.norm((center-target)/reference)
     overlap = set(last.get("words", ())).intersection(hit.get("words", ()))
+    if radial and delta < 3.1:
+        return float(.14 + .17*delta + .38*scale)
     if delta > (1.2 if overlap else .78):
         return 10.
     return float(delta + .48*scale + .12*(time-then) - .30*bool(overlap))
@@ -84,12 +100,25 @@ def link(frames):
                 tracks.append([(time, hit)])
     for key, history in enumerate(tracks, 1):
         votes = Counter(word for _, hit in history for word in set(hit.get("words", ())))
+        symbols = Counter(hit["symbol"] for _, hit in history if hit.get("symbol"))
+        values = Counter()
+        for tag, count in symbols.items():
+            values[tag.split(":")[-1]] += count
         for _, hit in history:
             hit["id"] = key
             hit["views"] = len(history)
             words = hit.pop("words", ())
             hit.pop("reading", None)
             if hit["kind"] == "sign":
+                symbol = hit.pop("symbol", None)
+                if symbol:
+                    value = symbol.split(":")[-1]
+                    if values[value] >= 2 and values[value] >= .65*sum(values.values()):
+                        # A colour cast may hide the rim in some samples. Never propagate a speed interpretation.
+                        if symbol == "uturn" or (symbol.startswith("speed:") and symbols[symbol] >= 2):
+                            hit.update(symbol=symbol, agreed=symbols[symbol])
+                        else:
+                            hit.update(symbol=f"number:{value}", agreed=values[value])
                 hit["text"] = [dict(word=w, views=votes[w]) for w in dict.fromkeys(words) if votes[w] >= 2]
     return tracks
 
@@ -180,7 +209,13 @@ def run(args):
     print(f"review {key}", flush=True)
 
 
+def cancel(_sig, _frame):
+    # A normal stop from TrainingJob should also remove the unpublished JPEG previews.
+    raise SystemExit(130)
+
+
 if __name__ == "__main__":
+    signal.signal(signal.SIGTERM, cancel)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("video", type=Path)
     parser.add_argument("--library", type=Path, required=True)

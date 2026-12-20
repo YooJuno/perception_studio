@@ -60,40 +60,71 @@ def regions(bgr, detection):
     return [pixels[y:b, x:r] for line in lines for x, y, r, b in sorted(line)]
 
 
-def decode_ctc(scores, alphabet):
+def ctc_letters(scores, alphabet):
     if (scores.ndim != 2 or scores.shape[1] != len(alphabet) or not np.isfinite(scores).all()
             or np.any(scores < 0) or np.any(scores > 1)):
         raise ValueError("Unexpected sign text recognizer output")
     tokens = scores.argmax(axis=1)
     keep = (tokens != 0) & np.r_[True, np.diff(tokens) != 0]
-    if not np.any(keep):
+    return [(alphabet[j], float(confidence)) for j, confidence in zip(tokens[keep], scores.max(axis=1)[keep])]
+
+
+def decode_ctc(scores, alphabet):
+    letters = ctc_letters(scores, alphabet)
+    if not letters:
         return "", 0.
-    text = "".join(alphabet[j] for j in tokens[keep]).strip()
-    return text, float(scores.max(axis=1)[keep].mean())
+    return "".join(c for c, _ in letters).strip(), float(np.mean([p for _, p in letters]))
 
 
-def recognize(patch, detection, recognition, alphabet):
+def hangul_runs(scores, alphabet):
+    # The English transliteration often merges into the same row. Its score is not
+    # evidence for or against the Hangul spelling.
+    text, confidences = "", []
+    for token, confidence in ctc_letters(scores, alphabet):
+        text += token
+        confidences.extend([confidence]*len(token))
+    for match in re.finditer(r"[가-힣]{2,}", text):
+        yield match.group(), float(np.mean(confidences[match.start():match.end()]))
+
+
+def row_scores(row, recognition):
+    h, w = row.shape[:2]
+    width = min(320, max(8, math.ceil(48*w/h)))
+    tensor = np.zeros((48, 320, 3), dtype=np.float32)
+    tensor[:, :width] = cv2.resize(row, (width, 48))/np.float32(127.5)-1
+    output, = recognition.run(None, {"x": nchw(tensor)})
+    return output[0]
+
+
+def recognize_row(row, recognition, alphabet):
+    return decode_ctc(row_scores(row, recognition), alphabet)
+
+
+def recognize(patch, detection, recognition, alphabet, *, korean=False):
     for row in regions(patch, detection):
-        h, w = row.shape[:2]
-        width = min(320, max(8, math.ceil(48*w/h)))
-        tensor = np.zeros((48, 320, 3), dtype=np.float32)
-        tensor[:, :width] = cv2.resize(row, (width, 48))/np.float32(127.5)-1
-        output, = recognition.run(None, {"x": nchw(tensor)})
-        yield decode_ctc(output[0], alphabet)
+        scores = row_scores(row, recognition)
+        if korean:
+            yield from hangul_runs(scores, alphabet)
+        else:
+            yield decode_ctc(scores, alphabet)
 
 
 def korean_words(rgb, bounds, detection, recognition, alphabet):
     """Return independent Hangul runs, preserving separate destinations on one board."""
     x, y, r, b = np.rint(bounds).astype(int)
     w, h = r-x, b-y
-    if w < 46 or h < 15 or not 1.3 < w/h < 14:
+    if w < 46 or h < 15 or not .52 < w/h < 14:
         return []
     candidates = {}
-    for line, score in recognize(rgb[y:b, x:r, ::-1], detection, recognition, alphabet):
-        if score < .90:
+    patch = rgb[y:b, x:r, ::-1]
+    # Recover the lettering on shadowed motorway boards without clipping bright boards.
+    if np.percentile(patch, 90) < 100:
+        patch = cv2.convertScaleAbs(patch, alpha=2., beta=-15.)
+    for line, score in recognize(patch, detection, recognition, alphabet, korean=True):
+        if score < .86:
             continue
         for token in re.findall(r"[가-힣]+", line):
-            if 2 <= len(token) <= 16:
+            if 2 <= len(token) <= 16 and (score >= .90 or len(token) >= 6):
                 candidates[token] = max(score, candidates.get(token, 0.))
     return sorted(candidates, key=candidates.get, reverse=True)[:8]
 
