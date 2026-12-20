@@ -161,7 +161,8 @@ def tune(args):
         write_json(directory / "preparation.json", dict(updated=now(), ready=len(scenes), total=len(scenes)))
         if manifest.read_bytes() != content:
             raise ValueError("Source recording changed during preparation")
-        modules = ("fusion_tuning", "fusion_replay", "fusion_tracker", "fusion_scores", "surround_metrics")
+        modules = ("fusion_tuning", "fusion_replay", "fusion_tracker", "fusion_scores",
+                   "fusion_association", "surround_metrics")
         identity = dict(manifest=digest(manifest), weights=digest(WEIGHTS), versions=versions, scenarios=SCENARIOS,
                         implementation={m: digest(Path(__file__).with_name(m + ".py")) for m in modules})
         signature = stable_hash(identity)

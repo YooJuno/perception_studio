@@ -33,6 +33,7 @@ struct Dialog {
   int frames{}, first{1}, count{1}, camera{};
   float yaw{2.f};
   int pipeline{}, delay{180};
+  int tracker{};
   bool tiny{}, choosing_fusion{};
   fs::path lidar_json, fusion_json;
   std::vector<std::size_t> indices;
@@ -60,7 +61,10 @@ void Start(const fs::path& directory)
     "--first-frame", std::to_string(dialog.first), "--frame-count", std::to_string(dialog.count),
     "--yaw-deg", std::to_string(dialog.yaw), "--output", dialog.report.u8string(),
     "--cache", (directory.parent_path() / "surround-tracking").u8string()};
-  if (dialog.pipeline) command.insert(command.end(), {"--delay-ms", std::to_string(dialog.delay)});
+  if (dialog.pipeline) {
+    command.insert(command.end(), {"--delay-ms", std::to_string(dialog.delay),
+                                   "--tracker-preset", dialog.tracker == 0 ? "motion" : "baseline"});
+  }
   if (dialog.pipeline == 1) {
     command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
       "--python-root", lidar_viewer::ProjectResourcePath("python").u8string(),
@@ -311,8 +315,16 @@ void DrawSensorFaultAB(const fs::path& directory)
   ImGui::SetNextItemWidth(332.f);
   if (ImGui::Combo("Pipeline", &dialog.pipeline,
                    "Camera + LiDAR depth (KF)\0Adaptive 3D (CenterPoint + YOLOX)\0Paired 3D (BEVFusion / nuScenes JSON)\0")) {
+    dialog.tracker = dialog.pipeline == 2 ? 1 : 0;
     dialog.result = nullptr;
     dialog.error.clear();
+  }
+  if (dialog.pipeline) {
+    ImGui::SetNextItemWidth(190.f);
+    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0"))
+      dialog.result = nullptr;
+    if (ImGui::IsItemHovered())
+      ImGui::SetTooltip("Motion-aware uses vehicle heading, one-to-one camera matching and track confidence over time.");
   }
   if (dialog.pipeline == 1 && !dialog.tiny) ImGui::TextWrapped("Install CenterPoint tiny under LiDAR > Objects.");
   if (dialog.pipeline == 2) {

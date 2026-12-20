@@ -1,7 +1,7 @@
 import unittest
 import numpy as np
 
-from tools.fusion_tracker import CuboidTrack, TrackerPolicy
+from tools.fusion_tracker import CuboidTrack, TrackEvidence, TrackerPolicy
 from tools.fusion_tuning import IdentityScore, measures, policies
 
 
@@ -10,6 +10,33 @@ def observation(x, y, orientation=(0., 0., 0., 1.), name="car"):
 
 
 class TuningTests(unittest.TestCase):
+    def test_temporal_score_uses_sensor_time_and_caps_overlapping_cameras(self):
+        score = TrackEvidence(.65)
+        score.predict(.2)
+        score.predict(.3)
+        expected = .65 * np.exp(-.5)
+        self.assertAlmostEqual(score.score, expected)
+        for iou in [.4, .8, .8, .2]:
+            score.camera(.9, iou)
+        expected = 1 - (1 - expected) * (1 - .3 * .9 * .8)
+        self.assertAlmostEqual(score.score, expected)
+        score.lidar(.6)
+        self.assertAlmostEqual(score.score, 1 - (1 - expected) * .4)
+        self.assertEqual(score.camera_support, 0)
+        with self.assertRaises(ValueError):
+            TrackerPolicy(temporal_evidence="false")
+
+    def test_track_confidence_does_not_change_proposal_confidence(self):
+        box = observation(0., 0.)
+        track = CuboidTrack("a", box, 0, TrackerPolicy(temporal_evidence=True))
+        track.predict(500_000_000)
+        track.observe_lidar(box)
+        posterior = track.output()["confidence"]
+        self.assertGreater(posterior, box["confidence"])
+        self.assertEqual(box["confidence"], .9)
+        track.predict(1_000_000_000)
+        self.assertAlmostEqual(track.output()["confidence"], posterior * np.exp(-.5))
+
     def test_vehicle_heading_is_axial_and_does_not_constrain_pedestrians(self):
         def speed(policy, orientation, kind):
             track = CuboidTrack("a", observation(0., 0., orientation, kind), 0, policy)

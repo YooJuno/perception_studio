@@ -27,6 +27,21 @@ def camera(stamp, channel="CAM_FRONT"):
 
 
 class FusionReplayTests(unittest.TestCase):
+    def test_replay_preset_and_explicit_policy_are_reproducible(self):
+        args = argparse.Namespace(lidar_json=None, fusion_json=None)
+        name, policy = replay.tracker_settings(args)
+        self.assertEqual(name, "motion")
+        self.assertTrue(policy.global_assignment and policy.temporal_evidence and policy.axial_velocity_prior)
+        args.tracker_preset = "baseline"
+        self.assertEqual(replay.tracker_settings(args), ("baseline", replay.TrackerPolicy()))
+        with tempfile.TemporaryDirectory() as directory:
+            args.tracker_config = Path(directory) / "policy.json"
+            args.tracker_config.write_text('{"birth_score": 0.8}')
+            with self.assertRaises(ValueError):
+                replay.tracker_settings(args)
+            args.tracker_preset = None
+            self.assertEqual(replay.tracker_settings(args), ("custom", replay.TrackerPolicy(birth_score=.8)))
+
     def test_independent_clocks_and_calibration_gate(self):
         front, back = camera(965_000_000), camera(1_025_000_000, "CAM_BACK")
         frame = dict(timestamp_ns=1_000_000_000, cameras=[back, front])
@@ -110,6 +125,7 @@ class FusionReplayTests(unittest.TestCase):
                                       output=result / "summary.json", cache=root / "cache")
             with patch.object(replay, "detect_frames", side_effect=detect):
                 summary = replay.run(args)
+            self.assertEqual(summary["tracker_preset"], "baseline")
             self.assertEqual(summary["totals"]["normal"]["missed"], 0)
             for mode in replay.FAULTS:
                 row = summary["totals"][mode]

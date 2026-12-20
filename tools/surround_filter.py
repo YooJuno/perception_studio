@@ -56,7 +56,10 @@ class Track:
         k.measurementMatrix = np.eye(2, n)
         k.statePost = np.r_[obj["xy"], np.zeros(n-2)].reshape(n, 1)
         vel = 2. if self.kind == "person" else 8.
-        k.errorCovPost = np.diag([obj["sigma"]**2]*2 + [vel**2]*2 + ([.25] if turning else []))
+        prior = np.diag([obj["sigma"]**2]*2 + [vel**2]*2 + ([.25] if turning else []))
+        if "velocity_prior" in obj:
+            prior[2:4, 2:4] = obj["velocity_prior"]
+        k.errorCovPost = prior
 
     def predict(self, now):
         k = self.kf

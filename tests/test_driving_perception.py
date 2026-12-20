@@ -40,6 +40,23 @@ class DrivingPerceptionTests(unittest.TestCase):
         later = tracker.update(dict(frame, timestamp_ns=200_000_000), [])
         self.assertTrue(all(item["coasting"] and not item["camera_evidence"] for item in later))
 
+    def test_vehicle_prior_uses_world_direction_and_does_not_constrain_frustum_boxes(self):
+        pose = np.eye(4)
+        pose[:2, :2] = [[0., -1.], [1., 0.]]
+        frame = dict(timestamp_ns=0, world_from_lidar=pose, world_from_ego=np.eye(4))
+        vehicle = dict(box([10., 0., 0.]), class_name="car", camera_recovered=False, camera_evidence=[])
+        for frustum, variances in ((False, [2.25, 64.]), (True, [64., 64.])):
+            tracker = SceneTracker(0)
+            tracker.update(frame, [dict(vehicle, frustum=frustum)])
+            observed = tracker.tracker.live[0].kf.errorCovPost[2:4, 2:4]
+            np.testing.assert_allclose(observed, np.diag(variances))
+        next_frame = dict(frame, timestamp_ns=500_000_000)
+        tracker = SceneTracker(0)
+        first = tracker.update(frame, [vehicle])[0]["id"]
+        objects = tracker.update(next_frame, [dict(vehicle, center=[10., 3., 0.]),
+                                             dict(vehicle, center=[15., 0., 0.])])
+        self.assertGreater(next(obj for obj in objects if obj["id"] == first)["center"][0], 14.)
+
     def test_decode_recovers_lidar_center_and_excludes_ego_cuboid(self):
         transform = np.eye(4)
         transform[2, 3] = 2.

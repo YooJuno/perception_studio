@@ -20,6 +20,26 @@
 
 녹화 기준 보정과 1° 넘게 차이 나거나 LiDAR 시각보다 100 ms 넘게 늦게 도착한 카메라는 제외한다. 원본 보정을 아는 오프라인 시험이며 실제 장착 오차를 자동으로 알아내는 기능은 포함하지 않는다. 누락과 지연, 큰 각도 오차가 모두 같은 입력을 제외하면 결과도 같을 수 있다. 각 센서의 시각과 제외 사유는 `result/replay.json`에 남는다.
 
+## 차량 방향과 카메라 관측을 사용한 추적
+
+**Adaptive 3D → Tracker**에서 **Motion-aware**를 선택하면 차량 방향을 반영한 초기 속도 공분산, 카메라별 일대일 최적 할당, 시간에 따른 트랙 신뢰도 갱신을 함께 사용한다. **Baseline**은 이전 결과 재현용이다. 한 번의 A/B 실행에서는 LiDAR 단독, 정상 융합, 각 장애 조건에 같은 추적 설정을 사용한다. 기본값은 Adaptive 3D에서 Motion-aware, 외부 예측을 읽는 Paired 3D에서 Baseline이다. 명령행에서는 `--tracker-preset motion` 또는 `--tracker-preset baseline`으로 선택한다. `--tracker-config`와 함께 사용할 수 없다. 결과의 `tracker_policy`에 실제 적용값이 남는다.
+
+- [스트라드비젼과 뷰런의 카메라·LiDAR 협업](https://www.vueron.com/press-releases/stradvision-and-vueron-technology-differentiate-autonomous-driving-technology-expanding-into-global-market), [스트라드비젼의 전방·서라운드 인지](https://ces.vporoom.com/2026-01-05-STRADVISION-Demonstrates-FrontVision-and-SurroundVision-on-TI-Gen-5-Automotive-Platforms-at-CES-2026), [뷰런의 점군 인지 기능](https://www.vueron.com/technology)을 참고했다. 이 앱은 자체 구현과 공개 모델을 사용한다.
+- [LCF3D, 2026, §4.1.3](https://arxiv.org/html/2601.09812v1)에서 제안한 그룹별 투영과 일대일 할당을 적용했다. 같은 종류의 3D 후보를 지면에 투영해 서로 모두 겹치는 후보끼리 묶고, 그룹 내 최대 영상 IoU를 사용한다. Studio는 검출기 자체 NMS를 유지하고 카메라가 보지 못하는 물체의 LiDAR 결과도 유지한다. 이미 다른 ID가 있는 두 트랙은 묶지 않는다.
+- [Fusion-Poly, 2026, §III-D–E](https://arxiv.org/html/2603.08199v2)의 신뢰도 예측과 관측 갱신을 적용했다. 실제 경과 시간으로 이전 점수를 감쇠하고 남은 불확실성에 관측 점수를 곱해 더한다. 카메라 단독 관측은 검출 점수와 영상 IoU의 곱에 0.3을 곱한다. 겹치는 카메라에서는 한 LiDAR 갱신 구간의 가장 강한 지지만 반영한다. 기존에 학습한 융합 검출 점수를 3D 관측으로 쓰며, 갱신한 트랙 점수는 매칭 비용에 더하지 않는다.
+- 새 차량의 속도는 0에서 시작한다. 차체 길이·폭 방향의 표준편차를 각각 8 m/s와 1.5 m/s로 두고 월드 좌표로 회전한다. 후진이나 180° 방향 반전에도 같은 초기 공분산을 쓴다. 일반 주행 화면도 이 초기화와 카메라 할당을 사용한다. 영상 기반으로 추정한 박스 방향이나 보행자에게 차량 제약을 적용하지 않는다.
+
+### nuScenes Mini 검증 결과
+
+동일한 CenterPoint tiny 및 YOLOX-s 검출을 사용한 정상 융합 81개 키프레임의 공식 devkit 결과다. 두 씬은 개발 중 반복해서 확인한 소규모 검증 자료다.
+
+| 추적 설정 | 검출 mAP | AMOTA | 차량 ID 변경 | 보행자 ID 변경 | 추적 단절 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Baseline | 14.89% | 30.49% | 23 | 20 | 31 |
+| Motion-aware | 14.89% | 30.49% | 19 | 16 | 31 |
+
+앱의 별도 30 m 평가에서 정상 융합 미검출은 1,098건에서 1,096건으로 줄고 오검출은 68건에서 69건으로 늘었다. 이 비교에서 가장 큰 개선은 ID 유지였다.
+
 ## Mini 재현
 
 빌드와 CenterPoint tiny 설치 후 실행한다. `val`은 앱이 가져온 mini_val 2개 씬의 녹화 폴더이고, `work`는 새 결과 폴더다. 학습을 재현하려면 같은 명령의 공통 인수와 mini_train 8개 씬을 사용한다.

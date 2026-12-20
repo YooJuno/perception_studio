@@ -10,6 +10,7 @@ from scipy.special import expit
 if __package__:
     from .camera_confirmation import associate
     from .camera_cuboid_projection import image_box
+    from .fusion_association import match_view, proposal_groups
     from .fusion_inputs import native_boxes
     from .nuscenes_download import install_lock
     from .perception_data import nusc
@@ -19,6 +20,7 @@ if __package__:
 else:
     from camera_confirmation import associate
     from camera_cuboid_projection import image_box
+    from fusion_association import match_view, proposal_groups
     from fusion_inputs import native_boxes
     from nuscenes_download import install_lock
     from perception_data import nusc
@@ -35,7 +37,7 @@ def category(box):
     return "pedestrian" if box["class_name"] == "person" else box["class_name"]
 
 
-def model_features(boxes, cameras):
+def model_features(boxes, cameras, groups=None):
     """Accumulate one-to-one camera evidence, without assigning an unseen box a negative vote."""
     labels = [{**box, "class_name": category(box)} for box in boxes]
     areas = np.zeros(len(boxes))
@@ -45,10 +47,14 @@ def model_features(boxes, cameras):
         for i, rect in enumerate(projected):
             if rect is not None:
                 areas[i] = max(areas[i], np.prod(rect[2:] - rect[:2]))
-        for i, hit in associate(labels, camera, camera["detections"], projected).items():
+        matches = (match_view(labels, camera, projected, groups) if groups is not None
+                   else associate(labels, camera, camera["detections"], projected))
+        for i, hit in matches.items():
             agreement = hit["iou"] * hit["score"]
             if agreement > evidence[i, 2]:
                 evidence[i] = hit["iou"], hit["score"], agreement
+    for group in groups or ():
+        areas[group[0]] = max(areas[i] for i in group)
     features = []
     for box, area, support in zip(labels, areas, evidence, strict=True):
         score = np.clip(box["confidence"], 1.e-5, 1 - 1.e-5)
@@ -58,11 +64,19 @@ def model_features(boxes, cameras):
     return np.asarray(features).reshape(-1, len(FEATURES))
 
 
-def rescore(boxes, cameras, weights, ego_xy=(0., 0.)):
-    features = model_features(boxes, cameras)
+def rescore(boxes, cameras, weights, ego_xy=(0., 0.), *, global_assignment=False):
+    groups = proposal_groups(boxes) if global_assignment else None
+    features = model_features(boxes, cameras, groups)
+    # Keep the LiDAR fallback outside the fusion area and for unobserved groups.
+    duplicates = {i for group in groups or () if features[group[0], 6] > 0 and
+                  category(boxes[group[0]]) in ("car", "pedestrian") and
+                  np.linalg.norm(np.subtract(boxes[group[0]]["center"][:2], ego_xy)) <= 30.
+                  for i in group[1:]}
     scores = expit(features @ weights)
     fused, confirmed = [], []
-    for box, feature, score in zip(boxes, features, scores, strict=True):
+    for i, (box, feature, score) in enumerate(zip(boxes, features, scores, strict=True)):
+        if i in duplicates:
+            continue
         if feature[6] > 0 and box["confidence"] >= .35:
             confirmed.append(box)
         if (category(box) not in ("car", "pedestrian") or not feature[5]

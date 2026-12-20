@@ -8,11 +8,13 @@ from scipy.optimize import linear_sum_assignment
 if __package__:
     from .camera_confirmation import associate
     from .camera_cuboid_projection import image_box
+    from .fusion_association import initial_vehicle_velocity, match_view
     from .fusion_scores import category
     from .perception_data import _rotation_quaternion, rotation_xyzw
 else:
     from camera_confirmation import associate
     from camera_cuboid_projection import image_box
+    from fusion_association import initial_vehicle_velocity, match_view
     from fusion_scores import category
     from perception_data import _rotation_quaternion, rotation_xyzw
 
@@ -27,11 +29,17 @@ class TrackerPolicy:
     lateral_sigma: float = 0.
     camera_scale: float = 1.
     weak_score: float = .15
+    temporal_evidence: bool = False
+    global_assignment: bool = False
+    axial_velocity_prior: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
                   (0., self.heading_cost, 8.), (0., self.lateral_sigma, 5.),
                   (.5, self.camera_scale, 5.), (.1, self.weak_score, .35))
+        if any(type(flag) is not bool for flag in
+               (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior)):
+            raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
@@ -55,6 +63,32 @@ def center(rect):
     return (np.asarray(rect[:2]) + rect[2:]) * .5
 
 
+class TrackEvidence:
+    """Fusion-Poly score prediction and update (eqs. 2, 5, 6), using elapsed sensor time.
+
+    The 3D proposal already contains the calibrated fusion score. Camera-only hits add
+    limited evidence between scans. Keep only the strongest support across overlapping
+    views so six images of one object do not count as six independent observations.
+    """
+    def __init__(self, score):
+        self.score = score
+        self.camera_support = 0.
+
+    def predict(self, dt):
+        self.score *= math.exp(-dt)
+
+    def lidar(self, score):
+        self.score += (1. - self.score) * score
+        self.camera_support = 0.
+
+    def camera(self, score, iou):
+        support = .3 * score * iou
+        if support > self.camera_support:
+            # Replace the old factor in the complement (1 - s) instead of stacking votes.
+            self.score += (1. - self.score) * (support - self.camera_support) / (1. - self.camera_support)
+            self.camera_support = support
+
+
 class CuboidTrack:
     """World-frame [x, y, z, vx, vy]. Size and orientation come from measured cuboids."""
     def __init__(self, identity, box, stamp, policy=TrackerPolicy()):
@@ -65,11 +99,14 @@ class CuboidTrack:
         self.pedestrian = category(box) == "pedestrian"
         speed = 2. if self.pedestrian else 8.
         self.cov = np.diag([.25, .25, .16, speed**2, speed**2])
+        if policy.axial_velocity_prior and (axis := vehicle_axis(box)) is not None:
+            self.cov[3:, 3:] = initial_vehicle_velocity(axis, speed)
         self.stamp = self.last_lidar = stamp
         self.hits = 1
         self.confirmed = box["confidence"] >= policy.birth_score
         self.anchor = self.state[:3].copy()
         self.last_camera = None
+        self.evidence = TrackEvidence(box["confidence"]) if policy.temporal_evidence else None
 
     def predict(self, stamp):
         dt = (stamp - self.stamp) * 1.e-9
@@ -77,6 +114,8 @@ class CuboidTrack:
             raise ValueError("Sensor events must be ordered by acquisition time")
         if not dt:
             return
+        if self.evidence:
+            self.evidence.predict(dt)
         transition = np.eye(5)
         transition[0, 3] = transition[1, 4] = dt
         # Integrated white acceleration, invariant to splitting a prediction at camera times.
@@ -111,6 +150,8 @@ class CuboidTrack:
         if residual @ np.linalg.solve(jac @ self.cov @ jac.T + noise, residual) > 9.21:
             return False
         self.update(residual, jac, noise)
+        if self.evidence:
+            self.evidence.camera(match["score"], match["iou"])
         self.last_camera = self.stamp
         return True
 
@@ -127,6 +168,8 @@ class CuboidTrack:
                 self.update(residual, h, np.array([[sigma ** 2]]))
         self.box = box
         self.last_lidar = self.stamp
+        if self.evidence:
+            self.evidence.lidar(box["confidence"])
         self.hits += 1
         self.confirmed = True
         self.anchor = self.state[:3].copy()
@@ -135,7 +178,7 @@ class CuboidTrack:
         age = (self.stamp - self.last_lidar) * 1.e-9
         return {**self.box, "id": self.identity, "center": self.state[:3].tolist(),
                 "velocity": self.state[3:].tolist(), "coasting": age > 0,
-                "confidence": self.box["confidence"] * math.exp(-age)}
+                "confidence": self.evidence.score if self.evidence else self.box["confidence"] * math.exp(-age)}
 
 
 class FusionTracker:
@@ -167,7 +210,10 @@ class FusionTracker:
         active = [t for t in self.live if t.stamp - t.last_lidar <= 1_600_000_000]
         boxes = [track.output() for track in active]
         footprints = [image_box(box, view) for box in boxes]
-        for i, hit in associate(boxes, view, view["detections"], footprints).items():
+        # Existing identities are distinct even when their projections overlap.
+        matches = (match_view(boxes, view, footprints, [[i] for i in range(len(boxes))])
+                   if self.policy.global_assignment else associate(boxes, view, view["detections"], footprints))
+        for i, hit in matches.items():
             if active[i].observe_camera(projection, footprints[i], hit):
                 self.camera_updates += 1
 

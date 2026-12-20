@@ -17,18 +17,20 @@ import cv2
 import numpy as np
 
 if __package__:
-    from .camera_confirmation import associate
+    from .camera_cuboid_projection import image_box
     from .driving_classes import CLASSES
     from .driving_frustum import supplement as camera_frusta
     from .driving_inference_cache import InferenceCache
+    from .fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from .fusion_comparison import records, sensor_path
     from .perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
     from .surround_filter import Tracker
 else:
-    from camera_confirmation import associate
+    from camera_cuboid_projection import image_box
     from driving_classes import CLASSES
     from driving_frustum import supplement as camera_frusta
     from driving_inference_cache import InferenceCache
+    from fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from fusion_comparison import records, sensor_path
     from perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
     from surround_filter import Tracker
@@ -258,12 +260,18 @@ def lidar_identity(settings, python_root, threads, model):
 def fuse(boxes, cameras, image_detections):
     boxes = [box for box in boxes if box["confidence"] >= RECOVERY_SCORE]
     views = [[] for _ in boxes]
+    groups = proposal_groups(boxes) if cameras else []
     for camera, detections in zip(cameras, image_detections, strict=True):
         detections = [obj for obj in detections if obj["confidence"] >= CAMERA_SCORE]
-        for index, hit in associate(boxes, camera, detections, prefer_above=LIDAR_SCORE).items():
+        if not detections:
+            continue
+        projected = [image_box(box, camera) for box in boxes]
+        view = dict(camera, detections=detections)
+        for index, hit in match_view(boxes, view, projected, groups, prefer_above=LIDAR_SCORE).items():
             views[index].append(hit)
-    return [dict(box, camera_evidence=hits, camera_recovered=box["confidence"] < LIDAR_SCORE)
-            for box, hits in zip(boxes, views, strict=True) if hits or box["confidence"] >= LIDAR_SCORE]
+    duplicates = {i for group in groups if views[group[0]] for i in group[1:]}
+    return [dict(box, camera_evidence=views[i], camera_recovered=box["confidence"] < LIDAR_SCORE)
+            for i, box in enumerate(boxes) if i not in duplicates and (views[i] or box["confidence"] >= LIDAR_SCORE)]
 
 
 class SceneTracker:
@@ -284,8 +292,14 @@ class SceneTracker:
             sigma = .30 if kind in ("person", "bicycle") else .55
             if box.get("frustum"):
                 sigma *= 2.
-            observations.append(dict(kind=kind, xy=center[:2], views=[], observation_id=index,
-                                     sigma=sigma, tentative_birth=box["camera_recovered"]))
+            measurement = dict(kind=kind, xy=center[:2], views=[], observation_id=index,
+                               sigma=sigma, tentative_birth=box["camera_recovered"])
+            if kind in ("car", "truck", "bus") and not box.get("frustum"):
+                forward = world_from_lidar[:2, :3] @ rotation_xyzw(box["orientation_xyzw"])[:, 0]
+                length = np.linalg.norm(forward)
+                if length > .5:
+                    measurement["velocity_prior"] = initial_vehicle_velocity(forward / length)
+            observations.append(measurement)
         tracks = self.tracker.step(now, observations, include_covariance=True)
         alive = {}
         result = []

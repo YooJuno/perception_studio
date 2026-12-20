@@ -77,6 +77,9 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(frame.scan);
     for (const auto& camera : frame.cameras) append(camera.image);
   }
+  // Detector inference remains reusable when only association or motion changes.
+  for (const auto* source : {"driving_perception.py", "fusion_association.py", "surround_filter.py"})
+    append(ToolsDirectory() / source);
   const bool transfusion = model == DrivingCameraModel::TransFusion;
   const auto model_key = transfusion ? "transfusion_model_dir" : "model_dir";
   std::ifstream config(lidar_viewer::UserConfigurationDirectory() / "detector.cfg");

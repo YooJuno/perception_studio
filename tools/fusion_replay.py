@@ -148,12 +148,12 @@ def timeline(frames, mode, settings, paired):
     return sorted(events), inputs
 
 
-def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy):
+def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global_assignment=False):
     if mode == "lidar" or not cameras or (paired is not None and degraded):
         return boxes, "lidar"
     if paired is not None:
         return paired, "paired"
-    rescored, confirmed = rescore(boxes, cameras, weights, ego_xy)
+    rescored, confirmed = rescore(boxes, cameras, weights, ego_xy, global_assignment=global_assignment)
     if mode == "confirmed":
         return confirmed, "confirmed"
     return rescored, "adaptive"
@@ -176,7 +176,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         else:
             paired = streams["fusion"][i] if "fusion" in streams else None
             ego_xy = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
-            boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy)
+            boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy,
+                                      global_assignment=policy.global_assignment)
             strong, weak = [], []
             for box in boxes:
                 score = box["confidence"]
@@ -221,6 +222,22 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
     return totals, cases
 
 
+def tracker_settings(args):
+    path = getattr(args, "tracker_config", None)
+    preset = getattr(args, "tracker_preset", None)
+    if path is not None:
+        if preset is not None:
+            raise ValueError("Choose a tracker preset or a frozen configuration")
+        return "custom", TrackerPolicy(**json.loads(path.read_text()))
+    if preset is None:
+        preset = "baseline" if args.lidar_json or args.fusion_json else "motion"
+    if preset == "motion":
+        return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True)
+    if preset != "baseline":
+        raise ValueError("Unknown tracker preset")
+    return preset, TrackerPolicy()
+
+
 def run(args):
     manifest = args.manifest.resolve(strict=True)
     content = manifest.read_bytes()
@@ -233,8 +250,7 @@ def run(args):
     if args.output.name != "summary.json" or folder.exists():
         raise ValueError("Choose a new result directory ending in /summary.json")
     folder.parent.mkdir(parents=True, exist_ok=True)
-    policy_path = getattr(args, "tracker_config", None)
-    policy = TrackerPolicy(**json.loads(policy_path.read_text())) if policy_path else TrackerPolicy()
+    preset, policy = tracker_settings(args)
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     if args.lidar_json or args.fusion_json:
@@ -268,7 +284,8 @@ def run(args):
                        angle_limit_deg=ANGLE_LIMIT_DEG, range_m=30., match_distance_m=2.,
                        pipeline="paired" if weights is None else "adaptive", model=model,
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
-                       tracker_policy=asdict(policy), provenance=provenance, totals=totals, cases=cases)
+                       tracker_preset=preset, tracker_policy=asdict(policy), provenance=provenance,
+                       totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
         stage.rename(folder)
     return summary
@@ -285,7 +302,10 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=180)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
-    parser.add_argument("--tracker-config", type=Path, help="Frozen 3D tracker policy JSON")
+    tracking = parser.add_mutually_exclusive_group()
+    tracking.add_argument("--tracker-preset", choices=["baseline", "motion"],
+                          help="Default: motion for native detections, baseline for paired submissions")
+    tracking.add_argument("--tracker-config", type=Path, help="Frozen 3D tracker policy JSON")
     for name in ("runner", "python-root", "detector-config", "lidar-json", "fusion-json"):
         parser.add_argument("--" + name, type=Path)
     args = parser.parse_args()
