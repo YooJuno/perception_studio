@@ -37,7 +37,7 @@ else:
 
 
 ROOT = Path(__file__).resolve().parents[1]
-SCAN_CHANNELS = {"argoverse2": 5, "nuscenes": 5, "kitti-raw": 4, "boreas-objects-v1": 4, "a2d2-preview": 4}
+SCAN_CHANNELS = {"argoverse2": 5, "nuscenes": 5, "kitti-raw": 4, "boreas-objects-v1": 4, "a2d2-preview": 4, "k-radar-frame": 4}
 MAX_CAMERA_OFFSET_NS = 75_000_000
 LIDAR_SCORE = .35
 RECOVERY_SCORE = .15

@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 if __package__:
+    from .kradar_recording import prepare_kradar
     from .a2d2_recording import prepare_a2d2
     from .av2_examples import SCENES
     from .boreas_recording import prepare as prepare_boreas
@@ -15,6 +16,7 @@ if __package__:
     from .nuscenes_import import import_recording
     from .perception_data import Budget, align_kitti_captures, fetch_kitti, kitti_frames, write_recording
 else:
+    from kradar_recording import prepare_kradar
     from a2d2_recording import prepare_a2d2
     from av2_examples import SCENES
     from boreas_recording import prepare as prepare_boreas
@@ -25,7 +27,8 @@ else:
 
 KITTI_DRIVE = "2011_09_26_drive_0005"
 BOREAS_WINDOW = "long-71s"
-FOLDERS = {"kitti": f"kitti-raw/recordings/{KITTI_DRIVE}-aligned",
+FOLDERS = {"kradar": "recordings/kaist-kradar-frame",
+           "kitti": f"kitti-raw/recordings/{KITTI_DRIVE}-aligned",
            "boreas": "recordings/boreas-objects-71s-sample"}
 
 
@@ -70,7 +73,9 @@ def prepare(datasets, source):
         if not (output / "frames.jsonl").is_file():
             if output.exists():
                 raise ValueError(f"Incomplete recording at {output}")
-            if source == "kitti":
+            if source == "kradar":
+                prepare_kradar(output)
+            elif source == "kitti":
                 prepare_kitti(datasets, output)
             else:
                 print("Downloading official Boreas camera, LiDAR and 3D label files…", flush=True)

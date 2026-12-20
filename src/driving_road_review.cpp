@@ -85,7 +85,21 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
       else Require(reason == "direct" || reason == "horizontal" || (object.state == "red" && reason == "inset"));
       Require(object.state_score >= 0 && object.state_score <= 1 &&
               (object.state == "unknown" || object.state == "red" || object.state == "green" || object.state == "yellow"));
-    } else Require(raw.at("kind") == "sign");
+    } else {
+      Require(raw.at("kind") == "sign");
+      if (raw.contains("paired_text")) {
+        const auto other = raw.at("paired_camera").get<std::string>();
+        Require(frame.dataset == "k-radar-frame" && !other.empty() && other != channel &&
+                std::any_of(frame.cameras.begin(), frame.cameras.end(),
+                            [&](const auto& view) { return view.channel == other; }) &&
+                raw.at("paired_text").is_array() && raw.at("paired_text").size() <= 8);
+        for (const auto& word : raw.at("paired_text")) {
+          const auto text = word.get<std::string>();
+          Require(HangulSign(text));
+          object.paired_text.push_back(text);
+        }
+      }
+    }
     if (raw.contains("range_m")) {
       object.range = raw.at("range_m").get<double>();
       object.cluster = raw.at("cluster").get<std::size_t>();
@@ -455,6 +469,14 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   ImGui::SetItemTooltip(korean_ ? "같은 표지판에서 한글 문구가 3회 이상 일치할 때 표시합니다." :
                         "English text appears after the full reading agrees in at least three views.\n"
                         "Open Details to inspect candidates excluded by ground returns.");
+  if (signs_) for (const auto& item : layer_.objects) {
+    if (item.paired_text.empty()) continue;
+    std::string label = "좌우 일치";
+    for (const auto& text : item.paired_text) label += "   " + text;
+    SameLineIfFits(label.c_str());
+    ImGui::TextUnformatted(label.c_str());
+    ImGui::SetItemTooltip("같은 장면을 두 카메라에서 판독한 결과입니다. 시간에 따른 추적과 구분됩니다.");
+  }
   layer_.show_paint = paint_;
   layer_.show_signals = signals_;
   layer_.show_signs = signs_;

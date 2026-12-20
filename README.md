@@ -98,7 +98,7 @@ scene="scene-0103"
 
 [3D 융합, 비동기 추적, nuScenes 평가와 Autoware 데이터 교환](docs/fusion-replay.md)
 
-[국내 블랙박스의 한글 표지판과 신호등, 카메라·라이다 차선 검수](docs/road-review.md)
+[KAIST K-Radar와 국내 블랙박스로 차선·신호등·한글 표지판 검수하기](docs/road-review.md)
 
 ### 앱 실행 범위
 

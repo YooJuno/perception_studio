@@ -33,6 +33,7 @@ struct RoadLink {
 struct RoadObject {
   RoadLink track;
   std::string state, evidence;
+  std::vector<std::string> paired_text;
   std::array<double, 4> bounds{};
   double score{}, state_score{}, range{};
   std::size_t returns{}, cluster{};
@@ -80,6 +81,7 @@ class DrivingRoadReview {
 public:
   void Reset();
   void Poll();
+  void KoreanExample(bool on) { korean_ = enabled_ = on; }
   void Pick(std::size_t id) { selected_ = id; }
   std::optional<std::size_t> Controls(const DrivingSceneData& scene, const std::filesystem::path& root,
                                       std::size_t cursor, std::string_view channel, bool details);

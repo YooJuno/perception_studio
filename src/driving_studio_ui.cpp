@@ -204,6 +204,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   if (!SupportsDrivingModel(scene, state.model)) state.model = DrivingCameraModel::YoloX;
   state.replay.Select(calibrated, datasets.empty() ? fs::path{} : datasets.parent_path() / "driving-perception", state.model);
   state.road.Reset();
+  state.road.KoreanExample(scene.recording->frames.at(scene.frames.front()).dataset == "k-radar-frame");
   state.scene = std::move(calibrated);
   state.base_scene = scene;
   state.calibration.Reset(profile);
@@ -378,6 +379,8 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   if (ImGui::Button("Public datasets")) ImGui::OpenPopup("##PublicDrivingData");
   ImGui::EndDisabled();
   if (ImGui::BeginPopup("##PublicDrivingData")) {
+    if (ImGui::MenuItem("KAIST K-Radar · 한국 고속도로 · 7.4 MB")) Acquire(datasets, "kradar");
+    ImGui::SetItemTooltip("전방 카메라 2대와 LiDAR 한 장면 · KAIST AVELab · CC BY-NC-ND");
     if (ImGui::BeginMenu("Argoverse 2 Sensor")) {
       std::ifstream config(ToolsDirectory().parent_path() / "config/av2_driving_examples.json");
       const auto examples = nlohmann::json::parse(config, nullptr, false);

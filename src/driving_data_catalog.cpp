@@ -75,6 +75,7 @@ std::string DatasetTitle(const SessionFrame& frame)
   if (frame.dataset == "kitti-raw") return "KITTI Raw";
   if (frame.dataset == "boreas-objects-v1") return "Boreas Objects";
   if (frame.dataset == "a2d2-preview") return "Audi A2D2";
+  if (frame.dataset == "k-radar-frame") return "KAIST K-Radar";
   return frame.dataset.empty() ? "Local recording" : frame.dataset;
 }
 
@@ -108,6 +109,7 @@ std::string SceneSplit(const SessionFrame& frame, const Json& receipt, const Jso
     return "Validation";
   if (frame.dataset == "boreas-objects-v1" && Text(source, "source") ==
       "https://boreas.s3.us-west-2.amazonaws.com/boreas-objects-v1") return "Train";
+  if (frame.dataset == "k-radar-frame") return "한국 · 단일 장면";
   if (frame.dataset == "a2d2-preview" && HasType(source, "AudiA2D2PreviewRecording")) return "Unannotated";
   return "Unspecified";
 }
@@ -233,7 +235,8 @@ std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const Prepar
     scene.ego_poses += frame.world_from_ego.has_value() && frame.world_from_lidar.has_value();
     scene.synchronized_frames += HasSynchronizedDrivingCamera(frame);
     const bool known = frame.dataset == "nuscenes" || frame.dataset == "argoverse2" ||
-                       frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1" || frame.dataset == "a2d2-preview";
+                       frame.dataset == "kitti-raw" || frame.dataset == "boreas-objects-v1" ||
+                       frame.dataset == "a2d2-preview" || frame.dataset == "k-radar-frame";
     scene.detector_ready += known && scan && frame.timestamp_ns && frame.ego_timestamp_ns == frame.timestamp_ns &&
                             !frame.timestamp_domain.empty() && frame.timestamp_domain == frame.ego_timestamp_domain &&
                             frame.world_from_ego && frame.world_from_lidar && frame.detector_from_lidar &&

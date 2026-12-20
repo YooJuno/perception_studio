@@ -323,7 +323,10 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     }
   } else ImGui::TextUnformatted(CameraName(frame.cameras[camera_]));
   const auto& camera = frame.cameras[camera_];
-  if (const auto offset = DrivingCameraOffsetMs(frame, camera)) {
+  if (frame.timestamp_domain == "kradar_annotation_bundle") {
+    ImGui::SameLine();
+    ImGui::TextDisabled("공개 예제 · 노출 시각 미제공");
+  } else if (const auto offset = DrivingCameraOffsetMs(frame, camera)) {
     ImGui::SameLine();
     ImGui::TextDisabled("Camera %+.1f ms", *offset);
   }
@@ -477,6 +480,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       draw->AddRect(a, b, color, 2.f, 0, hovered || focused ? 2.8f : 1.8f);
       const auto& track = hit.track;
       const char* title = hit.Signal() ? (hit.state == "unknown" ? "Signal ?" : hit.state.c_str()) :
+                          !hit.paired_text.empty() ? hit.paired_text.front().c_str() :
                           track.text.empty() ? "Sign ?" : !track.text_here ? "Sign" :
                           ImGui::CalcTextSize(track.text.c_str()).x > 190.f ? "Sign text" : track.text.c_str();
       char text[96];
@@ -511,6 +515,9 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
             ImGui::Text("Lamp · %s · %.0f%%", hit.state.c_str(), hit.state_score*100.);
             if (hit.evidence == "inset") ImGui::TextDisabled("Upper red pixels and two tighter crops agree.");
           }
+        } else if (!hit.paired_text.empty()) {
+          ImGui::TextUnformatted("전방 카메라 두 대에서 일치한 문구");
+          for (const auto& word : hit.paired_text) ImGui::TextUnformatted(word.c_str());
         } else if (!track.text.empty()) {
           ImGui::TextUnformatted(track.text.c_str());
           ImGui::Text("Text matches in %zu of %zu readable views", track.agreed, track.readings);

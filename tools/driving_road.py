@@ -81,6 +81,45 @@ def analyze(frame, channel, cache, predict, signature):
     return result
 
 
+def crosscheck_front_pair(primary, other, cameras):
+    """Require an unambiguous nearby counterpart after rotating rays into the other view."""
+    if not primary.get("available") or not other.get("available") or primary["camera"] == other["camera"]:
+        return
+    left, right = (next(c for c in cameras if c["camera_id"] == row["camera"]) for row in (primary, other))
+    first = np.asarray(left["T_camera_source"])[:3, :3]
+    second = np.asarray(right["T_camera_source"])[:3, :3]
+    warp = np.asarray(right["K"]) @ second @ first.T @ np.linalg.inv(left["K"])
+    choices = {}
+    counts = Counter()
+    for i, hit in enumerate(primary["objects"]):
+        if hit["kind"] != "sign":
+            continue
+        x, y, a, b = hit["bounds"]
+        uv = warp @ [(.5*(x+a)), (.5*(y+b)), 1.]
+        if uv[2] <= 0:
+            continue
+        u, v = uv[:2]/uv[2]
+        candidates = []
+        for j, mate in enumerate(other["objects"]):
+            if mate["kind"] != "sign":
+                continue
+            l, t, r, d = mate["bounds"]
+            if (.74 < (r-l)/(a-x) < 1.35 and .74 < (d-t)/(b-y) < 1.35 and
+                    abs(u-(l+r)/2) <= max(6., .18*(a-x)) and abs(v-(t+d)/2) <= max(5., .13*(b-y))):
+                candidates.append(j)
+                counts[j] += 1
+        if len(candidates) == 1:
+            choices[i] = candidates[0]
+    for i, j in choices.items():
+        if counts[j] != 1:
+            continue
+        hit = primary["objects"][i]
+        supported = [s for s in hit.get("words", ()) if s in other["objects"][j].get("words", ())]
+        if supported:
+            hit["paired_text"] = supported
+            hit["paired_camera"] = other["camera"]
+
+
 def run(args):
     cv2.setNumThreads(1)
     frames = load_recording(args.recording, args.scene)
@@ -105,6 +144,12 @@ def run(args):
     paint = {}
     for n, frame in enumerate(frames[first:] + frames[:first]):
         result = analyze(frame, args.camera, cache, networks.infer, signature)
+        if (korean and args.read_text and frame.get("dataset") == "k-radar-frame" and result["available"]
+                and len(frame["cameras"]) == 2):
+            channel = next(c["camera_id"] for c in frame["cameras"] if c["camera_id"] != args.camera)
+            other = analyze(frame, channel, cache, networks.infer, signature)
+            crosscheck_front_pair(result, other, frame["cameras"])
+            counts["stereo_signs"] += sum(bool(hit.get("paired_text")) for hit in result["objects"])
         atomic_json(output / "frames" / f"{frame['index']}.json", result)
         counts["ground_signs"] += len(result["ground_signs"])
         counts["available"] += int(result["available"])
