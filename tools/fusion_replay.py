@@ -20,7 +20,7 @@ if __package__:
     from .nuscenes_download import install_lock
     from .sensor_fault_ab import fault_frame, read_scene, validate_fault
     from .surround_observations import detect_frames
-    from .fusion_tracker import FusionTracker, TrackerPolicy, transform_box
+    from .fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
     from .perception_data import validate_scene
     from .processing_queue import write_json
     from .research_results import scene_payload
@@ -34,7 +34,7 @@ else:
     from nuscenes_download import install_lock
     from sensor_fault_ab import fault_frame, read_scene, validate_fault
     from surround_observations import detect_frames
-    from fusion_tracker import FusionTracker, TrackerPolicy, transform_box
+    from fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
     from perception_data import validate_scene
     from processing_queue import write_json
     from research_results import scene_payload
@@ -199,19 +199,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                                       global_assignment=policy.global_assignment)
             if recovery and source == "adaptive":
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
-            strong, weak = [], []
-            for box in boxes:
-                score = box["confidence"]
-                if score >= .35:
-                    strong.append(transform_box(box, world))
-                elif score >= policy.weak_score and mode != "confirmed":
-                    weak.append(transform_box(box, world))
             features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
-            tracks = tracker.lidar(stamp, strong, weak, features=features)
-            velocities = {track.box["id"]: track.state[3:].tolist() for track in tracker.live
-                          if track.last_lidar == stamp}
-            for box in strong:
-                box["velocity"] = velocities[box["id"]]
+            tracks, strong = tracker.scan(stamp, boxes, world, allow_weak=mode != "confirmed", features=features)
             output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong))
         times[i] += (perf_counter_ns() - start) / 1.e6
         if is_lidar and progress is not None:
@@ -267,8 +256,7 @@ def tracker_settings(args):
     if preset is None:
         preset = "baseline" if args.lidar_json or args.fusion_json else "motion"
     if preset == "mini":
-        config = Path(__file__).with_name("fusion_motion_mini.json")
-        return preset, TrackerPolicy(**json.loads(config.read_text()))
+        return preset, mini_policy()
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")

@@ -6,7 +6,7 @@
 #include <lidar_viewer/training_job.hpp>
 
 namespace perception {
-enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion };
+enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini };
 const char* DrivingCameraModelLabel(DrivingCameraModel model);
 const char* DrivingCameraModelID(DrivingCameraModel model);
 const char* DrivingLidarModelID(DrivingCameraModel model);

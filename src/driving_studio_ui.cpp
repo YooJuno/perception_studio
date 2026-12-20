@@ -34,7 +34,7 @@ enum class Tab { Data, Calibration, Playback, Evaluation };
 enum class DataFilter { All, Paired, Reference, Pose, Map };
 enum class ModelSetupGoal { Analyze, Compare };
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
-                                   DrivingCameraModel::Frustum, DrivingCameraModel::TransFusion};
+                                   DrivingCameraModel::Frustum, DrivingCameraModel::AdaptiveMini, DrivingCameraModel::TransFusion};
 
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
@@ -65,6 +65,7 @@ struct State {
   std::optional<DrivingCameraModel> comparison_model;
   std::optional<std::vector<ReviewBox>> reference;
   DrivingCameraModel model = DrivingCameraModel::YoloX;
+  std::optional<DrivingCameraModel> preferred_model;
   std::size_t cursor{};
   double next_frame_time{};
   float rate = 1.f;
@@ -192,6 +193,8 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
     error = std::string("Opened with source calibration. ") + problem.what();
   }
   state.playing = false;
+  const bool mini = scene.split == "Mini train" || scene.split == "Mini validation";
+  state.model = state.preferred_model.value_or(mini ? DrivingCameraModel::AdaptiveMini : DrivingCameraModel::YoloX);
   if (!SupportsDrivingModel(scene, state.model)) state.model = DrivingCameraModel::YoloX;
   state.replay.Select(calibrated, datasets.empty() ? fs::path{} : datasets.parent_path() / "driving-perception", state.model);
   state.scene = std::move(calibrated);
@@ -636,12 +639,15 @@ void DrawControls(const fs::path& datasets)
       if (ImGui::Selectable(DrivingCameraModelLabel(model), model == state.model, supported ? 0 : ImGuiSelectableFlags_Disabled)) {
         state.replay.Select(scene, datasets.parent_path() / "driving-perception", model);
         state.model = model;
+        state.preferred_model = model;
         if (state.comparison_model == model) SelectComparisonModel(datasets, std::nullopt);
         state.result.reset();
         state.selected.clear();
         state.playing = false;
       }
-      if (!supported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      if (model == DrivingCameraModel::AdaptiveMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("For nuScenes recordings. CenterPoint + YOLOX, sparse recovery and the Mini tuned tracker.");
+      else if (!supported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("This model uses original reflectivity from AV2 or nuScenes LiDAR.");
     }
     ImGui::EndCombo();
@@ -1200,7 +1206,9 @@ void DrawEvaluation(const fs::path& datasets)
   }
   ImGui::EndDisabled();
   if (!state.completed_models.empty()) {
-    ImGui::TextDisabled("%zu of %zu model runs available", state.completed_models.size(), DrivingModels.size());
+    const std::size_t supported = std::count_if(DrivingModels.begin(), DrivingModels.end(),
+                                                [&](auto model) { return SupportsDrivingModel(scene, model); });
+    ImGui::TextDisabled("%zu of %zu model runs available", state.completed_models.size(), supported);
   } else ImGui::TextDisabled("Compare CenterPoint, camera confirmation and camera-guided LiDAR proposals.");
   if (SettingUpModel()) {
     ImGui::TextWrapped("%s", state.model_setup->Progress().message.c_str());

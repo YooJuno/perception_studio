@@ -41,6 +41,7 @@ SCAN_CHANNELS = {"argoverse2": 5, "nuscenes": 5, "kitti-raw": 4, "boreas-objects
 MAX_CAMERA_OFFSET_NS = 75_000_000
 LIDAR_SCORE = .35
 RECOVERY_SCORE = .15
+ADAPTIVE_SCORE = .10
 CAMERA_SCORE = .50
 MAX_RANGE_M = 70.
 MAX_POINT_COUNT = 4_000_000
@@ -130,10 +131,11 @@ def lidar_settings(config, python_root, model):
 
 
 class LidarWorker:
-    def __init__(self, python_root, settings, native_dir, threads, model):
+    def __init__(self, python_root, settings, native_dir, threads, model, minimum_score=RECOVERY_SCORE):
         from lidar_detection.worker import REQUEST, RESPONSE, read_exact
         self.request, self.response, self.read_exact = REQUEST, RESPONSE, read_exact
         self.with_intensity = model == "transfusion"
+        self.minimum_score = minimum_score
         python, self.weights, cpu, managed = settings
         command = [str(python), "-Bu", *(["-E", "-s"] if managed else []), str(python_root / "detector_worker.py"),
                    "--model", model, "--model-dir", str(self.weights), "--provider", "cpu" if cpu else "auto",
@@ -163,7 +165,7 @@ class LidarWorker:
         points[:, :3] = points[:, :3] @ pose[:3, :3].T + pose[:3, 3]
         points = np.asarray(points, dtype="<f4", order="C")
         stream = self.process.stdin
-        stream.write(self.request.pack(b"LDQ2" if self.with_intensity else b"LDQ1", revision, len(points), RECOVERY_SCORE))
+        stream.write(self.request.pack(b"LDQ2" if self.with_intensity else b"LDQ1", revision, len(points), self.minimum_score))
         stream.write(memoryview(points).cast("B"))
         stream.flush()
         boxes, elapsed, _ = self.reply(revision)
@@ -221,7 +223,7 @@ def decode_boxes(frame, rows):
     return boxes
 
 
-def camera_detector(model):
+def camera_detector(model, *, adaptive=False):
     sys.path.insert(0, str(ROOT / "modules/vision/python"))
     import studio_models
     studio_models.install_model(model)
@@ -234,15 +236,18 @@ def camera_detector(model):
         if image is None or list(image.shape[1::-1]) != camera["image_size"]:
             raise ValueError(f"Camera image size differs from calibration: {camera['image'].name}")
         detections, _ = state.model.predict(image)
+        if adaptive:
+            # The router estimates observation quality from all detector classes.
+            return detections
         return [obj for obj in detections if obj["class_name"] in (*CLASSES, "person")
                 and obj["confidence"] >= CAMERA_SCORE]
 
     artifact = studio_models.MODEL_REGISTRY[model]["artifacts"][0]
-    return infer, dict(model=model, weights_sha256=artifact["sha256"], minimum_score=CAMERA_SCORE,
+    return infer, dict(model=model, weights_sha256=artifact["sha256"], minimum_score=None if adaptive else CAMERA_SCORE,
                        opencv=cv2.__version__)
 
 
-def lidar_identity(settings, python_root, threads, model):
+def lidar_identity(settings, python_root, threads, model, minimum_score=RECOVERY_SCORE):
     python, weights, cpu, _ = settings
     from lidar_detection.models import MODELS
     names = [name for name, _, _ in MODELS[model].files if name.endswith(".onnx")]
@@ -254,7 +259,7 @@ def lidar_identity(settings, python_root, threads, model):
     with (python_root / "lidar_detection/adapters" / f"{adapter}.py").open("rb") as file:
         code = file_digest(file, "sha256").hexdigest()
     return dict(model="centerpoint-tiny" if model == "tiny" else model, weights_sha256=hashes, implementation=code, python=str(python),
-                provider="cpu" if cpu else "auto", lidar_threads=threads, minimum_score=RECOVERY_SCORE)
+                provider="cpu" if cpu else "auto", lidar_threads=threads, minimum_score=minimum_score)
 
 
 def fuse(boxes, cameras, image_detections):
@@ -351,10 +356,14 @@ def run(args):
     lidar_model = "transfusion" if args.camera_model == "transfusion_yolox_s" else "tiny"
     if lidar_model == "transfusion" and frames[0]["dataset"] not in ("argoverse2", "nuscenes"):
         raise ValueError("This TransFusion recipe needs AV2 or nuScenes recorded LiDAR reflectivity.")
+    adaptive = args.camera_model == "adaptive_mini"
+    if adaptive and frames[0]["dataset"] != "nuscenes":
+        raise ValueError("Adaptive Mini uses nuScenes camera and LiDAR calibration")
+    minimum = ADAPTIVE_SCORE if adaptive else RECOVERY_SCORE
     settings = lidar_settings(args.detector_config, args.python_root, lidar_model)
-    lidar_key = lidar_identity(settings, args.python_root, args.lidar_threads, lidar_model)
-    camera_name = "yolox_s" if args.camera_model in ("yolox_frustum", "transfusion_yolox_s") else args.camera_model
-    infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name)
+    lidar_key = lidar_identity(settings, args.python_root, args.lidar_threads, lidar_model, minimum)
+    camera_name = "yolox_s" if args.camera_model in ("yolox_frustum", "transfusion_yolox_s", "adaptive_mini") else args.camera_model
+    infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
     cache = InferenceCache(args.inference_cache)
     lidar = None
     provider = None
@@ -364,7 +373,7 @@ def run(args):
         def predict():
             nonlocal lidar
             if lidar is None:
-                lidar = LidarWorker(args.python_root, settings, args.native_dir, args.lidar_threads, lidar_model)
+                lidar = LidarWorker(args.python_root, settings, args.native_dir, args.lidar_threads, lidar_model, minimum)
             return lidar.infer(frame, revision)
         configuration = dict(lidar_key, dataset=frame["dataset"], detector_from_lidar=frame["detector_from_lidar"].tolist())
         return cache.get("lidar", frame["cloud"], configuration, predict)
@@ -372,7 +381,14 @@ def run(args):
     def infer_image(camera):
         return cache.get("camera", camera["image"], dict(camera_key, image_size=camera["image_size"]), lambda: infer_camera(camera))
 
-    tracker = SceneTracker(frames[0]["timestamp_ns"])
+    if adaptive:
+        if __package__:
+            from .driving_adaptive import AdaptiveSceneTracker
+        else:
+            from driving_adaptive import AdaptiveSceneTracker
+        tracker = AdaptiveSceneTracker(camera_key["weights_sha256"])
+    else:
+        tracker = SceneTracker(frames[0]["timestamp_ns"])
     try:
         with ThreadPoolExecutor(max_workers=args.camera_workers + 1) as pool:
             for revision, frame in enumerate(frames, 1):
@@ -384,10 +400,14 @@ def run(args):
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
                 observations = [value for value, _ in detected]
-                fused = fuse(boxes, cameras, observations)
-                if args.camera_model == "yolox_frustum":
-                    fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations)
-                objects = tracker.update(frame, fused)
+                if adaptive:
+                    points = read_points(frame) if cameras else None
+                    objects = tracker.update(frame, boxes, cameras, observations, points)
+                else:
+                    fused = fuse(boxes, cameras, observations)
+                    if args.camera_model == "yolox_frustum":
+                        fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations)
+                    objects = tracker.update(frame, fused)
                 image_hits = sum(hit for _, hit in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
@@ -407,8 +427,9 @@ def run(args):
                                                       lidar_weights_sha256=lidar_key["weights_sha256"], camera=camera_key,
                                                       lidar_cache_hits=lidar_hits, camera_cache_hits=camera_hits,
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
-                                                      minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=RECOVERY_SCORE,
-                                                      camera_score=CAMERA_SCORE))
+                                                      minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
+                                                      camera_score=None if adaptive else CAMERA_SCORE,
+                                                      fusion_provenance=tracker.provenance if adaptive else None))
     finally:
         if lidar is not None:
             lidar.close()
@@ -422,7 +443,7 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s"), default="yolox_s")
+    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini"), default="yolox_s")
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)

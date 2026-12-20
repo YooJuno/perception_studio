@@ -80,6 +80,16 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   // Detector inference remains reusable when only association or motion changes.
   for (const auto* source : {"driving_perception.py", "fusion_association.py", "surround_filter.py"})
     append(ToolsDirectory() / source);
+  if (model == DrivingCameraModel::Frustum || model == DrivingCameraModel::AdaptiveMini) {
+    for (const auto* source : {"driving_frustum.py", "surround_depth.py"})
+      append(ToolsDirectory() / source);
+  }
+  if (model == DrivingCameraModel::AdaptiveMini) {
+    for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py",
+                               "fusion_recovery.py", "fusion_scores.py", "fusion_motion_mini.json",
+                               "fusion_scores.json", "fusion_routing.json", "camera_cuboid_projection.py"})
+      append(ToolsDirectory() / source);
+  }
   const bool transfusion = model == DrivingCameraModel::TransFusion;
   const auto model_key = transfusion ? "transfusion_model_dir" : "model_dir";
   std::ifstream config(lidar_viewer::UserConfigurationDirectory() / "detector.cfg");
@@ -130,6 +140,7 @@ std::string LastLine(std::string log)
 
 const char* DrivingCameraModelID(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::AdaptiveMini) return "adaptive_mini";
   if (model == DrivingCameraModel::LidarOnly) return "none";
   if (model == DrivingCameraModel::Frustum) return "yolox_frustum";
   if (model == DrivingCameraModel::TransFusion) return "transfusion_yolox_s";
@@ -138,6 +149,7 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
 
 const char* DrivingCameraModelLabel(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::AdaptiveMini) return "Adaptive fusion (Mini)";
   if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
   if (model == DrivingCameraModel::Frustum) return "Fused + LiDAR frustums";
   if (model == DrivingCameraModel::TransFusion) return "YOLOX-s + TransFusion";
@@ -151,6 +163,8 @@ const char* DrivingLidarModelID(DrivingCameraModel model)
 
 bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::AdaptiveMini)
+    return scene.recording && !scene.frames.empty() && scene.recording->frames.at(scene.frames.front()).dataset == "nuscenes";
   if (model != DrivingCameraModel::TransFusion) return true;
   const auto& dataset = scene.recording->frames.at(scene.frames.front()).dataset;
   return dataset == "argoverse2" || dataset == "nuscenes";

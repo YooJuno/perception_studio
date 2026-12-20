@@ -1,5 +1,7 @@
 """Causal 3D cuboid tracking with timestamped camera bearings and LiDAR positions."""
+import json
 import math
+from pathlib import Path
 from dataclasses import dataclass
 
 import numpy as np
@@ -45,6 +47,11 @@ class TrackerPolicy:
             raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
+
+
+def mini_policy():
+    path = Path(__file__).with_name("fusion_motion_mini.json")
+    return TrackerPolicy(**json.loads(path.read_text()))
 
 
 def vehicle_axis(box):
@@ -269,6 +276,21 @@ class FusionTracker:
                 matched.add(index)
                 used.add(j)
         return [i for i in indices if i not in matched], [box for j, box in enumerate(boxes) if j not in used]
+
+    def scan(self, stamp, boxes, world_from_lidar, *, allow_weak=True, features=None):
+        """Apply the same world-frame update to replay and interactive driving."""
+        strong, weak = [], []
+        for box in boxes:
+            if box["confidence"] >= .35:
+                strong.append(transform_box(box, world_from_lidar))
+            elif allow_weak and box["confidence"] >= self.policy.weak_score:
+                weak.append(transform_box(box, world_from_lidar))
+        tracks = self.lidar(stamp, strong, weak, features=features)
+        velocities = {track.box["id"]: track.state[3:].tolist() for track in self.live
+                      if track.last_lidar == stamp}
+        for box in strong:
+            box["velocity"] = velocities[box["id"]]
+        return tracks, strong
 
     def lidar(self, stamp, strong, weak, *, features=None):
         self.advance(stamp)

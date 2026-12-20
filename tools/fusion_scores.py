@@ -37,7 +37,7 @@ def category(box):
     return "pedestrian" if box["class_name"] == "person" else box["class_name"]
 
 
-def model_features(boxes, cameras, groups=None):
+def model_features(boxes, cameras, groups=None, *, views=None):
     """Accumulate one-to-one camera evidence, without assigning an unseen box a negative vote."""
     labels = [{**box, "class_name": category(box)} for box in boxes]
     areas = np.zeros(len(boxes))
@@ -50,6 +50,8 @@ def model_features(boxes, cameras, groups=None):
         matches = (match_view(labels, camera, projected, groups) if groups is not None
                    else associate(labels, camera, camera["detections"], projected))
         for i, hit in matches.items():
+            if views is not None:
+                views[i].append(hit)
             agreement = hit["iou"] * hit["score"]
             if agreement > evidence[i, 2]:
                 evidence[i] = hit["iou"], hit["score"], agreement
@@ -64,9 +66,10 @@ def model_features(boxes, cameras, groups=None):
     return np.asarray(features).reshape(-1, len(FEATURES))
 
 
-def rescore(boxes, cameras, weights, ego_xy=(0., 0.), *, global_assignment=False):
+def rescore(boxes, cameras, weights, ego_xy=(0., 0.), *, global_assignment=False, include_evidence=False):
     groups = proposal_groups(boxes) if global_assignment else None
-    features = model_features(boxes, cameras, groups)
+    views = [[] for _ in boxes] if include_evidence else None
+    features = model_features(boxes, cameras, groups, views=views)
     # Keep the LiDAR fallback outside the fusion area and for unobserved groups.
     duplicates = {i for group in groups or () if features[group[0], 6] > 0 and
                   category(boxes[group[0]]) in ("car", "pedestrian") and
@@ -82,6 +85,9 @@ def rescore(boxes, cameras, weights, ego_xy=(0., 0.), *, global_assignment=False
         if (category(box) not in ("car", "pedestrian") or not feature[5]
                 or np.linalg.norm(np.subtract(box["center"][:2], ego_xy)) > 30.):
             score = box["confidence"]
+        if views is not None:
+            box = dict(box, camera_evidence=views[i],
+                       camera_recovered=bool(views[i] and box["confidence"] < .35 <= score))
         fused.append({**box, "confidence": float(score)})
     return fused, confirmed
 
