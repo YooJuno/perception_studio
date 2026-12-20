@@ -773,10 +773,18 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                           std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6,
                           object.velocity_refined ? "  ·  5 frames" : "");
       if (object.velocity_refined)
-        ImGui::SetItemTooltip("Speed from two observations before and after this frame. Position and ID are unchanged.");
+        ImGui::SetItemTooltip("Speed from two observations before and after this frame.");
     } else if (!object.surface_review) {
       SameLineIfFits("100.0 m");
       ImGui::TextDisabled("%.1f m", object.distance);
+    }
+    if (object.pedestrian_motion) {
+      const auto& fit = *object.pedestrian_motion;
+      if (details_ || fit.shift >= .20) {
+        ImGui::TextDisabled("Motion fit  ·  %zu hits  ·  %.0f cm shift", fit.observed, fit.shift * 100.);
+        ImGui::SetItemTooltip("Original measurement times, excluding predictions. Mean residual %.0f cm.\n%s",
+                              fit.residual * 100., fit.velocity ? "Speed from the fitted path." : "Five-frame speed retained.");
+      }
     }
     if (object.heading_uncertain) {
       ImGui::TextDisabled("Heading uncertain");

@@ -14,7 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_detail, fusion_vehicle_review
+    from . import fusion_detail, fusion_pedestrian_motion, fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -31,6 +31,7 @@ if __package__:
     from .surround_metrics import match_centers
 else:
     import fusion_detail
+    import fusion_pedestrian_motion
     import fusion_gaps
     import fusion_identity
     import fusion_routing
@@ -268,6 +269,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 if vehicle_geometry:
                     detected = [row["detected"] for row in output]
                     refinement.update(vehicles.refine(frames, tracks, scan_points, detected))
+                    refinement["pedestrian_motion"] = fusion_pedestrian_motion.refine(frames, tracks)
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6
@@ -415,6 +417,7 @@ def run(args):
         provenance["sweep_sha256"] = sha256(Path(__file__).with_name("fusion_sweeps.py").read_bytes()).hexdigest()
         if offline:
             provenance.update(fusion_vehicle_review.provenance())
+            provenance["pedestrian_motion_sha256"] = sha256(Path(fusion_pedestrian_motion.__file__).read_bytes()).hexdigest()
             provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()

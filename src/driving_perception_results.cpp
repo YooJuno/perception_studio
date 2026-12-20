@@ -95,6 +95,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_vehicle_review.py");
     append(ToolsDirectory() / "fusion_vehicle_shape.py");
     append(ToolsDirectory() / "fusion_vehicle_motion.py");
+    append(ToolsDirectory() / "fusion_pedestrian_motion.py");
     append(ToolsDirectory() / "fusion_parked.py");
     append(ToolsDirectory() / "fusion_vehicle_overlap.py");
     append(ToolsDirectory() / "fusion_heading.py");
@@ -541,6 +542,16 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       DrivingVehicleMotion motion{count.get<std::size_t>(), Number(model, "span_s", .32, 3.200001), {}};
       if (motion.observed > 2) motion.residual = Number(model, "residual_m", 0., 100.);
       track.vehicle_motion = motion;
+    }
+    if (row.contains("pedestrian_motion")) {
+      const auto& info = row.at("pedestrian_motion");
+      const auto& count = info.at("observed");
+      const bool speed = info.at("velocity").get<bool>();
+      if (!count.is_number_unsigned() || count < 4 || filtered || track.box.label != "pedestrian" ||
+          (speed && (!track.velocity || track.velocity_refined)))
+        throw std::runtime_error("Invalid pedestrian motion evidence.");
+      track.pedestrian_motion = DrivingPedestrianMotion{count.get<std::size_t>(), Number(info, "residual", 0., .301),
+                                                         Number(info, "shift", 0., .801), speed};
     }
     if (row.contains("position_covariance_ego")) {
       const auto covariance = row.at("position_covariance_ego").get<std::array<double,3>>();
