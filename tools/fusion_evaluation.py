@@ -54,10 +54,10 @@ def collect(manifest, runs, mode):
             raise ValueError("Inconsistent offline tracking configuration")
         if report.get("previous_sweep", False) != bool(report["provenance"].get("sweep_sha256")):
             raise ValueError("Inconsistent previous-scan configuration")
-        if ((report["provenance"].get("static_guard_sha256") or report["provenance"].get("surface_review_sha256")
-             or report["provenance"].get("vehicle_review_sha256")
-             or report["provenance"].get("gap_model_sha256") or report["provenance"].get("temporal_model_sha256"))
-                and not (report.get("offline_refinement") and report.get("previous_sweep"))):
+        evidence = tuple(report["provenance"].get(key + "_sha256") for key in (
+            "static_guard", "surface_review", "gap_model", "temporal_model", "vehicle_review",
+            "heading", "vehicle_face", "face_weights"))
+        if any(evidence) and not (report.get("offline_refinement") and report.get("previous_sweep")):
             raise ValueError("Recorded evidence checks require two-scan offline tracking")
         settings = (report["pipeline"], report.get("frustum_recovery", False), report.get("tracker_policy"),
                     report["provenance"].get("yolox_sha256"),
@@ -67,11 +67,7 @@ def collect(manifest, runs, mode):
                     report["provenance"].get("refinement_sha256"),
                     report["provenance"].get("sweep_sha256"),
                     report["provenance"].get("tracker_sha256"),
-                    report["provenance"].get("static_guard_sha256"),
-                    report["provenance"].get("surface_review_sha256"),
-                    report["provenance"].get("gap_model_sha256"),
-                    report["provenance"].get("temporal_model_sha256"),
-                    report["provenance"].get("vehicle_review_sha256"),
+                    evidence,
                     report["provenance"].get("scan_pairs", {}).get("weights_sha256"),
                     report["camera"], report["first_frame"], report["frame_count"], report["yaw_deg"],
                     report["delay_ms"])

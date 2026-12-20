@@ -9,7 +9,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_offline, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_vehicle_review
+    from . import fusion_heading, fusion_vehicle_face, fusion_vehicle_review
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_recovery import recover
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
@@ -23,6 +23,8 @@ else:
     import fusion_static
     import fusion_surface
     import fusion_temporal
+    import fusion_heading
+    import fusion_vehicle_face
     import fusion_vehicle_review
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_recovery import recover
@@ -51,6 +53,9 @@ class AdaptiveSceneTracker:
             self.temporal = fusion_temporal.TemporalReview()
             self.vehicles = fusion_vehicle_review.VehicleReview()
             self.views = []
+            self.provenance["heading_sha256"] = sha256(Path(fusion_heading.__file__).read_bytes()).hexdigest()
+            self.provenance["vehicle_face_sha256"] = sha256(Path(fusion_vehicle_face.__file__).read_bytes()).hexdigest()
+            self.provenance["face_weights_sha256"] = sha256(fusion_vehicle_face.WEIGHTS.read_bytes()).hexdigest()
             self.provenance["vehicle_review_sha256"] = sha256(Path(fusion_vehicle_review.__file__).read_bytes()).hexdigest()
             self.provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             self.provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
@@ -124,6 +129,7 @@ class AdaptiveSceneTracker:
             if read_points is None:
                 raise ValueError("Two-scan offline tracking requires LiDAR returns for gap review")
             stats["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, self.views, read_points)
+            stats["heading_review"] = fusion_heading.refine(frames, tracks, self.vehicles.scans, read_points)
         return tracks, stats
 
     def for_display(self, frame, tracks, points):

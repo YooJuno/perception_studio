@@ -21,6 +21,12 @@ struct DrivingRaySupport {
   std::size_t surface{}, blocked{}, through{};
 };
 
+struct DrivingHeadingReview {
+  std::string source;
+  std::size_t observed{};
+  double correction{};
+};
+
 struct DrivingVehicleReview {
   std::size_t support{}, observed{};
   double share{};
@@ -39,6 +45,8 @@ struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
   std::optional<DrivingVehicleReview> vehicle_review;
+  std::optional<DrivingHeadingReview> heading_review;
+  bool heading_uncertain{};
   std::optional<DrivingTemporalSupport> temporal_support;
   std::optional<DrivingRaySupport> rays;
   std::optional<double> sparse_probability;

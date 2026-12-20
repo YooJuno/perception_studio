@@ -603,6 +603,13 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       const auto width = std::max(0.5, object.box.size[1] * .5);
       const auto corners = footprint(x, y, object.heading, length, width);
       draw->AddPolyline(corners.data(), corners.size(), color, ImDrawFlags_Closed, focused ? 3.f : 1.5f);
+      if (focused && !object.heading_uncertain && (object.box.label == "car" || object.box.label == "truck" || object.box.label == "bus")) {
+        const float dx = -float(std::sin(object.heading)), dy = -float(std::cos(object.heading));
+        const float offset = float(length) * factor + 2.f;
+        const ImVec2 base{p.x + offset * dx, p.y + offset * dy};
+        draw->AddTriangleFilled({base.x + 8 * dx, base.y + 8 * dy}, {base.x - 4 * dy, base.y + 4 * dx},
+                                {base.x + 4 * dy, base.y - 4 * dx}, Selected);
+      }
       if (focused && object.position_covariance) {
         const auto [major, minor, angle] = PositionContour(*object.position_covariance);
         draw->AddEllipse(p, {float(major) * factor, float(minor) * factor}, IM_COL32(130, 192, 255, 155),
@@ -671,6 +678,19 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
+    if (object.heading_uncertain) {
+      ImGui::TextDisabled("Heading uncertain");
+      ImGui::SetItemTooltip("Front and rear could not be distinguished reliably. The original orientation is retained.");
+    }
+    if (object.heading_review) {
+      const auto& review = *object.heading_review;
+      const char* cue = review.source == "image" ? "Camera views" : review.source == "shape" ? "LiDAR shape" :
+                        review.source == "motion" ? "Travel direction" : "Track consensus";
+      ImGui::TextDisabled("Heading corrected  ·  %s", cue);
+      ImGui::SetItemTooltip("Changed by %+.0f° across a section with %zu measurements.\n"
+                            "The triangle in the top view indicates the estimated front, even when reversing.",
+                            review.correction, review.observed);
+    }
     if (object.vehicle_review) {
       const auto& review = *object.vehicle_review;
       ImGui::TextDisabled("Car to truck  ·  %zu/%zu scans", review.support, review.observed);
