@@ -123,17 +123,20 @@ std::uint64_t DrivingSensorView::RequestFrame(CameraFrameLoader& loader, const S
   const auto lidar = scan ? std::optional<FrameHandle>{} : std::optional<FrameHandle>{MakeLidarFrame(frame)};
   const auto overlay = mount_only_ && MountCalibration(frame, camera) ? CameraPointOverlay::MountOnly
                                                                     : CameraPointOverlay::CaptureAligned;
-  return loader.Request(camera.image, camera.geometry->image_size, lidar, scan, CameraImageResolution::Playback,
+  const auto resolution = follow_id_.empty() ? CameraImageResolution::Playback : CameraImageResolution::Detail;
+  return loader.Request(camera.image, camera.geometry->image_size, lidar, scan, resolution,
                         image_points_ ? camera.geometry : std::nullopt, overlay);
 }
 
 void DrivingSensorView::Prefetch(const SessionFrame& frame)
 {
-  if (prefetch_ && prefetch_->frame == &frame && prefetch_->points == image_points_ && prefetch_->mount == mount_only_)
+  const bool detail = !follow_id_.empty();
+  if (prefetch_ && prefetch_->frame == &frame && prefetch_->points == image_points_ &&
+      prefetch_->mount == mount_only_ && prefetch_->detail == detail)
     return;
   const auto* camera = FindCamera(frame);
   if (prefetch_loader_) prefetch_loader_->Cancel();
-  prefetch_ = PrefetchedFrame{&frame, camera, image_points_, mount_only_, {}};
+  prefetch_ = PrefetchedFrame{&frame, camera, image_points_, mount_only_, detail, {}};
   if (!camera) return;
   try {
     if (!prefetch_loader_) prefetch_loader_ = std::make_unique<CameraFrameLoader>();
@@ -146,6 +149,10 @@ void DrivingSensorView::Prefetch(const SessionFrame& frame)
 void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wanted)
 {
   if (!wanted.empty()) preferred_ = wanted;
+  if (!follow_id_.empty() && frame.scene != scene_) {
+    follow_id_.clear();
+    viewport_.Reset();
+  }
   if (frame.scene != scene_ || frame.token != token_) {
     scan_.reset();
     scan_ego_points_.reset();
@@ -171,7 +178,8 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
   shown_channel_ = camera->channel;
   camera_ = static_cast<std::size_t>(camera - frame.cameras.data());
   if (prefetched && prefetched->frame == &frame && prefetched->camera == camera && prefetched->request &&
-      prefetched->points == image_points_ && prefetched->mount == mount_only_) {
+      prefetched->points == image_points_ && prefetched->mount == mount_only_ &&
+      (prefetched->detail || follow_id_.empty())) {
     loader_.swap(prefetch_loader_);
     request_ = prefetched->request;
     Poll();
@@ -198,6 +206,7 @@ void DrivingSensorView::Reset()
   projection_.clear();
   projection_shift_.reset();
   mount_only_ = false;
+  follow_id_.clear();
   preferred_.clear();
   shown_channel_.clear();
   token_.clear();
@@ -254,6 +263,18 @@ void DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame)
 void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                                    const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls)
 {
+  ProjectedView focus;
+  if (controls && !selected.empty() && prediction) {
+    for (const auto& object : prediction->objects) if (object.box.id == selected) {
+      focus = BestProjectedView(frame, object.box, shown_channel_);
+      break;
+    }
+  }
+  if (!follow_id_.empty()) {
+    if (follow_id_ != selected || !controls) follow_id_.clear();
+    if (follow_id_.empty() || !focus.camera) viewport_.Reset();
+    else if (focus.camera->channel != shown_channel_) Select(frame, focus.camera->channel);
+  }
   if (camera_ >= frame.cameras.size() || !frame.cameras[camera_].geometry) {
     ImGui::TextWrapped("%s", error_.c_str());
     return;
@@ -264,8 +285,11 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       for (std::size_t i = 0; i < frame.cameras.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         const auto& view = frame.cameras[i];
-        if (ImGui::Selectable(CameraName(view), i == camera_, Readable(view) ? 0 : ImGuiSelectableFlags_Disabled))
+        if (ImGui::Selectable(CameraName(view), i == camera_, Readable(view) ? 0 : ImGuiSelectableFlags_Disabled)) {
+          if (!follow_id_.empty()) viewport_.Reset();
+          follow_id_.clear();
           Select(frame, view.channel);
+        }
         ImGui::PopID();
       }
       ImGui::EndCombo();
@@ -282,6 +306,19 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   if (controls && (prediction || !image_boxes_)) {
     SameLineIfFits("Model boxes");
     ImGui::Checkbox("Model boxes", &image_boxes_);
+  }
+  if (focus.camera || !follow_id_.empty()) {
+    bool following = !follow_id_.empty();
+    const auto label = "Follow #" + selected;
+    SameLineIfFits(label.c_str());
+    if (ImGui::Checkbox(label.c_str(), &following)) {
+      follow_id_ = following ? selected : "";
+      if (!following) viewport_.Reset();
+      else if (focus.camera && focus.camera->channel == shown_channel_) Select(frame);
+    }
+    ImGui::SetItemTooltip(focus.camera ? "Zoom to the projected 3D box and switch cameras as the track moves.\n"
+                                         "Drag, scroll or choose a camera to stop following."
+                                       : "No visible projection. Following resumes when this ID reappears.");
   }
   if (controls && prediction && (details_ || prediction->review_alignment)) {
     const auto alignment = prediction->alignment.find(camera.channel);
@@ -324,8 +361,13 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   }
   const auto [width, height] = camera.geometry->image_size;
   const auto area = ImGui::GetContentRegionAvail();
-  const auto placement = viewport_.Draw(texture_, area, ImGuiButtonFlags_MouseButtonLeft, ImVec2{float(width), float(height)});
+  const ImVec2 source_size{float(width), float(height)};
+  if (!follow_id_.empty() && focus.camera == &camera)
+    viewport_.Focus(texture_, area, focus.normalized_bounds, source_size);
+  const auto placement = viewport_.Draw(texture_, area, ImGuiButtonFlags_MouseButtonLeft, source_size);
   if (!placement) return;
+  if ((ImGui::IsItemHovered() && (ImGui::GetIO().MouseWheel != 0.f || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) ||
+      (ImGui::IsItemActive() && ImGui::IsMouseDragging(ImGuiMouseButton_Left))) follow_id_.clear();
   const auto origin = placement->origin;
   const auto scale = placement->scale;
   const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
@@ -637,6 +679,7 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
         ImGui::PushID(hit.channel.c_str());
         if (ImGui::SmallButton(CameraName(*camera))) {
           image_boxes_ = true;
+          follow_id_.clear();
           viewport_.Reset();
           Select(frame, hit.channel);
         }
@@ -651,10 +694,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       }
       ImGui::Dummy({0.f, ImGui::GetTextLineHeight()});
     } else if (const auto* camera = ProjectedCamera(frame, object.box, shown_channel_)) {
-      if (camera->channel != shown_channel_ || !image_boxes_ || viewport_.IsZoomed()) {
+      if (camera->channel != shown_channel_ || !image_boxes_ || (viewport_.IsZoomed() && follow_id_.empty())) {
         const auto label = std::string("Show in ") + CameraName(*camera);
         if (ImGui::SmallButton(label.c_str())) {
           image_boxes_ = true;
+          follow_id_.clear();
           viewport_.Reset();
           Select(frame, camera->channel);
         }

@@ -30,7 +30,7 @@ private:
   struct PrefetchedFrame {
     const SessionFrame* frame;
     const SessionCamera* camera;
-    bool points, mount;
+    bool points, mount, detail;
     std::optional<std::uint64_t> request;
   };
   const SessionCamera* FindCamera(const SessionFrame& frame) const;
@@ -42,7 +42,7 @@ private:
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
-  std::string object_class_;
+  std::string object_class_, follow_id_;
   std::size_t camera_{};
   float range_ = 50.f;
   bool points_ = true;

@@ -99,7 +99,12 @@ int main(int argc, char** argv)
     box.center = {0., 0., 10.};
     box.size = {2., 2., 2.};
     box.source_rotation = {0.,0.,0.,1.};
-    Check(ProjectedCamera(frame, box, "right") == &frame.cameras[1], "Prefer a comparable requested camera");
+    const auto focus = BestProjectedView(frame, box, "right");
+    Check(focus.camera == &frame.cameras[1], "Prefer a comparable requested camera");
+    const auto& bounds = focus.normalized_bounds;
+    Check(std::abs(bounds[0] - 4.f / 9.f) < 1.e-5 && std::abs(bounds[1] - (0.5f - 10.f / 108.f)) < 1.e-5 &&
+          std::abs(bounds[0] + bounds[2] - 1.f) < 1.e-5 && std::abs(bounds[1] + bounds[3] - 1.f) < 1.e-5,
+          "Use calibrated image dimensions for normalized zoom bounds");
     Check(ProjectedCamera(frame, box, "absent") == &frame.cameras[0], "Skip missing camera files");
     frame.cameras[1].geometry->camera_from_lidar[3] = 10.7;
     Check(ProjectedCamera(frame, box, "right") == &frame.cameras[0], "Prefer a full view over a clipped projection");
