@@ -149,6 +149,109 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
   return layer;
 }
 
+std::vector<RoadHistory> DecodeHistories(const Json& report)
+{
+  std::vector<RoadHistory> result;
+  const auto& tracks = report.at("tracks");
+  Require(tracks.is_array() && tracks.size() == report.at("counts").at("road_tracks"));
+  for (const auto& row : tracks) {
+    RoadHistory history;
+    history.id = row.at("id").get<std::size_t>();
+    history.signal = row.at("kind") == "signal";
+    history.text = row.at("text").get<std::string>();
+    const auto& views = row.at("views");
+    Require(history.id == result.size() + 1 && (history.signal || row.at("kind") == "sign") &&
+            views.is_array() && views.size() >= 3 && views.size() <= report.at("frames").get<std::size_t>() &&
+            (history.text.empty() || (!history.signal && history.text.size() >= 3 && history.text.size() <= 48 &&
+             history.text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .'-") == std::string::npos)));
+    for (const auto& view : views) {
+      const auto index = view.at("index").get<std::size_t>();
+      const auto state = view.at("state").get<std::string>();
+      Require(view.at("index").is_number_unsigned() && (history.views.empty() || index > history.views.back().index));
+      Require(state == "unknown" || (history.signal && (state == "red" || state == "yellow" || state == "green")) ||
+              (!history.text.empty() && (state == "matched" || state == "conflict")));
+      if (history.views.empty()) history.first = index;
+      if (state != "unknown" && state != "conflict") {
+        if (history.confirmed == 0) history.first = index;
+        ++history.confirmed;
+      }
+      history.views.push_back({index, state});
+    }
+    Require(history.text.empty() || history.confirmed >= 3);
+    result.push_back(std::move(history));
+  }
+  return result;
+}
+
+ImU32 SightingColor(const std::string& state)
+{
+  if (state == "red") return IM_COL32(233, 96, 88, 255);
+  if (state == "yellow") return IM_COL32(244, 198, 70, 255);
+  if (state == "green") return IM_COL32(78, 201, 140, 255);
+  if (state == "matched") return IM_COL32(161, 140, 222, 255);
+  if (state == "conflict") return IM_COL32(239, 156, 71, 255);
+  return IM_COL32(107, 124, 140, 255);
+}
+
+std::optional<std::size_t> RoadTimeline(const RoadHistory& history, const DrivingSceneData& scene, std::size_t cursor)
+{
+  // Use scene positions, not the recording's absolute indices. A hole stays empty.
+  const auto& frames = scene.frames;
+  const auto position = [&](std::size_t index) {
+    return std::size_t(std::lower_bound(frames.begin(), frames.end(), index) - frames.begin());
+  };
+  const auto first = position(history.views.front().index), last = position(history.views.back().index);
+  if (last >= frames.size() || first > cursor || last < cursor || last <= first) return {};
+  // Pin the strip to the right. The frame number and measured range change width
+  // while scrubbing, so following the previous label moves the segment under the mouse.
+  const auto spacing = ImGui::GetStyle().ItemSpacing.x;
+  const auto right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+  const auto left = right - 440.f - ImGui::CalcTextSize("Color  999 / 999").x - spacing;
+  const bool inline_strip = ImGui::GetItemRectMax().x + spacing + 24.f < left;
+  if (inline_strip) {
+    ImGui::SameLine();
+    ImGui::SetCursorScreenPos({left, ImGui::GetCursorScreenPos().y});
+  }
+  ImGui::TextDisabled("%s  %zu / %zu", history.signal ? "Color" : "Text", history.confirmed, history.views.size());
+  ImGui::SetItemTooltip("Confirmed in this many sightings. Gray means unknown, gaps mean no observation.\n"
+                        "Amber marks conflicting sign text. Click a segment to open that frame.");
+  ImGui::SameLine();
+  if (inline_strip) ImGui::SetCursorScreenPos({right - 440.f, ImGui::GetCursorScreenPos().y});
+  const float width = std::min(ImGui::GetContentRegionAvail().x, 440.f);
+  if (width < 30.f) return {};
+  const float height = ImGui::GetTextLineHeight();
+  const float step = width / float(last - first + 1);
+  const float gap = std::min(2.f, step * .14f);
+  const bool clicked = ImGui::InvisibleButton("##RoadSightingTimeline", {width, height});
+  const auto lo = ImGui::GetItemRectMin();
+  auto& draw = *ImGui::GetWindowDrawList();
+  draw.AddRectFilled(lo, ImGui::GetItemRectMax(), IM_COL32(12, 19, 27, 255), 2.f);
+  for (const auto& view : history.views) {
+    const auto pos = position(view.index);
+    if (pos > last || frames[pos] != view.index) continue;
+    const float x = lo.x + step * float(pos - first);
+    draw.AddRectFilled({x + gap * .5f, lo.y + 2.f}, {x + step - gap * .5f, lo.y + height - 2.f},
+                       SightingColor(view.state), 1.f);
+  }
+  const float x = lo.x + step * float(cursor - first);
+  draw.AddRect({x, lo.y}, {x + step, lo.y + height}, IM_COL32(255, 255, 255, 255), 1.f);
+  if (!ImGui::IsItemHovered()) return {};
+  const auto pos = first + std::min(last - first, std::size_t(std::max(0.f, ImGui::GetMousePos().x - lo.x) / step));
+  const auto it = std::lower_bound(history.views.begin(), history.views.end(), frames[pos],
+                                   [](const RoadSighting& view, auto index) { return view.index < index; });
+  if (it == history.views.end() || it->index != frames[pos]) {
+    ImGui::SetTooltip("Frame %zu · No observation", pos + 1);
+    return {};
+  }
+  const char* label = it->state == "matched" ? history.text.c_str() :
+                      it->state == "conflict" ? "Conflicting text" :
+                      it->state == "unknown" ? "Unknown" : it->state.c_str();
+  ImGui::SetTooltip("Frame %zu · %s\nClick to open this sighting.", pos + 1, label);
+  ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+  if (clicked) return pos;
+  return {};
+}
+
 std::string LastMessage(std::string text)
 {
   const auto end = text.find_last_not_of("\r\n");
@@ -165,6 +268,7 @@ void DrivingRoadReview::Reset()
   layer_ = {};
   folder_.clear();
   channel_.clear();
+  histories_.clear();
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
@@ -190,6 +294,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   status_ = "Starting road review…";
   loaded_.reset();
   layer_ = {};
+  histories_.clear();
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
@@ -211,6 +316,7 @@ void DrivingRoadReview::Poll()
   else {
     const auto report = Read(folder_ / "report.json");
     Require(report.at("type") == "RoadReview" && report.at("schema_version") == 1 && report.at("camera") == channel_);
+    histories_ = DecodeHistories(report);
     for (const auto& row : report.at("events")) {
       for (const auto& kind : row.at("kinds")) {
         if (kind == "signal") signal_frames_.push_back(row.at("index").get<std::size_t>());
@@ -315,7 +421,30 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   next("Next sign", sign_frames_, signs_);
   next("Next text", text_frames_, signs_);
   if (jump) selected_ = 0;
-  if (selected_) {
+  if (!histories_.empty()) {
+    SameLineIfFits("Tracks (999)      ");
+    ImGui::SetNextItemWidth(ImGui::CalcTextSize("Tracks (999)     ").x + ImGui::GetFrameHeight());
+    const auto label = "Tracks (" + std::to_string(histories_.size()) + ")";
+    if (ImGui::BeginCombo("##RoadTracks", label.c_str(), ImGuiComboFlags_HeightLarge)) {
+      for (const auto& history : histories_) {
+        const auto name = (history.signal ? "Signal #" : "Sign #") + std::to_string(history.id);
+        const auto description = history.signal ? " color readings" : history.text.empty() ? " text readings" : " matches";
+        const auto row = name + (history.text.empty() ? "" : "   " + history.text) + "   ·   " +
+                         std::to_string(history.confirmed) + "/" + std::to_string(history.views.size()) + description;
+        if (ImGui::Selectable(row.c_str(), history.id == selected_)) {
+          const auto it = std::lower_bound(scene.frames.begin(), scene.frames.end(), history.first);
+          if (it != scene.frames.end() && *it == history.first) {
+            jump = std::size_t(it - scene.frames.begin());
+            selected_ = history.id;
+            (history.signal ? signals_ : signs_) = true;
+          }
+        }
+        ImGui::SetItemTooltip("Opens the first confirmed reading, or the first sighting if none is confirmed.");
+      }
+      ImGui::EndCombo();
+    }
+  }
+  if (selected_ && !jump) {
     const auto current = std::find_if(layer_.objects.begin(), layer_.objects.end(), [&](const RoadObject& item) {
       return item.track.id == selected_ && (item.Signal() ? signals_ : signs_);
     });
@@ -348,6 +477,11 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
       else ImGui::TextDisabled("No stable 3D position");
       ImGui::SetItemTooltip("Same stationary target across camera views. Range is relative to this frame.\n"
                             "Colors are read separately in each frame. Missing frames are skipped.");
+      if (selected_ && selected_ <= histories_.size() && !jump) {
+        const auto& history = histories_[selected_ - 1];
+        if (history.views.size() == link.count && history.views[link.position - 1].index == index)
+          jump = RoadTimeline(history, scene, cursor);
+      }
     }
   }
   layer_.selected = selected_;

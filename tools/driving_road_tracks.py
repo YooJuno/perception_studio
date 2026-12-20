@@ -155,7 +155,7 @@ def describe(sights):
             world = None
         rows = []
         for v in seq:
-            row = dict(index=v.index, ordinal=v.ordinal, state=v.state)
+            row = dict(index=v.index, ordinal=v.ordinal, state=v.state, reading=v.reading)
             if world is not None:
                 xyz = (world - v.ego[:3, 3]) @ v.ego[:3, :3]
                 row.update(ego_xyz=xyz.tolist(), range_m=float(np.linalg.norm(xyz[:2])))
@@ -166,11 +166,28 @@ def describe(sights):
     return result
 
 
-def write_links(output, sights, atomic_json, events=()):
+def track_history(track):
+    """Summarize sightings in order without propagating a lamp color or OCR across frames."""
+    label = (track["label"] or {}).get("text", "")
+    entries = []
+    for view in track["views"]:
+        if track["kind"] == "signal":
+            state = view["state"]
+        elif label and view["reading"]:
+            state = "matched" if view["reading"] == label else "conflict"
+        else:
+            state = "unknown"
+        entries.append(dict(index=view["index"], state=state))
+    return dict(id=track["id"], kind=track["kind"], text=label, views=entries)
+
+
+def write_links(output, sights, atomic_json, events=(), *, histories=None):
     """Publish neighbors after the final frame. Frame files stay consumable during the initial pass."""
     links = {}
     tracks = describe(sights)
     for track in tracks:
+        if histories is not None:
+            histories.append(track_history(track))
         views = track["views"]
         for i, view in enumerate(views):
             link = dict(id=track["id"], source=track["source"], measured=track["measured"],

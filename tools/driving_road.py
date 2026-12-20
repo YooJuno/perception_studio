@@ -119,10 +119,11 @@ def run(args):
             events.append(dict(index=frame["index"], kinds=sorted(kinds)))
         print(f"Road review {n+1}/{len(frames)}", flush=True)
     print("Road review · linking observations", flush=True)
-    counts.update(write_links(output, sights, atomic_json, events))
+    histories = []
+    counts.update(write_links(output, sights, atomic_json, events, histories=histories))
     atomic_json(output / "report.json",
                 dict(type="RoadReview", schema_version=1, scene=args.scene, camera=args.camera, frames=len(frames),
-                     counts=dict(counts), weights=weights, events=sorted(events, key=lambda r: r["index"])))
+                     counts=dict(counts), weights=weights, tracks=histories, events=sorted(events, key=lambda r: r["index"])))
     return 0
 
 

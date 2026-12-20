@@ -8,6 +8,18 @@
 #include <string_view>
 
 namespace perception {
+struct RoadSighting {
+  std::size_t index{};
+  std::string state;
+};
+
+struct RoadHistory {
+  std::size_t id{}, confirmed{}, first{};
+  bool signal{};
+  std::string text;
+  std::vector<RoadSighting> views;
+};
+
 struct RoadLink {
   std::size_t id{}, position{}, count{}, measured{};
   std::string source, text;
@@ -68,6 +80,7 @@ private:
   std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_, text_frames_;
   std::optional<std::size_t> loaded_;
   RoadObservation layer_;
+  std::vector<RoadHistory> histories_;
   std::size_t selected_{};
   bool enabled_{}, signs_ = true, signals_ = true, paint_ = true;
 };

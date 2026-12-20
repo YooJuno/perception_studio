@@ -6,7 +6,7 @@ import unittest
 import numpy as np
 
 from tools.driving_perception import atomic_json
-from tools.driving_road_tracks import observations, describe, write_links
+from tools.driving_road_tracks import observations, describe, track_history, write_links
 
 
 def capture(i, objects, *, lateral=0., measured=False, state="unknown", stationary=False):
@@ -79,6 +79,30 @@ class RoadTracksTest(unittest.TestCase):
         self.assertEqual(describe(a + b[:1] + c), [])
         self.assertEqual(describe(a+c+capture(5, [LEFT], stationary=True)), [])
 
+    def test_timeline_keeps_missing_frames_and_ambiguous_colors_distinct(self):
+        views = sum([capture(i, [LEFT], state=state, stationary=True)
+                     for i, state in [(4, "green"), (1, "unknown"), (0, "red"), (3, "green")]], [])
+        track, = describe(views)
+        summary = track_history(track)
+        self.assertEqual(summary["kind"], "signal")
+        self.assertEqual([v["index"] for v in summary["views"]], [20, 21, 23, 24])
+        self.assertEqual([v["state"] for v in summary["views"]], ["red", "unknown", "green", "green"])
+
+    def test_history_distinguishes_conflicting_and_missing_text(self):
+        views = []
+        for i, reading in enumerate(("GIVE WAY", "", "GIVE WAX", "GIVE WAY", "GIVE WAY")):
+            v, = capture(i, [LEFT], stationary=True)
+            v.kind, v.reading = "sign", reading
+            views.append(v)
+        track, = describe(views)
+        summary = track_history(track)
+        self.assertEqual(summary["text"], "GIVE WAY")
+        self.assertEqual([v["state"] for v in summary["views"]],
+                         ["matched", "unknown", "conflict", "matched", "matched"])
+        self.assertNotIn("GIVE WAX", json.dumps(summary))
+        track["label"] = None
+        self.assertEqual({v["state"] for v in track_history(track)["views"]}, {"unknown"})
+
     def test_neighbors_skip_unobserved_frames_and_keep_the_original_measurements(self):
         with TemporaryDirectory() as work:
             path = Path(work)
@@ -88,7 +112,9 @@ class RoadTracksTest(unittest.TestCase):
                 samples = capture(i, [LEFT], lateral=i*.5, measured=True)
                 sights.extend(samples)
                 atomic_json(path / "frames" / f"{i+20}.json", dict(objects=[dict(kind="signal", range_m=77.)]))
-            counts = write_links(path, sights, atomic_json)
+            histories = []
+            counts = write_links(path, sights, atomic_json, histories=histories)
+            self.assertEqual([v['index'] for v in histories[0]['views']], [20, 22, 23])
             self.assertEqual(counts, dict(road_tracks=1, linked_boxes=3, lidar_tracks=1, triangulated_tracks=0, text_tracks=0))
             row = json.loads((path / "frames/22.json").read_text())["objects"][0]
             self.assertEqual(row["range_m"], 77.)
