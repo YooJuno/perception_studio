@@ -752,10 +752,29 @@ void DrawGapNavigation(const DrivingTrackHistory& track)
   ImGui::TextDisabled("%s", label);
   ImGui::SetItemTooltip("First and last frames with this ID. A gap is a run without measured boxes between two observations.");
   room -= ImGui::CalcTextSize(label).x;
+  const auto cursor = state.cursor;
+  if (!track.Observed(cursor)) {
+    for (bool forward : {false, true}) {
+      const auto target = track.Observation(cursor, forward);
+      if (!target) continue;
+      char button[48];
+      std::snprintf(button, sizeof(button), "%s hit %zu", forward ? "Next" : "Prev", *target + 1);
+      const float width = ImGui::CalcTextSize(button).x + 2.f * style.FramePadding.x + style.ItemSpacing.x;
+      if (room < width) break;
+      room -= width;
+      ImGui::SameLine();
+      if (ImGui::SmallButton(button)) {
+        SetPosition(*target);
+        state.playing = false;
+      }
+      ImGui::SetItemTooltip("Measured box for #%s at frame %zu. Skip missing and predicted positions. (Shift+%s)",
+                            state.selected.c_str(), *target + 1, forward ? "]" : "[");
+    }
+  }
   if (!gaps || room < ImGui::CalcTextSize("Prev gapNext gap").x + 4.f * style.FramePadding.x + 2.f * style.ItemSpacing.x)
     return;
   for (bool forward : {false, true}) {
-    const auto target = track.Gap(state.cursor, forward);
+    const auto target = track.Gap(cursor, forward);
     ImGui::SameLine();
     ImGui::BeginDisabled(!target);
     if (ImGui::SmallButton(forward ? "Next gap" : "Prev gap") && target) {
@@ -840,7 +859,10 @@ void DrawPlaybackTransport()
                                            scene, state.selected);
   if (history) {
     if (keyboard && (ImGui::IsKeyPressed(ImGuiKey_LeftBracket) || ImGui::IsKeyPressed(ImGuiKey_RightBracket))) {
-      if (const auto target = history->Gap(state.cursor, ImGui::IsKeyPressed(ImGuiKey_RightBracket))) {
+      const bool forward = ImGui::IsKeyPressed(ImGuiKey_RightBracket);
+      const auto target = ImGui::GetIO().KeyShift ? history->Observation(state.cursor, forward) :
+                                                   history->Gap(state.cursor, forward);
+      if (target) {
         SetPosition(*target);
         state.playing = false;
       }

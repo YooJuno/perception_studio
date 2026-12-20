@@ -30,12 +30,47 @@ struct DrivingTrackHistory {
     }
     // Coasted and interpolated boxes do not break a continuous gap in
     // observations. A trailing prediction is not a gap until a new hit.
-    if (sample == TrackSample::Fused || sample == TrackSample::Lidar) {
+    if (Measured(sample)) {
       if (last_observed && frame - *last_observed > 1) gaps.push_back(*last_observed + 1);
       last_observed = frame;
     }
     if (intervals.empty() || intervals.back().sample != sample) intervals.push_back({frame, frame, sample});
     else intervals.back().last = frame;
+  }
+
+  static bool Measured(TrackSample sample)
+  {
+    return sample == TrackSample::Fused || sample == TrackSample::Lidar;
+  }
+
+  auto AtOrAfter(std::size_t cursor) const
+  {
+    return std::lower_bound(intervals.begin(), intervals.end(), cursor,
+        [](const TrackInterval& part, std::size_t frame) { return part.last < frame; });
+  }
+
+  bool Observed(std::size_t cursor) const
+  {
+    const auto at = AtOrAfter(cursor);
+    return at != intervals.end() && at->first <= cursor && Measured(at->sample);
+  }
+
+  std::optional<std::size_t> Observation(std::size_t cursor, bool forward) const
+  {
+    auto at = AtOrAfter(cursor);
+    if (forward) {
+      for (; at != intervals.end(); ++at) {
+        if (Measured(at->sample) && at->last > cursor)
+          return at->first > cursor ? at->first : cursor + 1;
+      }
+    } else {
+      if (at != intervals.end() && at->first < cursor && Measured(at->sample)) return cursor - 1;
+      while (at != intervals.begin()) {
+        --at;
+        if (Measured(at->sample)) return at->last;
+      }
+    }
+    return {};
   }
 
   std::optional<std::size_t> Gap(std::size_t cursor, bool forward) const

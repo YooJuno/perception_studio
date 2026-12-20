@@ -419,7 +419,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const auto mouse = ImGui::GetIO().MousePos;
   const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   std::vector<std::array<float, 4>> captions;
-  const bool isolate = !follow_id_.empty() && focus.camera == &camera && !follow_context_;
+  const bool isolate = !follow_id_.empty() && !follow_context_;
   const ReviewBox* pick = nullptr;
   double depth = std::numeric_limits<double>::infinity();
   for (const auto& object : prediction->objects) {

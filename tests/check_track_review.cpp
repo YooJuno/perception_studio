@@ -97,6 +97,16 @@ int main(int argc, char** argv)
     Check(track.gaps == std::vector<std::size_t>{3, 7}, "Join adjacent predicted and missing frames into a single gap");
     Check(track.Gap(2, true) == 3 && track.Gap(3, true) == 7 && track.Gap(7, false) == 3 &&
           !track.Gap(7, true) && !track.Gap(3, false), "Gap navigation must advance without wrapping");
+    Check(track.Observed(2) && track.Observed(6) && !track.Observed(0) && !track.Observed(3) &&
+          !track.Observed(4) && !track.Observed(9) && !track.Observed(10), "Use measured track samples only");
+    for (std::size_t i = 3; i <= 5; ++i)
+      Check(track.Observation(i, false) == 2 && track.Observation(i, true) == 6,
+            "Find both observations around a combined prediction and missing interval");
+    Check(!track.Observation(0, false) && track.Observation(0, true) == 1 &&
+          track.Observation(1, true) == 2 && track.Observation(2, false) == 1 &&
+          track.Observation(9, false) == 8 && !track.Observation(9, true) &&
+          track.Observation(21, false) == 8 && !track.Observation(21, true),
+          "Find observations inside and beyond a track without wrapping");
     bool duplicate = false;
     try { track.Append(9, TrackSample::Fused); } catch (const std::runtime_error&) { duplicate = true; }
     Check(duplicate, "Reject duplicate track observations for the same frame");
