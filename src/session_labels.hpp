@@ -53,6 +53,8 @@ std::optional<std::size_t> FindCaseLabelRevision(const SessionFrame& frame, cons
 bool ValidReviewBox(const ReviewBox& box);
 std::array<double, 4> ReviewBoxOrientation(const ReviewBox& box);
 std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const ReviewCamera& camera);
+std::optional<double> ReviewBoxDepth(const ReviewBox& box, const SessionCameraGeometry& camera,
+                                    double pixel_x, double pixel_y);
 std::filesystem::path WriteVersionedReview(const std::filesystem::path& revisions,
                                            const char* filename, nlohmann::json data);
 std::filesystem::path ExportLabelReview(const LabelReview& review, std::string_view case_id = {});

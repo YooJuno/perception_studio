@@ -118,6 +118,23 @@ int main(int argc, char** argv)
     box.center = {0., 0., 10.};
     box.size = {2., 2., 2.};
     box.source_rotation = {0.,0.,0.,1.};
+    const auto& lens = *frame.cameras[0].geometry;
+    Check(std::abs(ReviewBoxDepth(box, lens, 100., 60.).value() - 9.) < 1.e-7,
+          "An image ray first hits the near face");
+    auto nearer = box;
+    nearer.center[2] = 6.;
+    Check(ReviewBoxDepth(nearer, lens, 100., 60.).value() < ReviewBoxDepth(box, lens, 100., 60.).value(),
+          "Overlapping boxes can be selected in depth order");
+    auto turned = box;
+    turned.yaw_deg = 45.;
+    Check(!ReviewBoxDepth(turned, lens, 112., 72.) && ReviewBoxDepth(turned, lens, 112., 60.),
+          "The empty corner of a projected rectangle is outside the rotated cuboid");
+    auto shifted = lens;
+    shifted.camera_from_lidar[3] = 2.;
+    Check(!ReviewBoxDepth(box, shifted, 100., 60.) && ReviewBoxDepth(box, shifted, 120., 60.) &&
+          !ReviewBoxDepth(box, shifted, -1., 0.), "Camera translation and image boundaries affect picking");
+    shifted.intrinsics = {};
+    Check(!ReviewBoxDepth(box, shifted, 120., 60.), "Singular calibration cannot pick a box");
     const auto focus = BestProjectedView(frame, box, "right");
     Check(focus.camera == &frame.cameras[1], "Prefer a comparable requested camera");
     const auto& bounds = focus.normalized_bounds;
@@ -129,6 +146,7 @@ int main(int argc, char** argv)
     Check(ProjectedCamera(frame, box, "right") == &frame.cameras[0], "Prefer a full view over a clipped projection");
     box.center[2] = -10.;
     Check(!ProjectedCamera(frame, box), "Do not suggest a camera behind the object");
+    Check(!ReviewBoxDepth(box, lens, 100., 60.), "Do not select objects behind the camera");
   }
   {
     std::ofstream stream(source);

@@ -209,6 +209,7 @@ void DrivingSensorView::Reset()
   projection_.clear();
   projection_shift_.reset();
   mount_only_ = false;
+  follow_context_ = false;
   follow_id_.clear();
   preferred_.clear();
   shown_channel_.clear();
@@ -322,6 +323,12 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     ImGui::SetItemTooltip(focus.camera ? "Zoom to the projected 3D box and switch cameras as the track moves.\n"
                                          "Drag, scroll or choose a camera to stop following."
                                        : "No visible projection. Following resumes when this ID reappears.");
+    if (following && image_boxes_) {
+      SameLineIfFits("Show others");
+      ImGui::Checkbox("Show others", &follow_context_);
+      ImGui::SetItemTooltip("Include other model boxes in the camera while following this ID.\n"
+                            "The top view and object list always keep their current filters.");
+    }
   }
   if (controls && prediction && (details_ || prediction->review_alignment)) {
     const auto alignment = prediction->alignment.find(camera.channel);
@@ -412,7 +419,11 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const auto mouse = ImGui::GetIO().MousePos;
   const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   std::vector<std::array<float, 4>> captions;
+  const bool isolate = !follow_id_.empty() && focus.camera == &camera && !follow_context_;
+  const ReviewBox* pick = nullptr;
+  double depth = std::numeric_limits<double>::infinity();
   for (const auto& object : prediction->objects) {
+    if (isolate && object.box.id != follow_id_) continue;
     if (!object_class_.empty() && object.box.label != object_class_) continue;
     const auto projected = ProjectReviewBox(object.box, calibrated);
     if (!projected || projected->edges.empty()) continue;
@@ -422,7 +433,14 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), color, focused ? 2.6f : 1.5f);
     const auto& bounds = projected->bounds;
     const auto first = screen(bounds[0], bounds[1]), last = screen(bounds[2], bounds[3]);
-    if (click && Within(mouse, first, last)) selected = object.box.id;
+    if (click && Within(mouse, first, last)) {
+      const auto hit = ReviewBoxDepth(object.box, *camera.geometry,
+                                      (mouse.x - origin.x) / scale, (mouse.y - origin.y) / scale);
+      if (hit && *hit < depth) {
+        depth = *hit;
+        pick = &object.box;
+      }
+    }
     if (focused) {
       for (const auto& hit : object.evidence) if (hit.channel == camera.channel) {
         const auto& b = hit.bounds;
@@ -445,6 +463,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     draw->AddRectFilled({caption[0], caption[1]}, {caption[2], caption[3]}, IM_COL32(13, 22, 31, 232), 2);
     draw->AddText(pos, color, label);
   }
+  if (pick) selected = pick->id;
   draw_comparison();
   draw->PopClipRect();
 }

@@ -252,6 +252,38 @@ std::optional<std::size_t> FindCaseLabelRevision(const SessionFrame& frame, cons
   return std::nullopt;
 }
 
+// Intersect the calibrated image ray with the oriented box. A screen-aligned
+// rectangle can include empty corners or objects hidden by a nearer surface.
+std::optional<double> ReviewBoxDepth(const ReviewBox& box, const SessionCameraGeometry& camera,
+                                    double pixel_x, double pixel_y)
+{
+  if (!ValidReviewBox(box) || !(pixel_x >= 0. && pixel_x < camera.image_size[0] &&
+                                pixel_y >= 0. && pixel_y < camera.image_size[1])) return {};
+  const Eigen::Map<const Eigen::Matrix<double, 4, 4, Eigen::RowMajor>> pose(camera.camera_from_lidar.data());
+  const Eigen::Map<const Eigen::Matrix<double, 3, 3, Eigen::RowMajor>> k(camera.intrinsics.data());
+  if (!pose.allFinite() || !k.allFinite() || std::abs(k.determinant()) < 1.e-12) return {};
+  const Eigen::Vector3d ray = k.inverse() * Eigen::Vector3d(pixel_x, pixel_y, 1.);
+  if (!ray.allFinite() || ray.z() <= 0.) return {};
+  const auto rotation = pose.topLeftCorner<3, 3>();
+  const Eigen::Matrix3d to_box = (rotation * Orientation(box).toRotationMatrix()).transpose();
+  const Eigen::Map<const Eigen::Vector3d> center(box.center.data());
+  const Eigen::Vector3d origin = -to_box * (rotation * center + pose.topRightCorner<3, 1>());
+  const Eigen::Vector3d direction = to_box * (ray / ray.z());
+  double entry = near_plane, exit = std::numeric_limits<double>::infinity();
+  for (int i = 0; i < 3; ++i) {
+    const double half = box.size[i] * .5;
+    if (std::abs(direction[i]) < 1.e-10) {
+      if (std::abs(origin[i]) > half) return {};
+      continue;
+    }
+    const double a = (-half - origin[i]) / direction[i], b = (half - origin[i]) / direction[i];
+    entry = std::max(entry, std::min(a, b));
+    exit = std::min(exit, std::max(a, b));
+    if (entry > exit) return {};
+  }
+  return entry;
+}
+
 std::optional<BoxProjection> ProjectReviewBox(const ReviewBox& box, const ReviewCamera& camera)
 {
   if (!ValidReviewBox(box)) return std::nullopt;

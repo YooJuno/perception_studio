@@ -46,6 +46,7 @@ private:
   std::size_t camera_{};
   float range_ = 50.f;
   bool points_ = true;
+  bool follow_context_{};
   bool image_points_ = true, image_boxes_ = true, mount_only_ = false;
   std::optional<std::uint64_t> request_;
   std::unique_ptr<CameraFrameLoader> loader_;
