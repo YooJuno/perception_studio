@@ -1,3 +1,4 @@
+import json
 import unittest
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,6 +8,9 @@ import numpy as np
 from tools.fusion_recovery import recover, scan_points
 from tools.fusion_replay import replay
 from tools.fusion_scores import FEATURES
+from tools import fusion_routing as routing
+from tools.fusion_tracker import FusionTracker
+from tools.train_fusion_routing import scene_samples
 
 
 class RecoveryTests(unittest.TestCase):
@@ -19,7 +23,7 @@ class RecoveryTests(unittest.TestCase):
             [0, -1, 0, 0], [0, 0, -1, 0], [1, 0, 0, 0], [0, 0, 0, 1]],
             K=[[120, 0, 100], [0, 120, 100], [0, 0, 1]], image_size=[200, 200],
             detections=[dict(class_name="person", confidence=.96, bbox_xyxy=[96, 98, 105, 116])])
-        self.frame = dict(frame="scan", lidar=str(Path(temp.name)/"scan.bin"), timestamp_ns=1,
+        self.frame = dict(scene="scene-0001", frame="scan", lidar=str(Path(temp.name)/"scan.bin"), timestamp_ns=1,
                           world_from_ego=np.eye(4), world_from_lidar=pose,
                           detector_from_lidar=pose, cameras=[camera])
         ground = [[x, y, -1.5, .8, 1] for x in np.linspace(11.5, 12.5, 12) for y in np.linspace(-.8, .8, 12)]
@@ -57,3 +61,64 @@ class RecoveryTests(unittest.TestCase):
             expected = int(mode == "normal")
             self.assertEqual(totals["recovered_boxes"], expected, mode)
             self.assertEqual(len(rows[0]["detected"]), expected, mode)
+
+    def test_sparse_pass_requires_range_support_and_respects_unavailable_cameras(self):
+        # Force an accepting router so hard geometric and sensor guards are tested independently.
+        weights = np.zeros(len(routing.FEATURES))
+        weights[0] = 20.
+        camera = self.frame["cameras"][0]
+        camera["detections"][0]["confidence"] = .55
+        scan = np.vstack([self.points[:-16], self.points[-2:]])
+        scan.tofile(self.frame["lidar"])
+        self.assertFalse(self.detect([]))
+        for mode in ("normal", "lidar", "dropout", "yaw", "delay"):
+            rows, totals = replay([self.frame], [[]], {"lidar": [[]]}, np.zeros(len(FEATURES)),
+                                  ("front", 1, 1, 2., 180), mode, recovery=True, routing=weights)
+            expected = int(mode == "normal")
+            self.assertEqual(totals["sparse_accepted"], expected, mode)
+            self.assertEqual(totals["sparse_candidates"], expected, mode)
+            self.assertEqual(len(rows[0]["detected"]), expected)
+            self.assertFalse(rows[0]["tracks"])
+            json.dumps(rows, allow_nan=False)
+        scan[:-1].tofile(self.frame["lidar"])
+        self.assertFalse(recover(self.frame, [], [camera], [0., 0.], router=routing.SparseRouter(weights)))
+
+    def test_sparse_memory_expires_across_scene_or_time_boundaries(self):
+        router = routing.SparseRouter(routing.load_router())
+        camera = self.frame["cameras"][0]
+        camera["detections"][0]["confidence"] = .55
+        camera["detections"][0]["bbox_xyxy"] = [96, 98, 105, 116]
+        router.weights[0] = 100.
+        box = recover(self.frame, [], [camera], [0., 0.], router=router)[0]
+        previous = routing.FEATURES.index("last_score")
+        def describe(scene, stamp):
+            frame = dict(self.frame, scene=scene, timestamp_ns=stamp)
+            return router.describe(frame, [], [box], {"front": camera}, [0., 0.])[0][previous]
+        self.assertGreater(describe("scene-0001", 500_000_001), 0.)
+        self.assertEqual(describe("scene-0002", 1_000_000_001), 0.)
+        self.assertEqual(describe("scene-0002", 2_100_000_001), 0.)
+        self.assertEqual(describe("scene-0002", 2_100_000_001), 0.)
+
+    def test_model_rejects_nontraining_scenes_and_broken_coefficients(self):
+        with self.assertRaises(ValueError):
+            scene_samples("scene-0103", [], [], [], None)
+        path = Path(self.frame["lidar"]).with_suffix(".json")
+        model = json.loads(routing.WEIGHTS.read_text())
+        with self.assertRaises(ValueError):
+            routing.load_router(provenance=dict(yolox_sha256="different",
+                                                score_model_sha256=model["score_model_sha256"]))
+        model["coefficients"].pop()
+        path.write_text(json.dumps(model))
+        with self.assertRaises(ValueError):
+            routing.load_router(path)
+
+    def test_sparse_box_cannot_take_an_id_from_a_normal_detection(self):
+        tracker = FusionTracker()
+        box = self.detect([])[0]
+        first = tracker.lidar(0, [dict(box, confidence=.95)], [])[0]["id"]
+        sparse = dict(box, sparse_probability=.98, confidence=.49, id="extra")
+        moved = np.asarray(box["center"]) + [.4, .1, 0.]
+        normal = dict(box, center=moved.tolist(), id="second", confidence=.95)
+        result = tracker.lidar(500_000_000, [sparse, normal], [])
+        self.assertEqual([b["id"] for b in result], [first])
+        self.assertEqual(tracker.live[0].box["id"], "second")

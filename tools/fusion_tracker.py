@@ -222,6 +222,17 @@ class FusionTracker:
                 self.camera_updates += 1
 
     def associate_lidar(self, indices, boxes, weak=False, dormant=False):
+        # Ordinary detections have first claim on an identity, even when a sparse
+        # estimate is closer to its predicted position.
+        sparse = [b for b in boxes if "sparse_probability" in b]
+        if not sparse:
+            return self.match_geometry(indices, boxes, weak, dormant)
+        direct = [b for b in boxes if "sparse_probability" not in b]
+        remaining, births = self.match_geometry(indices, direct, weak, dormant)
+        remaining, extra = self.match_geometry(remaining, sparse, weak, dormant)
+        return remaining, births + extra
+
+    def match_geometry(self, indices, boxes, weak, dormant):
         costs = np.full((len(indices), len(boxes)), 1.e6)
         axes = [vehicle_axis(box) for box in boxes] if self.policy.heading_cost else None
         for row, i in enumerate(indices):

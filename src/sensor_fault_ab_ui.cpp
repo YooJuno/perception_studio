@@ -26,7 +26,7 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr char Title[] = "Sensor fault A/B";
-constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance"};
+constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance", "mini"};
 
 struct Dialog {
   std::shared_ptr<const PreparedSession> session;
@@ -35,8 +35,8 @@ struct Dialog {
   int frames{}, first{1}, count{1}, camera{};
   float yaw{2.f};
   int pipeline{}, delay{180};
-  int tracker{};
-  bool tiny{}, choosing_fusion{}, recovery{true};
+  int tracker{}, recovery{1};
+  bool tiny{}, mini{}, choosing_fusion{};
   fs::path lidar_json, fusion_json;
   std::vector<std::size_t> indices;
   bool show{}, running{}, cancelled{};
@@ -68,7 +68,7 @@ void Start(const fs::path& directory)
                                    "--tracker-preset", TrackerPresets[dialog.tracker]});
   }
   if (dialog.pipeline == 1) {
-    if (dialog.recovery) command.emplace_back("--recover-frustums");
+    if (dialog.recovery) command.emplace_back(dialog.recovery == 2 ? "--sparse-recovery" : "--recover-frustums");
     command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
       "--python-root", lidar_viewer::ProjectResourcePath("python").u8string(),
       "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string()});
@@ -262,7 +262,11 @@ void DrawResults()
         if (std::string_view(key) == "confirmed" || std::string_view(key) == "lidar") ImGui::TextDisabled("—");
         else {
           ImGui::Text("%zu", row.value("recovered_boxes", std::size_t{}));
-          ImGui::SetItemTooltip("Extra 3D boxes from camera detections and LiDAR returns, including false positives.");
+          if (dialog.result.value("sparse_recovery", false))
+            ImGui::SetItemTooltip("Includes %zu of %zu sparse candidates. Added boxes can include false positives.",
+                                  row.at("sparse_accepted").get<std::size_t>(),
+                                  row.at("sparse_candidates").get<std::size_t>());
+          else ImGui::SetItemTooltip("Extra 3D boxes from camera detections and LiDAR returns, including false positives.");
         }
       }
       if (appearance) {
@@ -336,7 +340,21 @@ void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size
       const auto installed = lidar_viewer::LearnedDetector::ModelInstallations(lidar_viewer::ProjectResourcePath("python"));
       const auto tiny = installed.find("tiny");
       next.tiny = tiny != installed.end() && tiny->second != lidar_viewer::DetectorModelInstallation::Missing;
-      if (next.tiny && fs::is_regular_file(session->manifest.parent_path() / "import.json")) next.pipeline = 1;
+      const auto source = session->manifest.parent_path() / "import.json";
+      if (next.tiny && fs::is_regular_file(source)) {
+        next.pipeline = 1;
+        std::ifstream input(source);
+        if (input) {
+          const auto metadata = Json::parse(input, nullptr, false);
+          next.mini = metadata.is_object() && metadata.contains("type") && metadata["type"] == "NuScenesImport" &&
+                      metadata.contains("source") && metadata["source"].contains("release") &&
+                      metadata["source"]["release"] == "v1.0-mini";
+          if (next.mini) {
+            next.tracker = 3;
+            next.recovery = 2;
+          }
+        }
+      }
     } catch (const std::exception& error) { next.error = error.what(); }
     next.session = std::move(session);
     dialog = std::move(next);
@@ -372,22 +390,26 @@ void DrawSensorFaultAB(const fs::path& directory)
   ImGui::SetNextItemWidth(332.f);
   if (ImGui::Combo("Pipeline", &dialog.pipeline,
                    "Camera + LiDAR depth (KF)\0Adaptive 3D (CenterPoint + YOLOX)\0Paired 3D (BEVFusion / nuScenes JSON)\0")) {
-    dialog.tracker = dialog.pipeline == 2 ? 1 : 0;
+    dialog.tracker = dialog.pipeline == 2 ? 1 : dialog.mini ? 3 : 0;
     dialog.result = nullptr;
     dialog.error.clear();
   }
   if (dialog.pipeline) {
     ImGui::SetNextItemWidth(190.f);
-    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0Motion + OSNet\0"))
+    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0Motion + OSNet\0Mini tuned\0"))
       dialog.result = nullptr;
     ImGui::SetItemTooltip("Motion-aware uses vehicle heading, one-to-one camera matching and track confidence over time.\n"
-                          "Motion + OSNet also checks appearance for unmatched pedestrians.");
+                          "Motion + OSNet also checks appearance for unmatched pedestrians.\n"
+                          "Mini tuned uses motion and matching parameters selected on eight nuScenes Mini training scenes.");
     if (dialog.tracker == 2)
       ImGui::TextWrapped("Experimental pedestrian re-linking. Downloads 0.9 MB on first use.");
   }
   if (dialog.pipeline == 1) {
-    if (ImGui::Checkbox("Camera-guided recovery", &dialog.recovery)) dialog.result = nullptr;
-    ImGui::SetItemTooltip("Use LiDAR returns inside unassigned camera boxes to find missed cars and pedestrians.");
+    ImGui::SetNextItemWidth(222.f);
+    if (ImGui::Combo("Recovery", &dialog.recovery, "Off\0Camera-guided\0Camera + sparse LiDAR\0"))
+      dialog.result = nullptr;
+    ImGui::SetItemTooltip("Camera-guided fits missed cars and pedestrians to LiDAR returns.\n"
+                          "Sparse recovery also checks small clusters against the current view and previous scan.");
   }
   if (dialog.pipeline == 1 && !dialog.tiny) ImGui::TextWrapped("Install CenterPoint tiny under LiDAR > Objects.");
   if (dialog.pipeline == 2) {

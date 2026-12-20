@@ -1,0 +1,100 @@
+{
+  "features": [
+    "bias",
+    "pedestrian",
+    "detector",
+    "iou",
+    "range",
+    "view_quality",
+    "returns",
+    "aspect_error",
+    "height_error",
+    "last_proximity",
+    "last_score",
+    "vertical_span",
+    "vertical_offset",
+    "low",
+    "high",
+    "cluster_fraction",
+    "nearer_fraction",
+    "depth_span"
+  ],
+  "coefficients": [
+    1.052306561653759,
+    0.7915717543547026,
+    0.48456620653368715,
+    0.28816463752988486,
+    -0.20015363408065717,
+    0.5487616578363628,
+    -0.7115271975700033,
+    -0.458992974507093,
+    -0.995749892107946,
+    0.2644299100633611,
+    0.6401770818868145,
+    0.3255209728673502,
+    0.05145874795235233,
+    -0.4816944692065667,
+    -0.4365899349825733,
+    0.7771855911992991,
+    0.3193167479578159,
+    -0.6853686159084814
+  ],
+  "scenes": [
+    "scene-0061",
+    "scene-0553",
+    "scene-0655",
+    "scene-0757",
+    "scene-0796",
+    "scene-1077",
+    "scene-1094",
+    "scene-1100"
+  ],
+  "proposals": 232,
+  "positives": 143,
+  "yolox_sha256": "c5c2d13e59ae883e6af3b45daea64af4833a4951c92d116ec270d9ddbe998063",
+  "score_model_sha256": "410b209927aa2539e24d3a502fc4b26c13f51b2d18a40c78355f320dfc4febb2",
+  "detector": "Autoware CenterPoint tiny v4.1",
+  "range_m": 30.0,
+  "leave_one_scene_out": {
+    "scene-0061": {
+      "samples": 50,
+      "selected": 22,
+      "matched": 21
+    },
+    "scene-0553": {
+      "samples": 9,
+      "selected": 0,
+      "matched": 0
+    },
+    "scene-0655": {
+      "samples": 32,
+      "selected": 3,
+      "matched": 3
+    },
+    "scene-0757": {
+      "samples": 12,
+      "selected": 3,
+      "matched": 3
+    },
+    "scene-0796": {
+      "samples": 11,
+      "selected": 5,
+      "matched": 4
+    },
+    "scene-1077": {
+      "samples": 8,
+      "selected": 1,
+      "matched": 1
+    },
+    "scene-1094": {
+      "samples": 74,
+      "selected": 25,
+      "matched": 25
+    },
+    "scene-1100": {
+      "samples": 36,
+      "selected": 13,
+      "matched": 9
+    }
+  }
+}

@@ -6,14 +6,14 @@ import numpy as np
 if __package__:
     from .camera_confirmation import overlap
     from .camera_cuboid_projection import image_box
-    from .driving_frustum import MIN_IMAGE_SCORE, SHAPES, supplement
+    from .driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, obstacle_returns, supplement
     from .fusion_association import match_view
     from .fusion_scores import category
     from .perception_data import rigid_transform
 else:
     from camera_confirmation import overlap
     from camera_cuboid_projection import image_box
-    from driving_frustum import MIN_IMAGE_SCORE, SHAPES, supplement
+    from driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, obstacle_returns, supplement
     from fusion_association import match_view
     from fusion_scores import category
     from perception_data import rigid_transform
@@ -30,14 +30,13 @@ def scan_points(frame):
     return scan
 
 
-def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None):
-    """Complete only unmatched camera detections. Never consume rejected sensors or labels."""
+def unmatched(boxes, cameras, threshold, minimum):
     selected = [dict(box, class_name=category(box), camera_evidence=[])
                 for box in boxes if box["confidence"] >= threshold]
     groups = [[i] for i in range(len(selected))]
     detections = []
     for camera in cameras:
-        if not any(obj["confidence"] >= MIN_IMAGE_SCORE and category(obj) in ("car", "pedestrian")
+        if not any(obj["confidence"] >= minimum and category(obj) in ("car", "pedestrian")
                    for obj in camera["detections"]):
             detections.append([])
             continue
@@ -45,11 +44,16 @@ def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None):
         hits = match_view(selected, camera, projected, groups)
         used = {tuple(hit["bounds"]) for hit in hits.values()}
         detections.append([obj for obj in camera["detections"]
-                           if obj["confidence"] >= MIN_IMAGE_SCORE and category(obj) in ("car", "pedestrian")
+                           if obj["confidence"] >= minimum and category(obj) in ("car", "pedestrian")
                            and tuple(obj["bbox_xyxy"]) not in used])
-    if not any(detections):
-        return boxes
+    return selected, detections
 
+
+def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None, router=None):
+    """Complete only unmatched camera detections. Never consume rejected sensors or labels."""
+    selected, detections = unmatched(boxes, cameras, threshold, MIN_IMAGE_SCORE)
+    if not any(detections) and router is None:
+        return boxes
     transform = frame.get("detector_from_lidar")
     if transform is None:
         # Older prepared scenes have an ego pose but no explicit detector transform.
@@ -57,7 +61,8 @@ def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None):
     detector_from_lidar = rigid_transform(np.asarray(transform).tolist())
     if points is None:
         points = scan_points(frame)
-    candidates = supplement(points, detector_from_lidar, selected, cameras, detections)
+    obstacles = obstacle_returns(points, detector_from_lidar)
+    candidates = supplement(points, detector_from_lidar, selected, cameras, detections, obstacles=obstacles)
     views = {camera["camera_id"]: camera for camera in cameras}
     added = []
     for box in candidates[len(selected):]:
@@ -72,6 +77,13 @@ def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None):
             score = max(score, hit["score"] * hit["iou"])
         if score >= threshold:
             added.append(dict(box, confidence=score, id=f"frustum-{len(added)}"))
+    if router is not None:
+        # Fixed high-confidence decisions cannot be displaced by the sparse pass.
+        fixed, weak_views = unmatched(boxes + added, cameras, threshold, SPARSE_IMAGE_SCORE)
+        extra = supplement(points, detector_from_lidar, fixed, cameras, weak_views, sparse=True, obstacles=obstacles)
+        remaining = [box for box in extra[len(fixed):]
+                     if np.linalg.norm(np.subtract(box["center"][:2], ego_xy)) <= 30.]
+        added.extend(router.route(frame, fixed, remaining, views, ego_xy))
     if not added:
         return boxes
     # A weak proposal must not update a second identity for a recovered object.

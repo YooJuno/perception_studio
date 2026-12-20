@@ -24,7 +24,7 @@
 
 ## 차량 방향과 카메라 관측을 사용한 추적
 
-**Adaptive 3D → Tracker**에서 **Motion-aware**를 선택하면 차량 방향을 반영한 초기 속도 공분산, 카메라별 일대일 최적 할당, 시간에 따른 트랙 신뢰도 갱신을 함께 사용한다. **Baseline**은 이전 결과 재현용이다. 한 번의 A/B 실행에서는 LiDAR 단독, 정상 융합, 각 장애 조건에 같은 추적 설정을 사용한다. 기본값은 Adaptive 3D에서 Motion-aware, 외부 예측을 읽는 Paired 3D에서 Baseline이다. 명령행에서는 `--tracker-preset motion` 또는 `--tracker-preset baseline`으로 선택한다. `--tracker-config`와 함께 사용할 수 없다. 결과의 `tracker_policy`에 실제 적용값이 남는다.
+**Adaptive 3D → Tracker**에서 **Motion-aware**를 선택하면 차량 방향을 반영한 초기 속도 공분산, 카메라별 일대일 최적 할당, 시간에 따른 트랙 신뢰도 갱신을 함께 사용한다. **Baseline**은 이전 결과 재현용이다. 한 번의 A/B 실행에서는 LiDAR 단독, 정상 융합, 각 장애 조건에 같은 추적 설정을 사용한다. 앱으로 가져온 v1.0-mini 녹화는 **Mini tuned**로 열린다. 다른 녹화의 Adaptive 3D에서는 Motion-aware, 외부 예측을 읽는 Paired 3D에서는 Baseline이 기본이다. 명령행에서는 `--tracker-preset motion` 또는 `--tracker-preset baseline`으로 선택한다. `--tracker-config`와 함께 사용할 수 없다. 결과의 `tracker_policy`에 실제 적용값이 남는다.
 
 **Motion + OSNet**은 보행자가 가려진 뒤 다시 등장하는 경우를 위한 실험 옵션이다. 명령행에서는 `--tracker-preset appearance`를 사용한다. 첫 실행에서 [OSNet x0.25 MSMT17 ONNX](https://huggingface.co/anriha/osnet_x0_25_msmt17/blob/1e22b925c70caa5591e9fab3f5540af8484bcad8/osnet_x0_25_msmt17.onnx) 모델 907,169바이트를 받아 SHA-256을 확인한다. 이후에는 로컬 모델을 사용한다. 사람 영상 조각과 512차원 특징은 결과 파일에 쓰지 않는다.
 
@@ -39,12 +39,23 @@
 
 ### 카메라로 미검출 후보 복원하기
 
-**Adaptive 3D → Camera-guided recovery**를 켜면 센서 장애 검사를 통과한 카메라 중 기존 3D 검출에 연결되지 않은 영상 박스만 추가로 확인한다. [LCF3D §4.1.4](https://arxiv.org/html/2601.09812v1)의 복원 절차와 식 7을 참고했다. 영상 박스를 3D로 확장한 영역에서 지면 위의 LiDAR 반사점을 모아 깊이 군집과 물체 크기로 박스를 추정한다. 원 논문의 Frustum PointNet 단계는 Studio의 기하 기반 추정기로 대체했다.
+**Adaptive 3D → Recovery → Camera-guided**를 켜면 센서 장애 검사를 통과한 카메라 중 기존 3D 검출에 연결되지 않은 영상 박스만 추가로 확인한다. [LCF3D §4.1.4](https://arxiv.org/html/2601.09812v1)의 복원 절차와 식 7을 참고했다. 영상 박스를 3D로 확장한 영역에서 지면 위의 LiDAR 반사점을 모아 깊이 군집과 물체 크기로 박스를 추정한다. 원 논문의 Frustum PointNet 단계는 Studio의 기하 기반 추정기로 대체했다.
 
 - 영상 검출 신뢰도는 0.65 이상이어야 한다. 해당 프레임의 승용차는 최소 8점, 보행자는 최소 4점이 필요하다.
 - 추정 박스를 원래 카메라에 다시 투영한다. 영상 박스와의 IoU에 영상 검출 신뢰도를 곱한 값이 0.35 이상이고 자차에서 30 m 이내인 경우만 채택한다.
 - 겹친 카메라의 같은 물체와 약한 3D 후보는 중복 계산하지 않는다. **Added**는 추가한 3D 검출 수다. 오검출도 포함하므로 **Missed**와 **False +**를 함께 확인한다.
 - 앱의 Adaptive 3D에서는 기본으로 켜져 있다. 명령행에서는 `--recover-frustums`로 켠다. LiDAR 단독, Camera check, 외부 Paired 3D 결과에는 적용하지 않는다.
+
+### 희소한 LiDAR 점과 영상 근거로 후보 보완하기
+
+**Recovery → Camera + sparse LiDAR**는 카메라 기반 복원을 마친 후에 남은 영상 검출을 한 번 더 확인한다. [SARFusion, 2026, §3.3](https://arxiv.org/html/2609.29235v1)의 장면 단위 관측 품질과 물체별 근거를 결합하는 원리를 적용했다. Studio에서는 한 카메라의 상위 다섯 검출 신뢰도 평균을 관측 품질의 대푯값으로 사용한다. 18개 변수의 로지스틱 회귀로 후보 채택 여부를 결정한다. 원 논문의 어텐션 기반 네트워크와 텍스트 지도 학습은 구현 범위에서 제외했다.
+
+1. 30 m 이내, 영상 신뢰도 0.25 이상, 승용차 4점 또는 보행자 2점 이상의 LiDAR 군집만 평가한다. 거리가 모순되거나 지면만 있는 경우는 제외한다.
+2. 박스 모양과 재투영 IoU, 군집의 깊이·높이 분포, 앞쪽 물체의 점 비율, 같은 종류의 이전 관측과의 거리를 계산한다. 이력은 같은 씬의 직전 스캔만 쓰고 0.8초가 지나면 비운다. 이후 프레임과 정답은 추론에 쓰지 않는다.
+3. 모델 점수가 0.80 이상이고 영상 IoU가 0.30 이상일 때만 채택한다. 기존 검출에 먼저 ID를 배정한다. 새 후보는 점수의 절반을 검출 신뢰도로 사용하므로 기본 추적 설정에서는 추가 관측이 있어야 새 ID가 표시된다.
+4. **Added** 숫자에 마우스를 올리면 희소 후보 중 채택한 수가 보인다. **Off**는 복원을 모두 끈다.
+
+mini_train 8개 씬에서 232개 후보로 학습했다. 기존 융합 검출 모델을 고정하고 새 후보 채택 모델만 한 씬씩 제외해 교차검증했다. 점수 0.80 이상인 후보 72개 중 66개가 기존에 놓친 정답과 연결됐다. 이 수치는 보조 모델의 개발 지표다.
 
 ### nuScenes Mini 검증 결과
 
@@ -55,8 +66,13 @@
 | Baseline | 14.89% | 30.49% | 23 | 20 | 31 |
 | Motion-aware | 14.89% | 30.49% | 19 | 16 | 31 |
 | Motion-aware + 카메라 기반 복원 | 15.53% | 31.31% | 19 | 17 | 30 |
+| Mini tuned + 카메라 기반 복원 | 15.53% | 31.75% | 17 | 11 | 24 |
+| Motion-aware + 희소 후보 복원 | 15.94% | 31.69% | 21 | 14 | 28 |
+| Mini tuned + 희소 후보 복원 | 15.94% | 32.13% | 18 | 15 | 26 |
 
 앱의 별도 30 m 평가에서 정상 융합 미검출과 오검출은 Baseline에서 1,098건과 68건, Motion-aware에서 1,096건과 69건, 복원까지 켜면 1,024건과 72건이었다. 추가한 75개 박스는 보행자 67개와 차량 8개였다. 각 프레임의 검출 수를 합산한 값이다.
+
+**Mini tuned**는 mini_train의 4개 센서 조건에서 탐색한 후보 190의 값을 고정한 설정이다. 희소 후보 복원까지 켜면 30 m 이내에서 보행자 40개와 차량 12개를 더 검출하고, 미검출은 979건, 오검출은 79건으로 바뀌었다. 이때 IDF1은 71.77%, ID 변경은 36건이다. ID 변경을 최소화하려면 **Mini tuned + Camera-guided**, 먼 물체의 미검출을 줄이려면 **Mini tuned + Camera + sparse LiDAR**를 사용할 수 있다.
 
 ## Mini 재현
 
@@ -67,11 +83,12 @@ studio_data="$HOME/.local/share/perception-studio"
 common=(--runner "$PWD/build/perception_studio" --python-root "$PWD/modules/lidar/python"
         --detector-config "$HOME/.config/lidar_viewer/detector.cfg" --cache "$studio_data/surround-tracking")
 # .venv/bin/python tools/fusion_scores.py "$train" "${common[@]}" --output tools/fusion_scores.json
+# .venv/bin/python tools/train_fusion_routing.py "$train" "${common[@]}" --output tools/fusion_routing.json
 for scene in scene-0103 scene-0916
 do
   .venv/bin/python tools/fusion_replay.py "$val/frames.jsonl" "${common[@]}" \
     --scene "$scene" --camera CAM_FRONT --first-frame 14 --frame-count 4 --yaw-deg 2 --delay-ms 180 \
-    --output "$work/$scene/result/summary.json" || exit
+    --tracker-preset mini --sparse-recovery --output "$work/$scene/result/summary.json" || exit
 done
 python3 -m venv .venv-nuscenes-eval
 .venv-nuscenes-eval/bin/python -m pip install nuscenes-devkit==1.2.0 motmetrics==1.4.0 'pandas<3' 'opencv-python-headless<4.12' ijson certifi rosbags==0.10.11

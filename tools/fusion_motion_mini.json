@@ -1,0 +1,12 @@
+{
+  "temporal_evidence": true,
+  "global_assignment": true,
+  "axial_velocity_prior": true,
+  "birth_score": 0.6669178381096572,
+  "coast_s": 0.9031906395684928,
+  "retention_s": 3.447823110036552,
+  "heading_cost": 5.648117199540138,
+  "lateral_sigma": 1.845489313825965,
+  "camera_scale": 2.660371284931898,
+  "weak_score": 0.16911334786564114
+}

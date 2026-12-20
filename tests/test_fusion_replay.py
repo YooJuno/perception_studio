@@ -52,6 +52,11 @@ class FusionReplayTests(unittest.TestCase):
         name, policy = replay.tracker_settings(args)
         self.assertEqual(name, "motion")
         self.assertTrue(policy.global_assignment and policy.temporal_evidence and policy.axial_velocity_prior)
+        args.tracker_preset = "mini"
+        name, tuned = replay.tracker_settings(args)
+        self.assertEqual(name, "mini")
+        self.assertTrue(tuned.axial_velocity_prior and tuned.temporal_evidence and tuned.global_assignment)
+        self.assertGreater(tuned.heading_cost, 0.)
         args.tracker_preset = "baseline"
         self.assertEqual(replay.tracker_settings(args), ("baseline", replay.TrackerPolicy()))
         with tempfile.TemporaryDirectory() as directory:

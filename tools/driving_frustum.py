@@ -1,6 +1,6 @@
 """Camera-guided 3D estimates supported by returns in the 2D detection frustum."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from math import atan2, cos, sin
 
 import numpy as np
@@ -28,6 +28,9 @@ SHAPES = {
     "pedestrian": Shape((.62, .58, 1.65), (.95, 2.3), 4, .57, .23, .85),
     "bicycle": Shape((1.8, .67, 1.45), (.8, 2.35), 5, .91, .46, 1.1),
 }
+SPARSE_SHAPES = {kind: replace(SHAPES[kind], minimum_points=count)
+                 for kind, count in (("pedestrian", 2), ("car", 4))}
+SPARSE_IMAGE_SCORE = .25
 MIN_IMAGE_SCORE = .65
 MAX_DEPTH_M = 35.
 
@@ -81,10 +84,10 @@ def best_depth_cluster(projection, bounds, shape):
     return cluster
 
 
-def proposal(detection, camera, projection, aligned, floors, detector_from_lidar):
+def proposal(detection, camera, projection, aligned, floors, detector_from_lidar, *, sparse=False):
     kind = "pedestrian" if detection["class_name"] == "person" else detection["class_name"]
-    shape = SHAPES.get(kind)
-    if shape is None or detection["confidence"] < MIN_IMAGE_SCORE:
+    shape = (SPARSE_SHAPES if sparse else SHAPES).get(kind)
+    if shape is None or detection["confidence"] < (SPARSE_IMAGE_SCORE if sparse else MIN_IMAGE_SCORE):
         return None
     left, top, right, bottom = detection["bbox_xyxy"]
     width_px, height_px = camera["image_size"]
@@ -119,13 +122,23 @@ def proposal(detection, camera, projection, aligned, floors, detector_from_lidar
     center = lidar_from_detector[:3, :3] @ center + lidar_from_detector[:3, 3]
     confidence = detection["confidence"]
     hit = dict(camera=camera["camera_id"], bounds=detection["bbox_xyxy"], score=confidence, iou=0., lidar_returns=len(indices))
+    if sparse:
+        # Local support for a second pass. Keep only statistics, never full point lists.
+        u, v, ranges = projection[:, :3].T
+        depths = ranges[(u >= left) & (u <= right) & (v >= top) & (v <= bottom)]
+        relative = (envelope[:, 2] - floors[indices]) / height
+        hit["support"] = dict(
+            depth_span=float(np.ptp(cluster[:, 2])), vertical_span=float(np.ptp(cluster[:, 1]) / (bottom - top)),
+            vertical_offset=float(abs((np.median(cluster[:, 1]) - top) / (bottom - top) - .5)),
+            low=float(relative.min()), high=float(relative.max()), fraction=len(indices) / len(depths),
+            nearer_fraction=float(np.mean(depths < depth - 1.)))
     return dict(class_name=kind, center=center.tolist(), size=[length, width, height], confidence=confidence,
                 orientation_xyzw=_rotation_quaternion(rotation), camera_evidence=[hit], camera_recovered=True,
                 frustum=True, lidar_returns=len(indices)), set(indices)
 
 
-def supplement(scan, detector_from_lidar, boxes, cameras, detections):
-    points, aligned, floors = obstacle_returns(scan, detector_from_lidar)
+def supplement(scan, detector_from_lidar, boxes, cameras, detections, *, sparse=False, obstacles=None):
+    points, aligned, floors = obstacles if obstacles is not None else obstacle_returns(scan, detector_from_lidar)
     used = {(hit["camera"], tuple(hit["bounds"])) for box in boxes for hit in box["camera_evidence"]}
     candidates = []
     for camera, objects in zip(cameras, detections, strict=True):
@@ -134,7 +147,7 @@ def supplement(scan, detector_from_lidar, boxes, cameras, detections):
             continue
         pixels = project(points, camera, with_indices=True)
         for detection in remaining:
-            fit = proposal(detection, camera, pixels, aligned, floors, detector_from_lidar)
+            fit = proposal(detection, camera, pixels, aligned, floors, detector_from_lidar, sparse=sparse)
             if fit is not None:
                 candidates.append(fit)
 
