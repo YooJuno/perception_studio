@@ -721,7 +721,15 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                             "One vote per scan, checked against the median 3D dimensions.\n"
                             "Large vans and construction vehicles can be confused with trucks.", 100. * review.share);
     }
-    if (!object.joined_from.empty()) {
+    if (object.parked_link) {
+      const auto& link = *object.parked_link;
+      ImGui::TextDisabled("Joined from #%s  ·  Parked  ·  %zu/%zu scans", object.joined_from.c_str(),
+                          link.blocked + link.surface, link.scans);
+      ImGui::SetItemTooltip("Similar parked vehicle footprints on either side of the gap.\n"
+                            "%zu blocked scans, %zu scans with surface hits, %zu inconclusive scans.\n"
+                            "The ID was linked without adding detections in the gap.",
+                            link.blocked, link.surface, link.scans - link.blocked - link.surface);
+    } else if (!object.joined_from.empty()) {
       ImGui::TextDisabled("Joined from #%s", object.joined_from.c_str());
       ImGui::SetItemTooltip("Original ID for this part of the trajectory before offline association.");
     }

@@ -91,6 +91,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_vehicle_review.py");
     append(ToolsDirectory() / "fusion_vehicle_shape.py");
     append(ToolsDirectory() / "fusion_vehicle_motion.py");
+    append(ToolsDirectory() / "fusion_parked.py");
     append(ToolsDirectory() / "fusion_heading.py");
     append(ToolsDirectory() / "fusion_vehicle_face.py");
     append(ToolsDirectory() / "fusion_vehicle_face.json");
@@ -393,6 +394,22 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
           input.find_first_not_of("0123456789", 6) != std::string::npos)
         throw std::runtime_error("Invalid original track ID.");
       if (input.substr(6) != track.box.id) track.joined_from = input.substr(6);
+    }
+    if (row.contains("parked_link")) {
+      const auto& link = row.at("parked_link");
+      const auto count = [&](const char* name) {
+        const auto& value = link.at(name);
+        if (!value.is_number_unsigned() || value > index)
+          throw std::runtime_error("Invalid parked vehicle scan count.");
+        return value.get<std::size_t>();
+      };
+      const DrivingParkedLink info{count("blocked"), count("surface"), count("scans")};
+      const auto covered = info.blocked + info.surface;
+      if (filtered || track.joined_from.empty() || info.scans < 3 || covered > info.scans ||
+          3 * covered < 2 * info.scans ||
+          !(track.box.label == "car" || track.box.label == "truck" || track.box.label == "bus"))
+        throw std::runtime_error("Invalid parked vehicle association.");
+      track.parked_link = info;
     }
     if (row.contains("vehicle_shape")) {
       const auto& shape = row.at("vehicle_shape");

@@ -8,7 +8,8 @@ import numpy as np
 from scipy.optimize import linear_sum_assignment
 
 if __package__:
-    from . import fusion_gaps, fusion_heading, fusion_vehicle_face, fusion_vehicle_motion, fusion_vehicle_shape
+    from . import fusion_gaps, fusion_heading, fusion_parked
+    from . import fusion_vehicle_face, fusion_vehicle_motion, fusion_vehicle_shape
     from .camera_confirmation import overlap
     from .camera_cuboid_projection import project_image_box
     from .fusion_tracker import transform_box
@@ -16,6 +17,7 @@ if __package__:
 else:
     import fusion_gaps
     import fusion_heading
+    import fusion_parked
     import fusion_vehicle_face
     import fusion_vehicle_motion
     import fusion_vehicle_shape
@@ -30,7 +32,7 @@ VEHICLES = ("car", "truck", "bus")
 
 def provenance():
     files = dict(heading=fusion_heading.__file__, vehicle_face=fusion_vehicle_face.__file__,
-                 face_weights=fusion_vehicle_face.WEIGHTS, vehicle_review=__file__,
+                 face_weights=fusion_vehicle_face.WEIGHTS, vehicle_review=__file__, parked=fusion_parked.__file__,
                  vehicle_shape=fusion_vehicle_shape.__file__, vehicle_motion=fusion_vehicle_motion.__file__)
     return {key + "_sha256": sha256(Path(path).read_bytes()).hexdigest() for key, path in files.items()}
 
@@ -143,4 +145,5 @@ class VehicleReview:
         stats["vehicle_shape"] = fusion_vehicle_shape.refine(tracks, self.scans, detections)
         stats["vehicle_gaps"] = fusion_gaps.stabilize_vehicles(frames, tracks, self.scans)
         stats["vehicle_motion"] = fusion_vehicle_motion.refine(frames, tracks, self.scans, detections)
+        stats["parked_links"] = fusion_parked.link(frames, tracks, read_points)
         return stats

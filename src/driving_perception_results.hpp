@@ -21,6 +21,10 @@ struct DrivingRaySupport {
   std::size_t surface{}, blocked{}, through{};
 };
 
+struct DrivingParkedLink {
+  std::size_t blocked{}, surface{}, scans{};
+};
+
 struct DrivingVehicleMotion {
   std::size_t observed{};
   double span{};
@@ -56,6 +60,7 @@ struct DrivingSurfaceReview {
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
+  std::optional<DrivingParkedLink> parked_link;
   std::optional<DrivingVehicleReview> vehicle_review;
   std::optional<DrivingHeadingReview> heading_review;
   std::optional<DrivingVehicleShape> vehicle_shape;
