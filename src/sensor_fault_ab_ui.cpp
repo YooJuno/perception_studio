@@ -25,6 +25,7 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr char Title[] = "Sensor fault A/B";
+constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance"};
 
 struct Dialog {
   std::shared_ptr<const PreparedSession> session;
@@ -63,7 +64,7 @@ void Start(const fs::path& directory)
     "--cache", (directory.parent_path() / "surround-tracking").u8string()};
   if (dialog.pipeline) {
     command.insert(command.end(), {"--delay-ms", std::to_string(dialog.delay),
-                                   "--tracker-preset", dialog.tracker == 0 ? "motion" : "baseline"});
+                                   "--tracker-preset", TrackerPresets[dialog.tracker]});
   }
   if (dialog.pipeline == 1) {
     if (dialog.recovery) command.emplace_back("--recover-frustums");
@@ -191,8 +192,15 @@ void DrawResults()
   const bool tracked = totals.contains("lidar");
   ImGui::SeparatorText("Scene totals");
   ImGui::TextWrapped("%s", dialog.result.at("model").get_ref<const std::string&>().c_str());
+  const bool appearance = tracked && dialog.result.value("provenance", Json::object()).contains("appearance_sha256");
+  if (appearance) {
+    const auto& provenance = dialog.result.at("provenance");
+    ImGui::TextDisabled("OSNet · %zu crops · %.1f s preprocessing",
+                        provenance.at("appearance_crops").get<std::size_t>(),
+                        provenance.at("appearance_preparation_ms").get<double>() / 1000.);
+  }
   const bool recovery = tracked && dialog.result.value("frustum_recovery", false);
-  if (ImGui::BeginTable("Replay results", tracked ? (recovery ? 8 : 7) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+  if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthStretch, 1.7f);
     ImGui::TableSetupColumn("Missed");
     ImGui::TableSetupColumn("ID changes", ImGuiTableColumnFlags_WidthStretch, 1.35f);
@@ -200,6 +208,7 @@ void DrawResults()
       ImGui::TableSetupColumn("False +");
       ImGui::TableSetupColumn("Gaps");
       if (recovery) ImGui::TableSetupColumn("Added");
+      if (appearance) ImGui::TableSetupColumn("Re-linked");
       ImGui::TableSetupColumn("p95 ms");
       ImGui::TableSetupColumn("Tracks");
     }
@@ -227,9 +236,17 @@ void DrawResults()
           ImGui::SetItemTooltip("Extra 3D boxes from camera detections and LiDAR returns, including false positives.");
         }
       }
+      if (appearance) {
+        ImGui::TableNextColumn();
+        if (std::string_view(key) == "lidar") ImGui::TextDisabled("—");
+        else {
+          ImGui::Text("%zu", row.at("appearance_links").get<std::size_t>());
+          ImGui::SetItemTooltip("Pedestrian IDs restored after motion matching. Check the ID changes for errors.");
+        }
+      }
       ImGui::TableNextColumn();
       ImGui::Text("%.1f", row.at("replay_p95_ms").get<double>());
-      ImGui::SetItemTooltip("Fusion and tracking per keyframe, excluding detector inference and file I/O.");
+      ImGui::SetItemTooltip("Fusion and tracking per keyframe, excluding feature extraction, detector inference and file I/O.");
       ImGui::TableNextColumn();
       if (std::string_view(key) == "confirmed" || std::string_view(key) == "lidar") continue;
       ImGui::PushID(key);
@@ -332,10 +349,12 @@ void DrawSensorFaultAB(const fs::path& directory)
   }
   if (dialog.pipeline) {
     ImGui::SetNextItemWidth(190.f);
-    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0"))
+    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0Motion + OSNet\0"))
       dialog.result = nullptr;
-    if (ImGui::IsItemHovered())
-      ImGui::SetTooltip("Motion-aware uses vehicle heading, one-to-one camera matching and track confidence over time.");
+    ImGui::SetItemTooltip("Motion-aware uses vehicle heading, one-to-one camera matching and track confidence over time.\n"
+                          "Motion + OSNet also checks appearance for unmatched pedestrians.");
+    if (dialog.tracker == 2)
+      ImGui::TextWrapped("Experimental pedestrian re-linking. Downloads 0.9 MB on first use.");
   }
   if (dialog.pipeline == 1) {
     if (ImGui::Checkbox("Camera-guided recovery", &dialog.recovery)) dialog.result = nullptr;

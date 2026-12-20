@@ -13,6 +13,7 @@ import cv2
 import numpy as np
 
 if __package__:
+    from . import fusion_identity
     from .fusion_inputs import native_boxes, paired_boxes
     from .fusion_recovery import recover, scan_points
     from .fusion_scores import WEIGHTS, load_weights, rescore
@@ -25,6 +26,7 @@ if __package__:
     from .research_results import scene_payload
     from .surround_metrics import match_centers
 else:
+    import fusion_identity
     from fusion_inputs import native_boxes, paired_boxes
     from fusion_recovery import recover, scan_points
     from fusion_scores import WEIGHTS, load_weights, rescore
@@ -202,7 +204,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                     strong.append(transform_box(box, world))
                 elif score >= policy.weak_score and mode != "confirmed":
                     weak.append(transform_box(box, world))
-            tracks = tracker.lidar(stamp, strong, weak)
+            features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
+            tracks = tracker.lidar(stamp, strong, weak, features=features)
             velocities = {track.box["id"]: track.state[3:].tolist() for track in tracker.live
                           if track.last_lidar == stamp}
             for box in strong:
@@ -214,6 +217,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         row["transitions"] = metrics.transitions
     restored = sum(bool(box.get("frustum")) for row in output for box in row["detected"])
     return output, dict(metrics.totals, camera_updates=tracker.camera_updates, recovered_boxes=restored,
+                        appearance_links=tracker.memory.recovered if tracker.memory is not None else 0,
                         lidar_frames=sum(row["source"] == "lidar" for row in output),
                         replay_p95_ms=float(np.percentile(times, 95)))
 
@@ -251,8 +255,9 @@ def tracker_settings(args):
         return "custom", TrackerPolicy(**json.loads(path.read_text()))
     if preset is None:
         preset = "baseline" if args.lidar_json or args.fusion_json else "motion"
-    if preset == "motion":
-        return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True)
+    if preset in ("motion", "appearance"):
+        return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
+                                     appearance_recovery=preset == "appearance")
     if preset != "baseline":
         raise ValueError("Unknown tracker preset")
     return preset, TrackerPolicy()
@@ -295,6 +300,16 @@ def run(args):
     cv2.setNumThreads(4)
     with install_lock(cache / ".lock", wait=True):
         provenance["yolox_sha256"] = detect_frames(cache, frames)
+        if policy.appearance_recovery:
+            print("Preparing pedestrian appearance model", flush=True)
+            net = fusion_identity.load_model(cache)
+    if policy.appearance_recovery:
+        start = perf_counter_ns()
+        count = fusion_identity.prepare_appearance(frames, net)
+        provenance.update(appearance_sha256=fusion_identity.SHA256, appearance_crops=count,
+                          appearance_preparation_ms=(perf_counter_ns() - start) / 1.e6)
+        model += " + OSNet"
+        print(f"Pedestrian features · {count} crops", flush=True)
     with TemporaryDirectory(dir=folder.parent, prefix=".fusion-") as temp:
         stage = Path(temp) / "result"
         totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model, policy,
@@ -329,7 +344,7 @@ def main():
     parser.add_argument("--recover-frustums", action="store_true",
                         help="Recover missed objects from accepted camera boxes and current LiDAR points")
     tracking = parser.add_mutually_exclusive_group()
-    tracking.add_argument("--tracker-preset", choices=["baseline", "motion"],
+    tracking.add_argument("--tracker-preset", choices=["baseline", "motion", "appearance"],
                           help="Default: motion for native detections, baseline for paired submissions")
     tracking.add_argument("--tracker-config", type=Path, help="Frozen 3D tracker policy JSON")
     for name in ("runner", "python-root", "detector-config", "lidar-json", "fusion-json"):

@@ -9,12 +9,14 @@ if __package__:
     from .camera_confirmation import associate
     from .camera_cuboid_projection import image_box
     from .fusion_association import initial_vehicle_velocity, match_view
+    from .fusion_identity import PedestrianMemory
     from .fusion_scores import category
     from .perception_data import _rotation_quaternion, rotation_xyzw
 else:
     from camera_confirmation import associate
     from camera_cuboid_projection import image_box
     from fusion_association import initial_vehicle_velocity, match_view
+    from fusion_identity import PedestrianMemory
     from fusion_scores import category
     from perception_data import _rotation_quaternion, rotation_xyzw
 
@@ -32,13 +34,14 @@ class TrackerPolicy:
     temporal_evidence: bool = False
     global_assignment: bool = False
     axial_velocity_prior: bool = False
+    appearance_recovery: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
                   (0., self.heading_cost, 8.), (0., self.lateral_sigma, 5.),
                   (.5, self.camera_scale, 5.), (.1, self.weak_score, .35))
         if any(type(flag) is not bool for flag in
-               (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior)):
+               (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior, self.appearance_recovery)):
             raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
@@ -187,6 +190,7 @@ class FusionTracker:
         self.live = []
         self.next_id = 1
         self.camera_updates = 0
+        self.memory = PedestrianMemory() if policy.appearance_recovery else None
 
     def advance(self, stamp):
         # Keep mature tracks dormant through short occlusions. Dormant tracks neither
@@ -255,7 +259,7 @@ class FusionTracker:
                 used.add(j)
         return [i for i in indices if i not in matched], [box for j, box in enumerate(boxes) if j not in used]
 
-    def lidar(self, stamp, strong, weak):
+    def lidar(self, stamp, strong, weak, *, features=None):
         self.advance(stamp)
         active, tentative, dormant = [], [], []
         for i, track in enumerate(self.live):
@@ -272,9 +276,13 @@ class FusionTracker:
             _, births = self.associate_lidar(dormant, births, dormant=True)
         if tentative and births:
             _, births = self.associate_lidar(tentative, births)
+        if self.memory is not None:
+            births = self.memory.reconnect(self.live, stamp, births, features or {})
         for box in births:
             self.live.append(CuboidTrack(f"track-{self.next_id}", box, stamp, self.policy))
             self.next_id += 1
+        if self.memory is not None:
+            self.memory.remember(self.live, stamp, features or {})
         return [t.output() for t in self.live if t.confirmed and (t.last_lidar == stamp or
                 (t.hits >= 2 and (stamp - t.last_lidar <= self.policy.coast_s * 1.e9 or
                                  (t.last_camera is not None and stamp - t.last_camera < 150_000_000))))]
