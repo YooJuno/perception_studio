@@ -157,10 +157,12 @@ void DrawPredictionFile(const char* label, bool fusion)
 void ViewTracks(const char* mode, const char* label, std::size_t position, const Json* increase = nullptr)
 {
   const bool nominal = std::string_view(mode) == "normal";
+  const bool recovered = std::string_view(mode) == "recovered";
   const auto frame = dialog.indices.at(position);
   const auto camera = dialog.result.at("camera").get<std::string>();
   const auto root = dialog.report.parent_path();
   auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
+  if (recovered) note = "A: Yaw    B: Yaw recovery    ·    Recorded projection";
   std::string focus;
   if (increase) {
     focus = increase->at("track_b").get<std::string>();
@@ -179,7 +181,7 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
                                                   dialog.result.value("angle_limit_deg", 1.))};
   }
   OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
-                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"), focus, yaw);
+                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw);
 }
 
 void DrawRegressionTimeline()
@@ -296,6 +298,77 @@ void DrawVelocityReview(const Json& totals)
   ImGui::TreePop();
 }
 
+void DrawYawRecovery(const Json& totals)
+{
+  if (!totals.contains("recovered")) return;
+  const auto& before = totals.at("yaw");
+  const auto& after = totals.at("recovered");
+  const auto& plan = before.at("yaw_review");
+  if (!ImGui::TreeNode("##YawRecovery", "Yaw recovery  ·  %+.2f° estimated  ·  ID changes %d to %d",
+                       plan.at("shift_deg").get<double>(), before.at("id_switch").get<int>(),
+                       after.at("id_switch").get<int>())) return;
+  const auto first = plan.at("first_frame").get<int>();
+  const auto end = first + plan.at("frame_count").get<int>();
+  const auto& evidence = plan.at("evidence");
+  ImGui::Text("Frames %d–%d  ·  %zu cameras  ·  %d image matches", first, end-1,
+              plan.at("channels").size(), evidence.at("pairs").get<int>());
+  if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+    ImGui::Text("Temporary adjustment %+.3f°", -plan.at("shift_deg").get<double>());
+    for (const auto& channel : plan.at("channels"))
+      ImGui::TextUnformatted(channel.get_ref<const std::string&>().c_str());
+    ImGui::TextDisabled("The recording and the original yaw comparison stay unchanged.");
+    ImGui::EndTooltip();
+  }
+  ImGui::TextDisabled("Select a frame to compare tracks. Teal means fewer errors, amber means more.");
+  if (ImGui::BeginTable("##Recovery", 4, ImGuiTableFlags_RowBg)) {
+    ImGui::TableSetupColumn("Metric", ImGuiTableColumnFlags_WidthFixed, 102.f);
+    ImGui::TableSetupColumn("Yaw", ImGuiTableColumnFlags_WidthFixed, 50.f);
+    ImGui::TableSetupColumn("Recovery", ImGuiTableColumnFlags_WidthFixed, 86.f);
+    ImGui::TableSetupColumn("By frame", ImGuiTableColumnFlags_WidthStretch);
+    ImGui::TableHeadersRow();
+    for (const auto& [field, label] : {std::pair{"missed","Missed"}, {"id_switch","ID changes"},
+                                       {"false_positive","False +"}, {"track_gap","Gaps"}}) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(label);
+      ImGui::TableNextColumn();
+      ImGui::Text("%d",before.at(field).get<int>());
+      ImGui::TableNextColumn();
+      ImGui::Text("%d",after.at(field).get<int>());
+      ImGui::TableNextColumn();
+      const auto origin = ImGui::GetCursorScreenPos();
+      const float width = std::max(1.f,ImGui::GetContentRegionAvail().x);
+      const float height = ImGui::GetTextLineHeight() + 3.f;
+      const float step = width / dialog.frames;
+      ImGui::InvisibleButton(field,{width,height});
+      const int hover = ImGui::IsItemHovered()
+        ? std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - origin.x) / step), 0, dialog.frames - 1) : -1;
+      std::vector<int> changes(dialog.frames);
+      for (const auto& item : after.at("changes"))
+        changes.at(item.at("frame").get<std::size_t>()-1) = item.at("delta").value(field,0);
+      for (int i = 0; i < dialog.frames; ++i) {
+        const auto delta = changes[i];
+        auto color = ImGui::GetColorU32(i+1 >= first && i+1 < end ? ImGuiCol_HeaderHovered : ImGuiCol_FrameBg);
+        if (delta) color = delta < 0 ? IM_COL32(35,166,161,255) : IM_COL32(242,168,75,255);
+        if (i == hover) color = ImGui::GetColorU32(ImGuiCol_CheckMark);
+        const float x = origin.x + step*i;
+        ImGui::GetWindowDrawList()->AddRectFilled({x,origin.y},
+          {x+step-std::min(1.5f,step*.1f),origin.y+height}, color,1.f);
+      }
+      if (hover >= 0) {
+        const bool clicked = ImGui::IsItemClicked();
+        ImGui::SetTooltip("Frame %d  ·  %s %s%d",hover+1,label,changes[hover]>0 ? "+" : "",changes[hover]);
+        if (clicked) {
+          try { ViewTracks("recovered","Yaw recovery",static_cast<std::size_t>(hover)); }
+          catch (const std::exception& error) { dialog.error = error.what(); }
+        }
+      }
+    }
+    ImGui::EndTable();
+  }
+  ImGui::TreePop();
+}
+
 void DrawAlignment(const Json& totals)
 {
   if (!totals.contains("yaw") || !totals.at("yaw").contains("alignment")) return;
@@ -304,6 +377,13 @@ void DrawAlignment(const Json& totals)
   if (a.size() != dialog.indices.size() || b.size() != a.size()) return;
   const auto flagged = std::count_if(b.begin(), b.end(), [](const Json& frame) { return frame.value("review", false); });
   if (!ImGui::TreeNode("##AlignmentReview", "Camera alignment  ·  %td flagged in yaw replay", flagged)) return;
+  if (totals.at("yaw").contains("yaw_review") && !totals.contains("recovered")) {
+    const auto& plan = totals.at("yaw").at("yaw_review");
+    const auto reason = plan.value("reason", "");
+    ImGui::TextWrapped("Yaw recovery skipped. %s", reason == "weak_evidence"
+      ? "Image and LiDAR detections did not confirm the shift." : reason == "conflicting_steps"
+      ? "Camera shifts disagree." : "No stable change with matching poses before and after.");
+  }
   ImGui::TextWrapped("Select a frame to compare tracks. Amber marks persistent shifts across cameras. Gray means too few matches.");
   if (ImGui::BeginTable("##AlignmentTimeline", 2)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed, 80.f);
@@ -496,6 +576,7 @@ void DrawResults()
     ImGui::TextWrapped("Review compares fusion with LiDAR, then each fault with fusion. p95 excludes inference.");
   }
   const auto count = dialog.result.at("cases").size();
+  if (tracked) DrawYawRecovery(totals);
   if (tracked) DrawAlignment(totals);
   if (tracked) DrawVelocityReview(totals);
   if (tracked && count) DrawRegressionTimeline();

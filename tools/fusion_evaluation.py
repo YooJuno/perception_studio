@@ -59,7 +59,7 @@ def collect(manifest, runs, mode):
         evidence = tuple(report["provenance"].get(key + "_sha256") for key in (
             "static_guard", "surface_review", "gap_model", "temporal_model", "vehicle_review",
             "heading", "vehicle_face", "face_weights", "vehicle_shape", "vehicle_motion", "parked", "vehicle_overlap",
-            "detail", "detail_links", "pedestrian_motion"))
+            "detail", "detail_links", "pedestrian_motion", "yaw_review", "alignment"))
         if any(evidence) and not (report.get("offline_refinement") and report.get("previous_sweep")):
             raise ValueError("Recorded evidence checks require two-scan offline tracking")
         settings = (report["pipeline"], report.get("frustum_recovery", False), report.get("tracker_policy"),
@@ -78,12 +78,23 @@ def collect(manifest, runs, mode):
         if pipeline is not None and settings != pipeline:
             raise ValueError("Use one replay configuration across the split")
         pipeline = settings
+        selected = mode
+        if mode == "recovered":
+            plan = report.get("totals", {}).get("yaw", {}).get("yaw_review", {})
+            if (not report["provenance"].get("yaw_review_sha256") or not report["provenance"].get("alignment_sha256")
+                    or type(plan.get("applied")) is not bool
+                    or plan["applied"] != ("recovered" in report["totals"])):
+                raise ValueError("Yaw recovery needs a recorded decision for every scene")
+            # Include abstentions in the split, with the unmodified yaw results.
+            selected = "recovered" if plan["applied"] else "yaw"
         scene = report["scene"]
         for row in read_json(run / "replay.json"):
             key = row["sample_token"]
             if key in detections or captured.get(key) != (scene, row["frame"], row["timestamp_ns"]):
                 raise ValueError("Duplicate or stale replay sample")
-            result = row["variants"][mode]
+            if mode == "recovered" and ("recovered" in row["variants"]) != (selected == "recovered"):
+                raise ValueError("Yaw recovery does not match the replay")
+            result = row["variants"][selected]
             detections[key] = [submission_box(key, scene, box, False) for box in result["detected"]]
             tracks[key] = [submission_box(key, scene, box, True) for box in result["tracks"]
                            if box["class_name"] in ("car", "truck", "bus", "pedestrian", "bicycle", "trailer", "motorcycle")]
@@ -125,7 +136,7 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording", type=Path)
     parser.add_argument("--run", type=Path, required=True, action="append", help="Replay result directory, once per scene")
-    parser.add_argument("--mode", choices=("lidar", "confirmed", "normal", "dropout", "delay", "yaw"), default="normal")
+    parser.add_argument("--mode", choices=("lidar", "confirmed", "normal", "dropout", "delay", "yaw", "recovered"), default="normal")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     print(evaluate(args.recording, args.run, args.mode, args.output))

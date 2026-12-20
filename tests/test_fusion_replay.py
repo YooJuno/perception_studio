@@ -173,6 +173,20 @@ class FusionReplayTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 paired_boxes(frames, lidar, fusion)
             self.assertIn("tracker_sha256", summary["provenance"])
+            with self.assertRaisesRegex(ValueError, "recorded decision"):
+                collect(manifest, [result], "recovered")
+            # A skipped recovery still scores the full scene with its yaw results.
+            prior = collect(manifest, [result], "yaw")
+            provenance = dict(summary["provenance"], alignment_sha256="geometry", yaw_review_sha256="review",
+                              sweep_sha256="sweeps", refinement_sha256="offline")
+            report = dict(summary, provenance=provenance, previous_sweep=True, offline_refinement=True,
+                          totals=dict(summary["totals"], yaw=dict(yaw_review=dict(applied=False))))
+            (result / "summary.json").write_text(json.dumps(report))
+            self.assertEqual(collect(manifest, [result], "recovered"), prior)
+            report["totals"]["yaw"]["yaw_review"]["applied"] = True
+            (result / "summary.json").write_text(json.dumps(report))
+            with self.assertRaisesRegex(ValueError, "recorded decision"):
+                collect(manifest, [result], "recovered")
             incorrect = dict(summary, provenance=dict(summary["provenance"], surface_review_sha256="unexpected"))
             (result / "summary.json").write_text(json.dumps(incorrect))
             with self.assertRaisesRegex(ValueError, "two-scan offline"):

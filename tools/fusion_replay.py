@@ -14,7 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_detail, fusion_pedestrian_motion, fusion_vehicle_review
+    from . import fusion_detail, fusion_pedestrian_motion, fusion_vehicle_review, fusion_yaw
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -39,6 +39,7 @@ else:
     import fusion_surface
     import fusion_temporal
     import fusion_vehicle_review
+    import fusion_yaw
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_offline import refine
     from fusion_velocity import VelocityReview, reference_velocities
@@ -189,7 +190,7 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
 
 def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(),
            *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None, vehicle_geometry=True,
-           detail=None):
+           detail=None, correction=None):
     if "sweeps" in streams:
         if __package__:
             from .fusion_sweeps import supplement
@@ -205,6 +206,9 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     router = fusion_routing.SparseRouter(routing) if routing is not None else None
     metrics = SceneMetrics()
     events, inputs = timeline(frames, mode, settings, "fusion" in streams)
+    if correction is not None:
+        adjusted = fusion_yaw.correct([views for views, _ in inputs], correction)
+        inputs = [(views, log) for views, (_, log) in zip(adjusted, inputs, strict=True)]
     times = np.zeros(len(frames))
     output, tentative = [], []
     for stamp, is_lidar, i, j in events:
@@ -291,6 +295,13 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                         replay_p95_ms=float(np.percentile(times, 95)))
 
 
+def yaw_plan(frames, detections, inputs):
+    return fusion_yaw.estimate([f["timestamp_ns"] for f in frames],
+                               [f["world_from_ego"] for f in frames],
+                               [f["world_from_lidar"] for f in frames],
+                               [cameras for cameras, _ in inputs], detections)
+
+
 def alignment_trace(frames, detections, settings, mode):
     """Compare accepted inputs outside the timed tracking loop. No access to labels."""
     _, inputs = timeline(frames, mode, settings, False)
@@ -333,6 +344,27 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
                                             row["transitions"]))
             if mode != "confirmed":
                 save_tracks(folder / mode, frame, row["tracks"], model)
+    if offline and "sweeps" in streams and "fusion" not in streams:
+        for mode in ("normal", "yaw"):
+            _, inputs = timeline(frames, mode, settings, False)
+            totals[mode]["yaw_review"] = yaw_plan(frames, streams["lidar"], inputs)
+        plan = totals["yaw"]["yaw_review"]
+        if plan["applied"]:
+            label = "Yaw recovery"
+            progress(0, len(frames))
+            review = VelocityReview(reference_motion)
+            rows, recovered = replay(frames, truth, streams, weights, settings, "yaw", policy,
+                                     recovery=recovery, routing=routing, progress=progress, offline=True,
+                                     velocity_review=review, detail=detail, correction=plan)
+            recovered["velocity_error_mps"] = review.compare(motion["yaw"])
+            recovered["changes"] = []
+            for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
+                save_tracks(folder / "recovered", frame, row["tracks"], model + " + yaw recovery")
+                before, after = runs["yaw"][i]["events"], row["events"]
+                delta = {k: len(after[k]) - len(before[k]) for k in METRICS if len(before[k]) != len(after[k])}
+                if delta:
+                    recovered["changes"].append(dict(frame=i+1, delta=delta))
+            runs["recovered"], totals["recovered"] = rows, recovered
     records = []
     for i, frame in enumerate(frames):
         records.append(dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"],
@@ -423,6 +455,8 @@ def run(args):
         if offline:
             provenance.update(fusion_vehicle_review.provenance())
             provenance["pedestrian_motion_sha256"] = sha256(Path(fusion_pedestrian_motion.__file__).read_bytes()).hexdigest()
+            provenance["yaw_review_sha256"] = sha256(Path(fusion_yaw.__file__).read_bytes()).hexdigest()
+            provenance["alignment_sha256"] = sha256(Path(__file__).with_name("fusion_alignment.py").read_bytes()).hexdigest()
             provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()
