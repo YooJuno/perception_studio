@@ -701,15 +701,21 @@ std::optional<std::string> PreparedLidarProfile()
   return std::nullopt;
 }
 
+const SessionFrame* MatchedLidarFrame(const FrameHandle& frame, std::size_t index)
+{
+  if (!active_session || (active_lidar_scene && index >= active_scene_indices.size())) return nullptr;
+  const auto session_index = active_lidar_scene ? active_scene_indices[index] : active_frame;
+  const auto& selected = active_session->frames.at(session_index);
+  if (frame.scan_timestamp_ns != selected.timestamp_ns || frame.label != selected.token) return nullptr;
+  std::error_code status;
+  if (frame.path == selected.scan || std::filesystem::equivalent(frame.path, selected.scan, status)) return &selected;
+  return nullptr;
+}
+
 void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index)
 {
-  if (!active_session) return;
-  if (active_lidar_scene && index >= active_scene_indices.size()) return;
+  if (!MatchedLidarFrame(frame, index)) return;
   const auto session_index = active_lidar_scene ? active_scene_indices[index] : active_frame;
-  const auto& selected = active_session->frames[session_index];
-  std::error_code status;
-  const bool same_scan = frame.path == selected.scan || std::filesystem::equivalent(frame.path, selected.scan, status);
-  if (!same_scan || (active_lidar_scene && (frame.scan_timestamp_ns != selected.timestamp_ns || frame.label != selected.token))) return;
   if (active_frame != session_index) {
     active_camera.clear();
     active_vision_review = false;

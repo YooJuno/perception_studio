@@ -34,6 +34,7 @@ bool AttachPreparedMotion(const PreparedSession& session, const SessionFrame& sc
 std::optional<LidarSessionSource> PreparedLidarScene();
 std::optional<FrameHandle> PreparedLidarFrame();
 std::optional<std::string> PreparedLidarProfile();
+const SessionFrame* MatchedLidarFrame(const FrameHandle& frame, std::size_t index);
 void SyncPreparedLidarFrame(const FrameHandle& frame, std::size_t index);
 void RememberNativeLidarView(const std::vector<FrameHandle>& frames, std::size_t selected,
                              const std::filesystem::path& source, const std::string& profile);

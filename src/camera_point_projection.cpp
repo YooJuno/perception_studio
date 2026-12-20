@@ -1,38 +1,12 @@
 #include "camera_point_projection.hpp"
 
-#include <Eigen/Core>
+#include "pinhole_camera.hpp"
 
 #include <algorithm>
 #include <cmath>
 
 namespace perception {
 namespace {
-struct Pixel {
-  double x, y, depth;
-};
-
-class PinholeCamera {
-public:
-  PinholeCamera(const SessionCameraGeometry& camera, const std::array<double,16>& transform)
-    : intrinsics_(camera.intrinsics.data()), transform_(transform.data()), size_(camera.image_size)
-  {}
-
-  std::optional<Pixel> Project(const Eigen::Vector3d& lidar, double min_depth = 0., double border = 0.) const
-  {
-    const Eigen::Vector3d optical = transform_.topLeftCorner<3,3>() * lidar + transform_.topRightCorner<3,1>();
-    if (!optical.allFinite() || optical.z() <= min_depth) return std::nullopt;
-    const Eigen::Vector3d pixel = intrinsics_ * optical;
-    const double x = pixel.x() / pixel.z(), y = pixel.y() / pixel.z();
-    if (!(x >= border && x < size_[0] - border && y >= border && y < size_[1] - border)) return std::nullopt;
-    return Pixel{x,y,optical.z()};
-  }
-
-private:
-  Eigen::Map<const Eigen::Matrix<double,3,3,Eigen::RowMajor>> intrinsics_;
-  Eigen::Map<const Eigen::Matrix<double,4,4,Eigen::RowMajor>> transform_;
-  std::array<int,2> size_;
-};
-
 std::size_t ProjectionStride(std::size_t count)
 {
   constexpr std::size_t max_samples = 200'000;
