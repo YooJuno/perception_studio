@@ -34,7 +34,7 @@ struct Dialog {
   float yaw{2.f};
   int pipeline{}, delay{180};
   int tracker{};
-  bool tiny{}, choosing_fusion{};
+  bool tiny{}, choosing_fusion{}, recovery{true};
   fs::path lidar_json, fusion_json;
   std::vector<std::size_t> indices;
   bool show{}, running{}, cancelled{};
@@ -66,6 +66,7 @@ void Start(const fs::path& directory)
                                    "--tracker-preset", dialog.tracker == 0 ? "motion" : "baseline"});
   }
   if (dialog.pipeline == 1) {
+    if (dialog.recovery) command.emplace_back("--recover-frustums");
     command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
       "--python-root", lidar_viewer::ProjectResourcePath("python").u8string(),
       "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string()});
@@ -190,13 +191,15 @@ void DrawResults()
   const bool tracked = totals.contains("lidar");
   ImGui::SeparatorText("Scene totals");
   ImGui::TextWrapped("%s", dialog.result.at("model").get_ref<const std::string&>().c_str());
-  if (ImGui::BeginTable("Replay results", tracked ? 7 : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+  const bool recovery = tracked && dialog.result.value("frustum_recovery", false);
+  if (ImGui::BeginTable("Replay results", tracked ? (recovery ? 8 : 7) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthStretch, 1.7f);
     ImGui::TableSetupColumn("Missed");
     ImGui::TableSetupColumn("ID changes", ImGuiTableColumnFlags_WidthStretch, 1.35f);
     if (tracked) {
       ImGui::TableSetupColumn("False +");
       ImGui::TableSetupColumn("Gaps");
+      if (recovery) ImGui::TableSetupColumn("Added");
       ImGui::TableSetupColumn("p95 ms");
       ImGui::TableSetupColumn("Tracks");
     }
@@ -216,6 +219,14 @@ void DrawResults()
       ImGui::Text("%zu", row.at("false_positive").get<std::size_t>());
       ImGui::TableNextColumn();
       ImGui::Text("%zu", row.at("track_gap").get<std::size_t>());
+      if (recovery) {
+        ImGui::TableNextColumn();
+        if (std::string_view(key) == "confirmed" || std::string_view(key) == "lidar") ImGui::TextDisabled("—");
+        else {
+          ImGui::Text("%zu", row.value("recovered_boxes", std::size_t{}));
+          ImGui::SetItemTooltip("Extra 3D boxes from camera detections and LiDAR returns, including false positives.");
+        }
+      }
       ImGui::TableNextColumn();
       ImGui::Text("%.1f", row.at("replay_p95_ms").get<double>());
       ImGui::SetItemTooltip("Fusion and tracking per keyframe, excluding detector inference and file I/O.");
@@ -325,6 +336,10 @@ void DrawSensorFaultAB(const fs::path& directory)
       dialog.result = nullptr;
     if (ImGui::IsItemHovered())
       ImGui::SetTooltip("Motion-aware uses vehicle heading, one-to-one camera matching and track confidence over time.");
+  }
+  if (dialog.pipeline == 1) {
+    if (ImGui::Checkbox("Camera-guided recovery", &dialog.recovery)) dialog.result = nullptr;
+    ImGui::SetItemTooltip("Use LiDAR returns inside unassigned camera boxes to find missed cars and pedestrians.");
   }
   if (dialog.pipeline == 1 && !dialog.tiny) ImGui::TextWrapped("Install CenterPoint tiny under LiDAR > Objects.");
   if (dialog.pipeline == 2) {

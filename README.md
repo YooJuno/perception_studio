@@ -94,6 +94,8 @@ scene="scene-0103"
 
 라벨이 있는 nuScenes 녹화를 열고 **Driving → Perception → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
 
+**Adaptive 3D**는 **Motion-aware** 추적과 **Camera-guided recovery**를 사용한다. 복원을 끄거나 **Baseline**을 선택해 같은 녹화에서 비교할 수 있다. **Added**는 카메라 박스와 LiDAR 반사점으로 복원한 추가 후보 수다.
+
 [3D 융합, 비동기 추적, nuScenes 평가와 Autoware 데이터 교환](docs/fusion-replay.md)
 
 ### 앱 실행 범위

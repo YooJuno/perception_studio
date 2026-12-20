@@ -45,7 +45,7 @@ class TrackerPolicy:
 
 
 def vehicle_axis(box):
-    if box["class_name"] not in ("car", "bus", "truck"):
+    if box.get("frustum") or box["class_name"] not in ("car", "bus", "truck"):
         return None
     axis = rotation_xyzw(box["orientation_xyzw"])[:2, 0]
     norm = np.linalg.norm(axis)

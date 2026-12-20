@@ -1,0 +1,84 @@
+"""Camera-guided recovery of missed nuScenes objects using the current LiDAR sweep."""
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from .camera_confirmation import overlap
+    from .camera_cuboid_projection import image_box
+    from .driving_frustum import MIN_IMAGE_SCORE, SHAPES, supplement
+    from .fusion_association import match_view
+    from .fusion_scores import category
+    from .perception_data import rigid_transform
+else:
+    from camera_confirmation import overlap
+    from camera_cuboid_projection import image_box
+    from driving_frustum import MIN_IMAGE_SCORE, SHAPES, supplement
+    from fusion_association import match_view
+    from fusion_scores import category
+    from perception_data import rigid_transform
+
+
+def scan_points(frame):
+    path = Path(frame["lidar"])
+    size = path.stat().st_size
+    if size % 20 or not 0 < size <= 20 * 1_000_000:
+        raise ValueError("Invalid nuScenes return layout for camera-guided recovery")
+    scan = np.fromfile(path, dtype="<f4").reshape(-1, 5)[:, :3]
+    if not np.isfinite(scan).all():
+        raise ValueError("Non-finite LiDAR returns")
+    return scan
+
+
+def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None):
+    """Complete only unmatched camera detections. Never consume rejected sensors or labels."""
+    selected = [dict(box, class_name=category(box), camera_evidence=[])
+                for box in boxes if box["confidence"] >= threshold]
+    groups = [[i] for i in range(len(selected))]
+    detections = []
+    for camera in cameras:
+        if not any(obj["confidence"] >= MIN_IMAGE_SCORE and category(obj) in ("car", "pedestrian")
+                   for obj in camera["detections"]):
+            detections.append([])
+            continue
+        projected = [image_box(box, camera) for box in selected]
+        hits = match_view(selected, camera, projected, groups)
+        used = {tuple(hit["bounds"]) for hit in hits.values()}
+        detections.append([obj for obj in camera["detections"]
+                           if obj["confidence"] >= MIN_IMAGE_SCORE and category(obj) in ("car", "pedestrian")
+                           and tuple(obj["bbox_xyxy"]) not in used])
+    if not any(detections):
+        return boxes
+
+    transform = frame.get("detector_from_lidar")
+    if transform is None:
+        # Older prepared scenes have an ego pose but no explicit detector transform.
+        transform = np.linalg.solve(frame["world_from_ego"], frame["world_from_lidar"])
+    detector_from_lidar = rigid_transform(np.asarray(transform).tolist())
+    if points is None:
+        points = scan_points(frame)
+    candidates = supplement(points, detector_from_lidar, selected, cameras, detections)
+    views = {camera["camera_id"]: camera for camera in cameras}
+    added = []
+    for box in candidates[len(selected):]:
+        if np.linalg.norm(np.subtract(box["center"][:2], ego_xy)) > 30.:
+            continue
+        # LCF3D eq. 7: an image alone cannot authorize a 3D box. Reproject
+        # the fitted cuboid into the supporting view and check the detector fit.
+        score = 0.
+        for hit in box["camera_evidence"]:
+            rect = image_box(box, views[hit["camera"]])
+            hit["iou"] = overlap(rect, hit["bounds"]) if rect is not None else 0.
+            score = max(score, hit["score"] * hit["iou"])
+        if score >= threshold:
+            added.append(dict(box, confidence=score, id=f"frustum-{len(added)}"))
+    if not added:
+        return boxes
+    # A weak proposal must not update a second identity for a recovered object.
+    def redundant(box):
+        if box["confidence"] >= threshold:
+            return False
+        return any(other["class_name"] == category(box) and
+                   np.linalg.norm(np.subtract(other["center"][:2], box["center"][:2])) <
+                   SHAPES[category(box)].separate_m for other in added)
+    return [box for box in boxes if not redundant(box)] + added

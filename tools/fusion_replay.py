@@ -14,6 +14,7 @@ import numpy as np
 
 if __package__:
     from .fusion_inputs import native_boxes, paired_boxes
+    from .fusion_recovery import recover, scan_points
     from .fusion_scores import WEIGHTS, load_weights, rescore
     from .nuscenes_download import install_lock
     from .sensor_fault_ab import fault_frame, read_scene, validate_fault
@@ -25,6 +26,7 @@ if __package__:
     from .surround_metrics import match_centers
 else:
     from fusion_inputs import native_boxes, paired_boxes
+    from fusion_recovery import recover, scan_points
     from fusion_scores import WEIGHTS, load_weights, rescore
     from nuscenes_download import install_lock
     from sensor_fault_ab import fault_frame, read_scene, validate_fault
@@ -126,7 +128,8 @@ def compare_events(frame, mode, baseline, actual):
 def save_tracks(folder, frame, tracks, model):
     payload = scene_payload(frame, model, "lidar_flu")
     local = np.linalg.inv(frame["world_from_lidar"])
-    payload["boxes"] = [transform_box({k: v for k, v in box.items() if k not in ("velocity", "coasting", "source", "provenance")}, local)
+    fields = ("id", "center", "size", "orientation_xyzw", "confidence", "class_name")
+    payload["boxes"] = [transform_box({k: box[k] for k in fields}, local)
                         for box in tracks]
     write_json(folder / frame["scene"] / frame["frame"] / "scene.json", validate_scene(payload), compact=True)
 
@@ -159,16 +162,20 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
     return rescored, "adaptive"
 
 
-def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy()):
+def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(), *, recovery=False):
     tracker = FusionTracker(policy)
     metrics = SceneMetrics()
     events, inputs = timeline(frames, mode, settings, "fusion" in streams)
     times = np.zeros(len(frames))
     output = []
     for stamp, is_lidar, i, j in events:
-        start = perf_counter_ns()
         frame = frames[i]
         cameras, log = inputs[i]
+        points = None
+        if recovery and is_lidar and cameras and mode != "confirmed" and "fusion" not in streams:
+            # The replay p95 measures fusion and tracking, excluding disk I/O.
+            points = scan_points(frame)
+        start = perf_counter_ns()
         world = np.asarray(frame["world_from_lidar"])
         degraded = len(cameras) != len(frame["cameras"])
         if not is_lidar:
@@ -178,6 +185,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             ego_xy = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
             boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy,
                                       global_assignment=policy.global_assignment)
+            if recovery and source == "adaptive":
+                boxes = recover(frame, boxes, cameras, ego_xy, points=points)
             strong, weak = [], []
             for box in boxes:
                 score = box["confidence"]
@@ -194,19 +203,20 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         times[i] += (perf_counter_ns() - start) / 1.e6
     for frame, targets, row in zip(frames, truth, output, strict=True):
         row["events"] = metrics.score(frame, targets, row["detected"], row["tracks"])
-    return output, dict(metrics.totals, camera_updates=tracker.camera_updates,
+    restored = sum(bool(box.get("frustum")) for row in output for box in row["detected"])
+    return output, dict(metrics.totals, camera_updates=tracker.camera_updates, recovered_boxes=restored,
                         lidar_frames=sum(row["source"] == "lidar" for row in output),
                         replay_p95_ms=float(np.percentile(times, 95)))
 
 
-def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy()):
+def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy(), *, recovery=False):
     modes = ["lidar", "normal", *FAULTS]
     if "fusion" not in streams:
         modes.insert(1, "confirmed")
     totals, runs, cases = {}, {}, []
     for mode in modes:
         print(f"Tracking {mode} · {len(frames)} keyframes", flush=True)
-        rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy)
+        rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy, recovery=recovery)
         runs[mode] = rows
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
             if mode in FAULTS or mode == "normal":
@@ -251,6 +261,9 @@ def run(args):
         raise ValueError("Choose a new result directory ending in /summary.json")
     folder.parent.mkdir(parents=True, exist_ok=True)
     preset, policy = tracker_settings(args)
+    recovery = getattr(args, "recover_frustums", False)
+    if recovery and (args.lidar_json or args.fusion_json):
+        raise ValueError("Camera-guided recovery requires native detections")
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     if args.lidar_json or args.fusion_json:
@@ -274,7 +287,8 @@ def run(args):
         provenance["yolox_sha256"] = detect_frames(cache, frames)
     with TemporaryDirectory(dir=folder.parent, prefix=".fusion-") as temp:
         stage = Path(temp) / "result"
-        totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model, policy)
+        totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model, policy,
+                                 recovery=recovery)
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),
@@ -284,8 +298,8 @@ def run(args):
                        angle_limit_deg=ANGLE_LIMIT_DEG, range_m=30., match_distance_m=2.,
                        pipeline="paired" if weights is None else "adaptive", model=model,
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
-                       tracker_preset=preset, tracker_policy=asdict(policy), provenance=provenance,
-                       totals=totals, cases=cases)
+                       frustum_recovery=recovery, tracker_preset=preset, tracker_policy=asdict(policy),
+                       provenance=provenance, totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
         stage.rename(folder)
     return summary
@@ -302,6 +316,8 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=180)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--recover-frustums", action="store_true",
+                        help="Recover missed objects from accepted camera boxes and current LiDAR points")
     tracking = parser.add_mutually_exclusive_group()
     tracking.add_argument("--tracker-preset", choices=["baseline", "motion"],
                           help="Default: motion for native detections, baseline for paired submissions")
