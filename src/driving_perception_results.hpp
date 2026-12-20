@@ -12,7 +12,13 @@ const char* DrivingCameraModelID(DrivingCameraModel model);
 const char* DrivingLidarModelID(DrivingCameraModel model);
 bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model);
 
+struct DrivingRaySupport {
+  std::size_t surface{}, blocked{}, through{};
+};
+
 struct DrivingObject {
+  std::optional<DrivingRaySupport> rays;
+  std::optional<double> sparse_probability;
   ReviewBox box;
   std::array<double, 2> ego_xy;
   std::optional<std::array<double, 2>> velocity;

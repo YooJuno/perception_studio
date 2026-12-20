@@ -1,5 +1,6 @@
 """Interactive nuScenes fusion using the sensor-fault replay's Mini tracker and sparse recovery."""
 from collections import deque
+from dataclasses import asdict
 from hashlib import sha256
 from math import atan2
 
@@ -10,12 +11,14 @@ if __package__:
     from .fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
     from .fusion_scores import load_weights, rescore, WEIGHTS
     from .fusion_tracker import FusionTracker, mini_policy, transform_box
+    from .fusion_visibility import SweepVisibility
     from .perception_data import rotation_xyzw
 else:
     from fusion_recovery import recover
     from fusion_routing import SparseRouter, load_router, WEIGHTS as ROUTING_MODEL
     from fusion_scores import load_weights, rescore, WEIGHTS
     from fusion_tracker import FusionTracker, mini_policy, transform_box
+    from fusion_visibility import SweepVisibility
     from perception_data import rotation_xyzw
 
 
@@ -59,6 +62,10 @@ class AdaptiveSceneTracker:
                                     include_evidence=True)
             candidates = recover(frame, candidates, views, ego, points=points, router=self.router)
         tracked, _ = self.tracker.scan(stamp, candidates, world)
+        if points is not None and tracked:
+            visibility = SweepVisibility(points, world)
+            for track in tracked:
+                track["ray_support"] = asdict(visibility.check(track))
         return self.for_display(frame, tracked)
 
     def for_display(self, frame, tracks):

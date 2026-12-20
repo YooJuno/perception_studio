@@ -86,7 +86,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   }
   if (model == DrivingCameraModel::AdaptiveMini) {
     for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py",
-                               "fusion_recovery.py", "fusion_scores.py", "fusion_motion_mini.json",
+                               "fusion_recovery.py", "fusion_scores.py", "fusion_visibility.py", "fusion_motion_mini.json",
                                "fusion_scores.json", "fusion_routing.json", "camera_cuboid_projection.py"})
       append(ToolsDirectory() / source);
   }
@@ -318,6 +318,21 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
     track.recovered = row.at("camera_recovered").get<bool>();
     track.frustum = row.value("frustum", false);
     track.frustum_returns = row.value("lidar_returns", std::size_t{0});
+    if (row.contains("sparse_probability") && !track.coasting)
+      track.sparse_probability = Number(row, "sparse_probability", 0., 1.);
+    if (row.contains("ray_support")) {
+      const auto& rays = row.at("ray_support");
+      auto remaining = result.lidar_points;
+      const auto count = [&](const char* key) {
+        const auto& value = rays.at(key);
+        if (!value.is_number_unsigned() || value.get<std::uint64_t>() > remaining)
+          throw std::runtime_error("Invalid number of LiDAR rays in perception result.");
+        const auto amount = value.get<std::size_t>();
+        remaining -= amount;
+        return amount;
+      };
+      track.rays = DrivingRaySupport{count("surface"), count("blocked"), count("through")};
+    }
     if (!row.at("velocity_ego").is_null()) track.velocity = row.at("velocity_ego").get<std::array<double,2>>();
     if (row.contains("position_covariance_ego")) {
       const auto covariance = row.at("position_covariance_ego").get<std::array<double,3>>();

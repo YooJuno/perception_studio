@@ -401,7 +401,7 @@ def run(args):
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
                 observations = [value for value, _ in detected]
                 if adaptive:
-                    points = read_points(frame) if cameras else None
+                    points = read_points(frame)
                     objects = tracker.update(frame, boxes, cameras, observations, points)
                 else:
                     fused = fuse(boxes, cameras, observations)

@@ -36,7 +36,9 @@ void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
 
 const char* EvidenceLabel(const DrivingObject& object)
 {
-  return object.coasting ? "Predicted" : object.frustum ? "Frustum" : object.evidence.empty() ? "LiDAR" : "Fused";
+  if (object.coasting) return "Predicted";
+  if (object.sparse_probability) return "Sparse";
+  return object.frustum ? "Frustum" : object.evidence.empty() ? "LiDAR" : "Fused";
 }
 
 ImU32 EvidenceColor(const DrivingObject& object)
@@ -594,6 +596,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::TextDisabled("EKF 95%% · %.2f × %.2f m", 2. * contour[0], 2. * contour[1]);
       ImGui::SetItemTooltip("Full axis lengths of the horizontal Gaussian confidence contour.");
     }
+    if (object.rays) {
+      const auto& rays = *object.rays;
+      if (!rays.surface && !rays.blocked && !rays.through) ImGui::TextDisabled("No rays through the box core");
+      else ImGui::TextDisabled("Rays  %zu hit  ·  %zu blocked  ·  %zu through", rays.surface, rays.blocked, rays.through);
+      ImGui::SetItemTooltip("Current sweep only. Counts returns on, before and beyond the tracked box.\n"
+                            "Rays near the edges are excluded. A blocked ray cannot rule out an object.");
+    }
     const auto& evidence = object.evidence;
     if (!evidence.empty()) {
       for (const auto& hit : evidence) {
@@ -603,7 +612,10 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
         if (camera == frame.cameras.end()) continue;
         ImGui::PushID(hit.channel.c_str());
         if (ImGui::SmallButton(CameraName(*camera))) Select(frame, hit.channel);
-        if (object.frustum) ImGui::SetItemTooltip("Camera confidence %.0f%% · estimated 3D extent from %zu LiDAR returns",
+        if (object.sparse_probability)
+          ImGui::SetItemTooltip("Camera %.0f%% · %zu LiDAR returns · sparse recovery score %.2f",
+                                hit.confidence * 100., object.frustum_returns, *object.sparse_probability);
+        else if (object.frustum) ImGui::SetItemTooltip("Camera confidence %.0f%% · estimated 3D extent from %zu LiDAR returns",
                                                 hit.confidence * 100., object.frustum_returns);
         else ImGui::SetItemTooltip("Camera confidence %.0f%% · projected IoU %.2f", hit.confidence * 100., hit.overlap);
         ImGui::PopID();
@@ -631,6 +643,8 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     ImGui::TableNextColumn(); ImGui::Text("%.1f m", object.distance);
     ImGui::TableNextColumn();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s", EvidenceLabel(object));
+    if (object.sparse_probability)
+      ImGui::SetItemTooltip("Camera-guided recovery from %zu LiDAR returns. Select to inspect the rays.", object.frustum_returns);
     ImGui::PopID();
   }
   ImGui::EndTable();
