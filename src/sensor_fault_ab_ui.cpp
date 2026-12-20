@@ -354,9 +354,11 @@ void DrawResults()
         ImGui::Text("%zu", row.at("joined").get<std::size_t>());
         ImGui::SetItemTooltip("Joined ID pairs in the full scene.\n"
                               "%zu first observations restored · %zu gaps filled (frames)\n"
-                              "%zu short tracks discarded · %.0f ms offline pass",
+                              "%zu short tracks discarded · %zu pedestrian speeds refined\n"
+                              "%.0f ms offline pass",
                               row.at("backfilled").get<std::size_t>(), row.at("interpolated").get<std::size_t>(),
-                              row.at("discarded").get<std::size_t>(), row.at("refinement_ms").get<double>());
+                              row.at("discarded").get<std::size_t>(), row.value("pedestrian_velocities", std::size_t{}),
+                              row.at("refinement_ms").get<double>());
       }
       ImGui::TableNextColumn();
       ImGui::Text("%.1f", row.at("replay_p95_ms").get<double>());

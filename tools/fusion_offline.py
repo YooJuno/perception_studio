@@ -1,5 +1,6 @@
-"""Offline-Poly inspired refinement for completed recordings, in world coordinates."""
-from collections import defaultdict
+"""Offline track refinement and pedestrian velocity estimation in world coordinates."""
+from collections import defaultdict, deque
+from math import dist
 
 import numpy as np
 from scipy.optimize import linear_sum_assignment
@@ -90,6 +91,61 @@ def connect(observations, stamps):
     return links
 
 
+def haar_velocity(times, xy):
+    """Fit a velocity to five actual observations around the frame being reviewed."""
+    # Avoid averaging a stop or a turn into a fictitious straight-line motion.
+    before = (xy[2] - xy[0]) / (times[2] - times[0])
+    after = (xy[4] - xy[2]) / (times[4] - times[2])
+    if np.linalg.norm(after - before) > 1.5:
+        return None
+    dt = times - times[2]
+    trend = np.median(np.diff(xy, axis=0) / np.diff(times)[:, None], axis=0)
+    residual = xy - xy[2] - dt[:, None] * trend
+    # CDKF-Track §III-B, Eq. 6. A two-level undecimated Haar transform
+    # removes short oscillations without depending on the sampling phase.
+    # Reflect the edges so the fit cannot wrap the last point onto the first.
+    signal = np.pad(residual, ((3, 3), (0, 0)), mode="symmetric")
+    details = []
+    for step in (1, 2):
+        shifted = np.roll(signal, -step, axis=0)
+        detail = .5 * (signal - shifted)
+        valid = detail[:len(detail) - 2 * step + 1]
+        mad = np.median(np.abs(valid - np.median(valid, axis=0)), axis=0)
+        threshold = (mad / .67448975) * np.sqrt(2. * np.log(len(valid)))
+        details.append((step, np.sign(detail) * np.maximum(0., np.abs(detail) - threshold)))
+        signal = .5 * (signal + shifted)
+    for step, detail in reversed(details):
+        signal = .5 * (signal + detail + np.roll(signal - detail, step, axis=0))
+    dt -= dt.mean()
+    return trend + (dt @ signal[3:-3]) / (dt @ dt)
+
+
+def refine_pedestrian_velocities(stamps, groups):
+    """Only replace the center sample's speed. Never move boxes or relink IDs."""
+    runs = {}
+    count = 0
+    for i, group in enumerate(groups):
+        people = [b for b in group if b["class_name"] == "pedestrian"]
+        current = {}
+        for box in people:
+            if box["coasting"] or any(other is not box and dist(box["center"][:2], other["center"][:2]) < 1.
+                                      for other in people):
+                continue
+            key = box["id"]
+            run = runs.get(key)
+            if run is None or stamps[i] - stamps[i - 1] > .85:
+                run = deque(maxlen=5)
+            run.append(box)
+            current[key] = run
+            if len(run) == 5:
+                velocity = haar_velocity(stamps[i - 4:i + 1], np.array([b["center"][:2] for b in run]))
+                if velocity is not None:
+                    run[2].update(velocity=velocity.tolist(), velocity_refined=True)
+                    count += 1
+        runs = current
+    return count
+
+
 def refine(timestamps_ns, published, tentative):
     """Use future frames only for the explicitly selected recording pass."""
     if not timestamps_ns:
@@ -177,4 +233,5 @@ def refine(timestamps_ns, published, tentative):
                                    confidence=.75 * min(a["confidence"], b["confidence"]),
                                    camera_evidence=[], camera_recovered=False))
                 stats["interpolated"] += 1
+    stats["pedestrian_velocities"] = refine_pedestrian_velocities(stamps, out)
     return out, stats

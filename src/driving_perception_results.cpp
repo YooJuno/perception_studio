@@ -345,6 +345,7 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
     track.coasting = row.at("coasting").get<bool>();
     track.interpolated = row.value("interpolated", false);
     track.backfilled = row.value("backfilled", false);
+    track.velocity_refined = row.value("velocity_refined", false);
     if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
       throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();

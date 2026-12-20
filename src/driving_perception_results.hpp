@@ -29,7 +29,7 @@ struct DrivingObject {
   std::vector<FusionCameraEvidence> evidence;
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{};
-  bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{};
+  bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{};
 };
 
 struct DrivingCameraAlignment {

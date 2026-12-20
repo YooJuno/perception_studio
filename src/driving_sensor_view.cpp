@@ -605,9 +605,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
-    if (object.velocity) ImGui::TextDisabled("%.1f m  ·  %.1f km/h", object.distance,
-          std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6);
-    else ImGui::TextDisabled("%.1f m", object.distance);
+    if (object.velocity) {
+      ImGui::TextDisabled("%.1f m  ·  %.1f km/h%s", object.distance,
+                          std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6,
+                          object.velocity_refined ? "  ·  5 frames" : "");
+      if (object.velocity_refined)
+        ImGui::SetItemTooltip("Speed from two observations before and after this frame. Position and ID are unchanged.");
+    } else ImGui::TextDisabled("%.1f m", object.distance);
     if (object.position_covariance) {
       const auto contour = PositionContour(*object.position_covariance);
       SameLineIfFits("EKF 95%");

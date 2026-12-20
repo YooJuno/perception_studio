@@ -74,11 +74,56 @@ class OfflineTrackingTests(unittest.TestCase):
         self.assertEqual(summary["backfilled"], 1)
         self.assertEqual([r["detected"] for r in online], [r["detected"] for r in offline])
 
-    def test_does_not_filter_or_smooth_pedestrians(self):
+    def test_short_pedestrian_tracks_are_untouched(self):
         rows = [[dict(vehicle("p", x, .55), class_name="pedestrian")] for x in (8., 9.)]
         refined, stats = recorded(rows)
         self.assertEqual(refined, rows)
         self.assertEqual(sum(stats.values()), 0)
+
+    def test_pedestrian_speed_uses_actual_time_and_never_moves_an_observation(self):
+        times = [0, 400, 1000, 1500, 2100, 2500]
+        rows = []
+        for t in times:
+            p = dict(vehicle("p", 0.), class_name="pedestrian", center=[100. + .0015*t, 8. - .0003*t, 1.])
+            rows.append([p])
+        original = deepcopy(rows)
+        result, stats = refine([t*1_000_000 for t in times], rows, [[] for _ in rows])
+        self.assertEqual(original, rows)
+        self.assertEqual(stats["pedestrian_velocities"], 2)
+        for i, (a, b) in enumerate(zip(original, result, strict=True)):
+            if i in (2, 3):
+                self.assertTrue(b[0].pop("velocity_refined"))
+                np.testing.assert_allclose(b[0]["velocity"], [1.5, -.3], atol=1.e-9)
+                b[0]["velocity"] = a[0]["velocity"]
+            self.assertEqual(a, b)
+
+    def test_pedestrian_speed_rejects_gaps_crowding_and_abrupt_turns(self):
+        people = [[dict(vehicle("p", x), class_name="pedestrian")] for x in (8., 8.5, 9., 9.5, 10.)]
+        for condition in ("missing", "coasting", "crowd", "reversal", "long interval", "different id"):
+            rows = deepcopy(people)
+            times = [0, 500, 1000, 1500, 2000]
+            if condition == "missing":
+                rows[1] = []
+            elif condition == "coasting":
+                rows[4][0]["coasting"] = True
+            elif condition == "crowd":
+                rows[1].append(dict(rows[1][0], id="another"))
+            elif condition == "reversal":
+                rows[3:] = deepcopy(rows[1::-1])
+            elif condition == "long interval":
+                times[-1] += 900
+            else:
+                rows[1][0]["id"] = "another"
+            result, stats = refine([t*1_000_000 for t in times], rows, [[] for _ in rows])
+            self.assertEqual(stats["pedestrian_velocities"], 0, condition)
+            self.assertEqual(result, rows, condition)
+
+    def test_haar_suppresses_alternating_errors_without_losing_walking_direction(self):
+        rows = [[dict(vehicle("p", x), class_name="pedestrian")] for x in (8., 8.57, 8.97, 9.58, 10.)]
+        result, _ = recorded(rows)
+        vx, vy = result[2][0]["velocity"]
+        self.assertAlmostEqual(vx, 1., delta=.05)
+        self.assertAlmostEqual(vy, 0.)
 
     def test_nonuniform_timestamps_use_elapsed_time(self):
         rows = [[vehicle("a", 10.)], [], [vehicle("a", 13.)], [vehicle("a", 14.)]]
