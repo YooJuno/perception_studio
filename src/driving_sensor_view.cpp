@@ -39,6 +39,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
+  if (object.previous_sweep) return "Two scans";
   if (object.sparse_probability) return "Sparse";
   return object.frustum ? "Frustum" : object.evidence.empty() ? "LiDAR" : "Fused";
 }
@@ -669,6 +670,8 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("Estimated between two observations using later frames.");
     else if (object.backfilled)
       ImGui::SetItemTooltip("An earlier detection confirmed by a later observation.");
+    else if (object.previous_sweep && !object.coasting)
+      ImGui::SetItemTooltip("Updated using the current and previous scans. Ray counts use only the current scan.");
     else if (object.sparse_probability)
       ImGui::SetItemTooltip("Camera-guided recovery from %zu LiDAR returns. Select to inspect the rays.", object.frustum_returns);
     ImGui::PopID();

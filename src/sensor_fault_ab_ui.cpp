@@ -69,7 +69,10 @@ void Start(const fs::path& directory)
                                    "--tracker-preset", TrackerPresets[dialog.tracker]});
   }
   if (dialog.pipeline == 1) {
-    if (dialog.recovery) command.emplace_back(dialog.recovery == 2 ? "--sparse-recovery" : "--recover-frustums");
+    if (dialog.recovery) command.emplace_back(dialog.recovery >= 2 ? "--sparse-recovery" : "--recover-frustums");
+    if (dialog.recovery == 3)
+      command.insert(command.end(), {"--previous-sweep", "--sweep-cache",
+                                     (directory.parent_path() / "driving-inference").u8string()});
     command.insert(command.end(), {"--runner", lidar_viewer::ExecutablePath().u8string(),
       "--python-root", lidar_viewer::ProjectResourcePath("python").u8string(),
       "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string()});
@@ -368,6 +371,13 @@ void DrawResults()
                         provenance.at("appearance_crops").get<std::size_t>(),
                         provenance.at("appearance_preparation_ms").get<double>() / 1000.);
   }
+  if (dialog.result.value("previous_sweep", false)) {
+    const auto& pairs = dialog.result.at("provenance").at("scan_pairs");
+    ImGui::TextDisabled("Prior scan · %zu pairs · %zu cached · %zu fusion track updates",
+                        pairs.at("pairs").get<std::size_t>(), pairs.at("cache_hits").get<std::size_t>(),
+                        totals.at("normal").at("pair_updates").get<std::size_t>());
+    ImGui::SetItemTooltip("Updates using the second detector pass. Only unmatched vehicles can start new tracks.");
+  }
   const bool recovery = tracked && dialog.result.value("frustum_recovery", false);
   if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) + int(offline) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthStretch, 1.7f);
@@ -469,7 +479,8 @@ bool CanRunSensorFaultAB(const PreparedSession& session, std::size_t frame)
       session.manifest.parent_path() / "labels") / "scene.json", error);
 }
 
-void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size_t frame)
+void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size_t frame,
+                       SensorFaultPreset preset)
 {
   if (!dialog.running) {
     Dialog next;
@@ -503,9 +514,9 @@ void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size
           next.mini = metadata.is_object() && metadata.contains("type") && metadata["type"] == "NuScenesImport" &&
                       metadata.contains("source") && metadata["source"].contains("release") &&
                       metadata["source"]["release"] == "v1.0-mini";
-          if (next.mini) {
-            next.tracker = 3;
-            next.recovery = 2;
+          if (next.mini || preset != SensorFaultPreset::Auto) {
+            next.tracker = preset == SensorFaultPreset::Auto ? 3 : 4;
+            next.recovery = preset == SensorFaultPreset::TwoSweep ? 3 : 2;
           }
         }
       }
@@ -562,10 +573,16 @@ void DrawSensorFaultAB(const fs::path& directory)
   }
   if (dialog.pipeline == 1) {
     ImGui::SetNextItemWidth(222.f);
-    if (ImGui::Combo("Recovery", &dialog.recovery, "Off\0Camera-guided\0Camera + sparse LiDAR\0"))
+    if (dialog.tracker < 3 && dialog.recovery == 3) dialog.recovery = 2;
+    const auto* recovery = dialog.tracker >= 3
+        ? "Off\0Camera-guided\0Camera + sparse LiDAR\0Sparse + prior scan\0"
+        : "Off\0Camera-guided\0Camera + sparse LiDAR\0";
+    if (ImGui::Combo("Recovery", &dialog.recovery, recovery))
       dialog.result = nullptr;
     ImGui::SetItemTooltip("Camera-guided fits missed cars and pedestrians to LiDAR returns.\n"
                           "Sparse recovery also checks small clusters against the current view and previous scan.");
+    if (dialog.recovery == 3)
+      ImGui::TextWrapped("Runs CenterPoint twice. Requires original nuScenes sweeps. Both LiDAR and fusion use the previous scan.");
   }
   if (dialog.pipeline == 1 && !dialog.tiny) ImGui::TextWrapped("Install CenterPoint tiny under LiDAR > Objects.");
   if (dialog.pipeline == 2) {

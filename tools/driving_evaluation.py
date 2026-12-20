@@ -18,7 +18,7 @@ else:
     from surround_metrics import evaluate
 
 
-MODELS = {"offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint", "nanodet": "NanoDet + CenterPoint",
+MODELS = {"two_sweep_mini": "Two-scan offline (Mini)", "offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint", "nanodet": "NanoDet + CenterPoint",
           "yolox_frustum": "YOLOX-s + CenterPoint + LiDAR frustums", "transfusion_yolox_s": "YOLOX-s + TransFusion"}
 RANGES_M = (15, 30, 50)
 COUNTS = ("idf1", "switches", "matched", "missed", "false_positives", "median_position_m",

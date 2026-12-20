@@ -8,7 +8,7 @@
 #include <map>
 
 namespace perception {
-enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini, OfflineMini };
+enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini, OfflineMini, TwoSweepMini };
 const char* DrivingCameraModelLabel(DrivingCameraModel model);
 const char* DrivingCameraModelID(DrivingCameraModel model);
 const char* DrivingLidarModelID(DrivingCameraModel model);
@@ -29,7 +29,7 @@ struct DrivingObject {
   std::vector<FusionCameraEvidence> evidence;
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{};
-  bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{};
+  bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{}, previous_sweep{};
 };
 
 struct DrivingCameraAlignment {
@@ -43,7 +43,8 @@ struct DrivingFrameResult {
   std::vector<DrivingObject> objects;
   std::size_t lidar_points{}, camera_views{}, camera_cache_hits{};
   double processing_ms{}, lidar_ms{};
-  bool lidar_cached{};
+  bool lidar_cached{}, pair_cached{};
+  double previous_scan_ms{};
 };
 
 class DrivingPerceptionRun {

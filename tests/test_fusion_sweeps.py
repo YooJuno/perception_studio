@@ -1,0 +1,105 @@
+from copy import deepcopy
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+
+from tools import fusion_sweeps as sweeps
+from tools.driving_inference_cache import InferenceCache
+from tools.fusion_tracker import FusionTracker, mini_policy
+from test_fusion_replay import car
+
+
+def person(x=12., score=.9):
+    return dict(car(x, score), class_name="pedestrian", size=[.65, .6, 1.7])
+
+
+class SweepTests(unittest.TestCase):
+    def test_supplement_preserves_decisions_and_cannot_spawn_pedestrians(self):
+        original = [dict(car(5.), id="current"), dict(car(12., .2), id="weak")]
+        saved = deepcopy(original)
+        second = [car(5.3), car(12.1), car(12.2), car(22., .4), car(30.1), person(16.), person(16.05)]
+        result = sweeps.supplement(original, second, [], None, [0., 0.])
+        self.assertEqual(saved, original)
+        self.assertEqual([b["id"] for b in result], ["current", "sweep-0", "sweep-1"])
+        self.assertEqual(result[0], saved[0])
+        self.assertEqual([b["confidence"] for b in result[1:]], [.55, .33])
+        tracker = FusionTracker(mini_policy())
+        tracks, strong = tracker.scan(0, result, np.eye(4))
+        self.assertEqual(len(tracks), 1)
+        self.assertEqual(len(strong), 2)
+        self.assertFalse(any(t.pedestrian for t in tracker.live))
+        tracks, _ = tracker.scan(500_000_000, result, np.eye(4))
+        self.assertEqual(len(tracks), 2)
+
+    def test_previous_scan_can_continue_an_existing_walk(self):
+        tracker = FusionTracker(mini_policy())
+        for t in (0, 500_000_000):
+            tracks, _ = tracker.scan(t, [person()], np.eye(4))
+        prior = tracks[0]["id"]
+        weaker = sweeps.supplement([], [person()], [], None, [0., 0.])
+        tracks, strong = tracker.scan(1_000_000_000, weaker, np.eye(4))
+        self.assertEqual(strong, [])
+        self.assertEqual(tracks[0]["id"], prior)
+        self.assertTrue(tracks[0]["previous_sweep"])
+        self.assertFalse(tracks[0]["coasting"])
+
+    def test_cache_binds_both_scans_and_relative_pose(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory)
+            cache = InferenceCache(folder / "inference")
+            a, b = folder / "a.bin", folder / "b.bin"
+            a.write_bytes(b"older")
+            b.write_bytes(b"current")
+            frame = dict(cloud=b, detector_from_lidar=np.eye(4))
+            pose = np.eye(4)
+            def read():
+                previous = sweeps.PreviousSweep(a, 50_000_000, pose)
+                return sweeps.infer_pair(frame, previous, cache, {}, lambda: [1])[1]
+            self.assertFalse(read())
+            self.assertTrue(read())
+            a.write_bytes(b"older changed")
+            self.assertFalse(read())
+            b.write_bytes(b"current changed")
+            self.assertFalse(read())
+            pose[0, 3] += .2
+            self.assertFalse(read())
+            previous = sweeps.PreviousSweep(a, 50_000_000, np.eye(4))
+            with self.assertRaisesRegex(ValueError, "changed"):
+                sweeps.infer_pair(frame, previous, cache, {"new": True}, lambda: a.write_bytes(b"different"))
+
+    def test_linked_history_uses_ego_motion_and_checks_pose_times(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            mounts = {"lidar": dict(rotation=[1, 0, 0, 0], translation=[0, 0, 2])}
+            frames, rows, poses = [], [], []
+            for i, stamp in enumerate((1000, 451000, 501000, 801000, 1001000)):
+                token = str(i)
+                path = root / f"{i}.bin"
+                path.touch()
+                rows.append(("scene", dict(token=token, filename=path.name, timestamp=stamp, is_key_frame=i%2==0,
+                                           calibrated_sensor_token="lidar", ego_pose_token=token)))
+                poses.append(dict(token=token, timestamp=stamp, translation=[i, 0., 0.], rotation=[1, 0, 0, 0]))
+                if i % 2 == 0:
+                    pose = np.eye(4)
+                    pose[:3, 3] = [i, 0., 2.]
+                    frames.append(dict(dataset="nuscenes", scene="scene", frame=token, sample_token=token,
+                                       timestamp_ns=stamp*1000, cloud=path, world_from_lidar=pose))
+            with (patch.object(sweeps, "read_scene", return_value=(root, "v1.0-mini", frames)),
+                  patch.object(sweeps.nusc, "_records", return_value=poses),
+                  patch.object(sweeps.nusc, "_lidar_rows", return_value=(rows, mounts))):
+                manifest = root / "frames.jsonl"
+                first, previous, stale = sweeps.previous_sweeps(manifest, frames)
+                self.assertIsNone(first)
+                self.assertIsNone(stale)
+                self.assertEqual(previous.age_ns, 50_000_000)
+                np.testing.assert_allclose(previous.align(np.array([[3., 1., 0.]])), [[2., 1., 0.]])
+                poses[1]["timestamp"] += 1
+                with self.assertRaisesRegex(ValueError, "timestamps"):
+                    sweeps.previous_sweeps(manifest, frames)
+
+
+if __name__ == "__main__":
+    unittest.main()

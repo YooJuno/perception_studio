@@ -80,8 +80,13 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   // Detector inference remains reusable when only association or motion changes.
   for (const auto* source : {"driving_perception.py", "fusion_association.py", "surround_filter.py"})
     append(ToolsDirectory() / source);
-  const bool mini = model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::OfflineMini;
-  if (model == DrivingCameraModel::OfflineMini) append(ToolsDirectory() / "fusion_offline.py");
+  const bool offline = model == DrivingCameraModel::OfflineMini || model == DrivingCameraModel::TwoSweepMini;
+  const bool mini = model == DrivingCameraModel::AdaptiveMini || offline;
+  if (model == DrivingCameraModel::TwoSweepMini) {
+    append(ToolsDirectory() / "fusion_sweeps.py");
+    append(scene.recording->manifest.parent_path() / "import.json");
+  }
+  if (offline) append(ToolsDirectory() / "fusion_offline.py");
   if (model == DrivingCameraModel::Frustum || mini) {
     for (const auto* source : {"driving_frustum.py", "surround_depth.py"})
       append(ToolsDirectory() / source);
@@ -143,6 +148,7 @@ std::string LastLine(std::string log)
 
 const char* DrivingCameraModelID(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::TwoSweepMini) return "two_sweep_mini";
   if (model == DrivingCameraModel::OfflineMini) return "offline_mini";
   if (model == DrivingCameraModel::AdaptiveMini) return "adaptive_mini";
   if (model == DrivingCameraModel::LidarOnly) return "none";
@@ -153,6 +159,7 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
 
 const char* DrivingCameraModelLabel(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::TwoSweepMini) return "Two-scan offline (Mini)";
   if (model == DrivingCameraModel::OfflineMini) return "Offline fusion (Mini)";
   if (model == DrivingCameraModel::AdaptiveMini) return "Adaptive fusion (Mini)";
   if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
@@ -168,6 +175,9 @@ const char* DrivingLidarModelID(DrivingCameraModel model)
 
 bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::TwoSweepMini)
+    return SupportsDrivingModel(scene, DrivingCameraModel::OfflineMini) && scene.frames.size() > 1 &&
+           IsFile(scene.recording->manifest.parent_path() / "import.json");
   if (model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::OfflineMini)
     return scene.recording && !scene.frames.empty() && scene.recording->frames.at(scene.frames.front()).dataset == "nuscenes";
   if (model != DrivingCameraModel::TransFusion) return true;
@@ -245,6 +255,19 @@ bool DrivingPerceptionRun::VerifyCompletion(const fs::path& folder) const
   if (!IsFile(path)) return false;
   try {
     const auto report = ReadFile(path, 1024 * 1024);
+    if (model_ == DrivingCameraModel::TwoSweepMini) {
+      const auto& sources = report.at("scan_pairs");
+      if (!sources.is_array() || sources.empty() || sources.size() >= indexes_.size()) return false;
+      const auto metadata = ReadFile(manifest_.parent_path() / "import.json", 1024 * 1024);
+      const auto root = fs::canonical(fs::u8path(metadata.at("source").at("dataset").get<std::string>()));
+      for (const auto& source : sources) {
+        const auto scan = fs::canonical(fs::u8path(source.at("path").get<std::string>()));
+        const auto relative = scan.lexically_relative(root);
+        if (relative.empty() || *relative.begin() == ".." || scan.extension() != ".bin" || !IsFile(scan) ||
+            fs::file_size(scan) > 80'000'000 || source.at("size") != fs::file_size(scan) ||
+            source.at("sha256") != Fingerprint(scan)) return false;
+      }
+    }
     return report.at("type") == "DrivingPerception" && report.at("schema_version") == 1 &&
            report.at("scene") == scene_ && report.at("manifest_sha256") == fingerprint_ &&
            report.at("camera_model") == DrivingCameraModelID(model_) && report.at("frames") == indexes_.size();
@@ -263,7 +286,7 @@ void DrivingPerceptionRun::Poll()
   worker_.Poll();
   AdvanceCount();
   if (worker_.Running()) {
-    if (!cancelled && model_ == DrivingCameraModel::OfflineMini && !ready_) {
+    if (!cancelled && !ready_ && (model_ == DrivingCameraModel::OfflineMini || model_ == DrivingCameraModel::TwoSweepMini)) {
       const auto message = LastLine(worker_.LogTail(300));
       if (message.rfind("Perception ", 0) == 0 || message.rfind("Refining ", 0) == 0) status_ = message;
     }
@@ -306,6 +329,10 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
   result.lidar_cached = data.value("lidar_cached", false);
   if (result.camera_cache_hits > result.camera_views) throw std::runtime_error("Invalid cached camera count.");
   result.lidar_ms = Number(data, "lidar_ms", 0, 1.e8);
+  if (data.contains("previous_scan_ns")) {
+    result.previous_scan_ms = Number(data, "previous_scan_ns", 1, 1.e8) / 1.e6;
+    result.pair_cached = data.at("pair_cached").get<bool>();
+  }
   result.processing_ms = Number(data, "processing_ms", 0, 1.e8);
   if (data.contains("alignment")) {
     const auto& stats = data.at("alignment");
@@ -346,6 +373,7 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
     track.interpolated = row.value("interpolated", false);
     track.backfilled = row.value("backfilled", false);
     track.velocity_refined = row.value("velocity_refined", false);
+    track.previous_sweep = row.value("previous_sweep", false);
     if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
       throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();

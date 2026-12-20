@@ -181,6 +181,11 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
 
 def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(),
            *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None):
+    if "sweeps" in streams:
+        if __package__:
+            from .fusion_sweeps import supplement
+        else:
+            from fusion_sweeps import supplement
     tracker = FusionTracker(policy)
     router = fusion_routing.SparseRouter(routing) if routing is not None else None
     metrics = SceneMetrics()
@@ -206,6 +211,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                                       global_assignment=policy.global_assignment)
             if recovery and source == "adaptive":
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
+            if "sweeps" in streams and mode != "confirmed":
+                boxes = supplement(boxes, streams["sweeps"][i], cameras, weights, ego_xy)
             features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
             tracks, strong = tracker.scan(stamp, boxes, world, allow_weak=mode != "confirmed", features=features)
             output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong))
@@ -228,7 +235,9 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         if velocity_review is not None:
             velocity_review.record(index, metrics.previous, row["tracks"])
     restored = sum(bool(box.get("frustum")) for row in output for box in row["detected"])
-    return output, dict(metrics.totals, **refinement, camera_updates=tracker.camera_updates, recovered_boxes=restored,
+    from_sweeps = sum(bool(b.get("previous_sweep")) and not b["coasting"] for row in output for b in row["tracks"])
+    return output, dict(metrics.totals, **refinement, pair_updates=from_sweeps,
+                        camera_updates=tracker.camera_updates, recovered_boxes=restored,
                         sparse_candidates=router.considered if router is not None else 0,
                         sparse_accepted=router.accepted if router is not None else 0,
                         appearance_links=tracker.memory.recovered if tracker.memory is not None else 0,
@@ -319,6 +328,9 @@ def run(args):
     preset, policy = tracker_settings(args)
     sparse = getattr(args, "sparse_recovery", False)
     recovery = getattr(args, "recover_frustums", False) or sparse
+    two_sweeps = getattr(args, "previous_sweep", False)
+    if two_sweeps and (not sparse or preset not in ("mini", "mini-offline")):
+        raise ValueError("Previous-scan recovery requires Mini tracking and sparse recovery.")
     routing = None
     if recovery and (args.lidar_json or args.fusion_json):
         raise ValueError("Camera-guided recovery requires native detections")
@@ -340,6 +352,16 @@ def run(args):
         provenance = dict(native_sha256=native["version"], providers=native["providers"],
                           detector_p95_ms=float(np.percentile(native["detector_ms"], 95)),
                           score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest())
+    if two_sweeps:
+        if __package__:
+            from .fusion_sweeps import replay_pairs
+        else:
+            from fusion_sweeps import replay_pairs
+        streams["sweeps"], provenance["scan_pairs"] = replay_pairs(
+            manifest, args.scene, args.detector_config, args.python_root, args.runner.parent,
+            args.sweep_cache or cache / "sweep-inference")
+        model += " + previous scan"
+        provenance["sweep_sha256"] = sha256(Path(__file__).with_name("fusion_sweeps.py").read_bytes()).hexdigest()
     offline = preset == "mini-offline"
     if offline:
         model += " (Mini offline)"
@@ -377,7 +399,7 @@ def run(args):
                        pipeline="paired" if weights is None else "adaptive", model=model,
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
                        frustum_recovery=recovery, sparse_recovery=sparse, tracker_preset=preset, tracker_policy=asdict(policy),
-                       offline_refinement=offline,
+                       offline_refinement=offline, previous_sweep=two_sweeps,
                        provenance=provenance, totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
         stage.rename(folder)
@@ -395,6 +417,9 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=180)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
+    parser.add_argument("--previous-sweep", action="store_true",
+                        help="Supplement the current scan with a second, ego-aligned CenterPoint pass")
+    parser.add_argument("--sweep-cache", type=Path, help="Share paired-scan inference with Driving")
     parser.add_argument("--sparse-recovery", action="store_true",
                         help="Add scene-aware sparse proposals after camera-guided recovery")
     parser.add_argument("--recover-frustums", action="store_true",

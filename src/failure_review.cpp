@@ -234,7 +234,8 @@ FailureQueue ReadFailureQueue(const fs::path& cache)
         SavedComparison comparison{file.path, scene, report.value("pipeline", ""),
             report.value("tracker_preset", ""), report.at("camera").get<std::string>(),
             Count(report.at("first_frame")), Count(report.at("frame_count")), cases.size(), false,
-            report.value("frustum_recovery", false), report.value("sparse_recovery", false)};
+            report.value("frustum_recovery", false), report.value("sparse_recovery", false),
+            report.value("previous_sweep", false)};
         // Reports arrive newest first. A clean run with no cases also supersedes
         // the preceding run, without discarding any prior decisions.
         comparison.latest = compared_scenes.insert(source).second;

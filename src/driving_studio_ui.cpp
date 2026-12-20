@@ -35,7 +35,8 @@ enum class DataFilter { All, Paired, Reference, Pose, Map };
 enum class ModelSetupGoal { Analyze, Compare };
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
                                    DrivingCameraModel::Frustum, DrivingCameraModel::AdaptiveMini,
-                                   DrivingCameraModel::OfflineMini, DrivingCameraModel::TransFusion};
+                                   DrivingCameraModel::OfflineMini, DrivingCameraModel::TwoSweepMini,
+                                   DrivingCameraModel::TransFusion};
 
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
@@ -646,7 +647,10 @@ void DrawControls(const fs::path& datasets)
         state.selected.clear();
         state.playing = false;
       }
-      if (model == DrivingCameraModel::OfflineMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      if (model == DrivingCameraModel::TwoSweepMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+        ImGui::SetTooltip("Experimental. Adds a second detector pass with the preceding nuScenes scan.\n"
+                          "Uses later frames to refine tracks. The original sweeps folder is required.");
+      else if (model == DrivingCameraModel::OfflineMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("Recorded nuScenes scenes only. Uses future frames to refine tracks after the entire scene is analyzed.");
       else if (model == DrivingCameraModel::AdaptiveMini && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
         ImGui::SetTooltip("For nuScenes recordings. CenterPoint + YOLOX, sparse recovery and the Mini tuned tracker.");
@@ -672,7 +676,10 @@ void DrawControls(const fs::path& datasets)
     ImGui::BeginDisabled(running || setting_up);
     if (ImGui::Button("Sensor fault A/B")) {
       state.playing = false;
-      OpenSensorFaultAB(recording, index);
+      const auto preset = state.model == DrivingCameraModel::TwoSweepMini ? SensorFaultPreset::TwoSweep :
+                          state.model == DrivingCameraModel::OfflineMini ? SensorFaultPreset::MiniOffline :
+                          SensorFaultPreset::Auto;
+      OpenSensorFaultAB(recording, index, preset);
     }
     ImGui::SetItemTooltip("Replay dropout, calibration yaw and latency using the original nuScenes calibration");
     ImGui::EndDisabled();
@@ -686,11 +693,17 @@ void DrawControls(const fs::path& datasets)
                           state.result->camera_views, state.result->lidar_points);
       if (state.result->lidar_cached || state.result->camera_cache_hits) ImGui::SetItemTooltip(
           "Cached sensor outputs: LiDAR %s · %zu camera views", state.result->lidar_cached ? "yes" : "no", state.result->camera_cache_hits);
+      if (state.result->previous_scan_ms > 0.) {
+        SameLineIfFits("Prior scan 100.0 ms");
+        ImGui::TextDisabled("Prior scan %.1f ms",state.result->previous_scan_ms);
+        ImGui::SetItemTooltip("Age of the ego-aligned sweep. Paired inference %s.",
+                              state.result->pair_cached ? "reused" : "computed on this run");
+      }
     } else if (running) {
       SameLineIfFits("Sensor playback"); ImGui::TextDisabled("Showing sensor data while this frame is analyzed");
     }
   } else if (running) {
-    if (state.model == DrivingCameraModel::OfflineMini)
+    if (state.model == DrivingCameraModel::OfflineMini || state.model == DrivingCameraModel::TwoSweepMini)
       ImGui::TextDisabled("Offline analysis · Tracks will appear after the full scene is processed");
     else ImGui::TextDisabled("Analyzing in background · Showing sensor data");
   } else if (available && !setting_up && state.sensors.Details()) {

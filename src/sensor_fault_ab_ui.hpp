@@ -5,7 +5,9 @@
 #include <memory>
 
 namespace perception {
+enum class SensorFaultPreset { Auto, MiniOffline, TwoSweep };
 bool CanRunSensorFaultAB(const PreparedSession& session, std::size_t frame);
-void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size_t frame);
+void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size_t frame,
+                       SensorFaultPreset preset = SensorFaultPreset::Auto);
 void DrawSensorFaultAB(const std::filesystem::path& directory);
 }

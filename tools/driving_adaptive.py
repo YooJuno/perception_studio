@@ -48,7 +48,7 @@ class AdaptiveSceneTracker:
         self.paths = {}
         self.scene = self.stamp = None
 
-    def update(self, frame, boxes, cameras, detections, points):
+    def update(self, frame, boxes, cameras, detections, points, *, paired=None):
         stamp = frame["timestamp_ns"]
         if self.scene is not None and (self.scene != frame["scene"] or stamp <= self.stamp):
             raise ValueError("Adaptive fusion requires one ordered scene")
@@ -68,11 +68,17 @@ class AdaptiveSceneTracker:
         self.scene, self.stamp = frame["scene"], stamp
         candidates = [dict(b, id=f"lidar-{i}", camera_recovered=False, camera_evidence=[])
                       for i, b in enumerate(boxes)]
+        ego = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
         if views:
-            ego = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
             candidates, _ = rescore(candidates, views, self.weights, ego, global_assignment=True,
                                     include_evidence=True)
             candidates = recover(frame, candidates, views, ego, points=points, router=self.router)
+        if paired:
+            if __package__:
+                from .fusion_sweeps import supplement
+            else:
+                from fusion_sweeps import supplement
+            candidates = supplement(candidates, paired, views, self.weights, ego)
         tracked, _ = self.tracker.scan(stamp, candidates, world)
         if self.offline:
             self.published.append(tracked)

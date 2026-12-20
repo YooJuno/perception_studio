@@ -1,0 +1,177 @@
+"""Time-aligned secondary LiDAR proposals for recorded nuScenes scenes."""
+from dataclasses import dataclass
+from hashlib import file_digest
+from math import dist
+from pathlib import Path
+import sys
+
+import numpy as np
+
+if __package__:
+    from .driving_frustum import SHAPES
+    from .driving_inference_cache import source_revision
+    from .fusion_association import bev_iou
+    from .fusion_scores import category, rescore
+    from .nuscenes_detection import read_scene
+    from .perception_data import nusc, nusc_transform, rigid_transform
+else:
+    from driving_frustum import SHAPES
+    from driving_inference_cache import source_revision
+    from fusion_association import bev_iou
+    from fusion_scores import category, rescore
+    from nuscenes_detection import read_scene
+    from perception_data import nusc, nusc_transform, rigid_transform
+
+
+@dataclass(frozen=True)
+class PreviousSweep:
+    path: Path
+    age_ns: int
+    current_from_previous: np.ndarray
+
+    def align(self, points):
+        transform = self.current_from_previous
+        return points @ transform[:3, :3].T + transform[:3, 3]
+
+
+def previous_sweeps(manifest, frames):
+    """Resolve a physically linked past scan, never an earlier keyframe or a future sample."""
+    if not frames or manifest.name != "frames.jsonl" or frames[0]["dataset"] != "nuscenes":
+        raise ValueError("Previous scans need the original imported nuScenes recording.")
+    scene = frames[0]["scene"]
+    required = {"sensor", "calibrated_sensor", "sample_data", "ego_pose"}
+    root, release, recording = read_scene(manifest.parent, scene, required_tables=required)
+    if [f["frame"] for f in frames] != [f["frame"] for f in recording[:len(frames)]]:
+        raise ValueError("The selected frames differ from the imported LiDAR sequence.")
+    tables = root / release
+    rows, mounts = nusc._lidar_rows(tables, {scene: [f["sample_token"] for f in frames]}, False)
+    needed = {row["ego_pose_token"] for _, row in rows}
+    poses = nusc._index((p for p in nusc._records(tables / "ego_pose.json") if p["token"] in needed),
+                        "token", "ego_pose")
+
+    def world(row):
+        pose = poses[row["ego_pose_token"]]
+        if pose["timestamp"] != row["timestamp"]:
+            raise ValueError("LiDAR and ego pose have different timestamps.")
+        return rigid_transform((nusc_transform(pose) @ nusc_transform(mounts[row["calibrated_sensor_token"]])).tolist())
+
+    history = []
+    previous = None
+    for _, row in rows:
+        if row["is_key_frame"]:
+            frame = frames[len(history)]
+            pose = world(row)
+            if (frame["scene"] != scene or frame["frame"] != row["token"] or
+                    frame["timestamp_ns"] != row["timestamp"] * 1000 or
+                    Path(frame["cloud"]).resolve() != nusc._blob(root, row["filename"]).resolve() or
+                    not np.allclose(frame["world_from_lidar"], pose, atol=1.e-5, rtol=0.)):
+                raise ValueError("The recorded keyframe does not match the source LiDAR pose or file.")
+            sweep = None
+            if previous is not None and not previous["is_key_frame"]:
+                age = frame["timestamp_ns"] - previous["timestamp"] * 1000
+                if 0 < age <= 100_000_000:
+                    sweep = PreviousSweep(nusc._blob(root, previous["filename"]), age,
+                                          np.linalg.solve(pose, world(previous)))
+            history.append(sweep)
+        previous = row
+    if len(history) != len(frames):
+        raise ValueError("Missing nuScenes LiDAR keyframes.")
+    if len(frames) > 1 and not any(history):
+        raise ValueError("This recording has no linked LiDAR sweeps within 100 ms. Use single-scan fusion.")
+    return history
+
+
+def scan_sources(history):
+    sources = []
+    for sweep in history:
+        if sweep is None:
+            continue
+        status = source_revision(sweep.path)
+        if not 0 < status[1] <= 80_000_000:
+            raise ValueError("Invalid previous LiDAR scan length.")
+        with sweep.path.open("rb") as stream:
+            checksum = file_digest(stream, "sha256").hexdigest()
+        sources.append(dict(path=status[0], size=status[1], sha256=checksum))
+    return sources
+
+
+def infer_pair(frame, sweep, cache, settings, infer):
+    """Cache on both scan revisions, their relative pose and the detector configuration."""
+    previous = source_revision(sweep.path)
+    key = dict(settings, previous=previous, current_from_previous=sweep.current_from_previous.tolist(),
+               detector_from_lidar=frame["detector_from_lidar"].tolist(), alignment_version=1)
+
+    def predict():
+        result = infer()
+        if source_revision(sweep.path) != previous:
+            raise ValueError("The previous LiDAR sweep changed during inference.")
+        return result
+
+    return cache.get("lidar-pair", frame["cloud"], key, predict)
+
+
+def replay_pairs(manifest, scene, config, python_root, native_dir, cache):
+    """Run the same detector and calibration as the main view, once per recording."""
+    if __package__:
+        from . import driving_perception as drive
+    else:
+        import driving_perception as drive
+    frames = drive.load_recording(manifest, scene)
+    history = previous_sweeps(manifest, frames)
+    sources = scan_sources(history)
+    sys.path.insert(0, str(python_root))
+    detector = drive.RecordingLidar(config, python_root, native_dir, 1, "tiny", drive.ADAPTIVE_SCORE,
+                                    drive.InferenceCache(cache))
+    boxes, times = [], []
+    hits = 0
+    try:
+        for revision, (frame, sweep) in enumerate(zip(frames, history, strict=True), 1):
+            if sweep is None:
+                boxes.append([])
+                continue
+            raw, cached = detector.infer(frame, revision, sweep)
+            hits += cached
+            times.append(raw["model_ms"])
+            boxes.append(drive.decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9)))
+            print(f"CenterPoint · scan pairs {revision}/{len(frames)}", flush=True)
+    finally:
+        detector.close()
+    if scan_sources(history) != sources:
+        raise ValueError("A previous LiDAR sweep changed during analysis.")
+    stats = dict(pairs=len(times), sources=sources, cache_hits=hits, weights_sha256=detector.key["weights_sha256"],
+                 detector_p95_ms=float(np.percentile(times, 95)) if times else None)
+    return boxes, stats
+
+
+def same_object(a, b):
+    kind = category(b)
+    if category(a) != kind:
+        return False
+    distance = dist(a["center"][:2], b["center"][:2])
+    return distance < SHAPES[kind].separate_m or (distance < 5. and bev_iou(a, b) > .1)
+
+
+def supplement(boxes, paired, cameras, weights, ego_xy):
+    """Keep single-scan decisions. Additional pedestrians can only update established IDs."""
+    if not paired:
+        return boxes
+    if cameras:
+        paired, _ = rescore(paired, cameras, weights, ego_xy, global_assignment=True, include_evidence=True)
+    fixed = [box for box in boxes if box["confidence"] >= .35]
+    added = []
+    for box in sorted(paired, key=lambda b: -b["confidence"]):
+        kind = category(box)
+        if kind not in ("car", "pedestrian") or dist(box["center"][:2], ego_xy) > 30.:
+            continue
+        floor, cap = (.50, .55) if kind == "car" else (.35, .33)
+        if box["confidence"] < floor or any(same_object(other, box) for other in fixed + added):
+            continue
+        # Current and accumulated clouds share returns. Never sum their scores.
+        added.append(dict(box, id=f"sweep-{len(added)}", confidence=min(cap, box["confidence"]),
+                          class_name=kind, previous_sweep=True,
+                          camera_recovered=box.get("camera_recovered", False),
+                          camera_evidence=box.get("camera_evidence", [])))
+    if not added:
+        return boxes
+    return [b for b in boxes if b["confidence"] >= .35 or
+            not any(same_object(b, other) for other in added)] + added

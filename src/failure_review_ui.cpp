@@ -143,7 +143,8 @@ std::string RunLabel(const SavedComparison& report)
   else if (report.tracker == "mini-offline") tracker = "Mini offline";
   else if (report.tracker == "baseline") tracker = "Baseline";
   else if (report.tracker == "custom") tracker = "Custom";
-  if (report.sparse) tracker += " + sparse";
+  if (report.previous_sweep) tracker += " + prior scan";
+  else if (report.sparse) tracker += " + sparse";
   else if (report.recovery) tracker += " + camera";
   return RunName(report) + " · " + report.scene + " · " + tracker;
 }

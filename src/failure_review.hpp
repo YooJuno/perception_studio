@@ -41,7 +41,7 @@ struct SavedComparison {
   std::filesystem::path report;
   std::string scene, pipeline, tracker, camera;
   std::size_t first{}, length{}, cases{};
-  bool latest{}, recovery{}, sparse{};
+  bool latest{}, recovery{}, sparse{}, previous_sweep{};
 };
 
 struct FailureQueue {

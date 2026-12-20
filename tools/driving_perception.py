@@ -159,8 +159,15 @@ class LidarWorker:
         flat = self.read_exact(stream, count * 9 * 4)
         return np.frombuffer(flat, dtype="<f4").reshape(count, 9), elapsed, message
 
-    def infer(self, frame, revision):
+    def infer(self, frame, revision, previous=None):
         points = read_points(frame, self.with_intensity)
+        if previous is not None:
+            if self.with_intensity or frame["dataset"] != "nuscenes":
+                raise ValueError("Two-scan inference uses nuScenes with CenterPoint tiny.")
+            past = read_points(dict(frame, cloud=previous.path))
+            if len(points) + len(past) > MAX_POINT_COUNT:
+                raise ValueError("Too many returns in the selected LiDAR pair.")
+            points = np.asarray(np.concatenate((points, previous.align(past))), dtype="<f4")
         pose = frame["detector_from_lidar"]
         points[:, :3] = points[:, :3] @ pose[:3, :3].T + pose[:3, 3]
         points = np.asarray(points, dtype="<f4", order="C")
@@ -262,6 +269,35 @@ def lidar_identity(settings, python_root, threads, model, minimum_score=RECOVERY
                 provider="cpu" if cpu else "auto", lidar_threads=threads, minimum_score=minimum_score)
 
 
+class RecordingLidar:
+    """Share a single lazy detector process across keyframes and optional scan pairs."""
+    def __init__(self, config, python_root, native_dir, threads, model, minimum, cache):
+        settings = lidar_settings(config, python_root, model)
+        self.key = lidar_identity(settings, python_root, threads, model, minimum)
+        self.arguments = (python_root, settings, native_dir, threads, model, minimum)
+        self.cache = cache
+        self.worker = None
+
+    def infer(self, frame, revision, previous=None):
+        def predict():
+            if self.worker is None:
+                self.worker = LidarWorker(*self.arguments)
+            return self.worker.infer(frame, revision, previous)
+
+        if previous is not None:
+            if __package__:
+                from .fusion_sweeps import infer_pair
+            else:
+                from fusion_sweeps import infer_pair
+            return infer_pair(frame, previous, self.cache, self.key, predict)
+        config = dict(self.key, dataset=frame["dataset"], detector_from_lidar=frame["detector_from_lidar"].tolist())
+        return self.cache.get("lidar", frame["cloud"], config, predict)
+
+    def close(self):
+        if self.worker is not None:
+            self.worker.close()
+
+
 def fuse(boxes, cameras, image_detections):
     boxes = [box for box in boxes if box["confidence"] >= RECOVERY_SCORE]
     views = [[] for _ in boxes]
@@ -356,30 +392,30 @@ def run(args):
     lidar_model = "transfusion" if args.camera_model == "transfusion_yolox_s" else "tiny"
     if lidar_model == "transfusion" and frames[0]["dataset"] not in ("argoverse2", "nuscenes"):
         raise ValueError("This TransFusion recipe needs AV2 or nuScenes recorded LiDAR reflectivity.")
-    offline = args.camera_model == "offline_mini"
+    two_sweeps = args.camera_model == "two_sweep_mini"
+    offline = two_sweeps or args.camera_model == "offline_mini"
     adaptive = offline or args.camera_model == "adaptive_mini"
     buffered = []
     refinement = None
     if adaptive and frames[0]["dataset"] != "nuscenes":
         raise ValueError("Adaptive Mini uses nuScenes camera and LiDAR calibration")
     minimum = ADAPTIVE_SCORE if adaptive else RECOVERY_SCORE
-    settings = lidar_settings(args.detector_config, args.python_root, lidar_model)
-    lidar_key = lidar_identity(settings, args.python_root, args.lidar_threads, lidar_model, minimum)
-    camera_name = "yolox_s" if args.camera_model in ("yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini") else args.camera_model
-    infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
+    history = [None] * len(frames)
+    pair_sources = []
+    if two_sweeps:
+        if __package__:
+            from .fusion_sweeps import previous_sweeps, scan_sources
+        else:
+            from fusion_sweeps import previous_sweeps, scan_sources
+        history = previous_sweeps(args.recording, frames)
+        pair_sources = scan_sources(history)
     cache = InferenceCache(args.inference_cache)
-    lidar = None
+    lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, args.lidar_threads,
+                           lidar_model, minimum, cache)
+    camera_name = "yolox_s" if adaptive or args.camera_model in ("yolox_frustum", "transfusion_yolox_s") else args.camera_model
+    infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
     provider = None
-    lidar_hits = camera_hits = 0
-
-    def infer_lidar(frame, revision):
-        def predict():
-            nonlocal lidar
-            if lidar is None:
-                lidar = LidarWorker(args.python_root, settings, args.native_dir, args.lidar_threads, lidar_model, minimum)
-            return lidar.infer(frame, revision)
-        configuration = dict(lidar_key, dataset=frame["dataset"], detector_from_lidar=frame["detector_from_lidar"].tolist())
-        return cache.get("lidar", frame["cloud"], configuration, predict)
+    lidar_hits = camera_hits = pair_hits = 0
 
     def infer_image(camera):
         return cache.get("camera", camera["image"], dict(camera_key, image_size=camera["image_size"]), lambda: infer_camera(camera))
@@ -396,16 +432,22 @@ def run(args):
         with ThreadPoolExecutor(max_workers=args.camera_workers + 1) as pool:
             for revision, frame in enumerate(frames, 1):
                 started = perf_counter()
-                prediction = pool.submit(infer_lidar, frame, revision)
+                prediction = pool.submit(lidar.infer, frame, revision)
                 cameras = frame["cameras"] if infer_camera else []
                 detected = list(pool.map(infer_image, cameras))
                 raw, lidar_hit = prediction.result()
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
                 observations = [value for value, _ in detected]
+                previous = history[revision - 1]
+                paired = []
+                if previous:
+                    pair, pair_hit = lidar.infer(frame, revision + len(frames), previous)
+                    pair_hits += pair_hit
+                    paired = decode_boxes(frame, np.asarray(pair["raw"], dtype=float).reshape(-1, 9))
                 if adaptive:
                     points = read_points(frame)
-                    objects = tracker.update(frame, boxes, cameras, observations, points)
+                    objects = tracker.update(frame, boxes, cameras, observations, points, paired=paired)
                 else:
                     fused = fuse(boxes, cameras, observations)
                     if args.camera_model == "yolox_frustum":
@@ -419,6 +461,9 @@ def run(args):
                                   lidar_points=raw["point_count"], camera_views=len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
                                   processing_ms=(perf_counter() - started) * 1000.)
+                if previous:
+                    frame_data.update(previous_scan_ns=previous.age_ns, pair_cached=pair_hit, pair_ms=pair["model_ms"])
+                    frame_data["lidar_ms"] += pair["model_ms"]
                 if adaptive:
                     frame_data["alignment"] = tracker.alignment
                 if offline:
@@ -439,10 +484,13 @@ def run(args):
         with args.recording.open("rb") as stream:
             if file_digest(stream, "sha256").hexdigest() != manifest_hash:
                 raise ValueError("The recording manifest changed during analysis.")
+        if two_sweeps and scan_sources(history) != pair_sources:
+            raise ValueError("A previous LiDAR sweep changed during analysis.")
         atomic_json(args.output / "report.json", dict(type="DrivingPerception", schema_version=1, scene=args.scene,
                                                       dataset=frames[0]["dataset"], manifest_sha256=manifest_hash,
                                                       frames=len(frames), lidar="CenterPoint tiny" if lidar_model == "tiny" else "TransFusion LiDAR v2.1", provider=provider,
-                                                      lidar_weights_sha256=lidar_key["weights_sha256"], camera=camera_key,
+                                                      lidar_weights_sha256=lidar.key["weights_sha256"], camera=camera_key,
+                                                      scan_pairs=pair_sources, pair_cache_hits=pair_hits,
                                                       lidar_cache_hits=lidar_hits, camera_cache_hits=camera_hits,
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
@@ -450,8 +498,7 @@ def run(args):
                                                       offline_refinement=refinement,
                                                       fusion_provenance=tracker.provenance if adaptive else None))
     finally:
-        if lidar is not None:
-            lidar.close()
+        lidar.close()
 
 
 if __name__ == "__main__":
@@ -462,7 +509,7 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini"), default="yolox_s")
+    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini", "two_sweep_mini"), default="yolox_s")
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)
