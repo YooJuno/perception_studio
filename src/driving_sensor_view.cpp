@@ -457,7 +457,10 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       if (hovered && hit.track.id && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) road_pick_ = hit.track.id;
       if (focused) draw->AddRect({a.x-3.f, a.y-3.f}, {b.x+3.f, b.y+3.f}, IM_COL32_WHITE, 4.f, 0, 1.5f);
       draw->AddRect(a, b, color, 2.f, 0, hovered || focused ? 2.8f : 1.8f);
-      const char* title = !hit.Signal() ? "Sign ?" : hit.state == "unknown" ? "Signal ?" : hit.state.c_str();
+      const auto& track = hit.track;
+      const char* title = hit.Signal() ? (hit.state == "unknown" ? "Signal ?" : hit.state.c_str()) :
+                          track.text.empty() ? "Sign ?" : !track.text_here ? "Sign" :
+                          track.text.size() > 20 ? "Sign text" : track.text.c_str();
       char text[64];
       if (focused) std::snprintf(text, sizeof(text), "#%zu · %s", hit.track.id, title);
       else if (hit.cluster && !mount_only_) std::snprintf(text, sizeof(text), "%s · %.1f m", title, hit.range);
@@ -476,7 +479,11 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
         if (hit.Signal()) {
           if (hit.state == "unknown") ImGui::TextUnformatted("Lamp color unconfirmed");
           else ImGui::Text("Lamp: %s · %.0f%%", hit.state.c_str(), hit.state_score*100.);
-        } else ImGui::TextUnformatted("Sign type not classified");
+        } else if (!track.text.empty()) {
+          ImGui::TextUnformatted(track.text.c_str());
+          ImGui::Text("Text matches in %zu of %zu readable views", track.agreed, track.readings);
+          if (!track.text_here) ImGui::TextDisabled("Text from other views. Unconfirmed in this image.");
+        } else ImGui::TextUnformatted("No repeated text. Sign type unknown.");
         if (mount_only_) ImGui::TextDisabled("Return to motion alignment for range.");
         else if (hit.cluster) ImGui::Text("Box range · %.1f m · %zu of %zu returns", hit.range, hit.cluster, hit.returns);
         else ImGui::TextDisabled("No single-scan range · %zu returns in box", hit.returns);

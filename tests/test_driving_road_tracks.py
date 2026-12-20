@@ -89,7 +89,7 @@ class RoadTracksTest(unittest.TestCase):
                 sights.extend(samples)
                 atomic_json(path / "frames" / f"{i+20}.json", dict(objects=[dict(kind="signal", range_m=77.)]))
             counts = write_links(path, sights, atomic_json)
-            self.assertEqual(counts, dict(road_tracks=1, linked_boxes=3, lidar_tracks=1, triangulated_tracks=0))
+            self.assertEqual(counts, dict(road_tracks=1, linked_boxes=3, lidar_tracks=1, triangulated_tracks=0, text_tracks=0))
             row = json.loads((path / "frames/22.json").read_text())["objects"][0]
             self.assertEqual(row["range_m"], 77.)
             self.assertEqual(row["link"]["position"], 2)

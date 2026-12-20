@@ -8,6 +8,11 @@ from urllib.request import urlopen
 import cv2
 import numpy as np
 
+if __package__:
+    from . import driving_road_text as sign_text
+else:
+    import driving_road_text as sign_text
+
 
 @dataclass(frozen=True)
 class Model:
@@ -28,6 +33,17 @@ MODELS = {
                   8_926_508, "455b71b3b20d3a96aa0e49f32714ba50421f668a2f9b9907c30b1346ac8a3703"),
 }
 
+_OCR = "https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b/"
+TEXT_MODELS = {
+    "text": Model("https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/"
+                  "e6f4fa85f00e168c862bc462aebca69eef9b3d3d/inference.onnx", 4_826_518,
+                  "a431985659dc921974177a95adcfbb90fd9e51989a5e04d70d0b75f597b6e61d"),
+    "ocr": Model(_OCR + "inference.onnx", 7_848_423,
+                 "b5f833dfc5d0eb71da397b4efa06ebeee9b431b690a47d6af40d77d8eabc557f"),
+    "alphabet": Model(_OCR + "inference.yml", 3964,
+                      "27e91d0582f40168aa218303c76e184bc78fa7a5d105aad0cfbad8458b441067"),
+}
+
 # AutowareFoundation/traffic_light_classifier lamp_labels.txt, same revision as the weights.
 LAMP_CLASSES = ("green", "left,red", "left,red,straight", "red", "red,right", "red,straight", "unknown",
                 "yellow", "red,up_left", "red,right,straight", "red,up_right")
@@ -36,8 +52,8 @@ STD = np.array([58.395, 57.12, 57.375], np.float32)
 
 
 def model_path(folder, name, *, download=False):
-    model = MODELS[name]
-    path = Path(folder) / (name + ".onnx")
+    model = MODELS[name] if name in MODELS else TEXT_MODELS[name]
+    path = Path(folder) / (name + (".yml" if name == "alphabet" else ".onnx"))
     if path.is_file() and path.stat().st_size == model.size and sha256(path.read_bytes()).hexdigest() == model.digest:
         return path
     if not download:
@@ -129,17 +145,22 @@ def lamp_state(probabilities, rgb):
 
 
 class RoadNetworks:
-    def __init__(self, folder, *, download=False, threads=2):
+    def __init__(self, folder, *, download=False, threads=2, read_text=False):
         try:
             import onnxruntime as ort
         except ImportError as e:
             raise RuntimeError("Install the CPU runtime from tools/requirements/road-cpu.txt.") from e
         opts = ort.SessionOptions()
+        opts.log_severity_level = 3
         opts.intra_op_num_threads = threads
         opts.inter_op_num_threads = 1
         opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+        self.specs = dict(MODELS)
+        if read_text:
+            self.specs.update(TEXT_MODELS)
+            self.alphabet = sign_text.vocabulary(model_path(folder, "alphabet", download=download))
         self.models = {name: ort.InferenceSession(str(model_path(folder, name, download=download)), opts,
-                                                 providers=["CPUExecutionProvider"]) for name in MODELS}
+                                                 providers=["CPUExecutionProvider"]) for name in self.specs if name != "alphabet"}
 
     def infer(self, rgb, *, lanes=True):
         h, w = rgb.shape[:2]
@@ -153,6 +174,10 @@ class RoadNetworks:
                 tensor = nchw((cv2.resize(crop, (224, 224)) - MEAN) / STD)
                 probabilities, = self.models["lamp"].run(["output"], {"input": tensor})
                 hit["state"], hit["state_score"] = lamp_state(probabilities, crop)
+            elif "ocr" in self.models:
+                reading = sign_text.read(rgb, hit["bounds"], self.models["text"], self.models["ocr"], self.alphabet)
+                if reading:
+                    hit["reading"] = reading
         if not lanes:
             return hits, None
         tensor, (x, y, nw, nh) = lane_tensor(rgb)

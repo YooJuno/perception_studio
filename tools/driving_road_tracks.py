@@ -6,6 +6,11 @@ import json
 import numpy as np
 from scipy.optimize import linear_sum_assignment
 
+if __package__:
+    from .driving_road_text import consensus
+else:
+    from driving_road_text import consensus
+
 
 @dataclass
 class Sight:
@@ -19,6 +24,7 @@ class Sight:
     cluster: np.ndarray | None
     ego: np.ndarray
     state: str
+    reading: str
 
 
 def observations(frame, camera, objects):
@@ -38,7 +44,7 @@ def observations(frame, camera, objects):
         scale = np.array([(r-x)/k[0, 0], (b-y)/k[1, 1]]) / norm
         cluster = pose[:3, :3] @ hit["ego_xyz"] + pose[:3, 3] if "ego_xyz" in hit else None
         result.append(Sight(frame["index"], int(camera["timestamp_ns"]), ordinal, hit["kind"],
-                            origin, ray/norm, scale, cluster, pose, hit.get("state", "")))
+                            origin, ray/norm, scale, cluster, pose, hit.get("state", ""), hit.get("reading", "")))
     return result
 
 
@@ -156,11 +162,11 @@ def describe(sights):
             rows.append(row)
         source = "bearing" if world is None else "lidar" if len(measured) >= 2 else "triangulated"
         result.append(dict(id=len(result)+1, kind=seq[0].kind, source=source, measured=len(measured),
-                           views=rows))
+                           label=consensus(v.reading for v in seq) if seq[0].kind == "sign" else None, views=rows))
     return result
 
 
-def write_links(output, sights, atomic_json):
+def write_links(output, sights, atomic_json, events=()):
     """Publish neighbors after the final frame. Frame files stay consumable during the initial pass."""
     links = {}
     tracks = describe(sights)
@@ -169,6 +175,8 @@ def write_links(output, sights, atomic_json):
         for i, view in enumerate(views):
             link = dict(id=track["id"], source=track["source"], measured=track["measured"],
                         position=i+1, count=len(views))
+            if track["label"]:
+                link["label"] = track["label"]
             if i:
                 link["previous"] = views[i-1]["index"]
             if i+1 < len(views):
@@ -176,12 +184,23 @@ def write_links(output, sights, atomic_json):
             if "range_m" in view:
                 link.update(ego_xyz=view["ego_xyz"], range_m=view["range_m"])
             links.setdefault(view["index"], {})[view["ordinal"]] = link
-    for index, by_object in links.items():
+    seen_labels = set()
+    first_read = set()
+    for index, by_object in sorted(links.items()):
         path = output / "frames" / f"{index}.json"
         frame = json.loads(path.read_text(encoding="utf-8"))
         for ordinal, link in by_object.items():
-            frame["objects"][ordinal]["link"] = link
+            hit = frame["objects"][ordinal]
+            hit["link"] = link
+            if ("label" in link and link["id"] not in seen_labels
+                    and link["label"]["text"] == hit.get("reading")):
+                seen_labels.add(link["id"])
+                first_read.add(index)
         atomic_json(path, frame)
+    for event in events:
+        if event["index"] in first_read:
+            event["kinds"].append("text")
     return dict(road_tracks=len(tracks), linked_boxes=sum(map(len, links.values())),
                 triangulated_tracks=sum(t["source"] == "triangulated" for t in tracks),
+                text_tracks=sum(bool(t["label"]) for t in tracks),
                 lidar_tracks=sum(t["source"] == "lidar" for t in tracks))

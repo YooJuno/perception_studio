@@ -83,10 +83,12 @@ def run(args):
     if not any(any(c["camera_id"] == args.camera for c in f["cameras"]) for f in frames):
         raise ValueError("No synchronized frames for the selected camera")
     first = next((i for i, f in enumerate(frames) if f["index"] == args.first), 0)
-    networks = models.RoadNetworks(args.models, download=args.download_models)
-    weights = {name: model.digest for name, model in models.MODELS.items()}
+    networks = models.RoadNetworks(args.models, download=args.download_models, read_text=args.read_text)
+    weights = {name: model.digest for name, model in networks.specs.items()}
     signature = dict(weights=weights, implementation=sha256(Path(models.__file__).read_bytes()).hexdigest(),
                      opencv=cv2.__version__)
+    if args.read_text:
+        signature["text"] = sha256(Path(models.sign_text.__file__).read_bytes()).hexdigest()
     cache = InferenceCache(args.cache)
     output = args.output
     (output / "frames").mkdir(parents=True, exist_ok=False)
@@ -117,7 +119,7 @@ def run(args):
             events.append(dict(index=frame["index"], kinds=sorted(kinds)))
         print(f"Road review {n+1}/{len(frames)}", flush=True)
     print("Road review · linking observations", flush=True)
-    counts.update(write_links(output, sights, atomic_json))
+    counts.update(write_links(output, sights, atomic_json, events))
     atomic_json(output / "report.json",
                 dict(type="RoadReview", schema_version=1, scene=args.scene, camera=args.camera, frames=len(frames),
                      counts=dict(counts), weights=weights, events=sorted(events, key=lambda r: r["index"])))
@@ -133,6 +135,7 @@ def main():
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--models", type=Path, required=True)
     parser.add_argument("--download-models", action="store_true")
+    parser.add_argument("--read-text", action="store_true", help="Read repeated English text on sign tracks")
     parser.add_argument("--cache", type=Path)
     try:
         return run(parser.parse_args())

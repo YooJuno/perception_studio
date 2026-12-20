@@ -83,6 +83,17 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
               bool(track.next) == (track.position < track.count) && (!track.previous || *track.previous < index) &&
               (!track.next || *track.next > index) && std::none_of(layer.objects.begin(), layer.objects.end(),
                 [&](const RoadObject& other) { return other.track.id == track.id; }));
+      if (link.contains("label")) {
+        const auto& label = link.at("label");
+        track.text = label.at("text").get<std::string>();
+        track.readings = label.at("read").get<std::size_t>();
+        track.agreed = label.at("agreed").get<std::size_t>();
+        track.text_here = raw.value("reading", "") == track.text;
+        Require(!object.Signal() && track.text.size() >= 3 && track.text.size() <= 48 &&
+                track.text.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789 .'-") == std::string::npos &&
+                track.agreed >= 3 && track.agreed <= track.readings && track.readings <= track.count &&
+                track.agreed >= .70*track.readings);
+      }
       if (track.source != "bearing") {
         Require((track.source == "lidar" && track.measured >= 2) || track.source == "triangulated");
         track.point = link.at("ego_xyz").get<std::array<double, 3>>();
@@ -152,6 +163,7 @@ void DrivingRoadReview::Reset()
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
+  text_frames_.clear();
   selected_ = 0;
   status_.clear();
   enabled_ = false;
@@ -166,7 +178,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   std::vector<std::string> args{PythonExecutable().u8string(), "-u", (ToolsDirectory() / "driving_road.py").u8string(),
       scene.recording->manifest.u8string(), "--scene", scene.scene, "--camera", std::string(channel),
       "--first", std::to_string(index), "--output", folder.u8string(), "--models", models.u8string(),
-      "--cache", (root / "driving-inference").u8string(), "--download-models"};
+      "--read-text", "--cache", (root / "driving-inference").u8string(), "--download-models"};
   worker_.StartCommand(args, folder / "run.log");
   folder_ = folder;
   channel_ = channel;
@@ -176,6 +188,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   signal_frames_.clear();
   sign_frames_.clear();
   trace_frames_.clear();
+  text_frames_.clear();
   selected_ = 0;
 }
 
@@ -196,6 +209,7 @@ void DrivingRoadReview::Poll()
     for (const auto& row : report.at("events")) {
       for (const auto& kind : row.at("kinds")) {
         if (kind == "signal") signal_frames_.push_back(row.at("index").get<std::size_t>());
+        if (kind == "text") text_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "trace") trace_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "sign") sign_frames_.push_back(row.at("index").get<std::size_t>());
       }
@@ -233,14 +247,15 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   const bool same = !folder_.empty() && channel_ == channel;
   const auto models = root / "road-models";
   const bool setup = !fs::is_regular_file(models / "lane.onnx") || !fs::is_regular_file(models / "road.onnx") ||
-                     !fs::is_regular_file(models / "lamp.onnx");
+                     !fs::is_regular_file(models / "lamp.onnx") || !fs::is_regular_file(models / "text.onnx") ||
+                     !fs::is_regular_file(models / "ocr.onnx") || !fs::is_regular_file(models / "alphabet.yml");
   if (worker_.Running()) {
     if (ImGui::Button("Stop road review")) worker_.Cancel();
     ImGui::SameLine();
     ImGui::TextDisabled("%s · %s", channel_.c_str(), status_.c_str());
   } else {
     ImGui::BeginDisabled(channel.empty() || !scene.synchronized_frames);
-    if (ImGui::Button(setup ? "Get models & analyze (63 MB)" : same ? "Rerun road review" : "Analyze road"))
+    if (ImGui::Button(setup ? "Get models & analyze (up to 76 MB)" : same ? "Rerun road review" : "Analyze road"))
       Start(scene, root, index, channel);
     ImGui::SetItemTooltip("Analyze this camera across the recording, starting here. Paint is available on forward views.\n"
                           "Missing model weights are downloaded on first use. No sensor files leave this computer.");
@@ -271,7 +286,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   ImGui::SetItemTooltip("A color is shown only when the classifier and visible lamp color agree. No lane assignment.");
   SameLineIfFits("Signs");
   ImGui::Checkbox("Signs", &signs_);
-  ImGui::SetItemTooltip("Sign candidates only. The detector does not read speed limits or other instructions.");
+  ImGui::SetItemTooltip("English text appears after the full reading agrees in at least three views. Symbols are not classified.");
   layer_.show_paint = paint_;
   layer_.show_signals = signals_;
   layer_.show_signs = signs_;
@@ -293,6 +308,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   next("Next line", trace_frames_, paint_);
   next("Next signal", signal_frames_, signals_);
   next("Next sign", sign_frames_, signs_);
+  next("Next text", text_frames_, signs_);
   if (jump) selected_ = 0;
   if (selected_) {
     const auto current = std::find_if(layer_.objects.begin(), layer_.objects.end(), [&](const RoadObject& item) {
@@ -302,6 +318,12 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
     else {
       const auto& link = current->track;
       ImGui::Text("%s #%zu · %zu / %zu", current->Signal() ? "Signal" : "Sign", link.id, link.position, link.count);
+      if (!link.text.empty()) {
+        SameLineIfFits(link.text.c_str());
+        ImGui::TextUnformatted(link.text.c_str());
+        ImGui::SetItemTooltip("Track reading in %zu of %zu usable views. %s", link.agreed, link.readings,
+                              link.text_here ? "Matches this image." : "Not confirmed in this image.");
+      }
       const auto step = [&](const char* label, std::optional<std::size_t> target) {
         SameLineIfFits(label);
         ImGui::BeginDisabled(!target);

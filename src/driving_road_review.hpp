@@ -10,7 +10,9 @@
 namespace perception {
 struct RoadLink {
   std::size_t id{}, position{}, count{}, measured{};
-  std::string source;
+  std::string source, text;
+  std::size_t agreed{}, readings{};
+  bool text_here{};
   std::optional<std::size_t> previous, next;
   std::array<double, 3> point{};
   double range{};
@@ -63,7 +65,7 @@ private:
   lidar_viewer::TrainingJob worker_;
   std::filesystem::path folder_;
   std::string channel_, status_;
-  std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_;
+  std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_, text_frames_;
   std::optional<std::size_t> loaded_;
   RoadObservation layer_;
   std::size_t selected_{};

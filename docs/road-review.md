@@ -4,7 +4,7 @@
 
 - **Lane paint**는 전방 카메라에서 차선으로 추정한 부분의 윤곽을 파란색으로 표시한다. 카메라에서 밝게 보이는 점과 오른쪽 평면도의 파란 점은 같은 라이다 측정이다. 횡단보도와 연석도 후보가 될 수 있다. **HD map**의 차선 경계는 별도 자료다.
 - **Signals**는 신호등 후보에 색을 표시한다. 분류 점수가 0.70 미만이거나, 짧은 변이 8픽셀 미만이거나, 주변 픽셀에서 같은 색이 확인되지 않으면 **Signal ?**로 남긴다. 화살표와 원형 신호가 조합된 분류도 보류한다. 어느 차로에 해당하는지는 판단하지 않는다.
-- **Signs**의 **Sign ?**는 표지판이 있을 법한 위치다. 표지판 종류나 제한속도 숫자를 읽지는 않는다.
+- **Signs**의 **Sign ?**는 아직 문구를 읽지 못한 표지판 후보다. 영문 문구가 반복해서 일치하면 **Next text**로 해당 문구가 처음 확인된 프레임을 연다. 그림 기호 분류, 제한속도 해석, 한글 판독은 지원하지 않는다.
 - 박스에 마우스를 올리면 검출 점수와 거리 추정에 사용한 점 수가 나온다. 분석 후 **Next signal**과 **Next sign**으로 해당 후보가 있는 다음 프레임을 연다. 맨 끝에서는 처음으로 돌아온다.
 
 ## 평면도에서 차선까지의 거리 보기
@@ -30,21 +30,29 @@
 
 nuScenes Mini의 전방 영상 404프레임에서 후보 623개 중 465개가 37개 ID에 연결됐다. 검출과 연결 수를 확인하는 실험이며 정확도 평가는 아니다. 예를 들어 `scene-0103`의 7번째 프레임에서 오른쪽 황색 신호등은 여덟 번 관측됐다. 현재 박스 안 라이다 점은 0개였고 카메라로 추정한 수평거리는 약 18.2 m였다. 정차 중인 `scene-0553`에서는 같은 위치에 보이는 신호등을 41프레임 이어도 거리 추정을 보류했다.
 
+## 표지판에 적힌 문구 확인하기
+
+앱은 표지판 후보 안의 글줄을 찾아 위에서 아래로, 같은 줄에서는 왼쪽에서 오른쪽으로 읽는다. 영문 OCR 점수가 한 줄이라도 0.83 미만이면 그 프레임의 판독을 보류한다. 같은 ID에 연결된 판독 중 문구 전체가 세 번 이상 일치하고 읽을 수 있었던 프레임의 70% 이상을 차지해야 결과를 표시한다. 유효한 영문자가 셋 미만인 경우에도 보류한다. 명령줄에서는 `tools/driving_road.py`에 `--read-text`를 붙이면 같은 검사를 한다.
+
+예를 들어 `scene-0553`의 표지판은 41장 중 40장에서 **NO TURN ON RED**로 읽혔다. 나머지 한 장은 TURN을 TUAN으로 오독했다. 그 프레임의 박스에는 문구를 쓰지 않고, 마우스를 올리면 다른 프레임에서 판독했다는 안내와 함께 문구를 보여 준다. `scene-0061`의 **GIVE WAY**는 판독 가능한 4장 중 3장이 일치했다. 가림이나 빛 반사로 모든 영상에서 같은 글자가 누락될 수도 있다. 의미를 해석하기 전에 원본을 확인한다.
+
 ## 설치와 저장 위치
 
-기본 Python 환경에 ONNX Runtime이 없다면 저장소 루트에서 다음 명령을 한 번 실행한다. 이 PC에서 확인한 환경은 Python 3.12와 CPU다.
+기본 Python 환경에 ONNX Runtime 또는 PyYAML이 없다면 저장소 루트에서 다음 명령을 한 번 실행한다. 이 PC에서 확인한 환경은 Python 3.12와 CPU다.
 
 ```bash
 .venv/bin/python -m pip install -r tools/requirements/road-cpu.txt
 ```
 
-모델이 없는 경우 버튼은 **Get models & analyze (63 MB)**로 표시된다. 처음 실행할 때 아래 파일을 내려받아 크기와 SHA-256을 확인한다. 카메라와 라이다 파일은 로컬에서 처리한다. 오프라인에서는 같은 버전의 파일을 미리 `road-models`에 각각 지정된 이름으로 넣어 둔다.
+모델이 없는 경우 버튼은 **Get models & analyze (up to 76 MB)**로 표시된다. 처음 실행할 때 아래 파일을 내려받아 크기와 SHA-256을 확인한다. 카메라와 라이다 파일은 로컬에서 처리한다. 오프라인에서는 같은 버전의 파일을 미리 `road-models`에 각각 지정된 이름으로 넣어 둔다.
 
 | 파일 | 모델과 출처 | 배포처 표기 라이선스 |
 | --- | --- | --- |
 | `lane.onnx` | [YOLOP](https://github.com/hustvl/YOLOP/tree/8d8f68df318c71f01d6f813c024df646c7d1978f) 도로·차선 분할 | MIT |
 | `road.onnx` | [tinylens D-FINE Nano](https://huggingface.co/tinylens/traffic-sign-light-detector-small/tree/9b97ca091ee62b5c0b28d5377a4569477aac633e) 표지판·신호등 검출 | Apache-2.0 |
 | `lamp.onnx` | [Autoware Foundation MobileNetV2](https://huggingface.co/AutowareFoundation/traffic_light_classifier/tree/527c4905afd8f1bfcc03253529a105f7fa5a6d36) 신호 상태 분류 | Apache-2.0 |
+| `text.onnx` | [PaddlePaddle PP-OCRv5 Mobile](https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/tree/e6f4fa85f00e168c862bc462aebca69eef9b3d3d) 문자 영역 검출 | Apache-2.0 |
+| `ocr.onnx`, `alphabet.yml` | [PaddlePaddle en_PP-OCRv5 Mobile](https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/tree/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b) 영문 인식과 문자표 | Apache-2.0 |
 
 가중치는 이 저장소에 포함하지 않는다. 원본 주소와 해시는 [driving_road_models.py](../tools/driving_road_models.py)에 고정되어 있다. 앱 데이터 폴더의 `road-review/<실행>/frames/<인덱스>.json`에는 녹화 전체 기준 0부터 시작하는 인덱스와 센서 시각, 관측값이 들어간다. `report.json`에는 실행별 합계와 바로 이동할 수 있는 프레임 목록을 저장한다.
 
