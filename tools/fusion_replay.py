@@ -14,7 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_heading, fusion_vehicle_face, fusion_vehicle_review
+    from . import fusion_heading, fusion_vehicle_face, fusion_vehicle_review, fusion_vehicle_shape
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -39,6 +39,7 @@ else:
     import fusion_heading
     import fusion_vehicle_face
     import fusion_vehicle_review
+    import fusion_vehicle_shape
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_offline import refine
     from fusion_velocity import VelocityReview, reference_velocities
@@ -188,7 +189,7 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
 
 
 def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(),
-           *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None, heading=True):
+           *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None, vehicle_geometry=True):
     if "sweeps" in streams:
         if __package__:
             from .fusion_sweeps import supplement
@@ -256,9 +257,11 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 row["detected"].extend(added)
             if recovery:
                 refinement["pedestrian_gaps"] = fusion_gaps.bridge(frames, tracks, [c for c, _ in inputs], scan_points)
-                if heading:
+                if vehicle_geometry:
+                    detected = [row["detected"] for row in output]
                     refinement["heading_review"] = fusion_heading.refine(
-                        frames, tracks, vehicles.scans, scan_points, [row["detected"] for row in output])
+                        frames, tracks, vehicles.scans, scan_points, detected)
+                    refinement["vehicle_shape"] = fusion_vehicle_shape.refine(tracks, vehicles.scans, detected)
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6
@@ -405,6 +408,7 @@ def run(args):
             provenance["vehicle_face_sha256"] = sha256(Path(fusion_vehicle_face.__file__).read_bytes()).hexdigest()
             provenance["face_weights_sha256"] = sha256(fusion_vehicle_face.WEIGHTS.read_bytes()).hexdigest()
             provenance["vehicle_review_sha256"] = sha256(Path(fusion_vehicle_review.__file__).read_bytes()).hexdigest()
+            provenance["vehicle_shape_sha256"] = sha256(Path(fusion_vehicle_shape.__file__).read_bytes()).hexdigest()
             provenance["temporal_model_sha256"] = sha256(Path(fusion_temporal.__file__).read_bytes()).hexdigest()
             provenance["gap_model_sha256"] = sha256(Path(fusion_gaps.__file__).read_bytes()).hexdigest()
             provenance["surface_review_sha256"] = sha256(Path(fusion_surface.__file__).read_bytes()).hexdigest()

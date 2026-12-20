@@ -678,6 +678,17 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
+    if (object.velocity) {
+      SameLineIfFits(object.velocity_refined ? "100.0 m  ·  100.0 km/h  ·  5 frames" : "100.0 m  ·  100.0 km/h");
+      ImGui::TextDisabled("%.1f m  ·  %.1f km/h%s", object.distance,
+                          std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6,
+                          object.velocity_refined ? "  ·  5 frames" : "");
+      if (object.velocity_refined)
+        ImGui::SetItemTooltip("Speed from two observations before and after this frame. Position and ID are unchanged.");
+    } else if (!object.surface_review) {
+      SameLineIfFits("100.0 m");
+      ImGui::TextDisabled("%.1f m", object.distance);
+    }
     if (object.heading_uncertain) {
       ImGui::TextDisabled("Heading uncertain");
       ImGui::SetItemTooltip("Front and rear could not be distinguished reliably. The original orientation is retained.");
@@ -722,16 +733,18 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                           info.camera_support, info.observed);
       ImGui::SetItemTooltip("Visible scans that share returns with at least two other scans.\n"
                             "Camera support counts even weak matches. A stationary person could be filtered.");
-    } else if (object.velocity) {
-      ImGui::TextDisabled("%.1f m  ·  %.1f km/h%s", object.distance,
-                          std::hypot((*object.velocity)[0], (*object.velocity)[1]) * 3.6,
-                          object.velocity_refined ? "  ·  5 frames" : "");
-      if (object.velocity_refined)
-        ImGui::SetItemTooltip("Speed from two observations before and after this frame. Position and ID are unchanged.");
-    } else ImGui::TextDisabled("%.1f m", object.distance);
+    }
+    if (details_ && object.vehicle_shape) {
+      const auto& size = object.box.size;
+      const auto& estimate = *object.vehicle_shape;
+      ImGui::TextDisabled("Box %.1f × %.1f × %.1f m  ·  %zu scans", size[0], size[1], size[2], estimate.observed);
+      ImGui::SetItemTooltip("Length, width, height from recorded LiDAR observations.\n"
+                            "%s · center shifted %.0f cm", estimate.stationary ? "Stationary estimate" : "View alignment",
+                            100. * estimate.shift);
+    }
     if (object.position_covariance) {
       const auto contour = PositionContour(*object.position_covariance);
-      SameLineIfFits("EKF 95%");
+      SameLineIfFits("EKF 95% · 00.00 × 00.00 m");
       ImGui::TextDisabled("EKF 95%% · %.2f × %.2f m", 2. * contour[0], 2. * contour[1]);
       ImGui::SetItemTooltip("Full axis lengths of the horizontal Gaussian confidence contour.");
     }
@@ -855,7 +868,9 @@ void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult
     ImGui::SameLine();
     ImGui::BeginGroup();
     const bool objects = prediction && area.y > 260.f;
-    ImGui::BeginChild("##DrivingTop", {0.f, objects ? area.y * .58f : 0.f}, ImGuiChildFlags_Borders);
+    // Keep room for the selection and several rows without resizing on every click.
+    const float map_height = area.y * (details_ ? .48f : .58f);
+    ImGui::BeginChild("##DrivingTop", {0.f, objects ? map_height : 0.f}, ImGuiChildFlags_Borders);
     DrawMap(frame, prediction, selected, reference, comparison);
     ImGui::EndChild();
     if (objects) {

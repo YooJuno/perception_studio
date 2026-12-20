@@ -89,6 +89,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_gaps.py");
     append(ToolsDirectory() / "fusion_temporal.py");
     append(ToolsDirectory() / "fusion_vehicle_review.py");
+    append(ToolsDirectory() / "fusion_vehicle_shape.py");
     append(ToolsDirectory() / "fusion_heading.py");
     append(ToolsDirectory() / "fusion_vehicle_face.py");
     append(ToolsDirectory() / "fusion_vehicle_face.json");
@@ -391,6 +392,16 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
           input.find_first_not_of("0123456789", 6) != std::string::npos)
         throw std::runtime_error("Invalid original track ID.");
       if (input.substr(6) != track.box.id) track.joined_from = input.substr(6);
+    }
+    if (row.contains("vehicle_shape")) {
+      const auto& shape = row.at("vehicle_shape");
+      const auto& observations = shape.at("observed");
+      const auto stationary = shape.at("stationary").get<bool>();
+      if (!observations.is_number_unsigned() || observations < 4 ||
+          !(track.box.label == "car" || track.box.label == "truck" || track.box.label == "bus"))
+        throw std::runtime_error("Invalid vehicle size evidence.");
+      track.vehicle_shape = DrivingVehicleShape{observations.get<std::size_t>(),
+                                                Number(shape, "shift_m", 0., stationary ? 1. : .251), stationary};
     }
     track.heading_uncertain = row.value("heading_uncertain", false);
     if (track.heading_uncertain && row.contains("heading_review"))

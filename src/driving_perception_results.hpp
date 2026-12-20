@@ -21,6 +21,12 @@ struct DrivingRaySupport {
   std::size_t surface{}, blocked{}, through{};
 };
 
+struct DrivingVehicleShape {
+  std::size_t observed{};
+  double shift{};
+  bool stationary{};
+};
+
 struct DrivingHeadingReview {
   std::string source;
   std::size_t observed{};
@@ -46,6 +52,7 @@ struct DrivingObject {
   std::string gap_support, joined_from;
   std::optional<DrivingVehicleReview> vehicle_review;
   std::optional<DrivingHeadingReview> heading_review;
+  std::optional<DrivingVehicleShape> vehicle_shape;
   bool heading_uncertain{};
   std::optional<DrivingTemporalSupport> temporal_support;
   std::optional<DrivingRaySupport> rays;

@@ -104,7 +104,7 @@ def main():
         streams = dict(lidar=native["boxes"], sweeps=sweeps)
         rows, _ = replay.replay(frames, truth, streams, replay.load_weights(), ("all", 1, 1, 0., 0), "normal",
                                 replay.mini_policy(pedestrian_motion=True), recovery=True, offline=True,
-                                routing=replay.fusion_routing.load_router(), heading=False)
+                                routing=replay.fusion_routing.load_router(), vehicle_geometry=False)
         samples.extend(examples(scene, frames, [r["tracks"] for r in rows], args.recording / "labels"))
         print(f"{scene} · {len(samples)} examples", flush=True)
     if manifest.read_bytes() != content:
