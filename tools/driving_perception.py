@@ -339,7 +339,8 @@ class SceneTracker:
                 forward = world_from_lidar[:2, :3] @ rotation_xyzw(box["orientation_xyzw"])[:, 0]
                 length = np.linalg.norm(forward)
                 if length > .5:
-                    measurement["velocity_prior"] = initial_vehicle_velocity(forward / length)
+                    measurement["vehicle_axis"] = forward / length
+                    measurement["velocity_prior"] = initial_vehicle_velocity(measurement["vehicle_axis"])
             observations.append(measurement)
         tracks = self.tracker.step(now, observations, include_covariance=True)
         alive = {}

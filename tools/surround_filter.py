@@ -47,6 +47,7 @@ class Track:
         self.trail = [obj["xy"].tolist()]
         self.hits = 1
         self.tentative_birth = obj.get("tentative_birth", False)
+        self.birth_axis = obj.get("vehicle_axis")
         self.stop_mode = stop_mode and self.kind == "car"
         self.slow = False
         self.recent = [(now,obj["xy"])] if self.stop_mode else []
@@ -60,6 +61,22 @@ class Track:
         if "velocity_prior" in obj:
             prior[2:4, 2:4] = obj["velocity_prior"]
         k.errorCovPost = prior
+
+    def within_gate(self, obj, delta, elapsed):
+        distance = np.linalg.norm(delta)
+        if distance <= 1. + (3. if self.kind == "person" else 14.) * elapsed:
+            return True
+        # A new vehicle has zero mean velocity. At 10 Hz its second observation
+        # can be beyond the usual residual gate before velocity is observable.
+        # Only extend along two consistent LiDAR axes, in either yaw direction.
+        axis = obj.get("vehicle_axis")
+        if (self.hits != 1 or elapsed > .2 or self.birth_axis is None or axis is None
+                or self.tentative_birth or obj.get("tentative_birth")
+                or distance > 1. + 24. * elapsed):
+            return False
+        return (abs(self.birth_axis @ axis) >= .95 and
+                abs(self.birth_axis @ delta) >= .95 * distance and
+                abs(axis @ delta) >= .95 * distance)
 
     def predict(self, now):
         k = self.kf
@@ -159,8 +176,7 @@ class Tracker:
                 if t.kind != obj["kind"]:
                     continue
                 delta = obj["xy"] - t.kf.statePre[:2, 0]
-                max_speed = 3. if t.kind == "person" else 14.
-                if np.linalg.norm(delta) > 1. + max_speed * (now - t.seen):
+                if not t.within_gate(obj, delta, now - t.seen):
                     continue
                 cov = t.kf.errorCovPre[:2, :2] + np.eye(2)*obj["sigma"]**2
                 d2 = delta @ np.linalg.solve(cov, delta)

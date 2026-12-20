@@ -14,6 +14,21 @@
 
 이 예제에서 **회덕분기점**, **대전**, **대구**는 두 카메라에서 같은 글자로 읽혔다. 상자 안에 라이다 점이 없어 안내판까지의 거리는 표시하지 않는다. 이 사례의 좌우 일치는 한 장면 안의 두 시점에서 얻은 증거다. 아래의 연속 녹화에 적용하는 시간별 반복 판독과 구분한다.
 
+## 국내 연속 주행에서 차량 ID 검사
+
+같은 차량이 빠르게 멀어질 때 추적기가 매번 새 번호를 부여하는지 확인한다. [K-Radar 메타데이터](https://github.com/kaist-avelab/K-Radar/blob/main/docs/dataset.md)의 원본 v1 주석과 같은 시퀀스의 [주행 궤적](https://github.com/kaist-avelab/K-Radar/blob/main/docs/odometry.md)을 준비한다. 시퀀스 1은 야간 도심, 58은 주간 폭설이다.
+
+```bash
+.venv/bin/python tools/kradar_id_review.py 1_meta.zip gt_01.txt --period 24 --gap 3 --output night.json
+.venv/bin/python tools/kradar_id_review.py 58_meta.zip gt_58.txt --period 24 --gap 3 --output snow.json
+```
+
+주석의 차량 위치와 방향을 주행 화면의 기본 추적기에 입력한다. 정답 ID는 결과를 채점할 때만 사용한다. 카메라와 LiDAR 파일 번호, 시각은 센서별 기록에서 대조한다. 원본 영상이나 포인트 클라우드를 추론하지 않으므로 검출률과 카메라 장애에 대한 융합 성능은 이 결과로 판단할 수 없다.
+
+- `all_normal_changes`는 누락 없이 재생했을 때 전체 구간에서 ID가 바뀐 횟수다.
+- 기본 설정은 매 24프레임 중 마지막 3프레임의 모든 차량 관측을 가린다. `normal_changes`와 `masked_changes`는 양쪽에서 모두 관측한 동일한 시점 쌍만 센다. 중간에 정답 연결이 끊기거나 중복되면 그 구간을 제외한다. 정답 연결 간격이 0.25초를 넘거나 이동량이 0.5m에 초당 45m의 이동 거리를 더한 값보다 크면 `excluded.jump`에 기록한다.
+- `changes`에서 `added`가 참인 항목은 누락을 넣었을 때만 ID가 바뀐 경우다. `previous_index`와 `index`는 0부터 시작하는 비교 프레임 번호다. `lidar`와 `camera`로 해당 시점의 원본 파일을 찾을 수 있다. 두 실행에서 부여한 ID 숫자 자체는 서로 비교하지 않는다.
+
 ## 국내 블랙박스 영상
 
 **Driving → 블랙박스**에서 영상을 고르고 시작 시각과 길이를 정한 다음 **분석**을 누른다. 경로를 직접 붙여 넣어도 된다. MP4, MOV, MKV, AVI, M4V를 지원하며 한 번에 최대 60초를 초당 3장씩 읽는다. 긴 파일은 시작 시각을 바꿔 이어서 검토한다.
