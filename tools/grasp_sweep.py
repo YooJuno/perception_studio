@@ -77,31 +77,40 @@ class EquipmentSweep:
                     return False
         return True
 
+    def _probe(self, q, half_delta):
+        self.state.qpos[:] = q
+        self.mj.mj_fwdPosition(self.model, self.state)
+        self.nodes += 1
+        if self.state.ncon:
+            hit = equipment_contact(self.model, self.state)
+            if hit:
+                return hit
+        return None if self._clear(half_delta) else "split"
+
     def check(self, start, end):
-        # Interpolate actual, unwrapped joints in motion order. Never shorten a
-        # move modulo 2*pi or test the unrelated home-to-pick jump.
         self.nodes = 0
-        delta = end - start
-        pending = deque([(0., 1., 0)])
-        unresolved = False
-        while pending:
-            if self.nodes >= PROTOCOL["max_nodes"]:
-                return "unresolved_clearance"
-            left, right, depth = pending.popleft()
-            mid = (left + right) * .5
-            self.state.qpos[:] = start + mid * delta
-            self.mj.mj_fwdPosition(self.model, self.state)
-            self.nodes += 1
-            if self.state.ncon:
-                hit = equipment_contact(self.model, self.state)
-                if hit:
-                    hit["interval"] = dict(fraction=mid, start_deg=np.degrees(start).tolist(),
-                                           end_deg=np.degrees(end).tolist())
-                    return hit
-            if self._clear(np.abs(delta) * ((right - left) * .5)):
-                continue
-            if depth >= PROTOCOL["max_depth"]:
-                unresolved = True
-                continue
-            pending.extend(((left, mid, depth + 1), (mid, right, depth + 1)))
-        return "unresolved_clearance" if unresolved else None
+        return check_interval(start, end, self._probe)
+
+
+def check_interval(start, end, probe):
+    # Interpolate actual, unwrapped joints in motion order.
+    delta = end - start
+    pending = deque([(0., 1., 0)])
+    unresolved = False
+    for _ in range(PROTOCOL["max_nodes"]):
+        if not pending:
+            break
+        left, right, depth = pending.popleft()
+        mid = (left + right) * .5
+        issue = probe(start + mid * delta, np.abs(delta) * ((right - left) * .5))
+        if isinstance(issue, dict):
+            issue["interval"] = dict(fraction=mid, start_deg=np.degrees(start).tolist(),
+                                     end_deg=np.degrees(end).tolist())
+            return issue
+        if issue is None:
+            continue
+        if depth >= PROTOCOL["max_depth"]:
+            unresolved = True
+            continue
+        pending.extend(((left, mid, depth + 1), (mid, right, depth + 1)))
+    return "unresolved_clearance" if pending or unresolved else None
