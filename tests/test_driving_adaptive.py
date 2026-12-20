@@ -72,6 +72,30 @@ class AdaptiveTests(unittest.TestCase):
             for reference in variant["tracks"]:
                 np.testing.assert_allclose(observed[reference["id"]]["center"], reference["center"], atol=1e-9)
 
+    def test_weak_pedestrian_detection_requires_the_recorded_track_and_matches_replay(self):
+        tracker = AdaptiveSceneTracker(self.tracker.provenance["yolox_sha256"], offline=True, two_sweeps=True)
+        frames = [dict(frame(i), cameras=[]) for i in range(5)]
+        boxes = [[person(12., score)] for score in [.9, .85, .24, .9, .8]]
+        for f, group in zip(frames, boxes):
+            tracker.update(f, group, [], [], self.points)
+        tracks, stats = tracker.refine(frames, lambda _: self.points)
+        streams = {"lidar": boxes, "sweeps": [[] for _ in frames]}
+        args = frames, [[] for _ in frames], streams, load_weights(), ("all", 1, 3, 2., 150)
+        policy = mini_policy(pedestrian_motion=True)
+        run, totals = fusion_replay.replay(*args, "normal", policy, offline=True)
+        self.assertEqual(stats["temporal_detections"], 1)
+        self.assertEqual(totals["temporal_detections"], 1)
+        selected, = tracker.for_display(frames[2], tracks[2], self.points)
+        observed, = run[2]["detected"]
+        self.assertEqual(observed["temporal_support"], selected["temporal_support"])
+        self.assertEqual(observed["temporal_track"], "track-" + selected["id"])
+        self.assertEqual(observed["confidence"], .24)
+        self.assertEqual(observed["center"], [13., 0., .7])
+        self.assertEqual(observed["temporal_support"]["observations"], 4)
+        live, _ = fusion_replay.replay(*args, "normal", policy)
+        self.assertFalse(live[2]["detected"])
+        self.assertEqual(live[2]["tracks"][0]["id"], observed["temporal_track"])
+
     def test_repeated_stationary_proposals_match_ab_only_in_two_scan_offline(self):
         tracker = AdaptiveSceneTracker(self.tracker.provenance["yolox_sha256"], offline=True, two_sweeps=True)
         frames, boxes = [], []

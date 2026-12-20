@@ -401,6 +401,10 @@ void DrawResults()
       ImGui::TextUnformatted(label);
       ImGui::TableNextColumn();
       ImGui::Text("%zu", row.at("missed").get<std::size_t>());
+      if (row.contains("temporal_detections"))
+        ImGui::SetItemTooltip("Missed detections within 30 m.\n"
+                              "%zu weak pedestrian observations retained using nearby frames. Some may be false positives.",
+                              row.at("temporal_detections").get<std::size_t>());
       ImGui::TableNextColumn();
       ImGui::Text("%zu", row.at("id_switch").get<std::size_t>());
       if (!tracked) continue;

@@ -671,6 +671,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     const auto& object = *found;
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(EvidenceColor(object)), "%s #%s · %s",
                        object.box.label.c_str(), object.box.id.c_str(), EvidenceLabel(object));
+    if (object.temporal_support) {
+      const auto& support = *object.temporal_support;
+      ImGui::TextDisabled("Detection %.2f  ·  %zu nearby hits avg %.2f", support.measurement, support.observations,
+                          support.mean);
+      ImGui::SetItemTooltip("A weak 3D measurement retained using stronger observations within 2.1 s.\n"
+                            "The original detection score, track ID and position are preserved.");
+    }
     if (!object.gap_support.empty()) {
       const auto* cue = object.gap_support == "camera" ? "Camera overlap" :
                         object.gap_support == "lidar" ? "LiDAR returns" : "Blocked rays + motion";

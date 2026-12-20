@@ -87,6 +87,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "fusion_static.py");
     append(ToolsDirectory() / "fusion_surface.py");
     append(ToolsDirectory() / "fusion_gaps.py");
+    append(ToolsDirectory() / "fusion_temporal.py");
     append(scene.recording->manifest.parent_path() / "import.json");
   }
   if (offline) append(ToolsDirectory() / "fusion_offline.py");
@@ -380,6 +381,15 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
       throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();
+    if (row.contains("temporal_support")) {
+      const auto& info = row.at("temporal_support");
+      const auto& count = info.at("observations");
+      const double score = Number(info, "measurement", 0., 1.);
+      if (!count.is_number_unsigned() || count.get<std::uint64_t>() < 2 || score >= .35 ||
+          track.coasting || filtered || track.box.label != "pedestrian")
+        throw std::runtime_error("Invalid temporal detection evidence.");
+      track.temporal_support = DrivingTemporalSupport{count.get<std::size_t>(), score, Number(info, "mean", .5, 1.)};
+    }
     if (row.contains("gap_support")) {
       track.gap_support = row.at("gap_support").get<std::string>();
       if (!track.interpolated || track.box.label != "pedestrian" || filtered || track.recovered ||
