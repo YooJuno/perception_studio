@@ -6,6 +6,7 @@
 #include "driving_data_catalog.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_sensor_view.hpp"
+#include "driving_road_review.hpp"
 #include "perception/runtime_paths.hpp"
 
 #include <imgui.h>
@@ -47,6 +48,7 @@ struct State {
   DrivingCalibrationEditor calibration;
   DrivingPerceptionRun replay, comparison_replay;
   DrivingTrackReader history;
+  DrivingRoadReview road;
   DrivingSensorView sensors, calibration_preview;
   std::optional<std::tuple<fs::path, std::string, std::string>> calibration_preview_key;
   lidar_viewer::FileDialog picker;
@@ -200,6 +202,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.model = state.preferred_model.value_or(mini ? DrivingCameraModel::AdaptiveMini : DrivingCameraModel::YoloX);
   if (!SupportsDrivingModel(scene, state.model)) state.model = DrivingCameraModel::YoloX;
   state.replay.Select(calibrated, datasets.empty() ? fs::path{} : datasets.parent_path() / "driving-perception", state.model);
+  state.road.Reset();
   state.scene = std::move(calibrated);
   state.base_scene = scene;
   state.calibration.Reset(profile);
@@ -691,6 +694,13 @@ void DrawControls(const fs::path& datasets)
     ImGui::EndDisabled();
   }
   state.sensors.DrawLayoutControls();
+  if (scene.synchronized_frames && scene.detector_ready == scene.frames.size()) {
+    if (const auto next = state.road.Controls(scene, datasets.parent_path(), state.cursor, state.sensors.Channel())) {
+      state.playing = false;
+      state.selected.clear();
+      SetPosition(*next);
+    }
+  }
   if (state.replay.Count() && (running || state.sensors.Details())) {
     ImGui::TextDisabled("Analyzed %zu / %zu", state.replay.Count(), scene.frames.size());
     if (state.result) {
@@ -1365,6 +1375,7 @@ void DrawCalibration(const fs::path& datasets)
     if (choice) {
       auto selected = SceneWithCalibration(base, choice->profile);
       state.replay.Select(selected, datasets.parent_path() / "driving-perception", state.model);
+      state.road.Reset();
       state.scene = std::move(selected);
       state.calibration.Select(choice->profile);
       state.comparison = nullptr;
@@ -1424,6 +1435,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
 {
   if (state.recent_file.empty() && !datasets.empty()) state.recent_file = datasets.parent_path() / "driving-recent.json";
   try {
+    state.road.Poll();
     const bool analyzing = state.replay.Running();
     state.replay.Poll();
     if (analyzing && !state.replay.Running()) {
@@ -1492,7 +1504,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
                 const auto& frame = FrameAt(state.cursor);
                 state.sensors.Draw(frame, state.result ? &*state.result : nullptr, state.selected,
                                    state.show_reference && state.reference ? &*state.reference : nullptr,
-                                   state.comparison_result ? &*state.comparison_result : nullptr);
+                                   state.comparison_result ? &*state.comparison_result : nullptr, state.road.Layer());
               }
             }
             const bool visible = ImGui::BeginChild("##PlaybackTransport", {0.f, transport_height}, ImGuiChildFlags_Borders);
@@ -1517,6 +1529,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
 void ReleaseDrivingStudio()
 {
   SaveRecentRecording();
+  state.road.Reset();
   state.sensors.Reset();
   state.calibration_preview.Reset();
   state.sensors.SetRoadMap({});

@@ -1,0 +1,132 @@
+"""Offline road review for a selected calibrated camera. Does not publish object tracks or driving actions."""
+import argparse
+from base64 import b64decode, b64encode
+from collections import Counter
+from hashlib import sha256
+from pathlib import Path
+import sys
+
+import cv2
+import numpy as np
+
+if __package__:
+    from . import driving_road_models as models
+    from .driving_inference_cache import InferenceCache
+    from .driving_perception import atomic_json, load_recording, read_points
+    from .driving_road_geometry import fuse, project
+else:
+    import driving_road_models as models
+    from driving_inference_cache import InferenceCache
+    from driving_perception import atomic_json, load_recording, read_points
+    from driving_road_geometry import fuse, project
+
+
+def encode(hits, masks):
+    data = dict(hits=hits)
+    if masks is not None:
+        bits = np.packbits(np.stack(masks).ravel())
+        data.update(shape=list(masks[0].shape), masks=b64encode(bits).decode("ascii"))
+    return data
+
+
+def decode(data):
+    masks = None
+    if "masks" in data:
+        h, w = data["shape"]
+        if any(type(n) is not int or not 1 <= n <= 640 for n in (h, w)):
+            raise ValueError("Invalid road segmentation dimensions")
+        bits = np.frombuffer(b64decode(data["masks"], validate=True), dtype=np.uint8)
+        if len(bits) != (2*h*w+7)//8:
+            raise ValueError("Incomplete road segmentation")
+        masks = np.unpackbits(bits, count=2*h*w).reshape(2, h, w)
+    return data["hits"], masks
+
+
+def forward(frame, camera):
+    # Only infer the forward road layout on near-forward cameras. The sign detector works in other views.
+    axis = frame["ego_from_lidar"][:3, :3] @ camera["T_camera_source"][2, :3]
+    return bool(axis[0] > .85)
+
+
+def analyze(frame, channel, cache, predict, signature):
+    result = dict(type="RoadFrame", schema_version=1, scene=frame["scene"], camera=channel,
+                  frame=frame["frame"], index=frame["index"], timestamp_ns=frame["timestamp_ns"],
+                  available=False, objects=[], markings=[], cached=False)
+    camera = next((view for view in frame["cameras"] if view["camera_id"] == channel), None)
+    if camera is None:
+        return result
+    lanes = forward(frame, camera)
+    size = camera["image_size"]
+    image = camera["image"]
+
+    def infer():
+        pixels = cv2.imread(str(image), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        if pixels is None or list(pixels.shape[1::-1]) != size:
+            raise ValueError("Road frame does not match the calibrated image size")
+        return encode(*predict(cv2.cvtColor(pixels, cv2.COLOR_BGR2RGB), lanes=lanes))
+
+    data, cached = cache.get("road", image, dict(signature, lanes=lanes, size=size), infer)
+    hits, masks = decode(data)
+    # Only image decisions are cached. Re-project for this scan, calibration and camera time on every run.
+    points = read_points(frame)
+    scan = project(points, frame, camera)
+    result.update(fuse(scan, hits, masks), available=True, cached=cached, lanes=lanes, image_size=size,
+                  camera_timestamp_ns=camera["timestamp_ns"], point_count=len(points))
+    return result
+
+
+def run(args):
+    cv2.setNumThreads(1)
+    frames = load_recording(args.recording, args.scene)
+    if not any(any(c["camera_id"] == args.camera for c in f["cameras"]) for f in frames):
+        raise ValueError("No synchronized frames for the selected camera")
+    first = next((i for i, f in enumerate(frames) if f["index"] == args.first), 0)
+    networks = models.RoadNetworks(args.models, download=args.download_models)
+    weights = {name: model.digest for name, model in models.MODELS.items()}
+    signature = dict(weights=weights, implementation=sha256(Path(models.__file__).read_bytes()).hexdigest(),
+                     opencv=cv2.__version__)
+    cache = InferenceCache(args.cache)
+    output = args.output
+    (output / "frames").mkdir(parents=True, exist_ok=False)
+    counts = Counter()
+    events = []
+    for n, frame in enumerate(frames[first:] + frames[:first]):
+        result = analyze(frame, args.camera, cache, networks.infer, signature)
+        atomic_json(output / "frames" / f"{frame['index']}.json", result)
+        counts["available"] += int(result["available"])
+        counts["cached"] += int(result["cached"])
+        counts["paint_returns"] += sum(b["returns"] for b in result["markings"])
+        counts["paint_frames"] += bool(result["markings"])
+        for hit in result["objects"]:
+            counts[hit["kind"]] += 1
+            counts["ranged"] += "range_m" in hit
+            if hit["kind"] == "signal":
+                counts[hit["state"]] += 1
+        if result["objects"]:
+            events.append(dict(index=frame["index"], kinds=sorted({b["kind"] for b in result["objects"]})))
+        print(f"Road review {n+1}/{len(frames)}", flush=True)
+    atomic_json(output / "report.json",
+                dict(type="RoadReview", schema_version=1, scene=args.scene, camera=args.camera, frames=len(frames),
+                     counts=dict(counts), weights=weights, events=sorted(events, key=lambda r: r["index"])))
+    return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("recording", type=Path)
+    parser.add_argument("--scene", required=True)
+    parser.add_argument("--camera", required=True)
+    parser.add_argument("--first", type=int)
+    parser.add_argument("--output", type=Path, required=True)
+    parser.add_argument("--models", type=Path, required=True)
+    parser.add_argument("--download-models", action="store_true")
+    parser.add_argument("--cache", type=Path)
+    try:
+        return run(parser.parse_args())
+    except (ValueError, OSError, RuntimeError, KeyError) as error:
+        print(f"Road review failed: {error}", file=sys.stderr, flush=True)
+        return 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

@@ -1,0 +1,261 @@
+#include "driving_road_review.hpp"
+#include "perception/runtime_paths.hpp"
+#include "perception/workspace.hpp"
+
+#include <imgui.h>
+#include <lidar_viewer/platform.hpp>
+#include <nlohmann/json.hpp>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <fstream>
+#include <stdexcept>
+
+namespace perception {
+namespace {
+using Json = nlohmann::json;
+namespace fs = std::filesystem;
+
+void Require(bool ok)
+{
+  if (!ok) throw std::runtime_error("Road data does not match this recording or calibration.");
+}
+
+Json Read(const fs::path& file)
+{
+  Require(fs::file_size(file) <= 2 * 1024 * 1024);
+  std::ifstream stream(file, std::ios::binary);
+  return Json::parse(stream);
+}
+
+RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t index, const std::string& channel)
+{
+  Require(data.at("type") == "RoadFrame" && data.at("schema_version") == 1 && data.at("scene") == frame.scene &&
+          data.at("frame") == frame.token && data.at("index") == index && frame.timestamp_ns &&
+          data.at("timestamp_ns") == *frame.timestamp_ns && data.at("camera") == channel);
+  RoadObservation layer;
+  layer.channel = channel;
+  layer.available = data.at("available").get<bool>();
+  if (!layer.available) return layer;
+  const auto camera = std::find_if(frame.cameras.begin(), frame.cameras.end(),
+                                   [&](const SessionCamera& item) { return item.channel == channel; });
+  Require(camera != frame.cameras.end() && camera->geometry && camera->timestamp_ns &&
+          data.at("camera_timestamp_ns") == *camera->timestamp_ns && data.at("image_size") == camera->geometry->image_size);
+  const auto [w, h] = camera->geometry->image_size;
+  const auto inside = [&](double u, double v) { return u >= 0 && u <= w && v >= 0 && v <= h; };
+  const auto points = data.at("point_count").get<std::size_t>();
+  layer.forward = data.at("lanes").get<bool>();
+  Require(points <= 10'000'000 && data.at("objects").is_array() && data.at("objects").size() <= 48 &&
+          data.at("markings").is_array() && data.at("markings").size() <= (layer.forward ? 32u : 0u));
+  for (const auto& raw : data.at("objects")) {
+    RoadObject object;
+    object.bounds = raw.at("bounds").get<std::array<double, 4>>();
+    const auto& [x, y, r, b] = object.bounds;
+    object.score = raw.at("score").get<double>();
+    object.returns = raw.at("returns").get<std::size_t>();
+    Require(inside(x,y) && inside(r,b) && r > x && b > y && object.score >= 0 && object.score <= 1 && object.returns <= points);
+    if (raw.at("kind") == "signal") {
+      object.state = raw.at("state").get<std::string>();
+      object.state_score = raw.at("state_score").get<double>();
+      Require(object.state_score >= 0 && object.state_score <= 1 &&
+              (object.state == "unknown" || object.state == "red" || object.state == "green" || object.state == "yellow"));
+    } else Require(raw.at("kind") == "sign");
+    if (raw.contains("range_m")) {
+      object.range = raw.at("range_m").get<double>();
+      object.cluster = raw.at("cluster").get<std::size_t>();
+      object.position = raw.at("ego_xyz").get<std::array<double, 3>>();
+      const auto& [forward, left, height] = object.position;
+      Require(object.range > 0 && object.range < 85 && object.cluster >= 3 && object.cluster <= object.returns &&
+              height >= .45 && height <= 10. && std::abs(std::hypot(forward, left)-object.range) < .001);
+    }
+    layer.objects.push_back(std::move(object));
+  }
+  std::size_t marked = 0;
+  for (const auto& raw : data.at("markings")) {
+    RoadPaint paint;
+    paint.returns = raw.at("returns").get<std::size_t>();
+    paint.outline = raw.at("outline").get<decltype(paint.outline)>();
+    paint.matches = raw.at("matches").get<decltype(paint.matches)>();
+    Require(paint.returns <= points - marked && paint.matches.size() <= std::min<std::size_t>(256, paint.returns) &&
+            paint.outline.size() >= 3 && paint.outline.size() <= 512);
+    marked += paint.returns;
+    for (const auto& p : paint.outline) Require(inside(p[0], p[1]));
+    for (const auto& p : paint.matches)
+      Require(inside(p[0], p[1]) && p[2] >= 2 && p[2] <= 44 && std::abs(p[3]) <= 9);
+    layer.paint.push_back(std::move(paint));
+  }
+  return layer;
+}
+
+std::string LastMessage(std::string text)
+{
+  const auto end = text.find_last_not_of("\r\n");
+  if (end == std::string::npos) return {};
+  const auto first = text.find_last_of("\r\n", end) + 1;
+  return text.substr(first, end - first + 1);
+}
+}
+
+void DrivingRoadReview::Reset()
+{
+  worker_.Cancel();
+  loaded_.reset();
+  layer_ = {};
+  folder_.clear();
+  channel_.clear();
+  signal_frames_.clear();
+  sign_frames_.clear();
+  status_.clear();
+  enabled_ = false;
+}
+
+void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& root, std::size_t index, std::string_view channel)
+{
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto folder = root / "road-review" / (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+  if (!fs::create_directories(folder)) throw std::runtime_error("Could not create the road review folder.");
+  const auto models = root / "road-models";
+  std::vector<std::string> args{PythonExecutable().u8string(), "-u", (ToolsDirectory() / "driving_road.py").u8string(),
+      scene.recording->manifest.u8string(), "--scene", scene.scene, "--camera", std::string(channel),
+      "--first", std::to_string(index), "--output", folder.u8string(), "--models", models.u8string(),
+      "--cache", (root / "driving-inference").u8string(), "--download-models"};
+  worker_.StartCommand(args, folder / "run.log");
+  folder_ = folder;
+  channel_ = channel;
+  status_ = "Starting road review…";
+  loaded_.reset();
+  layer_ = {};
+  signal_frames_.clear();
+  sign_frames_.clear();
+}
+
+void DrivingRoadReview::Poll()
+{
+  if (!worker_.Running()) return;
+  const bool stopped = worker_.Stopping();
+  worker_.Poll();
+  if (folder_.empty()) return;
+  const auto message = LastMessage(worker_.LogTail(500));
+  if (worker_.Running()) {
+    if (message.rfind("Road review ", 0) == 0 || message.rfind("Preparing ", 0) == 0) status_ = message;
+  } else if (stopped) status_ = "Road review stopped";
+  else if (worker_.ExitCode() != 0) status_ = message.empty() ? "Road review failed" : message;
+  else {
+    const auto report = Read(folder_ / "report.json");
+    Require(report.at("type") == "RoadReview" && report.at("schema_version") == 1 && report.at("camera") == channel_);
+    for (const auto& row : report.at("events")) {
+      for (const auto& kind : row.at("kinds")) {
+        if (kind == "signal") signal_frames_.push_back(row.at("index").get<std::size_t>());
+        if (kind == "sign") sign_frames_.push_back(row.at("index").get<std::size_t>());
+      }
+    }
+    status_ = "Road review complete";
+  }
+}
+
+void DrivingRoadReview::Load(const SessionFrame& frame, std::size_t index)
+{
+  if (loaded_ == index) return;
+  loaded_.reset();
+  layer_ = {};
+  const auto path = folder_ / "frames" / (std::to_string(index) + ".json");
+  if (!fs::is_regular_file(path)) return;
+  layer_ = Decode(Read(path), frame, index, channel_);
+  loaded_ = index;
+}
+
+const RoadObservation* DrivingRoadReview::Layer() const
+{
+  return enabled_ && loaded_ && layer_.available ? &layer_ : nullptr;
+}
+
+std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& scene, const fs::path& root,
+                                                        std::size_t cursor, std::string_view channel)
+{
+  SameLineIfFits("Road layers");
+  ImGui::Checkbox("Road layers", &enabled_);
+  ImGui::SetItemTooltip("Show lane markings, traffic light colors and sign candidates for the selected camera.");
+  if (!enabled_) return {};
+  const auto index = scene.frames.at(cursor);
+  const auto& frame = scene.recording->frames.at(index);
+  const bool same = !folder_.empty() && channel_ == channel;
+  const auto models = root / "road-models";
+  const bool setup = !fs::is_regular_file(models / "lane.onnx") || !fs::is_regular_file(models / "road.onnx") ||
+                     !fs::is_regular_file(models / "lamp.onnx");
+  if (worker_.Running()) {
+    if (ImGui::Button("Stop road review")) worker_.Cancel();
+    ImGui::SameLine();
+    ImGui::TextDisabled("%s · %s", channel_.c_str(), status_.c_str());
+  } else {
+    ImGui::BeginDisabled(channel.empty() || !scene.synchronized_frames);
+    if (ImGui::Button(setup ? "Get models & analyze (63 MB)" : same ? "Rerun road review" : "Analyze road"))
+      Start(scene, root, index, channel);
+    ImGui::SetItemTooltip("Analyze this camera across the recording, starting here. Paint is available on forward views.\n"
+                          "Missing model weights are downloaded on first use. No sensor files leave this computer.");
+    ImGui::EndDisabled();
+    if (!same && !worker_.Running()) {
+      SameLineIfFits("Choose a calibrated camera");
+      ImGui::TextDisabled("%s", channel.empty() ? "Choose a calibrated camera" : std::string(channel).c_str());
+    }
+  }
+  if (channel_ != channel || folder_.empty()) {
+    loaded_.reset();
+    layer_ = {};
+    return {};
+  }
+  Load(frame, index);
+  if (!worker_.Running() && status_ != "Road review complete" && !status_.empty())
+    ImGui::TextWrapped("%s", status_.c_str());
+  if (loaded_ && !layer_.available)
+    ImGui::TextDisabled("No synchronized camera for this LiDAR scan.");
+  if (layer_.forward) {
+    SameLineIfFits("Lane paint");
+    ImGui::Checkbox("Lane paint", &paint_);
+    ImGui::SetItemTooltip("Blue contours are image predictions. Bright points are measured at road height.");
+  }
+  SameLineIfFits("Signals");
+  ImGui::Checkbox("Signals", &signals_);
+  ImGui::SetItemTooltip("A color is shown only when the classifier and visible lamp color agree. No lane assignment.");
+  SameLineIfFits("Signs");
+  ImGui::Checkbox("Signs", &signs_);
+  ImGui::SetItemTooltip("Sign candidates only. The detector does not read speed limits or other instructions.");
+  layer_.show_paint = paint_;
+  layer_.show_signals = signals_;
+  layer_.show_signs = signs_;
+  std::optional<std::size_t> jump;
+  const auto next = [&](const char* label, const std::vector<std::size_t>& rows, bool& show) {
+    if (rows.empty()) return;
+    SameLineIfFits(label);
+    if (ImGui::Button(label)) {
+      const auto it = std::upper_bound(rows.begin(), rows.end(), index);
+      const auto target = it == rows.end() ? rows.front() : *it;
+      const auto pos = std::lower_bound(scene.frames.begin(), scene.frames.end(), target);
+      if (pos != scene.frames.end() && *pos == target) {
+        jump = static_cast<std::size_t>(pos - scene.frames.begin());
+        show = true;
+      }
+    }
+    ImGui::SetItemTooltip("%zu frames with detections. Wraps to the first match.", rows.size());
+  };
+  next("Next signal", signal_frames_, signals_);
+  next("Next sign", sign_frames_, signs_);
+  if (jump) { loaded_.reset(); layer_ = {}; }
+  if (loaded_ && layer_.available) {
+    std::size_t returns = 0, lights = 0, ranged = 0;
+    for (const auto& marking : layer_.paint) returns += marking.returns;
+    for (const auto& object : layer_.objects) {
+      lights += object.Signal();
+      ranged += object.cluster > 0;
+    }
+    SameLineIfFits("12 signals · 8 signs · 121 paint hits");
+    ImGui::TextDisabled("%zu signals · %zu signs", lights, layer_.objects.size()-lights);
+    if (layer_.forward) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("· %zu paint hits", returns);
+    }
+    ImGui::SetItemTooltip("This frame has %zu boxes with a compact LiDAR cluster. Other boxes have no range.\n"
+                          "Hover an image box for its evidence. Counts are observations in this frame.", ranged);
+  }
+  return jump;
+}
+}

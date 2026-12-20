@@ -8,6 +8,7 @@
 #include <future>
 
 namespace perception {
+struct RoadObservation;
 class DrivingSensorView {
 public:
   void Select(const SessionFrame& frame, std::string_view preferred = {});
@@ -19,7 +20,7 @@ public:
   bool Loading() const { return request_.has_value(); }
   std::string_view Channel() const { return shown_channel_; }
   void Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-            const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison);
+            const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
   void DrawLayoutControls();
   bool Details() const { return details_; }
   void DrawCalibrationPreview(const SessionFrame& frame);
@@ -37,9 +38,10 @@ private:
   std::uint64_t RequestFrame(CameraFrameLoader& loader, const SessionFrame& frame,
                              const SessionCamera& camera, const PreviewScan& scan = {}) const;
   void DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-                  const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true);
+                  const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
+                  const RoadObservation* road = nullptr);
   void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison);
+               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;

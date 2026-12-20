@@ -1,0 +1,164 @@
+from hashlib import sha256
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import unittest
+from unittest.mock import patch
+
+import cv2
+import numpy as np
+
+from tools import driving_road as road
+from tools import driving_road_models as networks
+from tools.driving_road_geometry import ProjectedScan, fuse, project, region_support, road_surface
+
+
+def setup_camera():
+    # Vehicle forward, left, up -> camera right, down, forward.
+    transform = np.array([[0., -1., 0., 0.], [0., 0., -1., 1.5], [1., 0., 0., 0.], [0., 0., 0., 1.]])
+    camera = dict(T_camera_source=transform, camera_id="front", image_size=[160, 90],
+                  K=np.array([[100., 0., 80.], [0., 100., 45.], [0., 0., 1.]]), timestamp_ns=99)
+    return dict(scene="road", frame="token", index=17, timestamp_ns=100, ego_from_lidar=np.eye(4),
+                cameras=[camera]), camera
+
+
+def boxes():
+    return [dict(kind="sign", score=.82, bounds=[65., 30., 95., 60.])]
+
+
+class RoadNetworkTest(unittest.TestCase):
+    def test_verify_before_installing_or_replacing_model(self):
+        with TemporaryDirectory() as folder:
+            payload = b"fixed"
+            spec = networks.Model("https://example.org/file", len(payload), sha256(payload).hexdigest())
+            with patch.dict(networks.MODELS, lane=spec), patch.object(networks, "urlopen") as fetch:
+                with self.assertRaises(ValueError):
+                    networks.model_path(folder, "lane")
+                fetch.assert_not_called()
+                path = Path(folder) / "lane.onnx"
+                path.write_bytes(b"older")
+                fetch.return_value = BytesIO(b"wrong")
+                with self.assertRaises(ValueError):
+                    networks.model_path(folder, "lane", download=True)
+                self.assertEqual(path.read_bytes(), b"older")
+                fetch.return_value = BytesIO(payload)
+                self.assertEqual(networks.model_path(folder, "lane", download=True).read_bytes(), payload)
+                self.assertEqual(networks.model_path(folder, "lane"), path)
+                self.assertEqual(fetch.call_count, 2)
+
+    def test_letterbox(self):
+        image = np.zeros((90, 160, 3), np.uint8)
+        image[..., 0] = 255
+        tensor, crop = networks.lane_tensor(image)
+        self.assertEqual(tensor.shape, (1, 3, 640, 640))
+        self.assertEqual(tensor.dtype, np.float32)
+        self.assertEqual(crop, (0, 140, 640, 360))
+        self.assertGreater(tensor[0, 0, 140, 0], 2.)
+        self.assertLess(tensor[0, 0, 139, 0], 0.)
+
+    def test_detector_queries_are_clipped_deduplicated_and_rejected_if_invalid(self):
+        scores = np.zeros((1, 300, 2))
+        queries = np.zeros((1, 300, 4))
+        scores[0, :5] = [[.45, .05], [.08, .74], [.95, .08], [.2, .3], [.6, .5]]
+        queries[0, :5] = [[0., .25, .2, .2], [.01, .25, .2, .2], [.8, .6, .1, .2],
+                          [.45, .5, .1, .2], [.3, .6, .001, .001]]
+        hits = networks.decode_objects(scores, queries, (1600, 900))
+        self.assertEqual([h["kind"] for h in hits], ["sign", "signal"])
+        np.testing.assert_allclose(hits[1]["bounds"], [0, 135, 176, 315])
+        scores[0, 0, 0] = np.nan
+        with self.assertRaises(ValueError):
+            networks.decode_objects(scores, queries, (1600, 900))
+
+    def test_simple_lamps_require_agreement_with_visible_color(self):
+        for label, rgb in (("red", [255, 5, 0]), ("yellow", [255, 190, 0]), ("green", [0, 220, 110])):
+            color = np.full((28, 12, 3), rgb, dtype=np.uint8)
+            probs = np.zeros((1, len(networks.LAMP_CLASSES)))
+            probs[0, networks.LAMP_CLASSES.index(label)] = .94
+            probs[0, 6] = .06
+            self.assertEqual(networks.lamp_state(probs, color), (label, .94))
+            for wrong in (color // 5, 255 - color, color[:7]):
+                self.assertEqual(networks.lamp_state(probs, wrong)[0], "unknown")
+            probs = np.roll(probs, 1, axis=1)
+            self.assertEqual(networks.lamp_state(probs, color)[0], "unknown")
+            with self.assertRaises(ValueError):
+                networks.lamp_state(probs * 1.2, color)
+
+
+class RoadGeometryTest(unittest.TestCase):
+    def test_projection_and_axis(self):
+        frame, camera = setup_camera()
+        camera["T_camera_source"][0, 3] = .1
+        points = np.array([[10., 2., .5], [-2., 0., 2.], [1., 20., .1]])
+        scan = project(points, frame, camera)
+        np.testing.assert_allclose(scan.pixels, [[61., 55.]])
+        np.testing.assert_allclose(scan.xyz, points[:1])
+        self.assertTrue(road.forward(frame, camera))
+        camera["T_camera_source"][2, 0] = -1.
+        self.assertFalse(road.forward(frame, camera))
+
+    def test_compact_cluster_only(self):
+        def support(x, z):
+            pts = np.column_stack([x, np.zeros(len(x)), z])
+            return region_support(boxes()[0], ProjectedScan(np.tile([80, 45], (len(x), 1)), pts, (160, 90)))
+
+        hit = support([12., 12.1, 11.9, 28.], [1., 1.1, 1.2, 2.])
+        self.assertEqual((hit["cluster"], hit["returns"], hit["range_m"]), (3, 4, 12.))
+        for x, z in (([12., 12.2], [1., 1.2]), ([11., 11., 22., 22.], [1., 1.2, 1., 1.2]),
+                     ([10.]*3, [.2, .3, .4]), ([10.]*3, [1., 1., 1.])):
+            self.assertNotIn("range_m", support(x, z))
+
+    def test_ground_and_mask_alignment(self):
+        xyz = np.array([[10., y, .04] for y in np.arange(10)/4] + [[10., 0., 1.3], [30., 1., .1]])
+        surface = road_surface(xyz, np.ones(len(xyz), dtype=bool))
+        self.assertEqual(surface.tolist(), [True]*10+[False]*2)
+        pixels = np.array([[80., 60.]]*5 + [[40., 60.]]*5 + [[80., 55.], [80., 52.]])
+        scan = ProjectedScan(pixels, xyz, (160, 90))
+        lane = np.zeros((45, 80), np.uint8)
+        lane[23:40, 39:42] = 1
+        layer = fuse(scan, [], (np.ones_like(lane), lane))
+        self.assertEqual(len(layer["markings"]), 1)
+        mark = layer["markings"][0]
+        self.assertEqual(mark["returns"], 5)
+        self.assertEqual(mark["matches"][0], [80., 60., 10., 0.])
+        self.assertEqual(fuse(scan, [], None)["markings"], [])
+
+    def test_round_trip_packed_masks_with_padding(self):
+        layers = np.arange(30, dtype=np.uint8).reshape(2, 3, 5) % 2
+        packed = road.encode(boxes(), layers)
+        hits, masks = road.decode(packed)
+        self.assertEqual(hits, boxes())
+        np.testing.assert_array_equal(masks, layers)
+        self.assertEqual(road.decode(road.encode([], None)), ([], None))
+        for shape in ([1, 1], [640, 640], [641, 1], [-1, 2]):
+            with self.assertRaises(ValueError):
+                road.decode(dict(packed, shape=shape))
+
+    def test_image_cache_does_not_reuse_lidar_or_calibration(self):
+        frame, camera = setup_camera()
+        with TemporaryDirectory() as folder, patch.object(road, "read_points") as read:
+            cache = road.InferenceCache(Path(folder))
+            camera["image"] = Path(folder) / "frame.png"
+            self.assertTrue(cv2.imwrite(str(camera["image"]), np.zeros((90, 160, 3), np.uint8)))
+            read.return_value = np.array([[10., 0., z] for z in (1.4, 1.5, 1.6)])
+            calls = []
+
+            def infer(image, *, lanes):
+                calls.append(lanes)
+                return boxes(), None
+
+            def run():
+                return road.analyze(frame, "front", cache, infer, {"model": "test"})
+
+            first = run()
+            self.assertFalse(first["cached"])
+            self.assertEqual(first["objects"][0]["range_m"], 10.)
+            camera["T_camera_source"][0, 3] = 5.
+            repeat = run()
+            self.assertTrue(repeat["cached"])
+            self.assertNotIn("range_m", repeat["objects"][0])
+            self.assertEqual(read.call_count, 2)
+            frame["cameras"].clear()
+            missing = run()
+            self.assertFalse(missing["available"])
+            self.assertEqual(missing["objects"], [])
+            self.assertEqual(calls, [True])

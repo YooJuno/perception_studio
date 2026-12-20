@@ -1,0 +1,53 @@
+#pragma once
+
+#include "driving_data_catalog.hpp"
+
+#include <lidar_viewer/training_job.hpp>
+#include <array>
+#include <optional>
+#include <string_view>
+
+namespace perception {
+struct RoadObject {
+  std::string state;
+  std::array<double, 4> bounds{};
+  double score{}, state_score{}, range{};
+  std::size_t returns{}, cluster{};
+  std::array<double, 3> position{};
+  bool Signal() const { return !state.empty(); }
+};
+
+struct RoadPaint {
+  std::vector<std::array<double, 2>> outline;
+  // Observed u, v, forward, left in the original camera and LiDAR-time ego frames.
+  std::vector<std::array<double, 4>> matches;
+  std::size_t returns{};
+};
+
+struct RoadObservation {
+  std::string channel;
+  std::vector<RoadPaint> paint;
+  std::vector<RoadObject> objects;
+  bool available{}, forward{}, show_paint{}, show_signals{}, show_signs{};
+};
+
+class DrivingRoadReview {
+public:
+  void Reset();
+  void Poll();
+  std::optional<std::size_t> Controls(const DrivingSceneData& scene, const std::filesystem::path& root,
+                                      std::size_t cursor, std::string_view channel);
+  const RoadObservation* Layer() const;
+
+private:
+  void Start(const DrivingSceneData& scene, const std::filesystem::path& root, std::size_t index, std::string_view channel);
+  void Load(const SessionFrame& frame, std::size_t index);
+  lidar_viewer::TrainingJob worker_;
+  std::filesystem::path folder_;
+  std::string channel_, status_;
+  std::vector<std::size_t> signal_frames_, sign_frames_;
+  std::optional<std::size_t> loaded_;
+  RoadObservation layer_;
+  bool enabled_{}, signs_ = true, signals_ = true, paint_ = true;
+};
+}

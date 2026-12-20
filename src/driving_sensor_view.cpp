@@ -1,4 +1,5 @@
 #include "driving_sensor_view.hpp"
+#include "driving_road_review.hpp"
 
 #include "perception/lidar_session.hpp"
 #include "session_labels.hpp"
@@ -24,6 +25,18 @@ constexpr ImU32 Frustum = IM_COL32(194, 161, 255, 255);
 constexpr ImU32 Reference = IM_COL32(245, 248, 252, 150);
 constexpr ImU32 DetailColor = IM_COL32(255, 187, 91, 255);
 constexpr ImU32 Comparison = IM_COL32(250, 111, 201, 245);
+
+constexpr ImU32 Paint = IM_COL32(83, 192, 255, 225);
+constexpr ImU32 PaintHit = IM_COL32(222, 250, 255, 255);
+
+ImU32 RoadColor(const RoadObject& object)
+{
+  if (!object.Signal()) return IM_COL32(200, 168, 255, 255);
+  if (object.state == "red") return IM_COL32(255, 108, 108, 255);
+  if (object.state == "yellow") return IM_COL32(255, 216, 81, 255);
+  if (object.state == "green") return IM_COL32(109, 245, 161, 255);
+  return IM_COL32(217, 226, 235, 255);
+}
 
 void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
 {
@@ -273,7 +286,7 @@ void DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame)
 }
 
 void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-                                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls)
+                                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls, const RoadObservation* road)
 {
   ProjectedView focus;
   if (controls && !selected.empty() && prediction) {
@@ -421,6 +434,51 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       draw->AddRectFilled({p.x - radius, p.y - radius}, {p.x + radius, p.y + radius}, color);
     }
   }
+  if (road && road->channel == shown_channel_ && follow_id_.empty()) {
+    if (road->show_paint) {
+      std::vector<ImVec2> poly;
+      for (const auto& mark : road->paint) {
+        poly.clear();
+        for (const auto& p : mark.outline) poly.push_back(screen(p[0], p[1]));
+        draw->AddPolyline(poly.data(), static_cast<int>(poly.size()), Paint, ImDrawFlags_Closed, 1.4f);
+        if (!mount_only_) for (const auto& point : mark.matches)
+          draw->AddCircleFilled(screen(point[0], point[1]), 1.8f, PaintHit, 6);
+      }
+    }
+    std::vector<ImVec2> labels;
+    for (const auto& hit : road->objects) {
+      if (hit.Signal() ? !road->show_signals : !road->show_signs) continue;
+      const auto a = screen(hit.bounds[0], hit.bounds[1]), b = screen(hit.bounds[2], hit.bounds[3]);
+      if (b.x < low.x || b.y < low.y || a.x > high.x || a.y > high.y) continue;
+      const auto color = RoadColor(hit);
+      const bool hovered = ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(a, b);
+      draw->AddRect(a, b, color, 2.f, 0, hovered ? 2.8f : 1.8f);
+      const char* title = !hit.Signal() ? "Sign ?" : hit.state == "unknown" ? "Signal ?" : hit.state.c_str();
+      char text[64];
+      if (hit.cluster && !mount_only_) std::snprintf(text, sizeof(text), "%s · %.1f m", title, hit.range);
+      else std::snprintf(text, sizeof(text), "%s", title);
+      const auto size = ImGui::CalcTextSize(text);
+      const ImVec2 pos{std::clamp(a.x, low.x, std::max(low.x, high.x-size.x-6.f)), std::max(low.y, a.y-size.y-5.f)};
+      if (hovered || std::none_of(labels.begin(), labels.end(), [&](ImVec2 other) {
+            return std::abs(other.x-pos.x) < 85.f && std::abs(other.y-pos.y) < size.y+4.f;
+          })) {
+        labels.push_back(pos);
+        draw->AddRectFilled(pos, {pos.x+size.x+6.f, pos.y+size.y+4.f}, IM_COL32(10, 20, 35, 230), 2.f);
+        draw->AddText({pos.x+3.f, pos.y+2.f}, color, text);
+      }
+      if (hovered && ImGui::BeginTooltip()) {
+        ImGui::Text("%s · %.0f%%", hit.Signal() ? "Light candidate" : "Sign candidate", 100. * hit.score);
+        if (hit.Signal()) {
+          if (hit.state == "unknown") ImGui::TextUnformatted("Lamp color unconfirmed");
+          else ImGui::Text("Lamp: %s · %.0f%%", hit.state.c_str(), hit.state_score*100.);
+        } else ImGui::TextUnformatted("Sign type not classified");
+        if (mount_only_) ImGui::TextDisabled("Return to motion alignment for range.");
+        else if (hit.cluster) ImGui::Text("Box range · %.1f m · %zu of %zu returns", hit.range, hit.cluster, hit.returns);
+        else ImGui::TextDisabled("Camera only · %zu returns in box", hit.returns);
+        ImGui::EndTooltip();
+      }
+    }
+  }
   const ReviewCamera calibrated{camera, *camera.geometry, "recording"};
   if (reference) {
     for (const auto& label : *reference) {
@@ -525,7 +583,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
 }
 
 void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-                                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison)
+                                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road)
 {
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("LiDAR top view");
@@ -640,6 +698,20 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       if (!visible(forward, left)) continue;
       const auto p = screen(forward, left);
       draw->AddRectFilled(p, {p.x + 1.f, p.y + 1.f}, IM_COL32(156, 184, 206, 100));
+    }
+  }
+  if (road && road->channel == shown_channel_ && !mount_only_ && follow_id_.empty()) {
+    if (road->show_paint) {
+      for (const auto& mark : road->paint) for (const auto& p : mark.matches)
+        if (visible(p[2], p[3])) draw->AddCircleFilled(screen(p[2], p[3]), 2.2f, Paint, 7);
+    }
+    for (const auto& hit : road->objects) {
+      if (!hit.cluster || (hit.Signal() ? !road->show_signals : !road->show_signs)) continue;
+      const auto& p = hit.position;
+      if (!visible(p[0], p[1])) continue;
+      const auto point = screen(p[0], p[1]);
+      draw->AddCircleFilled(point, 4.f, RoadColor(hit));
+      draw->AddText({point.x+5.f, point.y-8.f}, RoadColor(hit), hit.Signal() ? "Light" : "Sign ?");
     }
   }
   draw->AddTriangleFilled({center.x, center.y - 10}, {center.x - 5, center.y + 5}, {center.x + 5, center.y + 5}, IM_COL32_WHITE);
@@ -1024,7 +1096,7 @@ void DrivingSensorView::DrawLayoutControls()
 }
 
 void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison)
+                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road)
 {
   // Display a filtered track only during explicit inspection. Keep model
   // outputs and object counts unchanged for evaluation and comparisons.
@@ -1048,13 +1120,13 @@ void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x >= 800.f && layout_ != 0) {
     ImGui::BeginChild("##FocusedSensor", {0.f, 0.f}, ImGuiChildFlags_Borders);
-    if (layout_ == 1) DrawCamera(frame, prediction, selected, reference, comparison);
-    else DrawMap(frame, prediction, selected, reference, comparison);
+    if (layout_ == 1) DrawCamera(frame, prediction, selected, reference, comparison, true, road);
+    else DrawMap(frame, prediction, selected, reference, comparison, road);
     ImGui::EndChild();
   } else if (area.x >= 800.f) {
     const float camera_width = std::max(area.x * .61f, area.x - 540.f);
     ImGui::BeginChild("##DrivingCamera", {camera_width, 0.f}, ImGuiChildFlags_Borders);
-    DrawCamera(frame, prediction, selected, reference, comparison);
+    DrawCamera(frame, prediction, selected, reference, comparison, true, road);
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginGroup();
@@ -1062,7 +1134,7 @@ void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult
     // Keep room for the selection and several rows without resizing on every click.
     const float map_height = area.y * (details_ ? .48f : .58f);
     ImGui::BeginChild("##DrivingTop", {0.f, objects ? map_height : 0.f}, ImGuiChildFlags_Borders);
-    DrawMap(frame, prediction, selected, reference, comparison);
+    DrawMap(frame, prediction, selected, reference, comparison, road);
     ImGui::EndChild();
     if (objects) {
       ImGui::BeginChild("##DrivingList", {0.f, 0.f}, ImGuiChildFlags_Borders);
@@ -1071,8 +1143,8 @@ void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult
     }
     ImGui::EndGroup();
   } else if (ImGui::BeginTabBar("##SensorViews")) {
-    if (ImGui::BeginTabItem("Camera")) { DrawCamera(frame, prediction, selected, reference, comparison); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("LiDAR")) { DrawMap(frame, prediction, selected, reference, comparison); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("Camera")) { DrawCamera(frame, prediction, selected, reference, comparison, true, road); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("LiDAR")) { DrawMap(frame, prediction, selected, reference, comparison, road); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Objects")) { DrawObjects(frame, prediction, selected); ImGui::EndTabItem(); }
     ImGui::EndTabBar();
   }
