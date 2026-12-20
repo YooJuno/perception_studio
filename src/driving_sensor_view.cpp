@@ -273,11 +273,12 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   SameLineIfFits("LiDAR on image");
   bool reload = ImGui::Checkbox("LiDAR on image", &image_points_) && image_points_;
   ImGui::SetItemTooltip("Show projected LiDAR returns. Colors encode range from the LiDAR origin.");
-  if (controls) {
+  if (controls && (prediction || !image_boxes_)) {
     SameLineIfFits("Model boxes");
     ImGui::Checkbox("Model boxes", &image_boxes_);
   }
-  if (image_points_) {
+  if (reload && controls && !details_ && !mount_only_) Select(frame);
+  if (image_points_ && (!controls || details_ || mount_only_)) {
     const bool mount_available = MountCalibration(frame, camera) != nullptr;
     SameLineIfFits("Mount TF only");
     ImGui::BeginDisabled(!mount_available);
@@ -635,23 +636,44 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
   ImGui::EndTable();
 }
 
+void DrivingSensorView::DrawLayoutControls()
+{
+  if (ImGui::GetWindowWidth() >= 800.f) {
+    SameLineIfFits("Camera only    ");
+    ImGui::SetNextItemWidth(148.f);
+    ImGui::Combo("##PanelLayout", &layout_, "Split view\0Camera only\0Top view only\0");
+    ImGui::SetItemTooltip("Change the view without moving the playback cursor");
+  }
+  SameLineIfFits("Details");
+  ImGui::Checkbox("Details", &details_);
+  ImGui::SetItemTooltip("Show reference labels, timing and projection controls");
+}
+
 void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison)
 {
   const auto area = ImGui::GetContentRegionAvail();
-  if (area.x >= 800.f) {
-    const float camera_width = std::max(area.x * .61f, area.x - 500.f);
+  if (area.x >= 800.f && layout_ != 0) {
+    ImGui::BeginChild("##FocusedSensor", {0.f, 0.f}, ImGuiChildFlags_Borders);
+    if (layout_ == 1) DrawCamera(frame, prediction, selected, reference, comparison);
+    else DrawMap(frame, prediction, selected, reference, comparison);
+    ImGui::EndChild();
+  } else if (area.x >= 800.f) {
+    const float camera_width = std::max(area.x * .61f, area.x - 540.f);
     ImGui::BeginChild("##DrivingCamera", {camera_width, 0.f}, ImGuiChildFlags_Borders);
     DrawCamera(frame, prediction, selected, reference, comparison);
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginGroup();
-    ImGui::BeginChild("##DrivingTop", {0.f, std::max(1.f, area.y * .58f)}, ImGuiChildFlags_Borders);
+    const bool objects = prediction && area.y > 260.f;
+    ImGui::BeginChild("##DrivingTop", {0.f, objects ? area.y * .58f : 0.f}, ImGuiChildFlags_Borders);
     DrawMap(frame, prediction, selected, reference, comparison);
     ImGui::EndChild();
-    ImGui::BeginChild("##DrivingList", {0.f, 0.f}, ImGuiChildFlags_Borders);
-    DrawObjects(frame, prediction, selected);
-    ImGui::EndChild();
+    if (objects) {
+      ImGui::BeginChild("##DrivingList", {0.f, 0.f}, ImGuiChildFlags_Borders);
+      DrawObjects(frame, prediction, selected);
+      ImGui::EndChild();
+    }
     ImGui::EndGroup();
   } else if (ImGui::BeginTabBar("##SensorViews")) {
     if (ImGui::BeginTabItem("Camera")) { DrawCamera(frame, prediction, selected, reference, comparison); ImGui::EndTabItem(); }

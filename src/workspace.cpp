@@ -3,6 +3,7 @@
 #include "perception/session.hpp"
 #include "camera_lidar_preview.hpp"
 #include "driving_studio_ui.hpp"
+#include "failure_review.hpp"
 #include "navsim_review_ui.hpp"
 #include "surround_tracking_ui.hpp"
 #include "occtrack360_ui.hpp"
@@ -138,11 +139,17 @@ bool BeginWorkspacePage(std::string_view name)
   ImGui::PushID(name.data(), name.data() + name.size());
   const bool escape = ImGui::IsKeyPressed(ImGuiKey_Escape, false) && !ImGui::GetIO().WantTextInput &&
                       !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup);
-  if (ImGui::SmallButton("Back") || escape) CloseWorkspacePage();
-  ImGui::SetItemTooltip("Previous workspace page (Esc)");
-  ImGui::SameLine();
-  ImGui::TextUnformatted(name.data(), name.data() + name.size());
-  ImGui::Separator();
+  if (name != "Driving perception") {
+    if (ImGui::SmallButton("Back") || escape) CloseWorkspacePage();
+    ImGui::SetItemTooltip("Previous workspace page (Esc)");
+    ImGui::SameLine();
+    if (!page_history.empty() && ImGui::GetContentRegionAvail().x > 490.f) {
+      ImGui::TextDisabled("%s   /", page_history.back().name.c_str());
+      ImGui::SameLine();
+    }
+    ImGui::TextUnformatted(name.data(), name.data() + name.size());
+    ImGui::Separator();
+  }
   ImGui::BeginChild("##Workspace page", {0.f, 0.f}, ImGuiChildFlags_None);
   return true;
 }
@@ -196,17 +203,20 @@ void ApplyWorkspaceControlStyle(ImGuiStyle& style, Workspace workspace)
     style.FramePadding.y = std::max(8.f, style.FramePadding.y);
     style.ItemInnerSpacing.x = std::max(6.f, style.ItemInnerSpacing.x);
   }
-  style.FrameBorderSize = 1.f;
+  style.FrameBorderSize = 0.f;
+  style.FrameRounding = 3.f;
+  style.ChildRounding = 3.f;
+  style.TabRounding = 2.f;
   style.DisabledAlpha = .62f;
   auto* colors = style.Colors;
   colors[ImGuiCol_Text] = Color(light ? 0x172635 : 0xEFF5FB);
   colors[ImGuiCol_TextDisabled] = Color(light ? 0x546779 : 0xA7B8CA);
   colors[ImGuiCol_PopupBg] = Color(light ? 0xF2F6F9 : 0x192633);
-  colors[ImGuiCol_Border] = Color(light ? 0x8298AA : 0x56718A);
-  colors[ImGuiCol_Button] = Color(light ? 0xDCE8F1 : 0x2B3F52);
-  colors[ImGuiCol_ButtonHovered] = Color(light ? 0xC6DDEA : 0x3B5870);
+  colors[ImGuiCol_Border] = Color(light ? 0x8298AA : 0x37414D);
+  colors[ImGuiCol_Button] = Color(light ? 0xDCE8F1 : 0x29323D);
+  colors[ImGuiCol_ButtonHovered] = Color(light ? 0xC6DDEA : 0x364655);
   colors[ImGuiCol_ButtonActive] = Color(light ? 0xA9CCDE : 0x225B78);
-  colors[ImGuiCol_FrameBg] = Color(light ? 0xEDF3F7 : 0x1D2F40);
+  colors[ImGuiCol_FrameBg] = Color(light ? 0xEDF3F7 : 0x202A34);
   colors[ImGuiCol_FrameBgHovered] = Color(light ? 0xDDEBF2 : 0x304B62);
   colors[ImGuiCol_FrameBgActive] = Color(light ? 0xCFDFEB : 0x35536C);
   colors[ImGuiCol_Header] = Color(light ? 0xCFDFEB : 0x2F4B61);
@@ -215,6 +225,10 @@ void ApplyWorkspaceControlStyle(ImGuiStyle& style, Workspace workspace)
   colors[ImGuiCol_CheckMark] = Color(light ? 0x146281 : 0x65CCE8);
   colors[ImGuiCol_SliderGrab] = colors[ImGuiCol_CheckMark];
   colors[ImGuiCol_SliderGrabActive] = Color(light ? 0x0C4A65 : 0x9DE9FB);
+  colors[ImGuiCol_Tab] = colors[ImGuiCol_WindowBg];
+  colors[ImGuiCol_TabHovered] = colors[ImGuiCol_ButtonHovered];
+  colors[ImGuiCol_TabSelected] = colors[ImGuiCol_Button];
+  colors[ImGuiCol_TabSelectedOverline] = colors[ImGuiCol_CheckMark];
   colors[ImGuiCol_NavHighlight] = Color(light ? 0x135876 : 0x8DE5FA);
   colors[ImGuiCol_PlotHistogram] = Color(light ? 0x91CEDD : 0x176A86);
 }
@@ -341,26 +355,77 @@ bool TakeStudioSessionRequest(Workspace workspace)
 
 void DrawStudioNavigation(StudioView view)
 {
-  const auto button = [](const char* label, bool selected) {
-    return selected ? PrimaryAction(label) : ImGui::Button(label);
+  // The two rendering backends share one navigation bar and one history.
+  const float width = ImGui::GetContentRegionAvail().x;
+  const float unit = ImGui::GetFontSize();
+  const bool native = !WorkspacePageActive();
+  const bool driving = WorkspacePageActive("Driving perception") || WorkspacePageActive("Sensor fault A/B") ||
+    (WorkspacePageActive("Camera + LiDAR") && !page_history.empty() && page_history.back().name == "Sensor fault A/B");
+  const bool reviewing = WorkspacePageActive("Failure review") ||
+    (WorkspacePageActive("Camera + LiDAR") && !page_history.empty() && page_history.back().name == "Failure review");
+  static StudioView last_sensor = StudioView::Camera;
+  if (native && view != StudioView::Mapping) last_sensor = view;
+  const auto tab = [](const char* label, bool selected) {
+    ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.f, 0.f, 0.f, 0.f});
+    if (!selected) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+    const bool clicked = ImGui::Button(label);
+    ImGui::PopStyleColor(selected ? 1 : 2);
+    if (selected) {
+      const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+      ImGui::GetWindowDrawList()->AddLine({lo.x + 5.f, hi.y - 1.f}, {hi.x - 5.f, hi.y - 1.f},
+                                          ImGui::GetColorU32(ImGuiCol_CheckMark), 2.f);
+    }
+    return clicked;
   };
-  const auto tab = [&](const char* label, StudioView target) {
-    SameLineIfFits(label);
-    if (button(label, !WorkspacePageActive() && view == target)) OpenStudioView(target);
-  };
-  if (button("Driving perception", WorkspacePageActive("Driving perception"))) OpenDrivingStudio();
-  tab("Camera", StudioView::Camera);
-  tab("Point clouds", StudioView::PointClouds);
-  tab("Mapping", StudioView::Mapping);
-  SameLineIfFits("Tools");
-  const bool open_tools = button("Tools", WorkspacePageActive("Workspace tools"));
-  ImGui::SetItemTooltip("Search all tools (Ctrl+K)");
-  if (open_tools || (!ImGui::GetIO().WantTextInput && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_K, ImGuiInputFlags_RouteGlobal)))
-    OpenWorkspacePage("Workspace tools");
-  if (ImGui::GetIO().DisplaySize.x >= 770.f) {
-    tab("Samples", StudioView::Samples);
-    ImGui::SetItemTooltip("Review point cloud labels and train models");
+  ImGui::PushID("Studio navigation");
+  if (width > unit * 68.f) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Perception Studio");
+    ImGui::SameLine(0.f, 1.6f * unit);
   }
+  if (tab("Driving", driving) && !WorkspacePageActive("Driving perception")) {
+    ReturnToNativeWorkspace();
+    OpenDrivingStudio();
+  }
+  SameLineIfFits("Sensors");
+  if (tab("Sensors", native && view != StudioView::Mapping)) OpenStudioView(last_sensor);
+  if (native && view != StudioView::Mapping) {
+    // Keep the selector in the fixed-height point-cloud header as well as in Camera.
+    constexpr std::pair<StudioView, const char*> options[] = {
+      {StudioView::Camera, "Camera"}, {StudioView::PointClouds, "Point clouds"},
+      {StudioView::CameraMapping, "Camera mapping"}, {StudioView::Samples, "Samples"},
+      {StudioView::Models, "Models"}, {StudioView::Examples, "Examples"}
+    };
+    const auto selected = std::find_if(std::begin(options), std::end(options),
+                                       [&](const auto& item) { return item.first == view; });
+    ImGui::SameLine(0.f, 2.f);
+    ImGui::SetNextItemWidth(width >= unit * 52.f ? unit * 10.5f : unit * 7.f);
+    if (ImGui::BeginCombo("##SensorView", selected == std::end(options) ? "View" : selected->second)) {
+      for (const auto& [target, label] : options)
+        if (ImGui::Selectable(label, view == target)) OpenStudioView(target);
+      ImGui::EndCombo();
+    }
+  }
+  SameLineIfFits("Mapping");
+  if (tab("Mapping", native && view == StudioView::Mapping)) OpenStudioView(StudioView::Mapping);
+  SameLineIfFits("Review");
+  if (tab("Review", reviewing) && !WorkspacePageActive("Failure review")) OpenFailureReview();
+  ImGui::SetItemTooltip("Open failure review for saved comparisons and detections");
+  const char* tool_label = width >= unit * 48.f ? "Tools    Ctrl+K" : "Tools";
+  const float tool_width = ImGui::CalcTextSize(tool_label).x + 2.f * ImGui::GetStyle().FramePadding.x;
+  const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+  // The point-cloud viewer also places its native help control at the right edge.
+  const float margin = active_backend == Workspace::Lidar ? 12.f * unit : 2.f;
+  if (width > unit * 55.f && right - tool_width - margin > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x)
+    ImGui::SameLine(right - tool_width - margin);
+  else SameLineIfFits(tool_label);
+  const bool tools = tab(tool_label, WorkspacePageActive("Workspace tools"));
+  ImGui::SetItemTooltip("Find tools, examples, labels and training (Ctrl+K)");
+  if (tools || (!ImGui::GetIO().WantTextInput && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_K, ImGuiInputFlags_RouteGlobal))) {
+    if (WorkspacePageActive("Workspace tools")) CloseWorkspacePage();
+    else OpenWorkspacePage("Workspace tools");
+  }
+  ImGui::PopID();
   if (!view_error.empty()) {
     ImGui::SameLine();
     if (ImGui::SmallButton("Dismiss")) view_error.clear();

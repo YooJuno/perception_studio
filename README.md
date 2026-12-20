@@ -9,21 +9,22 @@
 - **3D Machine Vision**의 Hand–eye 보정, RGB-D 객체 점군 추출, CAD 기반 6D 자세와 로봇 기준 좌표
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
-상단 **Driving perception**, **Camera**, **Point clouds**, **Mapping**, **Tools**를 한 창에서 바로 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Driving perception → Data → Open recording** 또는 **Tools → Open prepared recording**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+상단 **Driving**은 주행 분석, **Sensors**는 카메라·점군, **Mapping**은 지도, **Review**는 실패 검수를 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Driving → Data → Open recording** 또는 **Tools → Open prepared recording**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
 
 ### 작업별 메뉴
 
-**Tools** 또는 **Ctrl+K**에서 카메라와 LiDAR 도구를 함께 검색한다. 검색 결과를 선택하면 메인 화면에 열리며 **Back**으로 이전 도구에 돌아간다. 현재 녹화에서 실행할 수 있는 파일·프레임 관련 명령은 **More tool commands**에 있다.
+**Tools** 또는 **Ctrl+K**를 열어 왼쪽에서 작업을 선택한다. 검색어를 입력하면 전체 분류에서 도구 이름과 설명을 찾는다. **Back** 또는 **Esc**로 이전 페이지에 돌아간다. 녹화 관련 추가 명령은 **Recordings → Recording commands**에 있다.
 
-| 작업 | Tools 메뉴 |
+| 분류 | 할 수 있는 작업 |
 | --- | --- |
-| 예제 열기·가져오기 | Examples, Open prepared recording, Argoverse 2 Sensor, nuScenes Mini |
-| 주변 카메라·LiDAR 추적, 도로 분할, 주차 인식, 차량 운동 | Surround tracking |
-| 카메라 투영·시각 동기화 검사 | Camera and LiDAR preview, Session quality |
-| 재방문 검색·루프 승인·궤적 평가 | Align scans and find revisits, Loop review, Evaluate trajectories |
-| 씬 검출·3D 박스 수정 | Scene processing, Review 3D labels |
-| 추적 ID 검수·정적 지도와 객체 분리 | Track review, Tracking evaluation, Static map benchmark |
-| 주행 정책·VLA 평가, 점유·벡터 지도 검수 | Closed-loop driving, Driving action review, Occupancy review, Vector map review |
+| Recordings | 녹화·파일 열기, 센서 연결, 예제와 공개 데이터셋 준비 |
+| Detection & tracking | 영상과 점군의 투영 확인, 씬 처리, 서라운드 추적 |
+| Testing & review | 센서 장애 A/B, 실패 프레임, 동기화 품질, 추적 ID와 성능 평가 |
+| Maps & odometry | 카메라·LiDAR 정합, 장소 재방문과 루프 검수, 정적 지도 |
+| Trajectories | 차량 궤적 평가, 저장한 보고서 확인, 폐루프 주행 |
+| Labels & training | 3D 박스 편집, 점군 학습 샘플, 카메라 모델과 주행 계획 학습 |
+| Research | 산업용 3D 비전, 점유 예측, 벡터 지도, 공간 추론과 주행 행동 |
+| Settings | 화면 배율, 외관과 패널 너비 설정 |
 
 녹화가 필요한 도구는 준비된 세션을 열면 사용할 수 있다. 부품 자세 추정과 로봇 파지 검수는 **Tools → 3D machine vision**에서 연다.
 
@@ -47,9 +48,9 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 ## 주행 인지 작업공간
 
-앱을 실행하면 **Driving perception → Data**가 열린다. **Play example**로 설치된 공개 녹화를 바로 재생하고, **Resume last recording**으로 이전 프레임에서 다시 시작한다. **Open recording**에서 보유한 `frames.jsonl`을 추가하고, **Public datasets**에서 다른 공개 녹화를 받는다. 녹화는 데이터셋, 분할, 센서, 공식 3D 주석, 자차 자세, HD 지도, 객체 클래스 기준으로 찾을 수 있다.
+앱을 실행하면 **Driving → Data**가 열린다. **Play example**로 설치된 공개 녹화를 바로 재생하고, **Resume last recording**으로 이전 프레임에서 다시 시작한다. **Open recording**에서 보유한 `frames.jsonl`을 추가하고, **Public datasets**에서 다른 공개 녹화를 받는다. 녹화는 데이터셋, 분할, 센서, 공식 3D 주석, 자차 자세, HD 지도, 객체 클래스 기준으로 찾을 수 있다.
 
-**Perception**의 하단에서 재생, 프레임 이동, 배속을 조작한다. 연속 재생 중에는 다음 카메라 영상과 LiDAR 스캔을 백그라운드에서 미리 준비한다.
+**Perception**에서 **Split view**, **Camera only**, **Top view only**로 화면을 바꾼다. **Details**는 참조 라벨과 투영 설정을 표시한다. 하단에서 재생, 프레임 이동, 배속을 조작한다. 연속 재생 중에는 다음 카메라 영상과 LiDAR 스캔을 백그라운드에서 미리 준비한다.
 
 | 공개 녹화 | 검증한 범위 |
 | --- | --- |
@@ -85,7 +86,7 @@ scene="scene-0103"
 
 ### 녹화 기반 센서 장애 A/B와 실패 프레임 검수
 
-라벨이 있는 nuScenes 녹화를 열고 **Driving perception → Perception → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
+라벨이 있는 nuScenes 녹화를 열고 **Driving → Perception → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
 
 [3D 융합, 비동기 추적, nuScenes 평가와 Autoware 데이터 교환](docs/fusion-replay.md)
 

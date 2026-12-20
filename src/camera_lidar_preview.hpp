@@ -17,10 +17,9 @@ void OpenCameraLidarTimingReview(std::shared_ptr<const PreparedSession> session,
                                  std::string_view camera);
 void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std::size_t frame_index,
                            const std::filesystem::path& predictions, bool show_reference,
-                           std::function<void()> return_to_queue, std::function<void()> edit_labels = {},
+                           std::function<void()> edit_labels = {},
                            std::string_view preferred_camera = {}, std::string_view notice = {},
-                           const std::filesystem::path& baseline = {},
-                           std::string_view back_label = "Back to failure review");
+                           const std::filesystem::path& baseline = {});
 void DrawCameraLidarPreview(const std::filesystem::path& reports_root);
 void ReleaseCameraLidarPreviewImages();
 }

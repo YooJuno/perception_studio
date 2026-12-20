@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <cstdlib>
 #include <fstream>
+#include <map>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -113,16 +114,70 @@ void DrawPredictionFile(const char* label, bool fusion)
   }
 }
 
-void ViewTracks(const char* mode, const char* label)
+void ViewTracks(const char* mode, const char* label, std::size_t position)
 {
   const bool nominal = std::string_view(mode) == "normal";
-  const auto frame = dialog.indices.at(dialog.result.at("first_frame").get<std::size_t>() - 1);
+  const auto frame = dialog.indices.at(position);
   const auto camera = dialog.result.at("camera").get<std::string>();
   const auto root = dialog.report.parent_path();
   const auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
-  OpenFailureCameraLidar(dialog.session, frame, root / mode, false, [] { dialog.show = true; }, {},
-                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"),
-                         "Back to comparison");
+  OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
+                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"));
+}
+
+void DrawRegressionTimeline()
+{
+  using Counts = std::map<std::string, std::size_t>;
+  std::map<std::pair<std::string, std::string>, Counts> rows;
+  for (const auto& event : dialog.result.at("cases")) {
+    auto& counts = rows[{event.at("mode").get<std::string>(), event.at("frame").get<std::string>()}];
+    counts[event.at("kind").get<std::string>()] = event.at("fault").get<std::size_t>() - event.at("normal").get<std::size_t>();
+  }
+  ImGui::SeparatorText("Regressions by frame");
+  ImGui::TextDisabled("Select a mark to compare tracks at that frame.");
+  if (!ImGui::BeginTable("##RegressionGrid", 2, ImGuiTableFlags_SizingStretchProp)) return;
+  ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed, 80.f);
+  ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch);
+  for (const auto& [mode, label] : {std::pair{"normal","Fusion"}, {"dropout","Dropout"}, {"yaw","Yaw"}, {"delay","Delay"}}) {
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(label);
+    ImGui::TableNextColumn();
+    const auto start = ImGui::GetCursorScreenPos();
+    const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
+    const float step = width / dialog.frames;
+    const float height = ImGui::GetTextLineHeight() + 3.f;
+    ImGui::InvisibleButton(mode, {width, height});
+    auto* draw = ImGui::GetWindowDrawList();
+    const auto hovered = ImGui::IsItemHovered()
+      ? std::clamp(static_cast<int>((ImGui::GetIO().MousePos.x - start.x) / step), 0, dialog.frames - 1) : -1;
+    for (int i = 0; i < dialog.frames; ++i) {
+      const auto& frame = dialog.session->frames.at(dialog.indices.at(i));
+      const auto hit = rows.find({mode, frame.token});
+      const bool in_window = i >= dialog.first - 1 && i < dialog.first + dialog.count - 1;
+      auto color = ImGui::GetColorU32(in_window ? ImGuiCol_HeaderHovered : ImGuiCol_FrameBg);
+      if (hit != rows.end()) color = IM_COL32(242, 168, 75, 255);
+      if (hovered == i) color = ImGui::GetColorU32(ImGuiCol_CheckMark);
+      const float x = start.x + i * step;
+      draw->AddRectFilled({x, start.y}, {x + step - std::min(1.5f, .1f * step), start.y + height}, color, 1.f);
+      if (hovered != i) continue;
+      const bool clicked = ImGui::IsItemClicked();
+      if (ImGui::BeginTooltip()) {
+        ImGui::Text("%s · Frame %d", label, i + 1);
+        if (hit == rows.end()) ImGui::TextDisabled("No increase");
+        else for (const auto& [metric, value] : hit->second) {
+          const char* name = metric == "missed" ? "Missed" : metric == "false_positive" ? "False positives" :
+                             metric == "track_gap" ? "Gaps" : "ID changes";
+          ImGui::Text("%s  +%zu", name, value);
+        }
+        ImGui::EndTooltip();
+      }
+      if (clicked) {
+        try { ViewTracks(mode, label, static_cast<std::size_t>(i)); }
+        catch (const std::exception& problem) { dialog.error = problem.what(); }
+      }
+    }
+  }
+  ImGui::EndTable();
 }
 
 void DrawResults()
@@ -164,7 +219,7 @@ void DrawResults()
       if (std::string_view(key) == "confirmed" || std::string_view(key) == "lidar") continue;
       ImGui::PushID(key);
       if (ImGui::SmallButton("View")) {
-        try { ViewTracks(key, label); }
+        try { ViewTracks(key, label, dialog.first - 1); }
         catch (const std::exception& error) { dialog.error = error.what(); }
       }
       ImGui::PopID();
@@ -175,6 +230,7 @@ void DrawResults()
     ImGui::TextWrapped("Review compares fusion with LiDAR, then each fault with fusion. p95 excludes inference.");
   }
   const auto count = dialog.result.at("cases").size();
+  if (tracked && count) DrawRegressionTimeline();
   if (!count) ImGui::TextDisabled("No frame-level regressions.");
   else {
     ImGui::Text("%zu regressions by frame, input and metric", count);

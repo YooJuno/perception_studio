@@ -1,7 +1,6 @@
 #include "driving_studio_ui.hpp"
 
 #include "camera_lidar_preview.hpp"
-#include "failure_review.hpp"
 #include "sensor_fault_ab_ui.hpp"
 #include "driving_calibration_ui.hpp"
 #include "driving_data_catalog.hpp"
@@ -608,8 +607,9 @@ void DrawComparisonControls(const fs::path& datasets)
 void DrawControls(const fs::path& datasets)
 {
   const auto& scene = *state.scene;
+  ImGui::AlignTextToFramePadding();
   ImGui::Text("%s", scene.title.c_str());
-  SameLineIfFits(scene.dataset.c_str()); ImGui::TextDisabled("%s · %s", scene.dataset.c_str(), scene.split.c_str());
+  ImGui::SetItemTooltip("%s · %s", scene.dataset.c_str(), scene.split.c_str());
   if (const auto& profile = state.calibration.Active()) {
     SameLineIfFits(profile->name.c_str()); ImGui::TextDisabled("TF profile · %s", profile->name.c_str());
   }
@@ -624,7 +624,7 @@ void DrawControls(const fs::path& datasets)
     const auto* action = state.replay.Complete() ? "Analyze again" : "Run perception";
     SameLineIfFits(action);
     ImGui::BeginDisabled(!available || setting_up || state.evaluator.Running());
-    if (ImGui::Button(action)) StartPerception();
+    if (PrimaryAction(action)) StartPerception();
     ImGui::EndDisabled();
   }
   SameLineIfFits("YOLOX-s + CenterPoint");
@@ -658,21 +658,18 @@ void DrawControls(const fs::path& datasets)
   ImGui::EndDisabled();
   const auto index = state.base_scene->frames.at(state.cursor);
   const auto& recording = state.base_scene->recording;
-  SameLineIfFits("Sensor fault A/B");
-  ImGui::BeginDisabled(running || setting_up || !CanRunSensorFaultAB(*recording, index));
-  if (ImGui::Button("Sensor fault A/B")) {
-    state.playing = false;
-    OpenSensorFaultAB(recording, index);
+  if (CanRunSensorFaultAB(*recording, index)) {
+    SameLineIfFits("Sensor fault A/B");
+    ImGui::BeginDisabled(running || setting_up);
+    if (ImGui::Button("Sensor fault A/B")) {
+      state.playing = false;
+      OpenSensorFaultAB(recording, index);
+    }
+    ImGui::SetItemTooltip("Replay dropout, calibration yaw and latency using the original nuScenes calibration");
+    ImGui::EndDisabled();
   }
-  if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("Compare fusion, dropout, calibration yaw and latency on the original labeled nuScenes recording.");
-  ImGui::EndDisabled();
-  SameLineIfFits("Failure review");
-  if (ImGui::Button("Failure review")) {
-    state.playing = false;
-    OpenFailureReview();
-  }
-  if (state.replay.Count()) {
+  state.sensors.DrawLayoutControls();
+  if (state.replay.Count() && (running || state.sensors.Details())) {
     ImGui::TextDisabled("Analyzed %zu / %zu", state.replay.Count(), scene.frames.size());
     if (state.result) {
       SameLineIfFits("frame processing");
@@ -685,7 +682,7 @@ void DrawControls(const fs::path& datasets)
     }
   } else if (running) {
     ImGui::TextDisabled("Analyzing in background · Showing sensor data");
-  } else if (available && !setting_up) {
+  } else if (available && !setting_up && state.sensors.Details()) {
     ImGui::TextDisabled(state.analyze_on_play ? "Ready to analyze" : "Raw sensor playback");
   } else if (!available) {
     ImGui::TextDisabled("Raw playback available · analysis needs synchronized captures and detector calibration.");
@@ -697,7 +694,7 @@ void DrawControls(const fs::path& datasets)
     ImGui::TextWrapped("%s", progress.message.c_str());
     if (ImGui::SmallButton("Cancel model setup")) { state.model_setup_goal.reset(); state.model_setup->Cancel(); }
   }
-  if (scene.official_labels) {
+  if (scene.official_labels && (state.sensors.Details() || state.show_reference)) {
     ImGui::Checkbox("Official 3D labels", &state.show_reference);
     ImGui::SetItemTooltip("Show official reference boxes in white in the current camera and LiDAR top view.");
     if (state.show_reference && !state.reference_checked) {
@@ -712,7 +709,7 @@ void DrawControls(const fs::path& datasets)
     }
     if (state.show_reference && !state.reference) { SameLineIfFits("Unlabeled frame"); ImGui::TextDisabled("Unlabeled frame"); }
   }
-  DrawComparisonControls(datasets);
+  if (state.sensors.Details() || state.comparison_model) DrawComparisonControls(datasets);
 }
 
 void DrawPlaybackTransport()
@@ -1335,7 +1332,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
   } catch (const std::exception& problem) { state.error = problem.what(); }
   if (BeginWorkspacePage("Driving perception")) {
     if (!state.error.empty()) ImGui::TextWrapped("%s", state.error.c_str());
-    if (ImGui::BeginTabBar("##DrivingWorkflow")) {
+    if (ImGui::BeginTabBar("##DrivingWorkflow", ImGuiTabBarFlags_DrawSelectedOverline)) {
       const auto tab = std::exchange(state.open_tab, {});
       const auto flags = [&](Tab item) { return tab == item ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None; };
       if (ImGui::BeginTabItem("Data", nullptr, flags(Tab::Data))) {

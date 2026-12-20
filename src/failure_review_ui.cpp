@@ -28,7 +28,7 @@ ReviewList list;
 std::future<ReviewList> loading;
 bool show{}, refresh{}, pending_only{};
 bool read_link{};
-int filter{};
+int filter{}, input_filter{};
 std::string scene, selected, error;
 fs::path report_filter;
 bool sensor_cases_only{};
@@ -90,7 +90,7 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
   }
   OpenFailureCameraLidar(item.session, frame, predictions,
                          item.sensor_fault || item.kind == FailureKind::Missed,
-                         [id = item.id] { ResumeCase(id); }, std::move(edit), camera, notice, baseline);
+                         std::move(edit), camera, notice, baseline);
   error.clear();
 }
 
@@ -102,24 +102,39 @@ const char* VariantName(const std::string& mode)
   return "Yaw";
 }
 
+std::size_t FrameNumber(const FailureCase& item)
+{
+  if (!item.sensor_fault || !item.sensor_fault->tracked) return item.frame + 1;
+  const auto& frames = item.session->frames;
+  return std::count_if(frames.begin(), frames.begin() + item.frame + 1,
+                       [&](const auto& frame) { return frame.scene == frames[item.frame].scene; });
+}
+
 void DrawCases()
 {
   const auto& cases = list.queue.cases;
   std::vector<std::size_t> visible;
   for (std::size_t i = 0; i < cases.size(); ++i) {
     const auto& item = cases[i];
+    constexpr const char* modes[] = {"", "normal", "dropout", "yaw", "delay"};
     if ((scene.empty() || item.session->frames[item.frame].scene == scene) &&
+        (!input_filter || (item.sensor_fault && item.sensor_fault->mode == modes[input_filter])) &&
         (filter == 0 || filter == static_cast<int>(item.kind) + 1) &&
         (!sensor_cases_only || item.sensor_fault) &&
         (report_filter.empty() || item.run / "summary.json" == report_filter) &&
         (!pending_only || list.statuses[i] == FailureStatus::Pending))
       visible.push_back(i);
   }
+  if (std::none_of(visible.begin(), visible.end(), [&](auto i){ return cases[i].id == selected; })) {
+    selected = visible.empty() ? "" : cases[visible.front()].id;
+    read_link = true;
+  }
   if (visible.empty()) {
     ImGui::TextDisabled("No cases match the current filters.");
     return;
   }
-  const auto height = std::clamp(ImGui::GetContentRegionAvail().y - 185.f, 70.f, 380.f);
+  ImGui::TextDisabled("%zu of %zu cases", visible.size(), cases.size());
+  const auto height = std::max(90.f, ImGui::GetContentRegionAvail().y - 235.f);
   if (!ImGui::BeginTable("Failure cases", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
                          ImGuiTableFlags_SizingStretchProp, {0.f, height})) return;
   ImGui::TableSetupColumn("Scene");
@@ -146,7 +161,7 @@ void DrawCases()
         catch (const std::exception& problem) { error = problem.what(); }
       }
       ImGui::TableNextColumn();
-      ImGui::Text("%zu", item.frame + 1);
+      ImGui::Text("%zu", FrameNumber(item));
       ImGui::SetItemTooltip("%s", frame.token.c_str());
       ImGui::TableNextColumn();
       if (item.sensor_fault) {
@@ -181,7 +196,7 @@ void DrawSelection(const fs::path& cache)
   }
   auto& status = list.statuses[static_cast<std::size_t>(found - cases.begin())];
   ImGui::SeparatorText("Selected case");
-  ImGui::TextWrapped("%s · Frame %zu · %s · %s", frame.scene.c_str(), item.frame + 1,
+  ImGui::TextWrapped("%s · Frame %zu · %s · %s", frame.scene.c_str(), FrameNumber(item),
                      FailureKindLabel(item.kind), item.model.c_str());
   if (item.sensor_fault) {
     const auto& fault = *item.sensor_fault;
@@ -249,7 +264,7 @@ void OpenFailureReview(const fs::path& fault_report)
   if (sensor_cases_only) {
     selected.clear();
     scene.clear();
-    filter = 0;
+    filter = input_filter = 0;
     pending_only = false;
   }
   show = refresh = read_link = true;
@@ -281,7 +296,7 @@ void DrawFailureReview(const fs::path& cache)
   } else if (list.queue.cases.empty()) {
     ImGui::TextDisabled("No failures in the saved results for %zu recording scenes.", list.queue.scenes);
   } else {
-    ImGui::Text("%zu cases · %zu recording scenes", list.queue.cases.size(), list.queue.scenes);
+    SameLineIfFits("All scenes     ");
     ImGui::SetNextItemWidth(140.f);
     if (ImGui::BeginCombo("##FailureScene", scene.empty() ? "All scenes" : scene.c_str())) {
       if (ImGui::Selectable("All scenes", scene.empty())) scene.clear();
@@ -293,16 +308,21 @@ void DrawFailureReview(const fs::path& cache)
     ImGui::SetNextItemWidth(150.f);
     constexpr const char* kinds[] = {"All issues", "Missed detections", "False positives", "ID switch", "Track gap"};
     ImGui::Combo("##FailureKind", &filter, kinds, IM_ARRAYSIZE(kinds));
+    SameLineIfFits("All inputs          ");
+    ImGui::SetNextItemWidth(145.f);
+    ImGui::Combo("##InputMode", &input_filter, "All inputs\0Fusion\0Dropout\0Yaw\0Delay\0");
     SameLineIfFits("Pending only");
     ImGui::Checkbox("Pending only", &pending_only);
     if (!report_filter.empty()) {
-      ImGui::TextUnformatted("This sensor fault comparison");
+      SameLineIfFits("This comparison");
+      ImGui::TextDisabled("This comparison");
       SameLineIfFits("Show all results");
       if (ImGui::SmallButton("Show all results")) {
         report_filter.clear();
         sensor_cases_only = false;
       }
     } else {
+      SameLineIfFits("Sensor fault cases only");
       ImGui::Checkbox("Sensor fault cases only", &sensor_cases_only);
     }
     DrawCases();
