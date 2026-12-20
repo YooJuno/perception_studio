@@ -57,6 +57,11 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
     if (raw.at("kind") == "signal") {
       object.state = raw.at("state").get<std::string>();
       object.state_score = raw.at("state_score").get<double>();
+      object.evidence = raw.at("state_evidence").get<std::string>();
+      const auto& reason = object.evidence;
+      if (object.state == "unknown")
+        Require(reason == "small" || reason == "shape" || reason == "arrows" || reason == "uncertain" || reason == "pixels");
+      else Require(reason == "direct" || (object.state == "red" && reason == "inset"));
       Require(object.state_score >= 0 && object.state_score <= 1 &&
               (object.state == "unknown" || object.state == "red" || object.state == "green" || object.state == "yellow"));
     } else Require(raw.at("kind") == "sign");
@@ -283,7 +288,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   }
   SameLineIfFits("Signals");
   ImGui::Checkbox("Signals", &signals_);
-  ImGui::SetItemTooltip("A color is shown only when the classifier and visible lamp color agree. No lane assignment.");
+  ImGui::SetItemTooltip("Vertical signals only. Hover a box to inspect the lamp evidence or the reason for an unknown color.");
   SameLineIfFits("Signs");
   ImGui::Checkbox("Signs", &signs_);
   ImGui::SetItemTooltip("English text appears after the full reading agrees in at least three views. Symbols are not classified.");

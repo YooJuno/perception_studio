@@ -20,7 +20,7 @@ struct RoadLink {
 
 struct RoadObject {
   RoadLink track;
-  std::string state;
+  std::string state, evidence;
   std::array<double, 4> bounds{};
   double score{}, state_score{}, range{};
   std::size_t returns{}, cluster{};

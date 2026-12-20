@@ -75,13 +75,40 @@ class RoadNetworkTest(unittest.TestCase):
             probs = np.zeros((1, len(networks.LAMP_CLASSES)))
             probs[0, networks.LAMP_CLASSES.index(label)] = .94
             probs[0, 6] = .06
-            self.assertEqual(networks.lamp_state(probs, color), (label, .94))
+            self.assertEqual(networks.lamp_decision(probs, color), (label, .94, "direct"))
             for wrong in (color // 5, 255 - color, color[:7]):
-                self.assertEqual(networks.lamp_state(probs, wrong)[0], "unknown")
+                self.assertEqual(networks.lamp_decision(probs, wrong)[0], "unknown")
             probs = np.roll(probs, 1, axis=1)
-            self.assertEqual(networks.lamp_state(probs, color)[0], "unknown")
+            self.assertEqual(networks.lamp_decision(probs, color)[0], "unknown")
             with self.assertRaises(ValueError):
-                networks.lamp_state(probs * 1.2, color)
+                networks.lamp_decision(probs * 1.2, color)
+
+    def test_vertical_lamp_rejects_walk_icons_and_opposing_locations(self):
+        def scores(name):
+            raw = np.zeros((1, len(networks.LAMP_CLASSES)))
+            raw[0, networks.LAMP_CLASSES.index(name)] = 1.
+            return raw
+
+        amber = np.full((26, 25, 3), [250, 154, 52], np.uint8)
+        self.assertEqual(networks.lamp_decision(scores("yellow"), amber), ("unknown", 1., "shape"))
+        rgb = np.zeros((60, 25, 3), np.uint8)
+        rgb[44:54, 7:18] = [250, 35, 20]
+        self.assertEqual(networks.lamp_decision(scores("red"), rgb), ("unknown", 1., "pixels"))
+        rgb[24:36, 7:18] = [247, 240, 222]
+        self.assertEqual(networks.lamp_decision(scores("yellow"), rgb), ("yellow", 1., "direct"))
+        self.assertEqual(networks.lamp_decision(scores("red,right"), rgb), ("unknown", 1., "arrows"))
+
+    def test_two_inner_crops_and_upper_red_pixels_required_for_a_recheck(self):
+        red = np.zeros((1, len(networks.LAMP_CLASSES)))
+        red[0, 3] = 1.
+        yellow = np.zeros_like(red)
+        yellow[0, 7] = 1.
+        rgb = np.zeros((60, 25, 3), np.uint8)
+        rgb[10:20, 9:17] = [212, 51, 22]
+        self.assertEqual(networks.lamp_decision(yellow, rgb, lambda _: red), ("red", 1., "inset"))
+        conflict = iter([red, yellow])
+        self.assertEqual(networks.lamp_decision(yellow, rgb, lambda _: next(conflict))[0], "unknown")
+        self.assertEqual(networks.lamp_decision(yellow, rgb*0, lambda _: red)[0], "unknown")
 
 
 class RoadGeometryTest(unittest.TestCase):

@@ -122,7 +122,7 @@ def decode_objects(scores, boxes, size, *, minimum=.40):
     return chosen
 
 
-def lamp_state(probabilities, rgb):
+def lamp_class(probabilities):
     """Keep unsupported or compound arrow indications unresolved in the circular lamp UI."""
     if (probabilities.shape != (1, len(LAMP_CLASSES)) or not np.isfinite(probabilities).all() or
             probabilities.min() < 0. or not np.isclose(probabilities.sum(), 1., atol=.0001)):
@@ -132,16 +132,57 @@ def lamp_state(probabilities, rgb):
     index = scores.argmax()
     confidence = float(scores[index])
     result = LAMP_CLASSES[index]
-    if confidence < .70 or result not in ("red", "yellow", "green") or min(rgb.shape[:2]) < 8:
-        return "unknown", confidence
-    # A sign, a dark housing or a rear-facing signal must not get a state from a classifier alone.
-    hue, sat, value = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV))
-    color = {"red": (hue <= 12) | (hue >= 166), "yellow": (hue >= 13) & (hue <= 37),
-             "green": (hue >= 38) & (hue <= 100)}[result]
-    active = color & (sat > 76) & (value >= 125)
-    if np.count_nonzero(active) < max(3, active.size * .003):
-        return "unknown", confidence
     return result, confidence
+
+
+def visible_lamp(rgb, color, high_score):
+    h, w = rgb.shape[:2]
+    if min(h, w) < 8 or h < 1.34*w:
+        return False
+    hue, sat, val = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV))
+    xx = (np.arange(w)+.5)/w
+    yy = (np.arange(h)[:, None]+.5)/h
+    center = (xx >= .16) & (xx <= .84)
+    red = ((hue <= 12) | (hue >= 166)) & (sat >= 55) & (val >= 130) & (yy < .42)
+    green = (hue >= 38) & (hue <= 100) & (sat >= 68) & (val >= 130) & (yy > .45)
+    yellow = (hue >= 13) & (hue <= 37) & (sat > 70) & (val >= 130) & (yy > .30) & (yy < .70)
+    needed = max(4., val.size*.007)
+    if color == "yellow" and high_score:
+        # In a clipped highlight, look for a pale amber core limited to the middle lamp.
+        core = center & (yy > .39) & (yy < .61) & (val >= 180) & (hue >= 14) & (hue <= 35) & (sat >= 18)
+        if np.sum(core) >= max(9., val.size*.023):
+            return True
+    active = {"red": red, "green": green, "yellow": yellow}[color]
+    return np.count_nonzero(active & center) >= needed
+
+
+def lamp_decision(probabilities, rgb, classify=None):
+    """Read only a vertical, circular lamp. No previous state is carried into the current frame."""
+    label, score = lamp_class(probabilities)
+    h, w = rgb.shape[:2]
+    if min(h, w) < 8:
+        return "unknown", score, "small"
+    if h < 1.34*w:
+        return "unknown", score, "shape"
+    if label not in ("red", "green", "yellow", "unknown"):
+        return "unknown", score, "arrows"
+    if label != "unknown" and score >= .70 and visible_lamp(rgb, label, score >= .94):
+        return label, score, "direct"
+    # A narrow vertical housing can include a bright sky strip. Recheck the upper red lamp
+    # on two nested crops, only in the presence of matching pixels in this original image.
+    if (classify is not None and label in ("yellow", "red", "unknown") and h >= 1.5*w and w >= 12
+            and not (label == "unknown" and score >= .95) and visible_lamp(rgb, "red", False)):
+        confidence = []
+        for margin in (.06, .11):
+            x, y = round(w*margin), round(h*margin)
+            alternate, value = lamp_class(classify(rgb[y:h-y, x:w-x]))
+            if alternate != "red" or value < .83:
+                break
+            confidence.append(value)
+        if len(confidence) == 2:
+            return "red", min(confidence), "inset"
+    reason = "uncertain" if score < .70 or label == "unknown" else "pixels"
+    return "unknown", score, reason
 
 
 class RoadNetworks:
@@ -162,6 +203,11 @@ class RoadNetworks:
         self.models = {name: ort.InferenceSession(str(model_path(folder, name, download=download)), opts,
                                                  providers=["CPUExecutionProvider"]) for name in self.specs if name != "alphabet"}
 
+    def classify_lamp(self, crop):
+        tensor = nchw((cv2.resize(crop, (224, 224)) - MEAN) / STD)
+        probabilities, = self.models["lamp"].run(["output"], {"input": tensor})
+        return probabilities
+
     def infer(self, rgb, *, lanes=True):
         h, w = rgb.shape[:2]
         inputs = nchw(cv2.resize(rgb, (640, 640), interpolation=cv2.INTER_LINEAR) / np.float32(255.))
@@ -171,9 +217,8 @@ class RoadNetworks:
             if hit["kind"] == "signal":
                 x, y, r, b = np.rint(hit["bounds"]).astype(int)
                 crop = rgb[y:b, x:r]
-                tensor = nchw((cv2.resize(crop, (224, 224)) - MEAN) / STD)
-                probabilities, = self.models["lamp"].run(["output"], {"input": tensor})
-                hit["state"], hit["state_score"] = lamp_state(probabilities, crop)
+                hit["state"], hit["state_score"], hit["state_evidence"] = lamp_decision(
+                    self.classify_lamp(crop), crop, self.classify_lamp)
             elif "ocr" in self.models:
                 reading = sign_text.read(rgb, hit["bounds"], self.models["text"], self.models["ocr"], self.alphabet)
                 if reading:

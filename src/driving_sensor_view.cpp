@@ -477,8 +477,17 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       if (hovered && ImGui::BeginTooltip()) {
         ImGui::Text("%s · %.0f%%", hit.Signal() ? "Light candidate" : "Sign candidate", 100. * hit.score);
         if (hit.Signal()) {
-          if (hit.state == "unknown") ImGui::TextUnformatted("Lamp color unconfirmed");
-          else ImGui::Text("Lamp: %s · %.0f%%", hit.state.c_str(), hit.state_score*100.);
+          if (hit.state == "unknown") {
+            ImGui::TextUnformatted("Lamp color unconfirmed");
+            const char* reason = hit.evidence == "small" ? "Crop is too small" :
+                                 hit.evidence == "shape" ? "No clear vertical signal housing" :
+                                 hit.evidence == "arrows" ? "Possible arrow or mixed indication" :
+                                 hit.evidence == "pixels" ? "Lamp color or position disagrees" : "Classifier is uncertain";
+            ImGui::TextDisabled("%s", reason);
+          } else {
+            ImGui::Text("Lamp · %s · %.0f%%", hit.state.c_str(), hit.state_score*100.);
+            if (hit.evidence == "inset") ImGui::TextDisabled("Upper red pixels and two tighter crops agree.");
+          }
         } else if (!track.text.empty()) {
           ImGui::TextUnformatted(track.text.c_str());
           ImGui::Text("Text matches in %zu of %zu readable views", track.agreed, track.readings);
