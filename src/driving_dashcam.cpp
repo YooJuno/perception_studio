@@ -363,6 +363,7 @@ void Controls(Review& view, const fs::path& root)
 
 bool Visible(const Review& view, const Finding& hit)
 {
+  if (hit.id == view.selected) return hit.Signal() ? view.lights : view.signs;
   if (hit.Signal()) return view.lights && (hit.Lit() || hit.Ambiguous() || view.uncertain);
   return view.signs && (!hit.text.empty() || !hit.symbol.empty() || view.uncertain);
 }
@@ -439,6 +440,29 @@ void InspectImage(Review& view, const Sample& frame)
   draw->PopClipRect();
 }
 
+void SightingControls(Review& view, const Finding& hit)
+{
+  if (hit.views < 2) return;
+  const auto& frames = view.clip.frames;
+  int before = -1, after = -1, ordinal = 1;
+  for (int k = 0; k < int(frames.size()); ++k) {
+    if (k == view.cursor || std::none_of(frames[k].items.begin(), frames[k].items.end(),
+        [&](const auto& obj) { return obj.id == hit.id; })) continue;
+    if (k < view.cursor) { before = k; ++ordinal; }
+    else { after = k; break; }
+  }
+  const auto go = [&](const char* label, int target) {
+    ImGui::BeginDisabled(target < 0);
+    if (ImGui::SmallButton(label) && target >= 0) Jump(view, target, hit.id, true);
+    ImGui::EndDisabled();
+  };
+  go("이전 관측", before);
+  ImGui::SameLine();
+  ImGui::TextDisabled("%d / %d", ordinal, hit.views);
+  ImGui::SameLine();
+  go("다음 관측", after);
+}
+
 void Sidebar(Review& view, const Sample& frame)
 {
   ImGui::TextUnformatted("현재 장면");
@@ -446,8 +470,10 @@ void Sidebar(Review& view, const Sample& frame)
   ImGui::TextDisabled("  %.2f초   ·   #%d", frame.time, frame.index);
   ImGui::Separator();
   int shown = 0;
-  for (const auto& hit : frame.items) {
-    if (!Visible(view, hit)) continue;
+  // Keep the selected ID and its stepping buttons stationary across observations.
+  const auto selected = view.selected;
+  for (const bool first : {true, false}) for (const auto& hit : frame.items) {
+    if ((hit.id == selected) != first || !Visible(view, hit)) continue;
     ImGui::PushID(hit.id);
     ++shown;
     char row[160];
@@ -458,6 +484,7 @@ void Sidebar(Review& view, const Sample& frame)
     ImGui::PopStyleColor();
     ImGui::SetItemTooltip("검출 점수 %.0f%% · %d장 연결\n클릭하면 해당 위치를 확대합니다.", hit.score*100., hit.views);
     if (hit.id == view.selected) {
+      SightingControls(view, hit);
       if (hit.Signal()) {
         if (hit.Ambiguous()) ImGui::TextWrapped("화살표 방향이나 진행 가능 여부는 판정하지 않습니다.");
         else if (hit.evidence == "horizontal") ImGui::TextDisabled("가로형  ·  점등 위치와 색상");
@@ -469,6 +496,7 @@ void Sidebar(Review& view, const Sample& frame)
         else if (hit.symbol == "유턴 표지") ImGui::TextWrapped("기호만 확인했습니다. 보조 표지의 조건은 원본에서 확인하세요.");
         else ImGui::TextWrapped("적색 테두리와 숫자 판독 결과입니다. 적용 차로는 확인하지 않았습니다.");
       } else {
+        if (hit.text.empty()) ImGui::TextDisabled("이 장면에서 판독되지 않았습니다.");
         for (const auto& word : hit.text) ImGui::TextDisabled("%s   ·   %d장 일치", word.first.c_str(), word.second);
       }
     }
