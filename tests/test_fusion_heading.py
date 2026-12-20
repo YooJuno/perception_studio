@@ -61,6 +61,13 @@ class HeadingTests(unittest.TestCase):
             self.assertEqual(stats["undecided"], int(not speed))
             self.assertTrue(all(bool(g[0].get("heading_uncertain")) == (speed == 0.) for g in groups))
 
+    def test_does_not_read_images_when_only_shape_can_change_the_decision(self):
+        frames, groups, _ = recording([0., 0., pi, 0., 0.])
+        scans = [({}, np.eye(4), [camera(f["timestamp_ns"])]) for f in frames]
+        with patch.object(face, "load_model", side_effect=AssertionError("Unneeded classifier loaded")):
+            stats = review.refine(frames, groups, scans, empty)
+        self.assertEqual(stats["flipped"], 1)
+
     def test_camera_votes_cannot_overrule_conflicting_shape(self):
         frames, groups, _ = recording([0., pi, 0., pi])
         plan = review.HeadingSection(next(review.sections(groups, np.arange(len(frames)) * .5)))

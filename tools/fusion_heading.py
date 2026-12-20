@@ -1,5 +1,6 @@
 """Disambiguate recorded vehicle headings without changing track identities or positions."""
 from collections import Counter, defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from math import atan2, cos, degrees, hypot, pi, sin
 
 import numpy as np
@@ -135,18 +136,6 @@ class HeadingSection:
         self.inspect = (len(votes) >= 3 and self.observed[0][1]["class_name"] == "car" and
                         not self.travel and abs(self.vote) < .75)
 
-    def inspect_scan(self, frame, box, angle, sensor, cameras, cache, model):
-        alignment = 1 if cos(heading(box) - angle) > 0 else -1
-        for key, value in end_heights(sensor, box, alignment):
-            self.heights[key].append(value)
-        end = face.visible_end(box, frame["world_from_lidar"], cameras, frame["timestamp_ns"])
-        if end is not None:
-            index, pixels, sign = end
-            features = face.features(face.crop(cameras[index], pixels, cache))
-            evidence = face.logit(model, features) * sign * alignment
-            if abs(evidence) >= .8:
-                self.views.append(evidence)
-
     def decide(self):
         if len(self.observed) < 3:
             return 0, None
@@ -169,6 +158,41 @@ class HeadingSection:
         if abs(self.vote) < .25:
             return 0, None
         return (1 if self.vote > 0 else -1), "consensus"
+
+
+def collect_evidence(frames, scans, pending, read_points):
+    """Read at most two frames at a time. Combine observations in timestamp order."""
+    if not pending:
+        return
+    needs_image = any(abs(plan.vote) < .6 and scans[i][2] for i in pending for plan, _, _ in pending[i])
+    model = face.load_model() if needs_image else None
+
+    def inspect(i):
+        frame = frames[i]
+        cameras = scans[i][2]
+        world = frame["world_from_lidar"]
+        sensor = SweepVisibility(read_points(frame), world)
+        cache, result = {}, []
+        for plan, box, angle in pending[i]:
+            alignment = 1 if cos(heading(box) - angle) > 0 else -1
+            heights = list(end_heights(sensor, box, alignment))
+            evidence = 0.
+            if cameras and abs(plan.vote) < .6:
+                end = face.visible_end(box, world, cameras, frame["timestamp_ns"])
+                if end is not None:
+                    index, pixels, sign = end
+                    features = face.features(face.crop(cameras[index], pixels, cache))
+                    evidence = face.logit(model, features) * sign * alignment
+            result.append((plan, heights, evidence))
+        return result
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        for result in pool.map(inspect, sorted(pending)):
+            for plan, heights, evidence in result:
+                for key, value in heights:
+                    plan.heights[key].append(value)
+                if abs(evidence) >= .8:
+                    plan.views.append(evidence)
 
 
 def set_heading(box, target, reason, count):
@@ -198,13 +222,7 @@ def refine(frames, groups, scans, read_points, detections=None):
             for i, box, angle in plan.observed:
                 pending[i].append((plan, box, angle))
 
-    model = face.load_model() if pending else None
-    for i, candidates in sorted(pending.items()):
-        sensor = SweepVisibility(read_points(frames[i]), frames[i]["world_from_lidar"])
-        cache = {}
-        for plan, box, angle in candidates:
-            plan.inspect_scan(frames[i], box, angle, sensor, scans[i][2], cache, model)
-
+    collect_evidence(frames, scans, pending, read_points)
     detected = [{b["id"]: b for b in row} for row in detections] if detections is not None else None
     stats = Counter(sections=len(plans), undecided=0, flipped=0)
     for plan in plans:
