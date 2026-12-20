@@ -1,0 +1,37 @@
+import unittest
+
+import numpy as np
+
+from tools.fusion_velocity import VelocityReview, reference_velocities
+
+
+class VelocityTests(unittest.TestCase):
+    def test_reference_uses_adjacent_truth_ids_and_elapsed_seconds(self):
+        frames = [dict(timestamp_ns=t*1_000_000) for t in (0, 400, 1000, 2100, 2500)]
+        targets = [[dict(id="p", kind="person", xy=[x, -2*x])] for x in (0., .4, 1., 2.1, 2.5)]
+        reference = reference_velocities(frames, targets)
+        self.assertEqual([len(row) for row in reference], [0, 1, 0, 0, 0])
+        np.testing.assert_allclose(reference[1]["person", "p"], [1., -2.])
+        targets[1][0]["id"] = "another"
+        self.assertFalse(any(reference_velocities(frames, targets)))
+
+    def test_pairs_by_identity_even_when_track_numbers_change(self):
+        reference = [{}, {("car", "a"): [1., 0.], ("person", "p"): [0., 1.]},
+                     {("car", "a"): [1., 0.], ("person", "p"): [0., 1.]}]
+        a, b = VelocityReview(reference), VelocityReview(reference)
+        a.record(1, {"a": "1", "p": "2"}, [dict(id="1", velocity=[1., 0.]), dict(id="2", velocity=[4., 3.])])
+        b.record(1, {"a": "2"}, [dict(id="2", velocity=[-1., 0.])])
+        a.record(2, {"a": "1", "p": "3"}, [dict(id="1", velocity=[2., 0.]), dict(id="3", velocity=[1., 1.])])
+        b.record(2, {"a": "9", "p": "8"}, [dict(id="9", velocity=[1., 0.]), dict(id="8", velocity=[0., 1.])])
+        summary = b.compare(a)
+        car, ped = summary["car"], summary["pedestrian"]
+        self.assertEqual((car["pairs"], car["mean_a"], car["mean_b"]), (2, .5, 1.))
+        self.assertAlmostEqual(car["p95_b"], 1.9)
+        self.assertEqual(car["largest_increase"], dict(frame=2, track_a="1", track_b="2", error_a=0., error_b=2.))
+        self.assertEqual((ped["pairs"], ped["mean_a"], ped["mean_b"]), (1, 1., 0.))
+        self.assertNotIn("largest_increase", ped)
+        self.assertEqual(b.compare(VelocityReview(reference)), {})
+
+
+if __name__ == "__main__":
+    unittest.main()

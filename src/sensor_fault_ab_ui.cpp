@@ -15,6 +15,7 @@
 #include <algorithm>
 #include <charconv>
 #include <cstdlib>
+#include <cstdio>
 #include <fstream>
 #include <map>
 #include <stdexcept>
@@ -149,13 +150,22 @@ void DrawPredictionFile(const char* label, bool fusion)
   }
 }
 
-void ViewTracks(const char* mode, const char* label, std::size_t position)
+void ViewTracks(const char* mode, const char* label, std::size_t position, const Json* increase = nullptr)
 {
   const bool nominal = std::string_view(mode) == "normal";
   const auto frame = dialog.indices.at(position);
   const auto camera = dialog.result.at("camera").get<std::string>();
   const auto root = dialog.report.parent_path();
-  const auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
+  auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
+  std::string focus;
+  if (increase) {
+    focus = increase->at("track_b").get<std::string>();
+    char detail[112];
+    std::snprintf(detail,sizeof(detail),"    Velocity error %.2f to %.2f m/s    A %s",
+                  increase->at("error_a").get<double>(), increase->at("error_b").get<double>(),
+                  increase->at("track_a").get_ref<const std::string&>().c_str());
+    note += detail;
+  }
   std::optional<CameraYawFault> yaw;
   if (std::string_view(mode) == "yaw") {
     const auto angle = dialog.result.at("yaw_deg").get<double>();
@@ -165,7 +175,7 @@ void ViewTracks(const char* mode, const char* label, std::size_t position)
                                                   dialog.result.value("angle_limit_deg", 1.))};
   }
   OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
-                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"), {}, yaw);
+                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : "normal"), focus, yaw);
 }
 
 void DrawRegressionTimeline()
@@ -221,6 +231,65 @@ void DrawRegressionTimeline()
     }
   }
   ImGui::EndTable();
+}
+
+void DrawVelocityReview(const Json& totals)
+{
+  if (!totals.contains("normal") || !totals.at("normal").contains("velocity_error_mps")) return;
+  if (!ImGui::TreeNode("Velocity error (m/s)")) return;
+  ImGui::TextWrapped("Only objects matched in both runs at the same time. Reference velocity comes from "
+                     "the surrounding ground-truth positions. Select a frame to review the largest increase.");
+  if (ImGui::BeginTable("##VelocityReview", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+    ImGui::TableSetupColumn("Input");
+    ImGui::TableSetupColumn("Class");
+    ImGui::TableSetupColumn("Pairs");
+    ImGui::TableSetupColumn("Mean A / B", ImGuiTableColumnFlags_WidthStretch, 1.45f);
+    ImGui::TableSetupColumn("P95 A / B", ImGuiTableColumnFlags_WidthStretch, 1.45f);
+    ImGui::TableSetupColumn("Largest increase", ImGuiTableColumnFlags_WidthStretch, 1.9f);
+    ImGui::TableHeadersRow();
+    bool any = false;
+    for (const auto& [mode, label] : {std::pair{"normal", "Fusion"}, {"dropout", "Dropout"},
+                                      {"yaw", "Yaw"}, {"delay", "Delay"}}) {
+      if (!totals.contains(mode) || !totals.at(mode).contains("velocity_error_mps")) continue;
+      const auto& classes = totals.at(mode).at("velocity_error_mps");
+      for (const auto& [kind, row] : classes.items()) {
+        any = true;
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(label);
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(kind == "car" ? "Car" : "Pedestrian");
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu", row.at("pairs").get<std::size_t>());
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f / %.2f", row.at("mean_a").get<double>(), row.at("mean_b").get<double>());
+        ImGui::TableNextColumn();
+        ImGui::Text("%.2f / %.2f", row.at("p95_a").get<double>(), row.at("p95_b").get<double>());
+        ImGui::TableNextColumn();
+        if (!row.contains("largest_increase")) {
+          ImGui::TextDisabled("—");
+          continue;
+        }
+        const auto& sample = row.at("largest_increase");
+        const auto frame = sample.at("frame").get<std::size_t>();
+        const auto a = sample.at("error_a").get<double>(), b = sample.at("error_b").get<double>();
+        char title[80];
+        std::snprintf(title,sizeof(title),"Frame %zu  (+%.2f)",frame,b - a);
+        ImGui::PushID(mode);
+        ImGui::PushID(kind.c_str());
+        if (ImGui::SmallButton(title)) {
+          try { ViewTracks(mode,label,frame - 1,&sample); }
+          catch (const std::exception& error) { dialog.error = error.what(); }
+        }
+        ImGui::SetItemTooltip("Velocity error at frame %zu    %.2f to %.2f m/s",frame,a,b);
+        ImGui::PopID();
+        ImGui::PopID();
+      }
+    }
+    ImGui::EndTable();
+    if (!any) ImGui::TextDisabled("No matching tracks with ground truth on both sides.");
+  }
+  ImGui::TreePop();
 }
 
 void DrawAlignment(const Json& totals)
@@ -379,6 +448,7 @@ void DrawResults()
   }
   const auto count = dialog.result.at("cases").size();
   if (tracked) DrawAlignment(totals);
+  if (tracked) DrawVelocityReview(totals);
   if (tracked && count) DrawRegressionTimeline();
   if (!count) ImGui::TextDisabled("No frame-level regressions.");
   else {

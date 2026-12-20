@@ -16,6 +16,7 @@ if __package__:
     from . import fusion_identity, fusion_routing
     from .fusion_alignment import AlignmentMonitor, correspondences
     from .fusion_offline import refine
+    from .fusion_velocity import VelocityReview, reference_velocities
     from .fusion_inputs import native_boxes, paired_boxes
     from .fusion_recovery import recover, scan_points
     from .fusion_scores import WEIGHTS, load_weights, rescore
@@ -32,6 +33,7 @@ else:
     import fusion_routing
     from fusion_alignment import AlignmentMonitor, correspondences
     from fusion_offline import refine
+    from fusion_velocity import VelocityReview, reference_velocities
     from fusion_inputs import native_boxes, paired_boxes
     from fusion_recovery import recover, scan_points
     from fusion_scores import WEIGHTS, load_weights, rescore
@@ -177,7 +179,8 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
     return rescored, "adaptive"
 
 
-def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(), *, recovery=False, routing=None, progress=None, offline=False):
+def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(),
+           *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None):
     tracker = FusionTracker(policy)
     router = fusion_routing.SparseRouter(routing) if routing is not None else None
     metrics = SceneMetrics()
@@ -219,9 +222,11 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         for row, updated in zip(output, tracks, strict=True):
             row["tracks"] = updated
         refinement["refinement_ms"] = (perf_counter_ns() - start) / 1.e6
-    for frame, targets, row in zip(frames, truth, output, strict=True):
+    for index, (frame, targets, row) in enumerate(zip(frames, truth, output, strict=True)):
         row["events"] = metrics.score(frame, targets, row["detected"], row["tracks"])
         row["transitions"] = metrics.transitions
+        if velocity_review is not None:
+            velocity_review.record(index, metrics.previous, row["tracks"])
     restored = sum(bool(box.get("frustum")) for row in output for box in row["detected"])
     return output, dict(metrics.totals, **refinement, camera_updates=tracker.camera_updates, recovered_boxes=restored,
                         sparse_candidates=router.considered if router is not None else 0,
@@ -246,14 +251,22 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
     if "fusion" not in streams:
         modes.insert(1, "confirmed")
     totals, runs, cases = {}, {}, []
+    reference_motion = reference_velocities(frames, truth)
+    motion = {}
     for mode in modes:
         label = {"lidar": "LiDAR only", "confirmed": "Camera check", "normal": "Fusion"}.get(mode, mode.title())
         def progress(done, total):
             if done % max(1, total // 20) == 0 or done == total:
                 print(f"Tracking · {label} · {done}/{total}", flush=True)
         progress(0, len(frames))
+        if mode != "confirmed":
+            motion[mode] = VelocityReview(reference_motion)
         rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy,
-                                    recovery=recovery, routing=routing, progress=progress, offline=offline)
+                                    recovery=recovery, routing=routing, progress=progress, offline=offline,
+                                    velocity_review=motion.get(mode))
+        if mode in FAULTS or mode == "normal":
+            baseline = "lidar" if mode == "normal" else "normal"
+            totals[mode]["velocity_error_mps"] = motion[mode].compare(motion[baseline])
         if "fusion" not in streams and mode in ("normal", "yaw"):
             totals[mode]["alignment"] = alignment_trace(frames, streams["lidar"], settings, mode)
         runs[mode] = rows
