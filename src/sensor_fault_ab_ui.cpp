@@ -49,7 +49,7 @@ struct Dialog {
   fs::path report, log;
   Json result, selected_changes;
   int change_frame{};
-  std::string error;
+  std::string error, alignment_camera{"all"};
 };
 
 Dialog dialog;
@@ -103,6 +103,7 @@ void Start(const fs::path& directory)
   dialog.result = nullptr;
   dialog.error.clear();
   dialog.selected_changes = nullptr;
+  dialog.alignment_camera = dialog.cameras.at(dialog.camera);
   dialog.running = true;
   dialog.cancelled = false;
 }
@@ -173,7 +174,8 @@ void DrawPredictionFile(const char* label, bool fusion)
   }
 }
 
-void ViewTracks(const char* mode, const char* label, std::size_t position, const Json* increase = nullptr)
+void ViewTracks(const char* mode, const char* label, std::size_t position, const Json* increase = nullptr,
+                const std::string& camera_override = {})
 {
   const bool nominal = std::string_view(mode) == "normal";
   const bool recovered = std::string_view(mode) == "recovered";
@@ -203,8 +205,10 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
                          CameraYawFault::Excluded(dialog.result.value("pipeline", ""), angle,
                                                   dialog.result.value("angle_limit_deg", 1.))};
   }
+  const auto preview_camera = camera_override.empty()
+    ? (camera == "all" || lidar_dropout || ground_recovery ? "" : camera) : camera_override;
   OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
-                         camera == "all" || lidar_dropout || ground_recovery ? "" : camera, note,
+                         preview_camera, note,
                          root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw,
                          FailurePreviewFocus::Prediction, window);
 }
@@ -561,9 +565,18 @@ void DrawAlignment(const Json& totals)
   if (!totals.contains("yaw") || !totals.at("yaw").contains("alignment")) return;
   const auto& a = totals.at("normal").at("alignment");
   const auto& b = totals.at("yaw").at("alignment");
-  if (a.size() != dialog.indices.size() || b.size() != a.size()) return;
-  const auto flagged = std::count_if(b.begin(), b.end(), [](const Json& frame) { return frame.value("review", false); });
-  if (!ImGui::TreeNode("##AlignmentReview", "Camera alignment  ·  %td flagged in yaw replay", flagged)) return;
+  if (a.empty() || a.size() != dialog.indices.size() || b.size() != a.size()) return;
+  if (!ImGui::TreeNode("Camera alignment")) return;
+  const auto camera_label = [](const std::string& channel) { return channel == "all" ? "All cameras" : channel.c_str(); };
+  ImGui::SetNextItemWidth(180.f);
+  if (ImGui::BeginCombo("Inspect camera", camera_label(dialog.alignment_camera))) {
+    for (const auto& channel : dialog.cameras) {
+      if (ImGui::Selectable(camera_label(channel), dialog.alignment_camera == channel)) dialog.alignment_camera = channel;
+    }
+    ImGui::EndCombo();
+  }
+  const bool single = dialog.alignment_camera != "all";
+  const bool paired = b.front().contains("paired_views");
   if (totals.at("yaw").contains("yaw_review") && !totals.contains("recovered")) {
     const auto& plan = totals.at("yaw").at("yaw_review");
     const auto reason = plan.value("reason", "");
@@ -571,7 +584,10 @@ void DrawAlignment(const Json& totals)
       ? "Image and LiDAR detections did not confirm the shift." : reason == "conflicting_steps"
       ? "Camera shifts disagree." : "No stable change with matching poses before and after.");
   }
-  ImGui::TextWrapped("Select a frame to compare tracks. Amber marks persistent shifts across cameras. Gray means too few matches.");
+  if (single && paired)
+    ImGui::TextWrapped("Amber marks a camera exclusion or a lost detection pair. Select a frame to open this camera.");
+  else if (!single)
+    ImGui::TextWrapped("Amber marks a persistent shift across cameras. Gray means too few matches.");
   if (ImGui::BeginTable("##AlignmentTimeline", 2)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthFixed, 80.f);
     ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch);
@@ -592,8 +608,21 @@ void DrawAlignment(const Json& totals)
       for (int i = 0; i < dialog.frames; ++i) {
         const auto& row = trace.at(i);
         const bool measured = row.at("horizontal_deg").is_number();
-        auto color = measured ? IM_COL32(44, 122, 145, 255) : ImGui::GetColorU32(ImGuiCol_FrameBg);
-        if (row.at("review").get<bool>()) color = IM_COL32(242, 168, 75, 255);
+        const auto& views = row.at("views");
+        const auto view = single ? views.find(dialog.alignment_camera) : views.end();
+        const Json* matched = nullptr;
+        if (single && paired) {
+          const auto& pairs = b.at(i).at("paired_views");
+          const auto camera_pair = pairs.find(dialog.alignment_camera);
+          if (camera_pair != pairs.end()) matched = &*camera_pair;
+        }
+        const bool has_pairs = matched ? matched->value(nominal ? "normal" : "yaw", 0) > 0
+          : single ? view != views.end() && view->value("scans", 0) >= 2 : measured;
+        const bool warning = single ? !nominal && matched &&
+          (matched->value("status", "") == "calibration" || matched->value("common", 0) < matched->value("normal", 0))
+          : row.at("review").get<bool>();
+        auto color = has_pairs ? IM_COL32(44, 122, 145, 255) : ImGui::GetColorU32(ImGuiCol_FrameBg);
+        if (warning) color = IM_COL32(242, 168, 75, 255);
         if (i == hover) color = ImGui::GetColorU32(ImGuiCol_CheckMark);
         const float x = start.x + i * step;
         ImGui::GetWindowDrawList()->AddRectFilled({x, start.y}, {x + step - std::min(1.5f, .1f * step), start.y + height}, color, 1.f);
@@ -601,19 +630,32 @@ void DrawAlignment(const Json& totals)
         const bool clicked = ImGui::IsItemClicked();
         if (ImGui::BeginTooltip()) {
           ImGui::Text("%s · Frame %d", label, i + 1);
-          if (measured)
+          if (matched) {
+            ImGui::Text("%s", dialog.alignment_camera.c_str());
+            if (matched->value("status", "") == "calibration") ImGui::TextDisabled("Camera excluded from yaw replay");
+            ImGui::Text("Detection pairs  %d normal  ·  %d yaw  ·  %d shared",
+                        matched->at("normal").get<int>(), matched->at("yaw").get<int>(), matched->at("common").get<int>());
+            if (matched->contains("horizontal_deg")) {
+              ImGui::Text("Yaw minus normal  H %+.2f°  ·  V %+.2f°", matched->at("horizontal_deg").get<double>(),
+                          matched->at("vertical_deg").get<double>());
+              ImGui::Text("Shared-pair IoU  %.2f to %.2f", matched->at("normal_iou").get<double>(),
+                          matched->at("yaw_iou").get<double>());
+            }
+          } else if (!single && measured)
             ImGui::Text("Horizontal offset  %+.2f°  ·  %zu cameras", row.at("horizontal_deg").get<double>(),
                         row.at("channels").get<std::size_t>());
-          else ImGui::TextDisabled("Too few views for a multi-camera check");
-          for (const auto& [camera, item] : row.at("views").items()) {
+          else if (!single) ImGui::TextDisabled("Too few views for a multi-camera check");
+          for (const auto& [camera, item] : views.items()) {
+            if (single && camera != dialog.alignment_camera) continue;
             if (item.at("scans").get<int>() < 2) continue;
-            ImGui::Text("%s  %+.2f°  ·  %zu pairs", camera.c_str(), item.at("horizontal_deg").get<double>(),
+            ImGui::Text("%s  %+.2f°  ·  %zu recent pairs", camera.c_str(), item.at("horizontal_deg").get<double>(),
                         item.at("pairs").get<std::size_t>());
           }
           ImGui::EndTooltip();
         }
         if (clicked) {
-          try { ViewTracks(nominal ? "normal" : "yaw", label, static_cast<std::size_t>(i)); }
+          try { ViewTracks(nominal ? "normal" : "yaw", label, static_cast<std::size_t>(i), nullptr,
+                           single ? dialog.alignment_camera : ""); }
           catch (const std::exception& problem) { dialog.error = problem.what(); }
         }
       }

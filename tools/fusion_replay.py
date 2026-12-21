@@ -15,7 +15,7 @@ import numpy as np
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
     from . import fusion_detail, fusion_pedestrian_motion, fusion_standing, fusion_vehicle_review, fusion_yaw
-    from .fusion_alignment import AlignmentMonitor, correspondences
+    from .fusion_alignment import AlignmentMonitor, compare_matches, matched_observations
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
     from .fusion_inputs import native_boxes, paired_boxes
@@ -42,7 +42,7 @@ else:
     import fusion_temporal
     import fusion_vehicle_review
     import fusion_yaw
-    from fusion_alignment import AlignmentMonitor, correspondences
+    from fusion_alignment import AlignmentMonitor, compare_matches, matched_observations
     from fusion_offline import refine
     from fusion_velocity import VelocityReview, reference_velocities
     from fusion_inputs import native_boxes, paired_boxes
@@ -405,14 +405,24 @@ def recovery_changes(frames, original, recovered):
     return changes
 
 
-def alignment_trace(frames, detections, settings, mode):
+def alignment_traces(frames, detections, settings):
     """Compare accepted inputs outside the timed tracking loop. No access to labels."""
-    _, inputs = timeline(frames, mode, settings, False)
-    monitor = AlignmentMonitor()
-    trace = []
-    for frame, boxes, (cameras, _) in zip(frames, detections, inputs, strict=True):
-        trace.append(monitor.update(frame["timestamp_ns"], correspondences(boxes, cameras)))
-    return trace
+    channel, first, count, angle, delay = settings
+    monitors = {mode: AlignmentMonitor() for mode in ("normal", "yaw")}
+    traces = {mode: [] for mode in monitors}
+    for i, (frame, boxes) in enumerate(zip(frames, detections, strict=True), 1):
+        cameras, log = camera_events(frame, "normal", channel, angle, delay)
+        original = matched_observations(boxes, cameras)
+        if first <= i < first + count:
+            cameras, log = camera_events(frame, "yaw", channel, angle, delay)
+            altered = matched_observations(boxes, cameras)
+        else:
+            altered = original
+        for mode, matches in (("normal", original), ("yaw", altered)):
+            rows = {name: list(pairs.values()) for name, pairs in matches.items()}
+            traces[mode].append(monitors[mode].update(frame["timestamp_ns"], rows))
+        traces["yaw"][-1]["paired_views"] = compare_matches(original, altered, log)
+    return traces
 
 
 def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy(),
@@ -444,8 +454,6 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
         if compare:
             baseline = "lidar" if mode == "normal" else "normal"
             totals[mode]["velocity_error_mps"] = motion[mode].compare(motion[baseline])
-        if "fusion" not in streams and mode in ("normal", "yaw"):
-            totals[mode]["alignment"] = alignment_trace(frames, streams["lidar"], settings, mode)
         runs[mode] = rows
         recorded_model = model + " + Patchwork++" if mode == "ground_recovery" else model
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
@@ -457,6 +465,9 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
                 save_boxes(folder / mode, frame, row["tracks"], recorded_model)
             if ground_masks is not None and mode in ("normal", "ground_recovery"):
                 save_boxes(folder / (mode + "-detections"), frame, row["detected"], recorded_model)
+    if "fusion" not in streams:
+        for mode, trace in alignment_traces(frames, streams["lidar"], settings).items():
+            totals[mode]["alignment"] = trace
     if offline and "sweeps" in streams and "fusion" not in streams:
         for mode in ("normal", "yaw"):
             _, inputs = timeline(frames, mode, settings, False)

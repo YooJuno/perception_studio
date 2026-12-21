@@ -19,16 +19,16 @@ CATEGORIES = ("car", "truck", "bus", "pedestrian")
 WINDOW = 5
 
 
-def camera_pairs(camera, boxes, corners):
+def camera_matches(camera, boxes, corners):
     """MiCaDe §4.1–2. Keep one-to-one matches, even at reduced IoU under drift."""
     images = [d for d in camera["detections"] if category(d) in CATEGORIES and d["confidence"] >= .35]
     if not boxes or not images:
-        return []
+        return {}
     transform = np.asarray(camera["T_camera_source"])
     xyz = corners @ transform[:3, :3].T + transform[:3, 3]
     valid = np.flatnonzero(xyz[:, :, 2].min(axis=1) > 1.)
     if not len(valid):
-        return []
+        return {}
     k = np.asarray(camera["K"])
     pixels = xyz[valid] @ k.T
     pixels = pixels[:, :, :2] / pixels[:, :, 2:]
@@ -36,14 +36,14 @@ def camera_pairs(camera, boxes, corners):
     inside = np.all((pixels >= 2.) & (pixels < np.asarray(camera["image_size"]) - 2.), axis=(1, 2))
     valid, pixels = valid[inside], pixels[inside]
     if not len(valid):
-        return []
+        return {}
     bounds = np.column_stack((pixels.min(axis=1), pixels.max(axis=1)))
     scores = np.zeros((len(valid), len(images)))
     for i, index in enumerate(valid):
         for j, obj in enumerate(images):
             if category(boxes[index]) == category(obj):
                 scores[i, j] = overlap(bounds[i], obj["bbox_xyxy"])
-    samples = []
+    samples = {}
     for i, j in zip(*linear_sum_assignment(scores, maximize=True)):
         index = valid[i]
         if scores[i, j] < .15 or xyz[index, :, 2].mean() <= 5.:
@@ -59,14 +59,35 @@ def camera_pairs(camera, boxes, corners):
         def bearing(rect):
             return np.arctan(((rect[:2] + rect[2:]) * .5 - k[:2, 2]) / np.diag(k)[:2])
         dx, dy = np.rad2deg(bearing(projected) - bearing(image))
-        samples.append((float(dx), float(dy), float(scores[i, j])))
+        samples[int(index), int(j)] = (float(dx), float(dy), float(scores[i, j]))
     return samples
 
 
-def correspondences(boxes, cameras):
+def matched_observations(boxes, cameras):
     selected = [b for b in boxes if category(b) in CATEGORIES and b["confidence"] >= .35]
     corners = np.asarray([box_corners(b) for b in selected])
-    return {c["camera_id"]: camera_pairs(c, selected, corners) for c in cameras}
+    return {c["camera_id"]: camera_matches(c, selected, corners) for c in cameras}
+
+
+def correspondences(boxes, cameras):
+    return {channel: list(matches.values()) for channel, matches in matched_observations(boxes, cameras).items()}
+
+
+def compare_matches(nominal, altered, camera_log):
+    """Compare the same camera detection and LiDAR proposal in both passes."""
+    views = {}
+    for camera in camera_log:
+        channel = camera["channel"]
+        before, after = nominal.get(channel, {}), altered.get(channel, {})
+        common = before.keys() & after.keys()
+        view = dict(status=camera["status"], normal=len(before), yaw=len(after), common=len(common))
+        if common:
+            view.update(horizontal_deg=median(after[key][0] - before[key][0] for key in common),
+                        vertical_deg=median(after[key][1] - before[key][1] for key in common),
+                        normal_iou=median(before[key][2] for key in common),
+                        yaw_iou=median(after[key][2] for key in common))
+        views[channel] = view
+    return views
 
 
 class AlignmentMonitor:

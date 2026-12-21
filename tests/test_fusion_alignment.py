@@ -2,7 +2,7 @@ import json
 import unittest
 
 from tools.fusion_alignment import AlignmentMonitor, correspondences
-from tools.fusion_replay import alignment_trace
+from tools.fusion_replay import alignment_traces
 from tools.sensor_fault_ab import fault_frame
 from test_fusion_replay import camera, car
 
@@ -52,10 +52,22 @@ class AlignmentTests(unittest.TestCase):
         frames = [dict(timestamp_ns=i * 500_000_000, cameras=[camera(i*500_000_000, c) for c in channels])
                   for i in range(10)]
         detections = [[car()] for _ in frames]
-        nominal = alignment_trace(frames, detections, ("all", 1, 10, .8, 100), "normal")
-        shifted = alignment_trace(frames, detections, ("all", 1, 10, .8, 100), "yaw")
-        rejected = alignment_trace(frames, detections, ("all", 1, 10, 2., 100), "yaw")
-        self.assertFalse(nominal[-1]["review"])
-        self.assertTrue(shifted[-1]["review"])
+        traces = alignment_traces(frames, detections, ("all", 1, 10, .8, 100))
+        rejected = alignment_traces(frames, detections, ("all", 1, 10, 2., 100))["yaw"]
+        self.assertFalse(traces["normal"][-1]["review"])
+        self.assertTrue(traces["yaw"][-1]["review"])
         self.assertFalse(rejected[-1]["review"])
         self.assertEqual(rejected[-1]["views"], {})
+        self.assertEqual(rejected[-1]["paired_views"]["front"], dict(status="calibration", normal=1, yaw=0, common=0))
+
+    def test_paired_alignment_measures_the_selected_camera_on_common_matches(self):
+        frames = [dict(timestamp_ns=stamp, cameras=[camera(stamp, c) for c in ("front", "left")])
+                  for stamp in (0, 500_000_000)]
+        result = alignment_traces(frames, [[car()], [car()]], ("front", 1, 1, .8, 180))["yaw"]
+        front = result[0]["paired_views"]["front"]
+        left = result[0]["paired_views"]["left"]
+        self.assertEqual((front["normal"], front["yaw"], front["common"]), (1, 1, 1))
+        self.assertAlmostEqual(front["horizontal_deg"], .8, delta=.05)
+        self.assertLess(front["yaw_iou"], front["normal_iou"])
+        self.assertEqual(left["horizontal_deg"], 0.)
+        self.assertEqual(result[1]["paired_views"]["front"]["horizontal_deg"], 0.)
