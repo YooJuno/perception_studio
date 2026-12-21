@@ -1189,6 +1189,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  %.2f appearance", link.gap, link.similarity);
       ImGui::SetItemTooltip("%s · new LiDAR box %.2f m from the predicted position", link.channel.c_str(), link.residual);
     }
+    if (object.stationary_relink) {
+      const auto& link = *object.stationary_relink;
+      ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  Stationary vehicle", link.gap);
+      ImGui::SetItemTooltip("The returning LiDAR detection is %.2f m from the last stationary footprint.", link.residual);
+    }
     if (object.vehicle_review) {
       const auto& review = *object.vehicle_review;
       ImGui::TextDisabled("Car to truck  ·  %zu/%zu scans", review.support, review.observed);

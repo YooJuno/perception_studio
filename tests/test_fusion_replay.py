@@ -90,12 +90,15 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.young_vehicle_recovery)
         self.assertTrue(tuned.clip_pedestrian_bearings)
         self.assertTrue(tuned.vehicle_elevation)
+        self.assertTrue(tuned.stationary_vehicle_recovery)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
+        self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_recovery)
         args.tracker_preset, args.lidar_json = "mini", Path("lidar.json")
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
+        self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_recovery)
         args.lidar_json = None
         self.assertGreater(tuned.heading_cost, 0.)
         args.tracker_preset = "baseline"
@@ -174,6 +177,31 @@ class FusionReplayTests(unittest.TestCase):
             restored.append(after["id"] == before["id"])
             self.assertEqual(len(after["velocity"]), 2)
         self.assertEqual(restored, [False, True])
+
+    def test_stationary_vehicle_recovery_requires_unique_geometry_and_no_confirmed_free_space(self):
+        pose = np.eye(4)
+        clear_rays = np.column_stack((np.full(8, 20.), np.linspace(-.5, .5, 8), np.full(8, 1.4)))
+        returning = car()
+        for enabled, clears, ambiguous, expected in (
+                (False, 0, False, False), (True, 0, False, True), (True, 1, False, True),
+                (True, 2, False, False), (True, 0, True, False)):
+            with self.subTest(enabled=enabled, clears=clears, ambiguous=ambiguous):
+                tracker = FusionTracker(replay.mini_policy(stationary_vehicle_recovery=enabled))
+                for i in range(4):
+                    tracks, _ = tracker.scan(i * 500_000_000, [car()], pose)
+                first, = tracks
+                for offset in range(clears):
+                    tracker.scan((4 + offset) * 500_000_000, [], pose, points=clear_rays)
+                coasts, _ = tracker.scan(5_500_000_000, [], pose)
+                self.assertFalse(coasts)
+                observations = [returning, dict(car(10.2), id="second")] if ambiguous else [returning]
+                tracks, strong = tracker.scan(6_000_000_000, observations, pose)
+                self.assertEqual(len(strong), len(observations))
+                kept = [track for track in tracks if track["id"] == first["id"]]
+                self.assertEqual(bool(kept), expected)
+                if kept:
+                    self.assertEqual(kept[0]["stationary_relink"], dict(gap_s=4.5, residual_m=0.))
+                    self.assertFalse(kept[0]["coasting"])
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:

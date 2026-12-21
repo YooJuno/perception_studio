@@ -8,8 +8,18 @@ from scipy.spatial.distance import cdist
 
 if __package__:
     from .camera_confirmation import MIN_IOU, overlap
+    from .perception_data import rotation_xyzw
 else:
     from camera_confirmation import MIN_IOU, overlap
+    from perception_data import rotation_xyzw
+
+
+def vehicle_axis(box):
+    if box.get("frustum") or box["class_name"] not in ("car", "bus", "truck"):
+        return None
+    axis = rotation_xyzw(box["orientation_xyzw"])[:2, 0]
+    norm = np.linalg.norm(axis)
+    return axis / norm if norm > .5 else None
 
 
 def initial_vehicle_velocity(axis, speed=8., lateral=1.5):

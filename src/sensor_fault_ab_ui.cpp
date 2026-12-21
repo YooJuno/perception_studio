@@ -251,6 +251,8 @@ void DrawReacquisition(const Json& totals)
   const auto window_seconds = result->at("window_ms").get<double>() / 1000.;
   ImGui::Text("%zu labeled objects · LiDAR returns at frame %d · %.1f s window", objects.size(),
               result->at("first_restored_frame").get<int>(), window_seconds);
+  if (const auto parked = fault->value("stationary_vehicle_links", std::size_t{0}); parked)
+    ImGui::TextDisabled("%zu stationary vehicle ID links in the full replay.", parked);
   if (!result->at("complete_window").get<bool>())
     ImGui::TextDisabled("The scene ends before the recovery window closes.");
   ImGui::TextDisabled("Both runs measured these objects before the outage. Predicted positions are excluded.");

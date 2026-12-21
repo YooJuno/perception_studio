@@ -1,0 +1,135 @@
+"""Recover a parked vehicle's ID from an unambiguous returning 3D observation."""
+from collections import Counter, deque
+from dataclasses import dataclass
+from hashlib import sha256
+from math import dist
+from pathlib import Path
+
+import numpy as np
+
+if __package__:
+    from .fusion_association import bev_iou, vehicle_axis
+else:
+    from fusion_association import bev_iou, vehicle_axis
+
+
+MEMORY_NS = 6_000_000_000
+
+
+def fingerprint():
+    folder = Path(__file__).parent
+    sources = (__file__, folder / "fusion_association.py", folder / "fusion_visibility.py")
+    return sha256(b"\0".join(Path(source).read_bytes() for source in sources)).hexdigest()
+
+
+def direct_vehicle(box):
+    return (box["class_name"] in ("car", "truck", "bus") and box["confidence"] >= .50 and
+            not box.get("frustum") and "sparse_probability" not in box)
+
+
+def stationary_footprint(observations):
+    if len(observations) < 3 or observations[-1][0] - observations[0][0] < 850_000_000:
+        return None
+    boxes = [box for _, box in observations]
+    if len({box["class_name"] for box in boxes}) != 1:
+        return None
+    centers = np.asarray([box["center"] for box in boxes])
+    center = np.median(centers, axis=0)
+    radius = np.linalg.norm(centers[:, :2] - center[:2], axis=1)
+    if radius.max() > .6 or np.linalg.norm(centers[0, :2] - centers[-1, :2]) > .55:
+        return None
+    nearest = boxes[int(np.argmin(radius))]
+    size = np.median([box["size"] for box in boxes], axis=0)
+    return dict(nearest, center=center.tolist(), size=size.tolist())
+
+
+@dataclass
+class ParkedVehicle:
+    track: object
+    footprint: dict
+    free_scans: int = 0
+
+
+class StationaryVehicleMemory:
+    """Keep measured footprints separately from the live prediction lifetime."""
+
+    def __init__(self):
+        self.history = {}
+        self.parked = {}
+        self.recovered = 0
+
+    def forget(self, identity):
+        self.parked.pop(identity, None)
+        self.history.pop(identity, None)
+
+    def remember(self, live, stamp, visibility):
+        for identity in tuple(self.history):
+            if stamp - self.history[identity][-1][0] > MEMORY_NS:
+                self.forget(identity)
+        measured = {track.identity: track for track in live if track.last_lidar == stamp and track.confirmed}
+        for identity, track in measured.items():
+            self.parked.pop(identity, None)
+            if not direct_vehicle(track.box):
+                self.history.pop(identity, None)
+                continue
+            history = self.history.setdefault(identity, deque(maxlen=5))
+            if history and stamp - history[-1][0] > 900_000_000:
+                history.clear()
+            history.append((stamp, track.box))
+            footprint = stationary_footprint(history)
+            if footprint is not None:
+                self.parked[identity] = ParkedVehicle(track, footprint)
+        hidden = self.parked.keys() - measured.keys()
+        if visibility is None or not hidden:
+            return
+        sweep = visibility()
+        for identity in hidden:
+            vehicle = self.parked[identity]
+            if dist(vehicle.footprint["center"], sweep.origin) > 45.:
+                vehicle.free_scans = 0
+                continue
+            rays = sweep.check(vehicle.footprint)
+            free = rays.through >= 6 and rays.through >= 3 * max(1, rays.surface) and rays.through >= rays.blocked
+            vehicle.free_scans = vehicle.free_scans + 1 if free else 0
+            if vehicle.free_scans >= 2:
+                self.forget(identity)
+
+    def reconnect(self, live, stamp, births):
+        candidates = [(i, box, vehicle_axis(box)) for i, box in enumerate(births) if direct_vehicle(box)]
+        if not candidates or not self.parked:
+            return births
+        measured = [track for track in live if track.last_lidar == stamp]
+        links = []
+        for identity, vehicle in self.parked.items():
+            track, old = vehicle.track, vehicle.footprint
+            age = stamp - track.last_lidar
+            axis = vehicle_axis(old)
+            if not 1_500_000_000 <= age <= MEMORY_NS or axis is None:
+                continue
+            for j, box, heading in candidates:
+                if box["class_name"] != old["class_name"] or heading is None or abs(axis @ heading) < .93:
+                    continue
+                delta = np.subtract(box["center"], old["center"])
+                distance = np.linalg.norm(delta[:2])
+                if (distance > 1.05 or abs(delta[2]) > .48 or abs(delta[0] * axis[1] - delta[1] * axis[0]) > .50 or
+                        np.max(np.abs(np.log(np.divide(box["size"], old["size"])))) > .25 or bev_iou(old, box) < .45):
+                    continue
+                if any(other.box["class_name"] == box["class_name"] and
+                       dist(other.box["center"][:2], box["center"][:2]) < 1.35 for other in measured):
+                    continue
+                links.append((identity, j, age, float(distance)))
+        tracks = Counter(identity for identity, _, _, _ in links)
+        detections = Counter(j for _, j, _, _ in links)
+        linked = set()
+        for identity, j, age, distance in links:
+            if tracks[identity] != 1 or detections[j] != 1:
+                continue
+            track = self.parked[identity].track
+            track.predict(stamp)
+            track.reanchor_lidar(births[j])
+            track.stationary_relink = stamp, dict(gap_s=age * 1.e-9, residual_m=distance)
+            if track not in live:
+                live.append(track)
+            linked.add(j)
+        self.recovered += len(linked)
+        return [box for j, box in enumerate(births) if j not in linked]

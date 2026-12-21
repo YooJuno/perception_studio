@@ -116,7 +116,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(ToolsDirectory() / "surround_relink.py");
   }
   if (mini) {
-    for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py",
+    for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py", "fusion_stationary.py",
                                "fusion_recovery.py", "fusion_scores.py", "fusion_visibility.py", "fusion_alignment.py",
                                "fusion_motion_mini.json",
                                "fusion_scores.json", "fusion_routing.json", "camera_cuboid_projection.py"})
@@ -639,6 +639,14 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         throw std::runtime_error("Invalid camera evidence for a recovered vehicle identity.");
       track.vehicle_relink = DrivingVehicleRelink{channel, Number(link, "similarity", .85, 1.),
           Number(link, "gap_s", 1.1, 4.800001), Number(link, "residual_m", 0., 5.341)};
+    }
+    if (row.contains("stationary_relink")) {
+      const auto& link = row.at("stationary_relink");
+      const auto& label = track.box.label;
+      if (track.coasting || track.frustum || filtered || (label != "car" && label != "truck" && label != "bus"))
+        throw std::runtime_error("Invalid stationary vehicle recovery.");
+      track.stationary_relink = DrivingStationaryRelink{Number(link, "gap_s", 1.5, 6.000001),
+                                                       Number(link, "residual_m", 0., 1.050001)};
     }
     if (row.contains("detail_returns")) {
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())

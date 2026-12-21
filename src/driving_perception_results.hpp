@@ -109,6 +109,10 @@ struct DrivingVehicleRelink {
   double similarity{}, gap{}, residual{};
 };
 
+struct DrivingStationaryRelink {
+  double gap{}, residual{};
+};
+
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
@@ -119,6 +123,7 @@ struct DrivingObject {
   std::optional<DrivingVehicleShape> vehicle_shape;
   std::optional<DrivingVehicleMotion> vehicle_motion;
   std::optional<DrivingVehicleRelink> vehicle_relink;
+  std::optional<DrivingStationaryRelink> stationary_relink;
   bool heading_uncertain{};
   std::optional<DrivingTemporalSupport> temporal_support;
   std::optional<PedestrianLink> detail_link;

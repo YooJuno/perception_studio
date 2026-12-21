@@ -11,17 +11,21 @@ from scipy.optimize import linear_sum_assignment
 if __package__:
     from .camera_confirmation import associate
     from .camera_cuboid_projection import image_box
-    from .fusion_association import initial_vehicle_velocity, match_view
+    from .fusion_association import initial_vehicle_velocity, match_view, vehicle_axis
     from .fusion_identity import PedestrianMemory
+    from .fusion_stationary import StationaryVehicleMemory
     from .fusion_vehicle_links import VehicleMemory
+    from .fusion_visibility import SweepVisibility
     from .fusion_scores import category
     from .perception_data import _rotation_quaternion, rotation_xyzw
 else:
     from camera_confirmation import associate
     from camera_cuboid_projection import image_box
-    from fusion_association import initial_vehicle_velocity, match_view
+    from fusion_association import initial_vehicle_velocity, match_view, vehicle_axis
     from fusion_identity import PedestrianMemory
+    from fusion_stationary import StationaryVehicleMemory
     from fusion_vehicle_links import VehicleMemory
+    from fusion_visibility import SweepVisibility
     from fusion_scores import category
     from perception_data import _rotation_quaternion, rotation_xyzw
 
@@ -45,6 +49,7 @@ class TrackerPolicy:
     vehicle_appearance: bool = False
     clip_pedestrian_bearings: bool = False
     vehicle_elevation: bool = False
+    stationary_vehicle_recovery: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -53,26 +58,18 @@ class TrackerPolicy:
         if any(type(flag) is not bool for flag in
                (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
                 self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance,
-                self.clip_pedestrian_bearings, self.vehicle_elevation)):
+                self.clip_pedestrian_bearings, self.vehicle_elevation, self.stationary_vehicle_recovery)):
             raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
 
 def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedestrian_bearings=False,
-                vehicle_elevation=False):
+                vehicle_elevation=False, stationary_vehicle_recovery=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
-                         vehicle_elevation=vehicle_elevation)
-
-
-def vehicle_axis(box):
-    if box.get("frustum") or box["class_name"] not in ("car", "bus", "truck"):
-        return None
-    axis = rotation_xyzw(box["orientation_xyzw"])[:2, 0]
-    norm = np.linalg.norm(axis)
-    return axis / norm if norm > .5 else None
+                         vehicle_elevation=vehicle_elevation, stationary_vehicle_recovery=stationary_vehicle_recovery)
 
 
 def transform_box(box, transform):
@@ -166,6 +163,7 @@ class CuboidTrack:
         self.motion_hits = 1
         self.reanchored_at = None
         self.vehicle_relink = None
+        self.stationary_relink = None
         self.confirmed = box["confidence"] >= policy.birth_score
         self.anchor = self.state[:3].copy()
         self.last_camera = None
@@ -305,6 +303,8 @@ class CuboidTrack:
             box["reanchored"] = True
         if self.vehicle_relink is not None and self.vehicle_relink[0] == self.stamp:
             box["vehicle_relink"] = self.vehicle_relink[1]
+        if self.stationary_relink is not None and self.stationary_relink[0] == self.stamp:
+            box["stationary_relink"] = self.stationary_relink[1]
         return box
 
 
@@ -317,6 +317,7 @@ class FusionTracker:
         self.young_vehicle_reconnections = 0
         self.memory = PedestrianMemory() if policy.appearance_recovery else None
         self.vehicle_memory = VehicleMemory() if policy.vehicle_appearance else None
+        self.stationary_memory = StationaryVehicleMemory() if policy.stationary_vehicle_recovery else None
 
     def advance(self, stamp):
         # Keep mature tracks dormant through short occlusions. Dormant tracks neither
@@ -439,7 +440,7 @@ class FusionTracker:
             used_boxes.add(j)
         return [i for i in indices if i not in used_tracks], [box for j, box in enumerate(boxes) if j not in used_boxes]
 
-    def scan(self, stamp, boxes, world_from_lidar, *, allow_weak=True, features=None, vehicle_views=None):
+    def scan(self, stamp, boxes, world_from_lidar, *, allow_weak=True, features=None, vehicle_views=None, points=None):
         """Apply the same world-frame update to replay and interactive driving."""
         strong, weak = [], []
         for box in boxes:
@@ -447,14 +448,18 @@ class FusionTracker:
                 strong.append(transform_box(box, world_from_lidar))
             elif allow_weak and box["confidence"] >= self.policy.weak_score:
                 weak.append(transform_box(box, world_from_lidar))
-        tracks = self.lidar(stamp, strong, weak, features=features, vehicle_views=vehicle_views)
+        def visibility():
+            return SweepVisibility(points, world_from_lidar)
+
+        tracks = self.lidar(stamp, strong, weak, features=features, vehicle_views=vehicle_views,
+                            visibility=visibility if points is not None and self.stationary_memory else None)
         velocities = {track.box["id"]: track.state[3:].tolist() for track in self.live
                       if track.last_lidar == stamp}
         for box in strong:
             box["velocity"] = velocities[box["id"]]
         return tracks, strong
 
-    def lidar(self, stamp, strong, weak, *, features=None, vehicle_views=None):
+    def lidar(self, stamp, strong, weak, *, features=None, vehicle_views=None, visibility=None):
         self.advance(stamp)
         active, tentative, dormant = [], [], []
         for i, track in enumerate(self.live):
@@ -475,6 +480,8 @@ class FusionTracker:
             births = self.memory.reconnect(self.live, stamp, births, features or {})
         if self.vehicle_memory is not None:
             births = self.vehicle_memory.reconnect(self.live, stamp, births, vehicle_views or {})
+        if self.stationary_memory is not None:
+            births = self.stationary_memory.reconnect(self.live, stamp, births)
         for box in births:
             self.live.append(CuboidTrack(f"track-{self.next_id}", box, stamp, self.policy))
             self.next_id += 1
@@ -482,6 +489,8 @@ class FusionTracker:
             self.memory.remember(self.live, stamp, features or {})
         if self.vehicle_memory is not None:
             self.vehicle_memory.remember(self.live, stamp, vehicle_views or {})
+        if self.stationary_memory is not None:
+            self.stationary_memory.remember(self.live, stamp, visibility)
         return [t.output() for t in self.live if t.confirmed and (t.last_lidar == stamp or
                 (t.hits >= 2 and (stamp - t.last_lidar <= self.policy.coast_s * 1.e9 or
                                  (t.last_camera is not None and stamp - t.last_camera < 150_000_000))))]

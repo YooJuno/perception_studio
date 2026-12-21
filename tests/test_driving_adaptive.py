@@ -61,10 +61,12 @@ class AdaptiveTests(unittest.TestCase):
                         np.testing.assert_equal(observe.call_args_list[1].args[1], frames[0]["world_from_lidar"])
             expected, _ = fusion_replay.replay(frames, [[] for _ in frames], {"lidar": boxes}, load_weights(),
                                                 ("all", 1, 1, 2., 150), "normal",
-                                                mini_policy(clip_pedestrian_bearings=True, vehicle_elevation=True),
+                                                mini_policy(clip_pedestrian_bearings=True, vehicle_elevation=True,
+                                                            stationary_vehicle_recovery=True),
                                                 recovery=True, routing=fusion_routing.load_router())
         self.assertTrue(self.tracker.provenance["clip_pedestrian_bearings"])
         self.assertTrue(self.tracker.provenance["vehicle_elevation"])
+        self.assertIn("stationary_vehicle_sha256", self.tracker.provenance)
         self.assertTrue(actual[3][0]["camera_evidence"])
         self.assertTrue(actual[4][0]["coasting"])
         self.assertFalse(actual[4][0]["camera_evidence"])

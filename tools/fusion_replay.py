@@ -14,7 +14,7 @@ import numpy as np
 
 if __package__:
     from . import fusion_gaps, fusion_identity, fusion_routing, fusion_static, fusion_surface, fusion_temporal
-    from . import fusion_detail, fusion_pedestrian_motion, fusion_standing, fusion_vehicle_review, fusion_yaw
+    from . import fusion_detail, fusion_pedestrian_motion, fusion_standing, fusion_stationary, fusion_vehicle_review, fusion_yaw
     from .fusion_alignment import AlignmentMonitor, compare_matches, matched_observations
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
@@ -34,6 +34,7 @@ else:
     import fusion_detail
     import fusion_pedestrian_motion
     import fusion_standing
+    import fusion_stationary
     import fusion_gaps
     import fusion_identity
     import fusion_routing
@@ -283,7 +284,9 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         cameras, log = inputs[i]
         dropped = mode == "lidar_dropout" and first <= i + 1 < first + count
         points = None
-        if recovery and is_lidar and not dropped and cameras and mode != "confirmed" and "fusion" not in streams:
+        needs_visibility = tracker.stationary_memory is not None and bool(tracker.stationary_memory.parked)
+        if is_lidar and not dropped and "fusion" not in streams and (needs_visibility or
+                (recovery and cameras and mode != "confirmed")):
             # The replay p95 measures fusion and tracking, excluding disk I/O.
             points = scan_points(frame)
         start = perf_counter_ns()
@@ -316,7 +319,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
             crops = fusion_vehicle_links.vehicle_crops(boxes, cameras) if policy.vehicle_appearance else None
             tracks, strong = tracker.scan(stamp, boxes, world, allow_weak=mode != "confirmed", features=features,
-                                          vehicle_views=crops)
+                                          vehicle_views=crops, points=points)
             if surface is not None:
                 surface.observe(stamp, tracks, world, ego_xy, cameras, points)
                 temporal.observe(stamp, tracker.live)
@@ -374,6 +377,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                         sparse_accepted=router.accepted if router is not None else 0,
                         appearance_links=tracker.memory.recovered if tracker.memory is not None else 0,
                         vehicle_appearance_links=tracker.vehicle_memory.recovered if tracker.vehicle_memory is not None else 0,
+                        stationary_vehicle_links=tracker.stationary_memory.recovered if tracker.stationary_memory else 0,
                         lidar_dropped_frames=sum(row["lidar_status"] == "missing" for row in output),
                         lidar_frames=sum(row["source"] == "lidar" for row in output),
                         replay_p95_ms=float(np.percentile(times, 95)))
@@ -528,7 +532,8 @@ def tracker_settings(args):
         paired = getattr(args, "lidar_json", None) or getattr(args, "fusion_json", None)
         native_causal = preset != "mini-offline" and not paired
         return preset, mini_policy(pedestrian_motion=motion, vehicle_appearance=preset == "mini-vehicle",
-                                   clip_pedestrian_bearings=native_causal, vehicle_elevation=native_causal)
+                                   clip_pedestrian_bearings=native_causal, vehicle_elevation=native_causal,
+                                   stationary_vehicle_recovery=native_causal and not getattr(args, "previous_sweep", False))
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")
@@ -589,6 +594,8 @@ def run(args):
         raise ValueError("Camera-guided recovery requires native detections")
     if policy.vehicle_appearance and (args.lidar_json or args.fusion_json):
         raise ValueError("Vehicle re-ID needs native detections with matched camera crops")
+    if policy.stationary_vehicle_recovery and (offline or two_sweeps or args.lidar_json or args.fusion_json):
+        raise ValueError("Stationary vehicle recovery needs native, single-scan causal tracking")
     if lidar_dropout and (offline or two_sweeps or args.lidar_json or args.fusion_json):
         raise ValueError("LiDAR dropout needs causal replay with native, single-scan detections.")
     if ground_recovery and (offline or two_sweeps or not sparse or args.lidar_json or args.fusion_json):
@@ -623,6 +630,8 @@ def run(args):
     provenance["tracker_sha256"] = sha256(Path(__file__).with_name("fusion_tracker.py").read_bytes()).hexdigest()
     if policy.vehicle_appearance:
         provenance.update(fusion_vehicle_links.provenance())
+    if policy.stationary_vehicle_recovery:
+        provenance["stationary_vehicle_sha256"] = fusion_stationary.fingerprint()
     if two_sweeps:
         streams["sweeps"] = sweeps
         provenance["scan_pairs"] = scan_pairs
@@ -683,7 +692,8 @@ def run(args):
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
         reported_policy = asdict(policy)
-        for feature in ("vehicle_appearance", "clip_pedestrian_bearings", "vehicle_elevation"):
+        for feature in ("vehicle_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
+                        "stationary_vehicle_recovery"):
             if not reported_policy[feature]:
                 del reported_policy[feature]
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),

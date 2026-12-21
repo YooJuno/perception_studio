@@ -13,19 +13,24 @@ from tempfile import TemporaryDirectory
 import cv2
 
 if __package__:
-    from . import fusion_identity, fusion_replay as replay, fusion_routing, fusion_tracker, fusion_vehicle_links
+    from . import fusion_identity, fusion_replay as replay, fusion_routing, fusion_stationary, fusion_tracker, fusion_vehicle_links
+    from .fusion_tuning import IdentityScore, measures
     from .processing_queue import digest, stable_hash, write_json
 else:
     import fusion_identity
     import fusion_replay as replay
     import fusion_routing
+    import fusion_stationary
     import fusion_tracker
     import fusion_vehicle_links
+    from fusion_tuning import IdentityScore, measures
     from processing_queue import digest, stable_hash, write_json
 
 
 PRESETS = ("baseline", "motion", "mini", "mini-vehicle")
 OUTCOMES = ("same_id", "new_id", "missing")
+MODES = ("normal", "lidar_dropout")
+CLASSES = ("car", "person")
 
 
 def window_arg(value):
@@ -44,11 +49,35 @@ def common_recovery(reports):
     outcomes = {}
     for name, items in objects.items():
         outcomes[name] = {}
-        for mode in ("normal", "lidar_dropout"):
+        for mode in MODES:
             counts = Counter(items[target][mode]["outcome"] for target in shared)
             outcomes[name][mode] = {key: counts[key] for key in OUTCOMES}
-    return dict(shared_objects=len(shared), excluded={name: len(items) - len(shared) for name, items in objects.items()},
-                counts=outcomes)
+    baseline, candidate = objects.values()
+    transitions = {mode: {kind: Counter() for kind in CLASSES} for mode in MODES}
+    for target in shared:
+        a, b = baseline[target], candidate[target]
+        if a["category"] != b["category"]:
+            raise ValueError("The paired reference object changed class between tracker runs.")
+        for mode, groups in transitions.items():
+            groups[a["category"]][a[mode]["outcome"], b[mode]["outcome"]] += 1
+    return dict(shared_objects=len(shared),
+                excluded={name: len(items) - len(shared) for name, items in objects.items()},
+                counts=outcomes, transitions=transition_table(transitions))
+
+
+def transition_table(transitions):
+    return {mode: {kind: {before: {after: counts[before, after] for after in OUTCOMES} for before in OUTCOMES}
+                   for kind, counts in groups.items()} for mode, groups in transitions.items()}
+
+
+def score_tracks(frames, truth, rows):
+    scores = {kind: IdentityScore() for kind in CLASSES}
+    for frame, targets, row in zip(frames, truth, rows, strict=True):
+        tracks = replay.local_objects(row["tracks"], frame)
+        for kind, score in scores.items():
+            score.add([target for target in targets if target["kind"] == kind],
+                      [track for track in tracks if track["kind"] == kind])
+    return {kind: measures(score.counts()) for kind, score in scores.items()}
 
 
 def coast_counts(frames, truth, rows, first, count):
@@ -64,10 +93,12 @@ def coast_counts(frames, truth, rows, first, count):
 
 
 def compare_scene(frames, truth, streams, weights, routing, windows, policies):
-    nominal = {}
+    nominal, normal_totals = {}, {}
     for name, policy in policies.items():
-        nominal[name] = replay.replay(frames, truth, streams, weights, ("all", 1, 1, .8, 180), "normal",
-                                      policy, recovery=True, routing=routing)
+        rows, totals = replay.replay(frames, truth, streams, weights, ("all", 1, 1, .8, 180), "normal",
+                                     policy, recovery=True, routing=routing)
+        nominal[name] = rows
+        normal_totals[name] = dict(totals, tracking_by_class=score_tracks(frames, truth, rows))
     results = []
     for first, count in windows:
         trials = {}
@@ -75,13 +106,14 @@ def compare_scene(frames, truth, streams, weights, routing, windows, policies):
         for name, policy in policies.items():
             fault, totals = replay.replay(frames, truth, streams, weights, ("all", first, count, .8, 180),
                                           "lidar_dropout", policy, recovery=True, routing=routing)
-            recovered = replay.track_reacquisition(frames, truth, nominal[name][0], fault, first, count)
+            recovered = replay.track_reacquisition(frames, truth, nominal[name], fault, first, count)
             coasts = coast_counts(frames, truth, fault, first, count)
-            trials[name] = dict(totals=totals, reacquisition=recovered, coasts=coasts)
+            trials[name] = dict(totals=totals, reacquisition=recovered, coasts=coasts,
+                                tracking_by_class=score_tracks(frames, truth, fault))
         results.append(dict(first_frame=first, frame_count=count,
                             recovery=common_recovery({name: trial["reacquisition"] for name, trial in trials.items()}),
                             trackers=trials))
-    return dict(frames=len(frames), normal={name: totals for name, (_, totals) in nominal.items()}, windows=results)
+    return dict(frames=len(frames), normal=normal_totals, windows=results)
 
 
 def policy_input(role, preset, config):
@@ -120,11 +152,15 @@ def study(args):
     cv2.setNumThreads(4)
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
-    aggregate = {name: {mode: Counter(dict.fromkeys(OUTCOMES, 0)) for mode in ("normal", "lidar_dropout")}
+    aggregate = {name: {mode: Counter(dict.fromkeys(OUTCOMES, 0)) for mode in MODES}
                  for name in policies}
+    transitions = {mode: {kind: Counter() for kind in CLASSES} for mode in MODES}
     coast_totals = {name: Counter(matched=0, unmatched=0) for name in policies}
     provenance = dict(tracker_sha256=digest(Path(fusion_tracker.__file__)), replay_sha256=digest(Path(replay.__file__)),
+                      tuning_sha256=digest(Path(__file__).with_name("fusion_tuning.py")),
                       score_model_sha256=digest(replay.WEIGHTS), routing_sha256=digest(fusion_routing.WEIGHTS))
+    if any(policy.stationary_vehicle_recovery for policy in policies.values()):
+        provenance["stationary_vehicle_sha256"] = fusion_stationary.fingerprint()
     if any(policy.vehicle_appearance for policy in policies.values()):
         provenance.update(fusion_vehicle_links.provenance())
     scenes = {}
@@ -159,6 +195,10 @@ def study(args):
                 for mode, counts in modes.items():
                     aggregate[name][mode].update(counts)
                 coast_totals[name].update(trial["trackers"][name]["coasts"])
+            for mode, groups in trial["recovery"]["transitions"].items():
+                for kind, outcomes in groups.items():
+                    transitions[mode][kind].update({(before, after): count for before, counts in outcomes.items()
+                                                    for after, count in counts.items()})
     if manifest.read_bytes() != content:
         raise ValueError("Recording changed during replay.")
     document = dict(type="NuScenesLiDAROutageSweep", version=1, manifest=str(manifest),
@@ -166,7 +206,8 @@ def study(args):
                     policy_inputs={baseline: baseline_source, candidate: candidate_source},
                     policies={name: asdict(policy) for name, policy in policies.items()}, provenance=provenance,
                     window_count=len(args.window) * len(scenes), scenes=scenes,
-                    recovery_counts=aggregate, coast_counts=coast_totals)
+                    recovery_counts=aggregate, recovery_transitions=transition_table(transitions),
+                    coast_counts=coast_totals)
     output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(dir=output.parent) as staging:
         complete = Path(staging) / "summary.json"

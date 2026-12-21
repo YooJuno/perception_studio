@@ -23,17 +23,21 @@ class FusionOutageSweepTests(unittest.TestCase):
         self.assertEqual(sweep.policy_input("baseline", None, None)[0], "mini")
 
     def test_recovery_totals_compare_same_reference_objects(self):
-        def row(target, result):
-            return dict(target=target, normal={"outcome": "same_id"}, lidar_dropout={"outcome": result})
+        def row(target, result, category="car"):
+            return dict(target=target, category=category, normal={"outcome": "same_id"}, lidar_dropout={"outcome": result})
 
         result = sweep.common_recovery({
-            "mini": {"objects": [row("shared", "new_id"), row("baseline-only", "same_id")]},
-            "mini-vehicle": {"objects": [row("shared", "same_id"), row("candidate-only", "missing")]},
+            "mini": {"objects": [row("shared", "new_id"), row("pedestrian", "same_id", "person"),
+                                 row("baseline-only", "same_id")]},
+            "mini-vehicle": {"objects": [row("shared", "same_id"), row("pedestrian", "missing", "person"),
+                                         row("candidate-only", "missing")]},
         })
-        self.assertEqual(result["shared_objects"], 1)
+        self.assertEqual(result["shared_objects"], 2)
         self.assertEqual(result["excluded"], {"mini": 1, "mini-vehicle": 1})
-        self.assertEqual(result["counts"]["mini"]["lidar_dropout"], dict(same_id=0, new_id=1, missing=0))
-        self.assertEqual(result["counts"]["mini-vehicle"]["lidar_dropout"], dict(same_id=1, new_id=0, missing=0))
+        self.assertEqual(result["counts"]["mini"]["lidar_dropout"], dict(same_id=1, new_id=1, missing=0))
+        self.assertEqual(result["counts"]["mini-vehicle"]["lidar_dropout"], dict(same_id=1, new_id=0, missing=1))
+        self.assertEqual(result["transitions"]["lidar_dropout"]["car"]["new_id"]["same_id"], 1)
+        self.assertEqual(result["transitions"]["lidar_dropout"]["person"]["same_id"]["missing"], 1)
 
     def test_coast_metrics_reject_measured_tracks_during_outage(self):
         frames = [dict(world_from_ego=np.eye(4))] * 3
