@@ -1,4 +1,7 @@
 import argparse
+from hashlib import sha256
+from pathlib import Path
+from tempfile import TemporaryDirectory
 import unittest
 
 import numpy as np
@@ -7,6 +10,18 @@ from tools import fusion_outage_sweep as sweep
 
 
 class FusionOutageSweepTests(unittest.TestCase):
+    def test_configured_policies_keep_their_source_and_exact_values(self):
+        with TemporaryDirectory() as folder:
+            config = Path(folder) / "policy.json"
+            content = b'{"camera_scale": 1.2, "pedestrian_motion": true}'
+            config.write_bytes(content)
+            name, policy, source = sweep.policy_input("candidate", None, config)
+        self.assertEqual(name, "custom-candidate")
+        self.assertEqual(policy.camera_scale, 1.2)
+        self.assertTrue(policy.pedestrian_motion)
+        self.assertEqual(source, dict(file=str(config), sha256=sha256(content).hexdigest()))
+        self.assertEqual(sweep.policy_input("baseline", None, None)[0], "mini")
+
     def test_recovery_totals_compare_same_reference_objects(self):
         def row(target, result):
             return dict(target=target, normal={"outcome": "same_id"}, lidar_dropout={"outcome": result})

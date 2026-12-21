@@ -4,6 +4,7 @@ import argparse
 from collections import Counter
 from dataclasses import asdict
 from hashlib import sha256
+import json
 import os
 from pathlib import Path
 import signal
@@ -12,9 +13,10 @@ from tempfile import TemporaryDirectory
 import cv2
 
 if __package__:
-    from . import fusion_replay as replay, fusion_routing, fusion_tracker, fusion_vehicle_links
+    from . import fusion_identity, fusion_replay as replay, fusion_routing, fusion_tracker, fusion_vehicle_links
     from .processing_queue import digest, stable_hash, write_json
 else:
+    import fusion_identity
     import fusion_replay as replay
     import fusion_routing
     import fusion_tracker
@@ -82,11 +84,25 @@ def compare_scene(frames, truth, streams, weights, routing, windows, policies):
     return dict(frames=len(frames), normal={name: totals for name, (_, totals) in nominal.items()}, windows=results)
 
 
+def policy_input(role, preset, config):
+    if config is None:
+        name = preset or ("mini" if role == "baseline" else "mini-vehicle")
+        policy = replay.tracker_settings(argparse.Namespace(tracker_preset=name))[1]
+        return name, policy, {"preset": name}
+    path = config.resolve(strict=True)
+    content = path.read_bytes()
+    policy = fusion_tracker.TrackerPolicy(**json.loads(content))
+    return f"custom-{role}", policy, dict(file=str(path), sha256=sha256(content).hexdigest())
+
+
 def study(args):
     if len(set(args.scene)) != len(args.scene) or len(set(args.window)) != len(args.window):
         raise ValueError("Scenes and outage windows must be distinct.")
-    if args.baseline == args.candidate:
-        raise ValueError("Choose two different tracker presets.")
+    baseline, baseline_policy, baseline_source = policy_input("baseline", args.baseline, args.baseline_config)
+    candidate, candidate_policy, candidate_source = policy_input("candidate", args.candidate, args.candidate_config)
+    if baseline_policy == candidate_policy:
+        raise ValueError("Choose two different tracker policies.")
+    policies = {baseline: baseline_policy, candidate: candidate_policy}
     output = args.output.resolve()
     if output.exists():
         raise ValueError("Choose a new output file.")
@@ -104,28 +120,34 @@ def study(args):
     cv2.setNumThreads(4)
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
-    policies = {name: replay.tracker_settings(argparse.Namespace(tracker_preset=name))[1]
-                for name in (args.baseline, args.candidate)}
     aggregate = {name: {mode: Counter(dict.fromkeys(OUTCOMES, 0)) for mode in ("normal", "lidar_dropout")}
                  for name in policies}
     coast_totals = {name: Counter(matched=0, unmatched=0) for name in policies}
     provenance = dict(tracker_sha256=digest(Path(fusion_tracker.__file__)), replay_sha256=digest(Path(replay.__file__)),
                       score_model_sha256=digest(replay.WEIGHTS), routing_sha256=digest(fusion_routing.WEIGHTS))
-    if args.baseline == "mini-vehicle" or args.candidate == "mini-vehicle":
+    if any(policy.vehicle_appearance for policy in policies.values()):
         provenance.update(fusion_vehicle_links.provenance())
     scenes = {}
     weights = replay.load_weights()
     routing = None
+    use_appearance = any(policy.appearance_recovery for policy in policies.values())
+    appearance = None
     for scene, (frames, truth) in recordings.items():
         native = replay.native_boxes(cache, frames, args.runner, args.python_root, args.detector_config)
         with replay.install_lock(cache / ".lock", wait=True):
             camera_weights = replay.detect_frames(cache, frames)
+            if use_appearance and appearance is None:
+                appearance = fusion_identity.load_model(cache)
+                provenance["appearance_sha256"] = fusion_identity.SHA256
         if provenance.setdefault("yolox_sha256", camera_weights) != camera_weights:
             raise ValueError("The camera model changed between scenes.")
         if routing is None:
             routing = fusion_routing.load_router(provenance=provenance)
+        crops = fusion_identity.prepare_appearance(frames, appearance) if appearance is not None else 0
         result = compare_scene(frames, truth, {"lidar": native["boxes"]}, weights, routing, args.window, policies)
         result["native_sha256"] = native["version"]
+        if appearance is not None:
+            result["appearance_crops"] = crops
         result["detections_sha256"] = dict(lidar=stable_hash(native["boxes"]),
                                             cameras=stable_hash([[cam["detections"] for cam in frame["cameras"]]
                                                                  for frame in frames]))
@@ -140,7 +162,8 @@ def study(args):
     if manifest.read_bytes() != content:
         raise ValueError("Recording changed during replay.")
     document = dict(type="NuScenesLiDAROutageSweep", version=1, manifest=str(manifest),
-                    manifest_sha256=sha256(content).hexdigest(), baseline=args.baseline, candidate=args.candidate,
+                    manifest_sha256=sha256(content).hexdigest(), baseline=baseline, candidate=candidate,
+                    policy_inputs={baseline: baseline_source, candidate: candidate_source},
                     policies={name: asdict(policy) for name, policy in policies.items()}, provenance=provenance,
                     window_count=len(args.window) * len(scenes), scenes=scenes,
                     recovery_counts=aggregate, coast_counts=coast_totals)
@@ -156,8 +179,10 @@ def main():
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--scene", action="append", required=True)
     parser.add_argument("--window", action="append", required=True, type=window_arg, metavar="FIRST:COUNT")
-    parser.add_argument("--baseline", choices=PRESETS, default="mini")
-    parser.add_argument("--candidate", choices=PRESETS, default="mini-vehicle")
+    for role in ("baseline", "candidate"):
+        group = parser.add_mutually_exclusive_group()
+        group.add_argument("--" + role, choices=PRESETS)
+        group.add_argument("--" + role + "-config", type=Path)
     for name in ("output", "cache", "runner", "python-root", "detector-config"):
         parser.add_argument("--" + name, type=Path, required=True)
 
