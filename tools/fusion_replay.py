@@ -22,7 +22,7 @@ if __package__:
     from .fusion_recovery import recover, scan_points
     from .fusion_scores import WEIGHTS, load_weights, rescore
     from .nuscenes_download import install_lock
-    from .sensor_fault_ab import fault_frame, read_scene, validate_fault
+    from .sensor_fault_ab import fault_frame, read_scene, regression_case, validate_fault
     from .surround_observations import detect_frames
     from .fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
     from .perception_data import validate_scene
@@ -48,7 +48,7 @@ else:
     from fusion_recovery import recover, scan_points
     from fusion_scores import WEIGHTS, load_weights, rescore
     from nuscenes_download import install_lock
-    from sensor_fault_ab import fault_frame, read_scene, validate_fault
+    from sensor_fault_ab import fault_frame, read_scene, regression_case, validate_fault
     from surround_observations import detect_frames
     from fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
     from perception_data import validate_scene
@@ -140,15 +140,11 @@ class SceneMetrics:
 
 def compare_events(frame, mode, baseline, actual, transitions):
     for key, events in actual.items():
-        before = baseline[key]
-        if len(events) <= len(before):
+        row = regression_case(frame, mode, key, baseline[key], events)
+        if row is None:
             continue
-        added = sorted(events.keys() - before.keys())
-        row = dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"], mode=mode, kind=key,
-                   normal=len(before), fault=len(events), new_ids=added)
         if key in ("id_switch", "track_gap"):
-            row["previous_frames"] = {obj: events[obj] for obj in added}
-            row["track_transitions"] = {obj: transitions[obj] for obj in added}
+            row["track_transitions"] = {obj: transitions[obj] for obj in row["new_ids"]}
         yield row
 
 

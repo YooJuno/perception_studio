@@ -132,13 +132,12 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     const auto& capture = session->frames.at(frame);
     const auto mode = row.at("mode").get<std::string>();
     const auto kind = row.at("kind").get<std::string>();
-    const auto normal = Count(row.at("normal"));
-    const auto fault = Count(row.at("fault"));
+    const auto counts = ReadSensorFaultCounts(row);
     const auto& timestamp = row.at("timestamp_ns");
     const bool known_mode = mode == "dropout" || mode == "yaw" || (tracked && (mode == "normal" || mode == "delay"));
     if (!known_mode ||
         !capture.timestamp_ns || !timestamp.is_number_integer() ||
-        timestamp.get<std::int64_t>() != *capture.timestamp_ns || fault <= normal)
+        timestamp.get<std::int64_t>() != *capture.timestamp_ns)
       throw std::runtime_error("Invalid sensor fault case.");
     FailureKind issue;
     if (kind == "missed") issue = FailureKind::Missed;
@@ -148,17 +147,24 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     else throw std::runtime_error("Invalid replay metric.");
     if (!seen.emplace(frame, mode, issue).second) throw std::runtime_error("Repeated sensor fault case.");
     std::optional<std::size_t> previous;
-    SensorFaultComparison comparison{mode, camera, normal, fault, first, length, yaw, delay, tracked};
+    SensorFaultComparison comparison{mode, camera, counts.normal, counts.fault, first, length, yaw, delay, tracked};
+    comparison.resolved = counts.resolved;
+    if (issue == FailureKind::Missed)
+      comparison.missed_objects.assign(counts.new_ids.begin(), counts.new_ids.end());
     if (mode == "yaw")
       comparison.yaw_excluded = CameraYawFault::Excluded(pipeline, yaw, report.value("angle_limit_deg", 1.));
     if (issue == FailureKind::IdSwitch || issue == FailureKind::TrackGap) {
       const auto& earlier = row.at("previous_frames");
       if (!earlier.is_object() || earlier.empty()) throw std::runtime_error("Missing prior track observations.");
+      if (counts.resolved && earlier.size() != counts.introduced)
+        throw std::runtime_error("Expected a prior observation for every new track regression.");
       const auto details = row.find("track_transitions");
       if (details != row.end() && (!tracked || !details->is_object() || details->size() != earlier.size() ||
-                                   earlier.size() > fault || earlier.size() < fault - normal))
+                                   earlier.size() > counts.fault || earlier.size() < counts.introduced))
         throw std::runtime_error("Mismatched track transitions.");
       for (const auto& [object, entry] : earlier.items()) {
+        if (counts.resolved && counts.new_ids.count(object) == 0)
+          throw std::runtime_error("A prior track observation belongs to a different object.");
         const auto index = frames.at(entry.get<std::string>());
         if (index >= frame) throw std::runtime_error("Sensor fault tracking frames are out of order.");
         if (!previous || index > *previous) previous = index;
@@ -176,11 +182,36 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
       }
     }
     const auto id = ContentSha256(Json::array({run.u8string(), revision, row}).dump());
-    cases.push_back({id, session, run, model, issue, frame, fault - normal, previous, {}, {}, {},
+    cases.push_back({id, session, run, model, issue, frame, counts.introduced, previous, {}, {}, {},
                      std::move(comparison)});
   }
   return cases;
 }
+}
+
+SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row)
+{
+  SensorFaultCounts counts{Count(row.at("normal")), Count(row.at("fault")), 0, {}, {}};
+  if (!row.contains("introduced") && !row.contains("resolved")) {
+    if (counts.fault <= counts.normal) throw std::runtime_error("Expected an increase in the saved metric.");
+    counts.introduced = counts.fault - counts.normal;
+    return counts;
+  }
+  counts.introduced = Count(row.at("introduced"));
+  counts.resolved = Count(row.at("resolved"));
+  if (!counts.introduced || counts.introduced > counts.fault || *counts.resolved > counts.normal ||
+      counts.fault - counts.introduced != counts.normal - *counts.resolved ||
+      row.at("kind") == "false_positive")
+    throw std::runtime_error("Invalid object-level regression counts.");
+  const auto& ids = row.at("new_ids");
+  if (!ids.is_array() || ids.size() != counts.introduced)
+    throw std::runtime_error("Missing reference object IDs for a regression.");
+  for (const auto& entry : ids) {
+    const auto& id = entry.get_ref<const std::string&>();
+    if (id.empty() || !counts.new_ids.insert(id).second)
+      throw std::runtime_error("Invalid reference object ID in a regression.");
+  }
+  return counts;
 }
 
 const char* FailureKindLabel(FailureKind kind)

@@ -27,6 +27,29 @@ def camera(stamp, channel="CAM_FRONT"):
 
 
 class FusionReplayTests(unittest.TestCase):
+    def test_object_regression_survives_equal_or_lower_frame_totals(self):
+        frame = dict(frame="frame-3", timestamp_ns=300)
+        before = dict(missed={"old": None, "also-old": None}, false_positive={"lidar-7": None},
+                      id_switch={"old": "frame-1"}, track_gap={"same": "frame-1"})
+        after = dict(missed={"new": None}, false_positive={"lidar-99": None},
+                     id_switch={"new": "frame-2"}, track_gap={"same": "frame-2"})
+        transitions = {"new": dict(category="person", previous_id="track-1", current_id="track-4",
+                                   previous_still_visible=True)}
+        cases = {case["kind"]: case for case in replay.compare_events(frame, "delay", before, after, transitions)}
+        self.assertEqual(set(cases), {"missed", "id_switch"})
+        self.assertEqual((cases["missed"]["normal"], cases["missed"]["fault"]), (2, 1))
+        self.assertEqual((cases["missed"]["introduced"], cases["missed"]["resolved"]), (1, 2))
+        self.assertEqual(cases["missed"]["new_ids"], ["new"])
+        self.assertEqual(cases["id_switch"]["introduced"], 1)
+        self.assertEqual(cases["id_switch"]["resolved"], 1)
+        self.assertEqual(cases["id_switch"]["previous_frames"], {"new": "frame-2"})
+        self.assertEqual(cases["id_switch"]["track_transitions"], transitions)
+        after["false_positive"]["lidar-100"] = None
+        net = next(case for case in replay.compare_events(frame, "delay", before, after, transitions)
+                   if case["kind"] == "false_positive")
+        self.assertEqual((net["normal"], net["fault"]), (1, 2))
+        self.assertNotIn("new_ids", net)
+
     def test_scan_progress_uses_only_complete_rows_from_known_frames(self):
         frames = [dict(scene="a", frame=str(i)) for i in range(40)]
         with tempfile.TemporaryDirectory() as tmp:

@@ -141,6 +141,21 @@ def validate_fault(frames, channel, first, count, angle):
         raise ValueError("The selected camera must be present in every keyframe of the fault window.")
 
 
+def regression_case(frame, mode, kind, baseline, actual):
+    row = dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"], mode=mode, kind=kind,
+               normal=len(baseline), fault=len(actual))
+    if kind == "false_positive":
+        # Detection IDs are assigned independently in A and B.
+        return row if len(actual) > len(baseline) else None
+    introduced = sorted(set(actual) - set(baseline))
+    if not introduced:
+        return None
+    row.update(introduced=len(introduced), resolved=len(set(baseline) - set(actual)), new_ids=introduced)
+    if kind in ("id_switch", "track_gap"):
+        row["previous_frames"] = {target: actual[target] for target in introduced}
+    return row
+
+
 def compare(frames, truth, channel, first, count, angle):
     validate_fault(frames, channel, first, count, angle)
     modes = ("normal", *MODES)
@@ -148,7 +163,6 @@ def compare(frames, truth, channel, first, count, angle):
     totals = {mode: dict(missed=0, id_switch=0) for mode in modes}
     cases = []
     for index, (frame, targets) in enumerate(zip(frames, truth, strict=True), 1):
-        token = frame["frame"]
         seconds = (frame["timestamp_ns"] - frames[0]["timestamp_ns"]) * 1e-9
         scan = load_scan(frame)
         nominal = observations(frame, scan)
@@ -157,19 +171,13 @@ def compare(frames, truth, channel, first, count, angle):
             measurements = nominal
             if mode != "normal" and first <= index < first + count:
                 measurements = observations(fault_frame(frame, mode, channel, angle), scan)
-            scores[mode] = replays[mode].step(seconds, token, measurements, targets)
+            scores[mode] = replays[mode].step(seconds, frame["frame"], measurements, targets)
             for key, events in zip(("missed", "id_switch"), scores[mode], strict=True):
                 totals[mode][key] += len(events)
         for mode in MODES:
             for key, normal, faulty in zip(("missed", "id_switch"), scores["normal"], scores[mode], strict=True):
-                if len(faulty) <= len(normal):
-                    continue
-                new_ids = sorted(set(faulty) - set(normal))
-                row = dict(frame=token, timestamp_ns=frame["timestamp_ns"], mode=mode, kind=key,
-                           normal=len(normal), fault=len(faulty), new_ids=new_ids)
-                if key == "id_switch":
-                    row["previous_frames"] = {obj: faulty[obj] for obj in new_ids}
-                cases.append(row)
+                if (row := regression_case(frame, mode, key, normal, faulty)) is not None:
+                    cases.append(row)
         print(f"Replaying normal, dropout and yaw · {index}/{len(frames)}", flush=True)
     return totals, cases
 

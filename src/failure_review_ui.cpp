@@ -74,6 +74,14 @@ const TrackTransition* SelectedTransition(const FailureCase& item)
   return &transitions[selected_track];
 }
 
+std::string_view SelectedMiss(const FailureCase& item)
+{
+  if (!item.sensor_fault || item.sensor_fault->missed_objects.empty()) return {};
+  const auto& objects = item.sensor_fault->missed_objects;
+  if (selected_track >= objects.size()) selected_track = 0;
+  return objects[selected_track];
+}
+
 void OpenFrame(const FailureCase& item, std::size_t frame)
 {
   const auto& capture = item.session->frames.at(frame);
@@ -104,11 +112,14 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
     edit = [item] { EditLabels(item); };
   }
   std::string_view focus;
+  auto focus_layer = FailurePreviewFocus::Prediction;
   if (const auto* track = SelectedTransition(item))
     focus = frame == item.frame ? track->current_id : track->previous_id;
+  else if (frame == item.frame && !(focus = SelectedMiss(item)).empty())
+    focus_layer = FailurePreviewFocus::Reference;
   OpenFailureCameraLidar(item.session, frame, predictions,
                          item.sensor_fault || item.kind == FailureKind::Missed,
-                         std::move(edit), camera, notice, baseline, focus, yaw);
+                         std::move(edit), camera, notice, baseline, focus, yaw, focus_layer);
   error.clear();
 }
 
@@ -274,7 +285,11 @@ void DrawCases()
         ImGui::Text("%s · %s", metric, VariantName(item.sensor_fault->mode));
       } else ImGui::TextUnformatted(FailureKindLabel(item.kind));
       ImGui::TableNextColumn();
-      if (item.sensor_fault)
+      if (item.sensor_fault && item.sensor_fault->resolved) {
+        ImGui::Text("%zu new", item.count);
+        ImGui::SetItemTooltip("A %zu to B %zu · %zu resolved", item.sensor_fault->normal,
+                              item.sensor_fault->fault, *item.sensor_fault->resolved);
+      } else if (item.sensor_fault)
         ImGui::Text("%zu to %zu", item.sensor_fault->normal, item.sensor_fault->fault);
       else ImGui::Text("%zu", item.count);
       ImGui::TableNextColumn();
@@ -319,8 +334,11 @@ void DrawSelection(const fs::path& cache)
     else if (fault.mode == "delay") ImGui::TextWrapped("Delay %zu ms · %s · Scene frames %zu-%zu",
                                                       fault.delay_ms, camera, fault.first, last);
     else if (fault.mode == "dropout") ImGui::TextWrapped("Camera dropout · %s · Scene frames %zu-%zu", camera, fault.first, last);
-    if (fault.mode == "normal") ImGui::Text("LiDAR %zu · Fusion %zu (+%zu)", fault.normal, fault.fault, item.count);
-    else ImGui::Text("Normal %zu · With fault %zu (+%zu)", fault.normal, fault.fault, item.count);
+    const char* before = fault.mode == "normal" ? "LiDAR" : "Normal";
+    const char* after = fault.mode == "normal" ? "Fusion" : "With fault";
+    if (fault.resolved)
+      ImGui::Text("%s %zu · %s %zu · %zu new, %zu resolved", before, fault.normal, after, fault.fault, item.count, *fault.resolved);
+    else ImGui::Text("%s %zu · %s %zu (+%zu)", before, fault.normal, after, fault.fault, item.count);
   } else if (item.previous) ImGui::TextWrapped("%s · ID %s to %s", item.category.c_str(),
                                         item.previous_id.c_str(), item.current_id.c_str());
   auto prior = item.previous;
@@ -344,6 +362,20 @@ void DrawSelection(const fs::path& cache)
     if (active.previous_still_visible && active.previous_id != active.current_id) {
       SameLineIfFits("Previous ID still present");
       ImGui::TextDisabled("Previous ID still present");
+    }
+  } else if (const auto missed = SelectedMiss(item); !missed.empty()) {
+    const auto& objects = item.sensor_fault->missed_objects;
+    if (objects.size() == 1) ImGui::TextUnformatted("Missed reference object");
+    else {
+      const auto name = "Missed object " + std::to_string(selected_track + 1) + " / " + std::to_string(objects.size());
+      ImGui::SetNextItemWidth(std::min(250.f, ImGui::GetContentRegionAvail().x));
+      if (ImGui::BeginCombo("##MissedObject", name.c_str())) {
+        for (std::size_t i = 0; i < objects.size(); ++i) {
+          const auto label = "Object " + std::to_string(i + 1);
+          if (ImGui::Selectable(label.c_str(), i == selected_track)) selected_track = i;
+        }
+        ImGui::EndCombo();
+      }
     }
   }
   if (linked_revision) ImGui::Text("Saved label revision v%zu", *linked_revision);

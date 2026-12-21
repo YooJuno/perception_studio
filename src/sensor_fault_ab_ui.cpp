@@ -188,11 +188,11 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
 
 void DrawRegressionTimeline()
 {
-  using Counts = std::map<std::string, std::size_t>;
+  using Counts = std::map<std::string, SensorFaultCounts>;
   std::map<std::pair<std::string, std::string>, Counts> rows;
   for (const auto& event : dialog.result.at("cases")) {
     auto& counts = rows[{event.at("mode").get<std::string>(), event.at("frame").get<std::string>()}];
-    counts[event.at("kind").get<std::string>()] = event.at("fault").get<std::size_t>() - event.at("normal").get<std::size_t>();
+    counts.emplace(event.at("kind").get<std::string>(), ReadSensorFaultCounts(event));
   }
   ImGui::SeparatorText("Regressions by frame");
   ImGui::TextDisabled("Select a mark to compare tracks at that frame.");
@@ -224,11 +224,12 @@ void DrawRegressionTimeline()
       const bool clicked = ImGui::IsItemClicked();
       if (ImGui::BeginTooltip()) {
         ImGui::Text("%s · Frame %d", label, i + 1);
-        if (hit == rows.end()) ImGui::TextDisabled("No increase");
+        if (hit == rows.end()) ImGui::TextDisabled("No regression");
         else for (const auto& [metric, value] : hit->second) {
           const char* name = metric == "missed" ? "Missed" : metric == "false_positive" ? "False positives" :
                              metric == "track_gap" ? "Gaps" : "ID changes";
-          ImGui::Text("%s  +%zu", name, value);
+          if (value.resolved) ImGui::Text("%s  %zu new, %zu resolved", name, value.introduced, *value.resolved);
+          else ImGui::Text("%s  +%zu", name, value.introduced);
         }
         ImGui::EndTooltip();
       }
@@ -311,7 +312,8 @@ void OpenRecoveredTrack(const Json& row, bool previous)
       (baseline ? "A only" : "B only") + "    " + row.at("previous_id").get<std::string>() +
       " to " + row.at("current_id").get<std::string>();
     OpenFailureCameraLidar(dialog.session,dialog.indices.at(number-1),root / "recovered",false,
-                           {},{},notice,root / "yaw",id,{},baseline);
+                           {},{},notice,root / "yaw",id,{},
+                           baseline ? FailurePreviewFocus::Baseline : FailurePreviewFocus::Prediction);
   } catch (const std::exception& error) { dialog.error = error.what(); }
 }
 

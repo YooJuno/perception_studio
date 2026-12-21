@@ -3,6 +3,8 @@
 #include "perception/session.hpp"
 
 #include <memory>
+#include <set>
+#include <nlohmann/json_fwd.hpp>
 
 namespace perception {
 enum class FailureKind { Missed, FalsePositive, IdSwitch, TrackGap };
@@ -23,6 +25,14 @@ struct SensorFaultComparison {
   std::vector<TrackTransition> transitions{};
   std::size_t comparison_index{};
   bool yaw_excluded{};
+  std::optional<std::size_t> resolved;
+  std::vector<std::string> missed_objects;
+};
+
+struct SensorFaultCounts {
+  std::size_t normal, fault, introduced;
+  std::optional<std::size_t> resolved;
+  std::set<std::string> new_ids;
 };
 
 struct FailureCase {
@@ -51,6 +61,7 @@ struct FailureQueue {
 };
 
 const char* FailureKindLabel(FailureKind kind);
+SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row);
 FailureQueue ReadFailureQueue(const std::filesystem::path& cache);
 FailureStatus ReadFailureStatus(const std::filesystem::path& directory, const FailureCase& item);
 void SaveFailureStatus(const std::filesystem::path& directory, const FailureCase& item, FailureStatus status);

@@ -226,6 +226,26 @@ void CheckSensorFaultReports(const fs::path& root)
           history.cases[0].id == tracked.cases[0].id,
           "A clean comparison must remain selectable without reviving old cases or resetting their identity.");
   fs::remove(newer);
+  auto replacements = data;
+  replacements["cases"][0].update(Json{{"normal", 2}, {"fault", 1}, {"introduced", 1}, {"resolved", 2},
+                                        {"new_ids", Json::array({"object-9"})}});
+  replacements["cases"][1].update(Json{{"normal", 1}, {"fault", 1}, {"introduced", 1}, {"resolved", 1},
+                                        {"new_ids", Json::array({"car-1"})}});
+  Write(report, replacements.dump());
+  const auto object_review = ReadFailureQueue(cache);
+  Require(object_review.cases.size() == 4 &&
+          object_review.cases[0].count == 1 && object_review.cases[0].sensor_fault->resolved == 2 &&
+          object_review.cases[0].sensor_fault->missed_objects == std::vector<std::string>{"object-9"} &&
+          object_review.cases[2].previous == 0 && object_review.cases[2].sensor_fault->resolved == 1,
+          "New regressions must be reviewable even when other objects cancel the total increase.");
+  auto incorrect_count = replacements;
+  incorrect_count["cases"][0]["resolved"] = 1;
+  Write(report, incorrect_count.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted inconsistent object-level counts.");
+  incorrect_count = replacements;
+  incorrect_count["cases"][1]["new_ids"] = Json::array({"different-object"});
+  Write(report, incorrect_count.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted a transition for an unrelated object.");
   auto invalid = data;
   invalid["cases"][1]["track_transitions"]["car-1"]["current_id"] = "track-7";
   Write(report, invalid.dump());
