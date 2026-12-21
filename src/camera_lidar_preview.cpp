@@ -2490,7 +2490,8 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   preview->issue.reset();
   preview->show_road = preview->show_bev = false;
   preview->show_failure_predictions = !focus_baseline && (!baseline.empty() || !show_reference || reference.empty());
-  preview->show_failure_reference = (focus_reference || (focus.empty() && show_reference)) && !reference.empty();
+  preview->show_failure_reference = (focus_reference || ((focus.empty() || compare_detections) && show_reference)) &&
+                                   !reference.empty();
   preview->show_points = focus.empty() || (focus_reference && predictions.empty());
   preview->show_image_labels = false;
   preview->show_boxes = true;
@@ -2516,7 +2517,11 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
       const bool baseline = state.failure_focus_layer == FailurePreviewFocus::Baseline;
       const bool reference = state.failure_focus_layer == FailurePreviewFocus::Reference;
       if (reference) notice += "    Selected reference object";
-      else notice += (baseline ? "    Selected A track " : "    Selected B track ") + state.failure_focus;
+      else {
+        notice += baseline ? "    Selected A " : "    Selected B ";
+        notice += state.failure_compare_detections ? "detection " : "track ";
+        notice += state.failure_focus;
+      }
       if (!(reference ? state.show_failure_reference : baseline ? state.show_failure_baseline : state.show_failure_predictions))
         notice += " (layer hidden)";
       else if (std::none_of(state.boxes.begin(), state.boxes.end(), [](const auto& box) { return box.focused; }))

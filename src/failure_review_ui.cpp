@@ -74,12 +74,14 @@ const TrackTransition* SelectedTransition(const FailureCase& item)
   return &transitions[selected_track];
 }
 
-std::string_view SelectedMiss(const FailureCase& item)
+const std::vector<std::string>* ReviewObjects(const FailureCase& item)
 {
-  if (!item.sensor_fault || item.sensor_fault->missed_objects.empty()) return {};
-  const auto& objects = item.sensor_fault->missed_objects;
+  if (!item.sensor_fault) return nullptr;
+  const auto& objects = item.kind == FailureKind::FalsePositive ? item.sensor_fault->added_false_detections
+                                                              : item.sensor_fault->missed_objects;
+  if (objects.empty()) return nullptr;
   if (selected_track >= objects.size()) selected_track = 0;
-  return objects[selected_track];
+  return &objects;
 }
 
 void OpenFrame(const FailureCase& item, std::size_t frame)
@@ -132,8 +134,12 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
   auto focus_layer = FailurePreviewFocus::Prediction;
   if (const auto* track = SelectedTransition(item))
     focus = frame == item.frame ? track->current_id : track->previous_id;
-  else if (frame == item.frame && !(focus = SelectedMiss(item)).empty())
-    focus_layer = FailurePreviewFocus::Reference;
+  else if (const auto* objects = ReviewObjects(item); objects && frame == item.frame) {
+    if (item.kind == FailureKind::Missed) {
+      focus = objects->at(selected_track);
+      focus_layer = FailurePreviewFocus::Reference;
+    } else if (compare_detections) focus = objects->at(selected_track);
+  }
   OpenFailureCameraLidar(item.session, frame, predictions,
                          item.sensor_fault || item.kind == FailureKind::Missed,
                          std::move(edit), camera, notice, baseline, focus, yaw, focus_layer,
@@ -387,14 +393,15 @@ void DrawSelection(const fs::path& cache)
       SameLineIfFits("Previous ID still present");
       ImGui::TextDisabled("Previous ID still present");
     }
-  } else if (const auto missed = SelectedMiss(item); !missed.empty()) {
-    const auto& objects = item.sensor_fault->missed_objects;
-    if (objects.size() == 1) ImGui::TextUnformatted("Missed reference object");
+  } else if (const auto* objects = ReviewObjects(item)) {
+    const bool missed = item.kind == FailureKind::Missed;
+    if (objects->size() == 1) ImGui::TextUnformatted(missed ? "Missed reference object" : "Added false detection");
     else {
-      const auto name = "Missed object " + std::to_string(selected_track + 1) + " / " + std::to_string(objects.size());
+      const auto name = (missed ? "Missed object " : "False detection ") + std::to_string(selected_track + 1) +
+                        " / " + std::to_string(objects->size());
       ImGui::SetNextItemWidth(std::min(250.f, ImGui::GetContentRegionAvail().x));
-      if (ImGui::BeginCombo("##MissedObject", name.c_str())) {
-        for (std::size_t i = 0; i < objects.size(); ++i) {
+      if (ImGui::BeginCombo("##FailureObject", name.c_str())) {
+        for (std::size_t i = 0; i < objects->size(); ++i) {
           const auto label = "Object " + std::to_string(i + 1);
           if (ImGui::Selectable(label.c_str(), i == selected_track)) selected_track = i;
         }

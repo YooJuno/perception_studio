@@ -193,13 +193,17 @@ def track_reacquisition(frames, truth, normal, fault, first, count):
                 excluded_not_visible=len(common) - len(references), counts=counts, objects=objects)
 
 
-def compare_events(frame, mode, baseline, actual, transitions):
+def compare_events(frame, mode, baseline, actual, transitions, detections=()):
     for key, events in actual.items():
         row = regression_case(frame, mode, key, baseline[key], events)
         if row is None:
             continue
         if key in ("id_switch", "track_gap"):
             row["track_transitions"] = {obj: transitions[obj] for obj in row["new_ids"]}
+        if key == "false_positive" and mode == "ground_recovery":
+            added = sorted(box["id"] for box in detections if box.get("ground_recovered") and box["id"] in events)
+            if added:
+                row["added_false_detections"] = added
         yield row
 
 
@@ -448,7 +452,7 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
             if compare:
                 reference = "lidar" if mode == "normal" else "normal"
                 cases.extend(compare_events(frame, mode, runs[reference][i]["events"], row["events"],
-                                            row["transitions"]))
+                                            row["transitions"], row["detected"]))
             if mode != "confirmed":
                 save_boxes(folder / mode, frame, row["tracks"], recorded_model)
             if ground_masks is not None and mode in ("normal", "ground_recovery"):

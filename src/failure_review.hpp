@@ -27,6 +27,7 @@ struct SensorFaultComparison {
   bool yaw_excluded{};
   std::optional<std::size_t> resolved;
   std::vector<std::string> missed_objects;
+  std::vector<std::string> added_false_detections;
 };
 
 struct SensorFaultCounts {

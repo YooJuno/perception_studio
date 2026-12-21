@@ -263,12 +263,20 @@ void CheckSensorFaultReports(const fs::path& root)
   Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted LiDAR dropout when the run did not request it.");
   auto ground = lidar_dropout;
   ground["cases"][0]["mode"] = "ground_recovery";
+  ground["cases"][0]["kind"] = "false_positive";
+  ground["cases"][0]["added_false_detections"] = {"ground-4"};
   ground["ground_recovery"] = true;
   Write(report, ground.dump());
   const auto recovery = ReadFailureQueue(cache);
   Require(recovery.cases.size() == 1 && recovery.cases[0].sensor_fault &&
           recovery.cases[0].sensor_fault->mode == "ground_recovery",
           "Expected ground recovery cases in Failure Review.");
+  Require(recovery.cases[0].sensor_fault->added_false_detections == std::vector<std::string>{"ground-4"},
+          "Expected the ID of the additional false detection.");
+  ground["cases"][0]["added_false_detections"] = {"track-4"};
+  Write(report, ground.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted a track ID as a ground recovery detection.");
+  ground["cases"][0]["added_false_detections"] = {"ground-4"};
   ground["ground_recovery"] = false;
   Write(report, ground.dump());
   Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted ground recovery when the run did not request it.");

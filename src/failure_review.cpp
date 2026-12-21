@@ -155,6 +155,19 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     comparison.resolved = counts.resolved;
     if (issue == FailureKind::Missed)
       comparison.missed_objects.assign(counts.new_ids.begin(), counts.new_ids.end());
+    if (const auto detections = row.find("added_false_detections"); detections != row.end()) {
+      if (mode != "ground_recovery" || issue != FailureKind::FalsePositive || !detections->is_array() ||
+          detections->empty() || detections->size() > counts.fault)
+        throw std::runtime_error("Invalid added false detections.");
+      std::set<std::string> ids;
+      for (const auto& value : *detections) {
+        auto id = value.get<std::string>();
+        if (id.size() <= 7 || id.size() > 32 || id.rfind("ground-", 0) != 0 ||
+            id.find_first_not_of("0123456789", 7) != std::string::npos || !ids.insert(id).second)
+          throw std::runtime_error("Invalid ground recovery detection ID.");
+        comparison.added_false_detections.push_back(std::move(id));
+      }
+    }
     if (mode == "yaw")
       comparison.yaw_excluded = CameraYawFault::Excluded(pipeline, yaw, report.value("angle_limit_deg", 1.));
     if (issue == FailureKind::IdSwitch || issue == FailureKind::TrackGap) {

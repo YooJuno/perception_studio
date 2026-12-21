@@ -51,6 +51,11 @@ class FusionReplayTests(unittest.TestCase):
                    if case["kind"] == "false_positive")
         self.assertEqual((net["normal"], net["fault"]), (1, 2))
         self.assertNotIn("new_ids", net)
+        after["false_positive"]["ground-4"] = None
+        detections = [dict(id="ground-3", ground_recovered=True), dict(id="ground-4", ground_recovered=True)]
+        ground = next(case for case in replay.compare_events(frame, "ground_recovery", before, after, transitions,
+                                                             detections) if case["kind"] == "false_positive")
+        self.assertEqual(ground["added_false_detections"], ["ground-4"])
 
     def test_scan_progress_uses_only_complete_rows_from_known_frames(self):
         frames = [dict(scene="a", frame=str(i)) for i in range(40)]
