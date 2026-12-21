@@ -78,8 +78,9 @@ const TrackTransition* SelectedTransition(const FailureCase& item)
 const std::vector<std::string>* ReviewObjects(const FailureCase& item)
 {
   if (!item.sensor_fault) return nullptr;
-  const auto& objects = item.kind == FailureKind::FalsePositive ? item.sensor_fault->added_false_detections
-                                                              : item.sensor_fault->missed_objects;
+  const auto& fault = *item.sensor_fault;
+  const auto& objects = item.kind != FailureKind::FalsePositive ? fault.missed_objects
+    : fault.added_false_detections.empty() ? fault.false_detections : fault.added_false_detections;
   if (objects.empty()) return nullptr;
   if (selected_track >= objects.size()) selected_track = 0;
   return &objects;
@@ -117,13 +118,15 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
       else if (mode == "ground_recovery") notice = "A: Fusion    B: Ground recovery";
       else if (mode == "yaw") notice = "A: Fusion    B: Calibration yaw";
       else notice = "A: Fusion    B: Camera delay";
-      if (mode == "ground_recovery" && (item.kind == FailureKind::Missed || item.kind == FailureKind::FalsePositive)) {
+      const bool review_detections = item.kind == FailureKind::FalsePositive ||
+                                     (mode == "ground_recovery" && item.kind == FailureKind::Missed);
+      if (review_detections) {
         std::error_code error;
-        const auto normal = item.run / "normal-detections";
-        const auto ground = item.run / "ground_recovery-detections";
-        if (fs::is_directory(normal, error) && fs::is_directory(ground, error)) {
-          predictions = ground;
-          baseline = normal;
+        const auto a = baseline.parent_path() / (baseline.filename().u8string() + "-detections");
+        const auto b = predictions.parent_path() / (predictions.filename().u8string() + "-detections");
+        if (fs::is_directory(a, error) && fs::is_directory(b, error)) {
+          predictions = b;
+          baseline = a;
           compare_detections = true;
         }
       }
@@ -405,7 +408,9 @@ void DrawSelection(const fs::path& cache)
     }
   } else if (const auto* objects = ReviewObjects(item)) {
     const bool missed = item.kind == FailureKind::Missed;
-    if (objects->size() == 1) ImGui::TextUnformatted(missed ? "Missed reference object" : "Added false detection");
+    const bool added = !item.sensor_fault->added_false_detections.empty();
+    if (objects->size() == 1)
+      ImGui::TextUnformatted(missed ? "Missed reference object" : added ? "Added false detection" : "False detection in B");
     else {
       const auto name = (missed ? "Missed object " : "False detection ") + std::to_string(selected_track + 1) +
                         " / " + std::to_string(objects->size());

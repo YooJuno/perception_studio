@@ -28,6 +28,7 @@ struct SensorFaultComparison {
   std::optional<std::size_t> resolved;
   std::vector<std::string> missed_objects;
   std::vector<std::string> added_false_detections;
+  std::vector<std::string> false_detections;
 };
 
 struct SensorFaultCounts {

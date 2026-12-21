@@ -200,10 +200,13 @@ def compare_events(frame, mode, baseline, actual, transitions, detections=()):
             continue
         if key in ("id_switch", "track_gap"):
             row["track_transitions"] = {obj: transitions[obj] for obj in row["new_ids"]}
-        if key == "false_positive" and mode == "ground_recovery":
-            added = sorted(box["id"] for box in detections if box.get("ground_recovered") and box["id"] in events)
+        if key == "false_positive":
+            added = (sorted(box["id"] for box in detections if box.get("ground_recovered") and box["id"] in events)
+                     if mode == "ground_recovery" else [])
             if added:
                 row["added_false_detections"] = added
+            else:
+                row["false_detection_ids"] = sorted(events)
         yield row
 
 
@@ -463,8 +466,14 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
                                             row["transitions"], row["detected"]))
             if mode != "confirmed":
                 save_boxes(folder / mode, frame, row["tracks"], recorded_model)
-            if ground_masks is not None and mode in ("normal", "ground_recovery"):
-                save_boxes(folder / (mode + "-detections"), frame, row["detected"], recorded_model)
+    false_modes = {row["mode"] for row in cases if row["kind"] == "false_positive"}
+    detection_modes = false_modes | {"lidar" if mode == "normal" else "normal" for mode in false_modes}
+    if ground_masks is not None:
+        detection_modes.update(("normal", "ground_recovery"))
+    for mode in sorted(detection_modes):
+        recorded_model = model + " + Patchwork++" if mode == "ground_recovery" else model
+        for frame, row in zip(frames, runs[mode], strict=True):
+            save_boxes(folder / (mode + "-detections"), frame, row["detected"], recorded_model)
     if "fusion" not in streams:
         for mode, trace in alignment_traces(frames, streams["lidar"], settings).items():
             totals[mode]["alignment"] = trace

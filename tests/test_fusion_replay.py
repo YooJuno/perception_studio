@@ -51,6 +51,7 @@ class FusionReplayTests(unittest.TestCase):
                    if case["kind"] == "false_positive")
         self.assertEqual((net["normal"], net["fault"]), (1, 2))
         self.assertNotIn("new_ids", net)
+        self.assertEqual(net["false_detection_ids"], ["lidar-100", "lidar-99"])
         after["false_positive"]["ground-4"] = None
         detections = [dict(id="ground-3", ground_recovered=True), dict(id="ground-4", ground_recovered=True)]
         ground = next(case for case in replay.compare_events(frame, "ground_recovery", before, after, transitions,
@@ -355,6 +356,8 @@ class FusionReplayTests(unittest.TestCase):
                                rotation=[1., 0., 0., 0.], velocity=[0., 0.], detection_name="car",
                                detection_score=.92, attribute_name="vehicle.parked")
                     results[sample] = [box] if path == fusion else []
+                    if path == fusion and frame is frames[-1]:
+                        results[sample].append(dict(box, translation=[19., 0., .7]))
                 meta = dict(use_lidar=True, use_camera=path == fusion, use_radar=False, use_map=False, use_external=False)
                 path.write_text(json.dumps(dict(meta=meta, results=results)))
 
@@ -382,6 +385,13 @@ class FusionReplayTests(unittest.TestCase):
                     category="car", previous_id="track-1", current_id="track-2", previous_still_visible=False))
             labels = json.loads((result / "normal" / scene / "scan-6" / "scene.json").read_text())
             self.assertEqual(labels["boxes"][0]["id"], "track-1")
+            false_detection = next(row for row in summary["cases"] if row["kind"] == "false_positive")
+            self.assertEqual((false_detection["mode"], false_detection["frame"]), ("normal", "scan-7"))
+            folder = result / "normal-detections" / scene / "scan-7"
+            detections = json.loads((folder / "scene.json").read_text())["boxes"]
+            box_id, = false_detection["false_detection_ids"]
+            self.assertEqual(next(box["center"] for box in detections if box["id"] == box_id), [19., 0., .7])
+            self.assertTrue((result / "lidar-detections" / scene / "scan-7" / "scene.json").is_file())
             detections, tracks = collect(manifest, [result], "dropout")
             self.assertFalse(detections["results"][frames[2]["sample_token"]])
             self.assertEqual(tracks["results"][frames[5]["sample_token"]][0]["tracking_id"], scene + "/track-2")

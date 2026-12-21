@@ -291,6 +291,16 @@ void CheckSensorFaultReports(const fs::path& root)
   ground["ground_recovery"] = false;
   Write(report, ground.dump());
   Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted ground recovery when the run did not request it.");
+  auto false_detections = data;
+  false_detections["cases"][3]["false_detection_ids"] = {"lidar-5"};
+  Write(report, false_detections.dump());
+  const auto found = ReadFailureQueue(cache);
+  Require(found.cases.size() == 4 &&
+          found.cases[1].sensor_fault->false_detections == std::vector<std::string>{"lidar-5"},
+          "Expected B detection references in a fusion false-positive case.");
+  false_detections["cases"][3]["false_detection_ids"].push_back("lidar-6");
+  Write(report, false_detections.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted false detection IDs that do not match the result count.");
   Write(report, data.dump());
   Write(manifest, content + "\n");
   const auto stale = ReadFailureQueue(cache);

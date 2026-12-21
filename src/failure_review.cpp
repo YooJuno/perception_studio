@@ -167,6 +167,17 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
         comparison.added_false_detections.push_back(std::move(id));
       }
     }
+    if (const auto detections = row.find("false_detection_ids"); detections != row.end()) {
+      if (issue != FailureKind::FalsePositive || !detections->is_array() || detections->size() != counts.fault ||
+          !comparison.added_false_detections.empty())
+        throw std::runtime_error("Invalid false detection references.");
+      std::set<std::string> ids;
+      for (const auto& value : *detections) {
+        auto id = value.get<std::string>();
+        if (id.empty() || !ids.insert(id).second) throw std::runtime_error("Invalid false detection ID.");
+        comparison.false_detections.push_back(std::move(id));
+      }
+    }
     if (mode == "yaw")
       comparison.yaw_excluded = CameraYawFault::Excluded(pipeline, yaw, report.value("angle_limit_deg", 1.));
     if (issue == FailureKind::IdSwitch || issue == FailureKind::TrackGap) {
