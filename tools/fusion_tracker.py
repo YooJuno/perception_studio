@@ -378,6 +378,8 @@ class FusionTracker:
 
     def match_geometry(self, indices, boxes, weak, dormant):
         costs = np.full((len(indices), len(boxes)), 1.e6)
+        centers = np.asarray([box["center"] for box in boxes], dtype=float).reshape(-1, 3)
+        categories = np.asarray([category(box) for box in boxes], dtype=object)
         axes = [vehicle_axis(box) for box in boxes] if self.policy.heading_cost else None
         for row, i in enumerate(indices):
             track = self.live[i]
@@ -387,25 +389,31 @@ class FusionTracker:
                 position = track.anchor
             if weak and track.hits < 2:
                 continue
-            for j, box in enumerate(boxes):
-                if category(box) != category(track.box):
-                    continue
-                delta = box["center"] - position
-                elapsed = (track.stamp - track.last_lidar) * 1.e-9
-                gate = (1. if track.pedestrian else 2.) if dormant else 1. + (3. if track.pedestrian else 18.) * elapsed
+            elapsed = (track.stamp - track.last_lidar) * 1.e-9
+            gate = (1. if track.pedestrian else 2.) if dormant else 1. + (3. if track.pedestrian else 18.) * elapsed
+            offsets = centers - position
+            # Reject pairs outside the enclosing cube in one pass, then apply the
+            # same Euclidean gate and costs to every remaining candidate.
+            nearby = np.flatnonzero((categories == category(track.box)) &
+                                    (np.max(np.abs(offsets), axis=1) <= np.nextafter(gate, np.inf)))
+            if not len(nearby):
+                continue
+            innovation = track.cov[:3, :3] + np.diag([.25, .25, .36])
+            log_det = np.linalg.slogdet(innovation)[1]
+            for j in nearby:
+                box, delta = boxes[j], offsets[j]
                 if np.linalg.norm(delta) > gate:
                     continue
                 if (track.motion is not None and not dormant and
                         not track.motion.accepts(box["center"], track.state[3:], elapsed)):
                     continue
-                innovation = track.cov[:3, :3] + np.diag([.25, .25, .36])
                 d2 = delta @ np.linalg.solve(innovation, delta)
                 if d2 > (5.99 if weak else 11.35):
                     continue
                 size_error = np.log(np.divide(box["size"], track.box["size"]))
                 if dormant and np.max(np.abs(size_error)) > .35:
                     continue
-                costs[row, j] = d2 + 2. * (size_error @ size_error) + np.linalg.slogdet(innovation)[1]
+                costs[row, j] = d2 + 2. * (size_error @ size_error) + log_det
                 if heading is not None and axes[j] is not None:
                     costs[row, j] += self.policy.heading_cost * (1. - (heading @ axes[j]) ** 2)
         matched, used = set(), set()
