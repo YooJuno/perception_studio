@@ -6,6 +6,7 @@ from zipfile import ZipFile
 import numpy as np
 
 from tools.driving_perception import SceneTracker
+from tools.fusion_tracker import mini_policy
 from tools.kradar_id_review import compare, links, replay
 from tools.kradar_sequence import Keyframe, load_sequence
 
@@ -33,11 +34,14 @@ class TestKradarSequence(unittest.TestCase):
                                  "*, 5, -1, Bus or Truck, 16., -3., -.8, 0., 5., 1.5, 1.5\n")
                 archive.writestr("58_meta/time_info/os2-64.txt", "os2-64_00004.pcd, 1647650394.531374413\n")
                 archive.writestr("58_meta/time_info/cam-front.txt", "cam-front_00013.png, 1647650394.531374412\n")
+                archive.writestr("58_meta/info_calib/calib_radar_lidar.txt", "frame difference,x,y\n5,-2.54,0.3\n")
             row = "1 0 0 1 0 1 0 2 0 0 1 3\n"
             poses.write_text(row)
             f, = load_sequence(metadata, poses)
             self.assertEqual((f.lidar, f.camera, f.timestamp_ns-f.camera_ns), ("00004", "00013", 1))
             self.assertEqual(f.labels[0][:3], (5, -1, "Bus or Truck"))
+            self.assertEqual(f.radar_to_lidar_m, (2.54, -.3, -.7))
+            np.testing.assert_allclose(f.labels[0][-1][:3], [18.54, -3.3, -1.5])
             np.testing.assert_equal(f.world_from_lidar[:3, 3], [1., 2., 3.])
             for invalid in (row*2, row.replace("1 0 0", "-1 0 0")):
                 poses.write_text(invalid)
@@ -76,6 +80,16 @@ class TestKradarSequence(unittest.TestCase):
         self.assertEqual(result["totals"]["recovery_links"], 0)
         self.assertEqual(result["excluded"]["missing"], 1)
         self.assertEqual(result["changes"], [])
+
+    def test_adaptive_comparison_scores_the_same_annotation_links(self):
+        frames = sequence()
+        history = replay(frames, gap=3, period=7, adaptive_policy=mini_policy())
+        self.assertEqual(history[4:7], [{}, {}, {}])
+        self.assertTrue(history[0][0].startswith("track-"))
+        result = compare(frames, gap=3, period=7, adaptive=True)
+        adaptive = result["adaptive"]["totals"]
+        for key in ("all_links", "links", "recovery_links"):
+            self.assertEqual(adaptive[key], result["totals"][key])
 
     def test_broken_or_duplicate_references_do_not_count_as_swaps(self):
         frames = sequence(5)

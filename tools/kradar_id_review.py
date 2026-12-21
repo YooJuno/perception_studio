@@ -1,6 +1,7 @@
 """Measure ID continuity on K-Radar vehicle annotations, independently of detection."""
 import argparse
 from collections import Counter
+from dataclasses import asdict
 import math
 from pathlib import Path
 
@@ -8,18 +9,22 @@ import numpy as np
 
 if __package__:
     from .driving_perception import SceneTracker, atomic_json
+    from .fusion_tracker import FusionTracker, mini_policy
     from .kradar_sequence import load_sequence
+    from .processing_queue import digest
 else:
     from driving_perception import SceneTracker, atomic_json
+    from fusion_tracker import FusionTracker, mini_policy
     from kradar_sequence import load_sequence
+    from processing_queue import digest
 
 
 VEHICLES = {"Sedan": "car", "Bus or Truck": "truck"}
 
 
-def replay(frames, gap, period):
+def replay(frames, gap, period, *, adaptive_policy=None):
     """Reference IDs are kept outside the filter. Never feed predictions back as observations."""
-    tracker = SceneTracker(frames[0].timestamp_ns)
+    tracker = SceneTracker(frames[0].timestamp_ns) if adaptive_policy is None else FusionTracker(adaptive_policy)
     history = []
     for index, frame in enumerate(frames):
         if index % period >= period - gap:
@@ -27,14 +32,21 @@ def replay(frames, gap, period):
         else:
             objects = [item for item in frame.labels if item[2] in VEHICLES]
         boxes = []
-        for _, _, category, values in objects:
+        for j, (_, _, category, values) in enumerate(objects):
             yaw = math.radians(values[3]) / 2
-            boxes.append(dict(class_name=VEHICLES[category], center=values[:3], camera_recovered=False,
+            boxes.append(dict(id=f"observation-{j}", class_name=VEHICLES[category], confidence=.9,
+                              center=values[:3], size=2. * values[4:], camera_recovered=False,
                               camera_evidence=[], orientation_xyzw=[0., 0., math.sin(yaw), math.cos(yaw)]))
-        tracker.update(dict(timestamp_ns=frame.timestamp_ns, world_from_lidar=frame.world_from_lidar,
-                            world_from_ego=frame.world_from_lidar), boxes)
-        history.append({objects[track.observation_id][0]: track.id for track in tracker.tracker.live
-                        if track.seen == track.last})
+        if adaptive_policy is None:
+            tracker.update(dict(timestamp_ns=frame.timestamp_ns, world_from_lidar=frame.world_from_lidar,
+                                world_from_ego=frame.world_from_lidar), boxes)
+            history.append({objects[track.observation_id][0]: track.id for track in tracker.tracker.live
+                            if track.seen == track.last})
+        else:
+            tracker.scan(frame.timestamp_ns, boxes, frame.world_from_lidar)
+            observed = {box["id"]: obj[0] for box, obj in zip(boxes, objects, strict=True)}
+            history.append({observed[track.box["id"]]: track.identity for track in tracker.live
+                            if track.last_lidar == frame.timestamp_ns})
     return history
 
 
@@ -71,12 +83,7 @@ def links(frames):
     return chains, dict(excluded)
 
 
-def compare(frames, gap=3, period=24):
-    if not 0 < gap < period - 1 or len(frames) <= period:
-        raise ValueError("Choose 1 <= gap < period - 1 and provide more than one period of frames")
-    chains, excluded = links(frames)
-    baseline = replay(frames, 0, period)
-    masked = replay(frames, gap, period)
+def score_links(frames, chains, baseline, masked, gap, period):
     totals = dict(all_links=0, all_normal_changes=0, links=0, normal_changes=0,
                   masked_changes=0, recovery_links=0, new_changes=0, resolved=0)
     events = []
@@ -109,10 +116,26 @@ def compare(frames, gap=3, period=24):
                                    label=now, normal_ids=a, masked_ids=b, recovery=recovery,
                                    added=fault and not normal))
         previous = i
+    return dict(totals=totals, changes=events)
+
+
+def compare(frames, gap=3, period=24, *, adaptive=False):
+    if not 0 < gap < period - 1 or len(frames) <= period:
+        raise ValueError("Choose 1 <= gap < period - 1 and provide more than one period of frames")
+    chains, excluded = links(frames)
+    baseline = replay(frames, 0, period)
+    masked = replay(frames, gap, period)
     offsets = [(f.camera_ns-f.timestamp_ns)/1.e6 for f in frames]
-    return dict(schema_version=1, input="K-Radar v1 vehicle annotations and odometry only",
-                frames=len(frames), gap=gap, period=period, camera_offset_ms=[min(offsets), max(offsets)],
-                excluded=excluded, totals=totals, changes=events)
+    result = dict(schema_version=1, input="K-Radar v1 vehicle annotations and odometry only",
+                  frames=len(frames), gap=gap, period=period, camera_offset_ms=[min(offsets), max(offsets)],
+                  radar_to_lidar_m=frames[0].radar_to_lidar_m,
+                  excluded=excluded, **score_links(frames, chains, baseline, masked, gap, period))
+    if adaptive:
+        policy = mini_policy()
+        baseline = replay(frames, 0, period, adaptive_policy=policy)
+        masked = replay(frames, gap, period, adaptive_policy=policy)
+        result["adaptive"] = dict(policy=asdict(policy), **score_links(frames, chains, baseline, masked, gap, period))
+    return result
 
 
 def main():
@@ -121,13 +144,20 @@ def main():
     parser.add_argument("odometry", type=Path)
     parser.add_argument("--gap", type=int, default=3)
     parser.add_argument("--period", type=int, default=24)
+    parser.add_argument("--compare-adaptive", action="store_true", help="Score Adaptive 3D using the same cuboids")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.resolve() in (args.metadata.resolve(), args.odometry.resolve()):
         parser.error("Choose a separate output file")
-    result = compare(load_sequence(args.metadata, args.odometry), args.gap, args.period)
+    sources = {"metadata_sha256": digest(args.metadata), "odometry_sha256": digest(args.odometry)}
+    result = compare(load_sequence(args.metadata, args.odometry), args.gap, args.period, adaptive=args.compare_adaptive)
+    if sources != {"metadata_sha256": digest(args.metadata), "odometry_sha256": digest(args.odometry)}:
+        parser.error("K-Radar inputs changed during evaluation")
+    result["sources"] = sources
     atomic_json(args.output, result)
     print(result["input"], result["frames"], result["totals"], result["excluded"])
+    if args.compare_adaptive:
+        print("Adaptive 3D", result["adaptive"]["totals"])
 
 
 if __name__ == "__main__":

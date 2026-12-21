@@ -21,6 +21,7 @@ class Keyframe:
     camera_ns: int
     world_from_lidar: np.ndarray
     labels: list
+    radar_to_lidar_m: tuple[float, float, float] | None = None
 
 
 def sensor_times(archive, prefix, channel, suffix):
@@ -51,6 +52,22 @@ def label(row):
     return current, previous, fields[3], values
 
 
+def radar_to_lidar(archive, root, names):
+    path = root + "info_calib/calib_radar_lidar.txt"
+    if path not in names:
+        return None
+    rows = lines(archive, path)
+    if len(rows) != 2 or [part.strip() for part in rows[0].split(",")] != ["frame difference", "x", "y"]:
+        raise ValueError("Invalid K-Radar radar/LiDAR calibration header")
+    difference, x, y = (part.strip() for part in rows[1].split(","))
+    int(difference)  # Acquisition times are checked against the sensor files.
+    x, y = float(x), float(y)
+    if not np.isfinite([x, y]).all():
+        raise ValueError("Invalid K-Radar radar/LiDAR translation")
+    # The v1 loader adds this translation to LiDAR points for the radar frame.
+    return -x, -y, -.7
+
+
 def load_sequence(metadata: Path, odometry: Path):
     # Pose rows follow info_label order, not the OS2 file number.
     poses = np.loadtxt(odometry, ndmin=2)
@@ -64,6 +81,7 @@ def load_sequence(metadata: Path, odometry: Path):
             raise ValueError("Use one K-Radar sequence at a time")
         lidar_times = sensor_times(archive, root, "os2-64", "pcd")
         camera_times = sensor_times(archive, root, "cam-front", "png")
+        offset = radar_to_lidar(archive, root, names)
         frames = []
         for name, pose in zip(labels, poses, strict=True):
             header, *rows = lines(archive, name)
@@ -80,5 +98,8 @@ def load_sequence(metadata: Path, odometry: Path):
             objects = [label(row) for row in rows if row.strip()]
             if len({obj[0] for obj in objects}) != len(objects):
                 raise ValueError(f"Duplicate local ID in {name}")
-            frames.append(Keyframe(lidar, camera, ns, camera_times[camera], world, objects))
+            if offset is not None:
+                for _, _, _, values in objects:
+                    values[:3] += offset
+            frames.append(Keyframe(lidar, camera, ns, camera_times[camera], world, objects, offset))
     return frames
