@@ -191,7 +191,7 @@ class AdaptiveSceneTracker:
                                track.get("vehicle_shape", {}).get("stationary", False))
             else:
                 state = live[key]
-                known_speed = state.hits >= 3
+                known_speed = state.motion_hits >= 3
                 cov = state.cov[:2, :2]
                 local_cov = ego[:2, :2] @ cov @ ego[:2, :2].T
                 box.update(position_covariance_world=compact_covariance(cov),
@@ -202,5 +202,6 @@ class AdaptiveSceneTracker:
             output.append(dict(box, id=key.removeprefix("track-"), ego_xy=position[:2].tolist(),
                                range_m=float(np.linalg.norm(position[:2])),
                                heading_rad=atan2(rotation[1, 0], rotation[0, 0]),
-                               velocity_ego=speed.tolist() if known_speed else None, trail_ego=trail))
+                               velocity_ego=speed.tolist() if known_speed and not track.get("reanchored") else None,
+                               trail_ego=trail))
         return sorted(output, key=lambda box: (box["range_m"], int(box["id"])))

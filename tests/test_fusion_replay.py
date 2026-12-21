@@ -79,6 +79,7 @@ class FusionReplayTests(unittest.TestCase):
         name, tuned = replay.tracker_settings(args)
         self.assertEqual(name, "mini")
         self.assertTrue(tuned.axial_velocity_prior and tuned.temporal_evidence and tuned.global_assignment)
+        self.assertTrue(tuned.young_vehicle_recovery)
         self.assertGreater(tuned.heading_cost, 0.)
         args.tracker_preset = "baseline"
         self.assertEqual(replay.tracker_settings(args), ("baseline", replay.TrackerPolicy()))
@@ -121,6 +122,44 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tracker.lidar(2_000_000_000, [], [])[0]["coasting"])
         self.assertFalse(tracker.lidar(2_500_000_000, [], []))
         self.assertNotEqual(tracker.lidar(3_500_000_000, [car()], [])[0]["id"], identity)
+
+    def test_recent_lidar_box_recovers_id_after_an_inaccurate_initial_velocity(self):
+        policy = replay.TrackerPolicy(axial_velocity_prior=True, young_vehicle_recovery=True)
+        tracker = FusionTracker(policy)
+        identity = tracker.lidar(0, [car(10.)], [])[0]["id"]
+        second = tracker.lidar(500_000_000, [car(16.)], [])[0]
+        self.assertEqual(second["id"], identity)
+        self.assertGreater(second["velocity"][0], 10.)
+
+        recovered, = tracker.lidar(1_000_000_000, [car(16.02)], [])
+        self.assertEqual(recovered["id"], identity)
+        self.assertTrue(recovered["reanchored"])
+        self.assertFalse(recovered["coasting"])
+        np.testing.assert_allclose(recovered["velocity"], [0., 0.])
+        self.assertEqual(tracker.live[0].motion_hits, 1)
+        self.assertEqual(tracker.young_vehicle_reconnections, 1)
+
+        following, = tracker.lidar(1_500_000_000, [car(16.04)], [])
+        self.assertEqual(following["id"], identity)
+        self.assertNotIn("reanchored", following)
+        self.assertEqual(tracker.live[0].motion_hits, 2)
+
+    def test_recovery_leaves_ambiguous_or_camera_only_candidates_unlinked(self):
+        policy = replay.TrackerPolicy(axial_velocity_prior=True, young_vehicle_recovery=True)
+        close = car(16.10)
+        other = dict(car(15.70), id="other")
+        frustum = dict(close, frustum=True)
+        low = car(16.10, .25)
+        rotated = dict(close, orientation_xyzw=[0., 0., .70710678, .70710678])
+        cases = (([close, other], []), ([frustum], []), ([], [low]), ([rotated], []))
+        for strong, weak in cases:
+            with self.subTest(strong=strong, weak=weak):
+                tracker = FusionTracker(policy)
+                tracker.lidar(0, [car(10.)], [])
+                tracker.lidar(500_000_000, [car(16.)], [])
+                result = tracker.lidar(1_000_000_000, strong, weak)
+                self.assertFalse(any(row.get("reanchored") for row in result))
+                self.assertEqual(tracker.young_vehicle_reconnections, 0)
 
     def test_delayed_confirmation_and_recovery_do_not_steal_a_live_track(self):
         tracker = FusionTracker()

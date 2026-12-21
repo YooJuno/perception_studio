@@ -1,7 +1,7 @@
 """Causal 3D cuboid tracking with timestamped camera bearings and LiDAR positions."""
 import json
 import math
-from collections import deque
+from collections import Counter, deque
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -39,6 +39,7 @@ class TrackerPolicy:
     axial_velocity_prior: bool = False
     appearance_recovery: bool = False
     pedestrian_motion: bool = False
+    young_vehicle_recovery: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -46,7 +47,7 @@ class TrackerPolicy:
                   (.5, self.camera_scale, 5.), (.1, self.weak_score, .35))
         if any(type(flag) is not bool for flag in
                (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
-                self.appearance_recovery, self.pedestrian_motion)):
+                self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery)):
             raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
@@ -153,6 +154,8 @@ class CuboidTrack:
             self.cov[3:, 3:] = initial_vehicle_velocity(axis, speed)
         self.stamp = self.last_lidar = stamp
         self.hits = 1
+        self.motion_hits = 1
+        self.reanchored_at = None
         self.confirmed = box["confidence"] >= policy.birth_score
         self.anchor = self.state[:3].copy()
         self.last_camera = None
@@ -223,14 +226,30 @@ class CuboidTrack:
         if self.evidence:
             self.evidence.lidar(box["confidence"])
         self.hits += 1
+        self.motion_hits += 1
         self.confirmed = True
         self.anchor = self.state[:3].copy()
 
+    def reanchor_lidar(self, box):
+        # Retain the identity after an unsupported velocity sent the prediction away
+        # from the last measured box. Start estimating motion from the new hit.
+        self.state[:3] = box["center"]
+        self.state[3:] = 0.
+        self.cov[:3, 3:] = self.cov[3:, :3] = 0.
+        self.cov[3:, 3:] = np.eye(2) * 4.
+        self.motion_hits = 0
+        self.last_camera = None
+        self.observe_lidar(box)
+        self.reanchored_at = self.stamp
+
     def output(self):
         age = (self.stamp - self.last_lidar) * 1.e-9
-        return {**self.box, "id": self.identity, "center": self.state[:3].tolist(),
-                "velocity": self.state[3:].tolist(), "coasting": age > 0,
-                "confidence": self.evidence.score if self.evidence else self.box["confidence"] * math.exp(-age)}
+        box = {**self.box, "id": self.identity, "center": self.state[:3].tolist(),
+               "velocity": self.state[3:].tolist(), "coasting": age > 0,
+               "confidence": self.evidence.score if self.evidence else self.box["confidence"] * math.exp(-age)}
+        if self.reanchored_at == self.stamp:
+            box["reanchored"] = True
+        return box
 
 
 class FusionTracker:
@@ -239,6 +258,7 @@ class FusionTracker:
         self.live = []
         self.next_id = 1
         self.camera_updates = 0
+        self.young_vehicle_reconnections = 0
         self.memory = PedestrianMemory() if policy.appearance_recovery else None
 
     def advance(self, stamp):
@@ -320,7 +340,47 @@ class FusionTracker:
                 self.live[index].observe_lidar(boxes[j])
                 matched.add(index)
                 used.add(j)
-        return [i for i in indices if i not in matched], [box for j, box in enumerate(boxes) if j not in used]
+        remaining = [i for i in indices if i not in matched]
+        births = [box for j, box in enumerate(boxes) if j not in used]
+        if self.policy.young_vehicle_recovery and not weak and not dormant and remaining and births:
+            return self.recover_young_vehicles(remaining, births)
+        return remaining, births
+
+    def recover_young_vehicles(self, indices, boxes):
+        # Observation-centric recovery after ordinary associations. Require an
+        # unambiguous direct detection near the last LiDAR box, never camera-only.
+        candidates = []
+        for i in indices:
+            track = self.live[i]
+            last = track.box
+            axis = vehicle_axis(last)
+            elapsed = (track.stamp - track.last_lidar) * 1.e-9
+            if (axis is None or track.hits != 2 or not track.confirmed or not .10 <= elapsed <= .85 or
+                    np.linalg.norm(track.state[3:]) < 4. or last["confidence"] < .35 or "sparse_probability" in last):
+                continue
+            for j, box in enumerate(boxes):
+                if box["class_name"] != last["class_name"] or box["confidence"] < .50 or "sparse_probability" in box:
+                    continue
+                new_axis = vehicle_axis(box)
+                delta = np.subtract(box["center"], last["center"])
+                if (new_axis is None or abs(axis @ new_axis) < .84 or abs(delta[2]) > .45 or
+                        np.linalg.norm(delta[:2]) > .95 or np.max(np.abs(np.log(np.divide(box["size"], last["size"])))) > .30):
+                    continue
+                if any(other.last_lidar == track.stamp and other.box["class_name"] == last["class_name"] and
+                       np.linalg.norm(np.subtract(other.box["center"][:2], box["center"][:2])) < .95 for other in self.live):
+                    continue
+                candidates.append((i, j))
+        tracks = Counter(i for i, _ in candidates)
+        detections = Counter(j for _, j in candidates)
+        used_tracks, used_boxes = set(), set()
+        for i, j in candidates:
+            if tracks[i] != 1 or detections[j] != 1:
+                continue
+            self.live[i].reanchor_lidar(boxes[j])
+            self.young_vehicle_reconnections += 1
+            used_tracks.add(i)
+            used_boxes.add(j)
+        return [i for i in indices if i not in used_tracks], [box for j, box in enumerate(boxes) if j not in used_boxes]
 
     def scan(self, stamp, boxes, world_from_lidar, *, allow_weak=True, features=None):
         """Apply the same world-frame update to replay and interactive driving."""

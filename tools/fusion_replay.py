@@ -288,6 +288,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     from_sweeps = sum(bool(b.get("previous_sweep")) and not b["coasting"] for row in output for b in row["tracks"])
     return output, dict(metrics.totals, **refinement, pair_updates=from_sweeps,
                         camera_updates=tracker.camera_updates, recovered_boxes=restored,
+                        young_vehicle_reconnections=tracker.young_vehicle_reconnections,
                         sparse_candidates=router.considered if router is not None else 0,
                         sparse_accepted=router.accepted if router is not None else 0,
                         appearance_links=tracker.memory.recovered if tracker.memory is not None else 0,

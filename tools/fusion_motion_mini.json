@@ -2,6 +2,7 @@
   "temporal_evidence": true,
   "global_assignment": true,
   "axial_velocity_prior": true,
+  "young_vehicle_recovery": true,
   "birth_score": 0.6669178381096572,
   "coast_s": 0.9031906395684928,
   "retention_s": 3.447823110036552,
