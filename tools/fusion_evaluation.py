@@ -62,6 +62,11 @@ def collect(manifest, runs, mode):
             "detail", "detail_links", "crowd", "pedestrian_motion", "standing", "yaw_review", "alignment"))
         if any(evidence) and not (report.get("offline_refinement") and report.get("previous_sweep")):
             raise ValueError("Recorded evidence checks require two-scan offline tracking")
+        ground = report["provenance"].get("ground_recovery", {}) if mode == "ground_recovery" else {}
+        if mode == "ground_recovery" and (not report.get("ground_recovery", False)
+                                           or ground.get("method") != "patchworkpp" or
+                                           not all(ground.get(key) for key in ("mask_sha256", "runner_sha256", "source_sha256"))):
+            raise ValueError("Ground recovery needs an audited comparison for every scene")
         settings = (report["pipeline"], report.get("frustum_recovery", False), report.get("tracker_policy"),
                     report["provenance"].get("yolox_sha256"),
                     report["provenance"].get("score_model_sha256"),
@@ -72,7 +77,7 @@ def collect(manifest, runs, mode):
                     report["provenance"].get("sweep_sha256"),
                     report["provenance"].get("scan_decoder_sha256"),
                     report["provenance"].get("tracker_sha256"),
-                    evidence,
+                    evidence, ground.get("runner_sha256"), ground.get("source_sha256"),
                     report["provenance"].get("scan_pairs", {}).get("weights_sha256"),
                     report["camera"], report["first_frame"], report["frame_count"], report["yaw_deg"],
                     report["delay_ms"])
@@ -145,7 +150,7 @@ if __name__ == "__main__":
     parser.add_argument("recording", type=Path)
     parser.add_argument("--run", type=Path, required=True, action="append", help="Replay result directory, once per scene")
     parser.add_argument("--mode", choices=("lidar", "confirmed", "normal", "dropout", "delay", "yaw",
-                                           "lidar_dropout", "recovered"), default="normal")
+                                           "lidar_dropout", "ground_recovery", "recovered"), default="normal")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     print(evaluate(args.recording, args.run, args.mode, args.output))

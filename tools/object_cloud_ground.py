@@ -17,7 +17,7 @@ METHOD = "linefit"
 VEHICLE_FLOOR_BAND_M = .15
 
 
-def classify_ground(frames, runner, workspace):
+def classify_ground(frames, runner, workspace, *, method=METHOD):
     runner = runner.resolve(strict=True)
     manifest = workspace / "object-ground-scans.tsv"
     with manifest.open("x", newline="", encoding="utf-8") as output:
@@ -36,7 +36,7 @@ def classify_ground(frames, runner, workspace):
                              *calibration[:3, :3].flat, *calibration[:3, 3]))
     directory = workspace / "object-ground"
     run_backend(SimpleNamespace(runner=runner, studio_runner=True, python_root=None, track=()),
-                "ground", METHOD, directory, manifest)
+                "ground", method, directory, manifest)
     return directory / "masks"
 
 

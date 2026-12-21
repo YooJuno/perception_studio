@@ -5,7 +5,8 @@ from tempfile import TemporaryDirectory
 
 import numpy as np
 
-from tools.fusion_recovery import recover, scan_points
+from tools.driving_frustum import classified_obstacles
+from tools.fusion_recovery import recover, recover_with_ground, scan_points
 from tools.fusion_replay import replay
 from tools.fusion_scores import FEATURES
 from tools import fusion_routing as routing
@@ -53,6 +54,24 @@ class RecoveryTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             scan_points(self.frame)
         self.assertFalse(recover(self.frame, [], [], [0., 0.]))
+
+    def test_ground_recovery_preserves_existing_boxes_and_requires_classified_support(self):
+        raw = self.points[:, :3]
+        mask = np.concatenate([np.ones(len(raw) - 16, dtype=np.uint8), np.zeros(16, dtype=np.uint8)])
+        obstacle, _, floor = classified_obstacles(raw, self.frame["detector_from_lidar"], mask)
+        np.testing.assert_array_equal(obstacle, raw[-16:])
+        np.testing.assert_array_equal(floor, np.zeros(16))
+        weak = dict(self.detect([])[0], id="native-weak", confidence=.21)
+        options = (self.frame, [weak], self.frame["cameras"], [0., 0.], raw)
+        recovered = recover_with_ground(*options, mask, None)
+        self.assertIs(recovered[0], weak)
+        self.assertEqual(len(recovered), 2)
+        self.assertTrue(recovered[1]["ground_recovered"])
+        self.assertEqual(recovered[1]["class_name"], "pedestrian")
+        mask[-16:] = 2
+        self.assertEqual(recover_with_ground(*options, mask, None), [weak])
+        with self.assertRaisesRegex(ValueError, "does not match"):
+            classified_obstacles(raw, self.frame["detector_from_lidar"], mask[:-1])
 
     def test_camera_faults_cannot_reintroduce_missing_observations(self):
         for mode in ("lidar", "normal", "dropout", "yaw", "delay"):

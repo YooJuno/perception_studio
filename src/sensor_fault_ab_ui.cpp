@@ -31,7 +31,8 @@ constexpr char Title[] = "Sensor fault A/B";
 constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance", "mini", "mini-offline", "mini-vehicle"};
 constexpr std::array ComparisonModes{std::pair{"normal", "Fusion"}, std::pair{"dropout", "Camera dropout"},
                                      std::pair{"yaw", "Yaw"}, std::pair{"delay", "Delay"},
-                                     std::pair{"lidar_dropout", "LiDAR dropout"}};
+                                     std::pair{"lidar_dropout", "LiDAR dropout"},
+                                     std::pair{"ground_recovery", "Ground recovery"}};
 
 struct Dialog {
   std::shared_ptr<const PreparedSession> session;
@@ -41,7 +42,7 @@ struct Dialog {
   float yaw{2.f};
   int pipeline{}, delay{180};
   int tracker{}, recovery{1};
-  bool tiny{}, mini{}, choosing_fusion{}, lidar_dropout{};
+  bool tiny{}, mini{}, choosing_fusion{}, lidar_dropout{}, ground_recovery{};
   fs::path lidar_json, fusion_json;
   std::vector<std::size_t> indices;
   bool show{}, running{}, cancelled{};
@@ -58,6 +59,11 @@ lidar_viewer::FileDialog picker;
 bool CanDropLidar()
 {
   return dialog.pipeline == 1 && dialog.tracker != 4 && dialog.recovery < 3;
+}
+
+bool CanCompareGround()
+{
+  return dialog.pipeline == 1 && dialog.tracker != 4 && dialog.recovery == 2;
 }
 
 void Start(const fs::path& directory)
@@ -80,6 +86,7 @@ void Start(const fs::path& directory)
   }
   if (dialog.pipeline == 1) {
     if (dialog.lidar_dropout && CanDropLidar()) command.emplace_back("--lidar-dropout");
+    if (dialog.ground_recovery && CanCompareGround()) command.emplace_back("--compare-ground");
     if (dialog.recovery) command.emplace_back(dialog.recovery >= 2 ? "--sparse-recovery" : "--recover-frustums");
     if (dialog.recovery == 4) command.emplace_back("--pedestrian-detail");
     if (dialog.recovery >= 3)
@@ -171,6 +178,7 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
   const bool nominal = std::string_view(mode) == "normal";
   const bool recovered = std::string_view(mode) == "recovered";
   const bool lidar_dropout = std::string_view(mode) == "lidar_dropout";
+  const bool ground_recovery = std::string_view(mode) == "ground_recovery";
   const auto frame = dialog.indices.at(position);
   const auto camera = dialog.result.at("camera").get<std::string>();
   const auto root = dialog.report.parent_path();
@@ -196,7 +204,7 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
                                                   dialog.result.value("angle_limit_deg", 1.))};
   }
   OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
-                         camera == "all" || lidar_dropout ? "" : camera, note,
+                         camera == "all" || lidar_dropout || ground_recovery ? "" : camera, note,
                          root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw,
                          FailurePreviewFocus::Prediction, window);
 }
@@ -274,6 +282,40 @@ void DrawReacquisition(const Json& totals)
   ImGui::EndTable();
 }
 
+void DrawGroundRecovery(const Json& totals)
+{
+  const auto ground = totals.find("ground_recovery");
+  if (ground == totals.end()) return;
+  const auto& frames = ground->at("recovered_pedestrians");
+  std::size_t count = 0;
+  for (const auto& frame : frames) count += frame.at("objects").size();
+  const auto title = std::to_string(count) + " additional pedestrian observations###GroundRecovery";
+  if (!ImGui::TreeNode(title.c_str())) return;
+  for (const auto& capture : frames) {
+    const auto frame = capture.at("frame").get<std::size_t>();
+    const auto& objects = capture.at("objects");
+    ImGui::PushID(static_cast<int>(frame));
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+      ImGui::PushID(static_cast<int>(i));
+      const auto label = "Frame " + std::to_string(frame);
+      if (ImGui::SmallButton(label.c_str())) {
+        try {
+          const auto root = dialog.report.parent_path();
+          OpenFailureCameraLidar(dialog.session, dialog.indices.at(frame - 1), root / "ground_recovery-detections", true,
+                                 {}, {}, "A: Fusion    B: Ground recovery", root / "normal-detections",
+                                 objects.at(i).get<std::string>(), {}, FailurePreviewFocus::Reference, {}, true);
+        }
+        catch (const std::exception& error) { dialog.error = error.what(); }
+      }
+      ImGui::SameLine();
+      ImGui::Text("Pedestrian %zu of %zu", i + 1, objects.size());
+      ImGui::PopID();
+    }
+    ImGui::PopID();
+  }
+  ImGui::TreePop();
+}
+
 void DrawRegressionTimeline()
 {
   using Counts = std::map<std::string, SensorFaultCounts>;
@@ -289,6 +331,7 @@ void DrawRegressionTimeline()
   ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch);
   for (const auto& [mode, label] : ComparisonModes) {
     if (!dialog.result.at("totals").contains(mode)) continue;
+    const bool timed_fault = std::string_view(mode) != "normal" && std::string_view(mode) != "ground_recovery";
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(label);
     ImGui::TableNextColumn();
@@ -303,7 +346,7 @@ void DrawRegressionTimeline()
     for (int i = 0; i < dialog.frames; ++i) {
       const auto& frame = dialog.session->frames.at(dialog.indices.at(i));
       const auto hit = rows.find({mode, frame.token});
-      const bool in_window = i >= dialog.first - 1 && i < dialog.first + dialog.count - 1;
+      const bool in_window = timed_fault && i >= dialog.first - 1 && i < dialog.first + dialog.count - 1;
       auto color = ImGui::GetColorU32(in_window ? ImGuiCol_HeaderHovered : ImGuiCol_FrameBg);
       if (hit != rows.end()) color = IM_COL32(242, 168, 75, 255);
       if (hovered == i) color = ImGui::GetColorU32(ImGuiCol_CheckMark);
@@ -649,7 +692,7 @@ void DrawResults()
     ImGui::TableHeadersRow();
     for (const auto& [key, label] : {std::pair{"lidar", "LiDAR only"}, {"confirmed", "Camera check"},
         {"normal", tracked ? "Fusion" : "Normal"}, {"dropout", "Camera dropout"}, {"yaw", "Yaw"}, {"delay", "Delay"},
-        {"lidar_dropout", "LiDAR dropout"}}) {
+        {"lidar_dropout", "LiDAR dropout"}, {"ground_recovery", "Ground recovery"}}) {
       if (!totals.contains(key)) continue;
       const auto& row = totals.at(key);
       ImGui::TableNextColumn();
@@ -739,10 +782,11 @@ void DrawResults()
     ImGui::EndTable();
   }
   if (tracked) {
-    ImGui::TextWrapped("Review compares fusion with LiDAR, then each fault with fusion. p95 excludes inference.");
+    ImGui::TextWrapped("Fusion uses LiDAR-only as A. The other comparisons use Fusion as A. p95 excludes inference.");
   }
   const auto count = dialog.result.at("cases").size();
   if (tracked) DrawReacquisition(totals);
+  if (tracked) DrawGroundRecovery(totals);
   if (tracked) DrawYawRecovery(totals);
   if (tracked) DrawAlignment(totals);
   if (tracked) DrawVelocityReview(totals);
@@ -880,6 +924,10 @@ void DrawSensorFaultAB(const fs::path& directory)
       ImGui::TextWrapped("Adds up to two original-resolution pedestrian crops per frame after two-scan tracking.");
     else if (dialog.recovery == 3)
       ImGui::TextWrapped("Runs CenterPoint twice. Requires original nuScenes sweeps. Both LiDAR and fusion use the previous scan.");
+    if (CanCompareGround()) {
+      if (ImGui::Checkbox("Compare ground recovery", &dialog.ground_recovery)) dialog.result = nullptr;
+      ImGui::SetItemTooltip("Add a Patchwork++ pass for unmatched pedestrian detections.");
+    }
   }
   if (dialog.pipeline == 1 && !dialog.tiny) ImGui::TextWrapped("Install CenterPoint tiny under LiDAR > Objects.");
   if (dialog.pipeline == 2) {
@@ -955,6 +1003,7 @@ void DrawSensorFaultAB(const fs::path& directory)
     ImGui::BulletText("Calibration yaw · %+.1f°", dialog.yaw);
     if (dialog.pipeline) ImGui::BulletText("Camera delay · %d ms", dialog.delay);
     if (CanDropLidar() && dialog.lidar_dropout) ImGui::BulletText("LiDAR dropout · camera stream intact");
+    if (CanCompareGround() && dialog.ground_recovery) ImGui::BulletText("Ground recovery · entire scene");
     if (ImGui::Button("Review saved failures")) OpenFailureReview();
   }
   if (columns) ImGui::EndTable();

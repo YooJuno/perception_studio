@@ -115,6 +115,18 @@ nuScenes Mini `scene-0061`의 20–27번째 키프레임에서 LiDAR 입력만 �
 
 위 15개 장애 재생에서 양쪽이 공통으로 평가할 수 있었던 객체·구간 조합은 87개였다. LiDAR 복귀 뒤 기존 ID 유지는 Mini tuned 20건, Vehicle re-ID 25건이었다. 새 ID는 33건에서 28건으로 줄었고 미복구는 두 방식 모두 34건이었다. 같은 녹화에서 장애 없이 재생한 결과는 양쪽에서 같았다.
 
+nuScenes Mini 공식 검증용 `scene-0103`, `scene-0916`에 같은 구간을 적용했다. 10개 장애 재생의 151개 객체·구간 조합에서 두 방식의 기존 ID 유지, 새 ID, 미복구는 각각 53건, 67건, 31건으로 같았다.
+
+### 보행자 지면 복구 비교
+
+**Sensor fault A/B → Adaptive 3D → Camera + sparse LiDAR**에서 **Compare ground recovery**를 켠다. 정상 융합 결과를 유지한 채, 남은 카메라 보행자 검출에 Patchwork++가 분류한 현재 스캔의 비지면 점으로 한 번 더 3D 박스를 맞춘다. 주변 지면 높이를 확인할 수 있는 위치만 사용한다. CLI에서는 `--sparse-recovery --compare-ground`를 추가한다. [Patchwork++ 논문](https://arxiv.org/abs/2207.11919)
+
+결과의 **additional pedestrian observations**에서 프레임을 누르면 기본 검출, 추가 복구 검출, 기준 라벨을 같은 화면에서 볼 수 있다. **Scene totals**의 **Ground recovery** 행에서는 추적 결과를 비교한다. 새 오검출 및 ID 변경은 **Failure review → Ground recovery**에서 연다.
+
+Mini 검증용 두 씬 81프레임의 30m 이내 승용차·보행자 합계에서 미검출은 979건에서 966건으로 줄었다. 복구한 13건은 모두 보행자 프레임 관측이다. 오검출은 79건에서 82건으로 늘었고 ID 변경은 36건으로 같았다.
+
+같은 씬의 공식 `mini_val` 평가에서는 전체 범주 mAP가 15.94%에서 16.04%로 올랐다. AMOTA는 32.13%에서 32.08%로, 공식 ID 변경은 33건에서 35건으로 바뀌었다. **Compare ground recovery**를 켜면 이 검출과 추적 결과를 함께 확인할 수 있다.
+
 ## 차량 방향과 카메라 관측을 사용한 추적
 
 **Adaptive 3D → Tracker**에서 **Motion-aware**를 선택하면 차량 방향을 반영한 초기 속도 공분산, 카메라별 일대일 최적 할당, 시간에 따른 트랙 신뢰도 갱신을 함께 사용한다. **Baseline**은 이전 결과 재현용이다. 한 번의 A/B 실행에서는 LiDAR 단독, 정상 융합, 각 장애 조건에 같은 추적 설정을 사용한다. 앱으로 가져온 v1.0-mini 녹화는 **Mini tuned**로 열린다. 다른 녹화의 Adaptive 3D에서는 Motion-aware, 외부 예측을 읽는 Paired 3D에서는 Baseline이 기본이다. 명령행에서는 `--tracker-preset motion` 또는 `--tracker-preset baseline`으로 선택한다. `--tracker-config`와 함께 사용할 수 없다. 결과의 `tracker_policy`에 실제 적용값이 남는다.

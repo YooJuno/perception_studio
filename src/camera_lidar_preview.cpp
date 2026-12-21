@@ -200,7 +200,7 @@ struct CameraLidarPreview {
   std::filesystem::path road_file;
   std::filesystem::path bundled_labels;
   std::filesystem::path failure_predictions, failure_reference, failure_baseline;
-  bool failure_review{};
+  bool failure_review{}, failure_compare_detections{};
   FailurePreviewFocus failure_focus_layer = FailurePreviewFocus::Prediction;
   std::string failure_notice, failure_focus;
   std::optional<LidarDropoutWindow> lidar_dropout;
@@ -369,8 +369,9 @@ void DrawPreviewLayers(CameraLidarPreview& state)
         state.project_boxes = true;
       }
     };
-    layer("A tracks", state.show_failure_baseline, state.failure_baseline);
-    layer(state.failure_baseline.empty() ? "Detector boxes" : "B tracks", state.show_failure_predictions, state.failure_predictions);
+    layer(state.failure_compare_detections ? "A detections" : "A tracks", state.show_failure_baseline, state.failure_baseline);
+    const auto* comparison = state.failure_compare_detections ? "B detections" : "B tracks";
+    layer(state.failure_baseline.empty() ? "Detector boxes" : comparison, state.show_failure_predictions, state.failure_predictions);
     layer("Dataset boxes", state.show_failure_reference, state.failure_reference);
     return;
   }
@@ -869,9 +870,11 @@ void RefreshBoxes(CameraLidarPreview& state)
         state.boxes_error += problem.what();
       }
     };
-    layer(state.failure_baseline, state.show_failure_baseline, IM_COL32(255,181,45,255), "A track", FailurePreviewFocus::Baseline);
+    layer(state.failure_baseline, state.show_failure_baseline, IM_COL32(255,181,45,255),
+          state.failure_compare_detections ? "A detection" : "A track", FailurePreviewFocus::Baseline);
+    const auto* comparison = state.failure_compare_detections ? "B detection" : "B track";
     layer(state.failure_predictions, state.show_failure_predictions, SourceColor(ComparisonSource::Lidar),
-          state.failure_baseline.empty() ? "Detector box" : "B track", FailurePreviewFocus::Prediction);
+          state.failure_baseline.empty() ? "Detector box" : comparison, FailurePreviewFocus::Prediction);
     layer(state.failure_reference, state.show_failure_reference, SourceColor(ComparisonSource::Dataset), "Dataset box",
           FailurePreviewFocus::Reference);
     if (!state.failure_focus.empty())
@@ -2437,7 +2440,8 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
                            std::function<void()> edit_labels,
                            std::string_view preferred_camera, std::string_view notice, const std::filesystem::path& baseline,
                            std::string_view focus, std::optional<CameraYawFault> yaw_fault,
-                           FailurePreviewFocus focus_layer, std::optional<LidarDropoutWindow> lidar_dropout)
+                           FailurePreviewFocus focus_layer, std::optional<LidarDropoutWindow> lidar_dropout,
+                           bool compare_detections)
 {
   if (!baseline.empty() || yaw_fault) {
     // A/B outputs belong to one scene. Navigation and frame numbers follow that scene.
@@ -2471,9 +2475,10 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   preview->failure_predictions = predictions;
   preview->failure_baseline = baseline;
   preview->failure_focus_layer = focus_layer;
-  preview->show_failure_baseline = focus_baseline;
+  preview->show_failure_baseline = focus_baseline || (compare_detections && !baseline.empty());
   preview->failure_reference = reference;
   preview->failure_review = true;
+  preview->failure_compare_detections = compare_detections;
   preview->failure_notice = notice;
   preview->lidar_dropout = lidar_dropout;
   preview->yaw_fault = std::move(yaw_fault);

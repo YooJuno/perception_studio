@@ -19,7 +19,7 @@ if __package__:
     from .fusion_offline import refine
     from .fusion_velocity import VelocityReview, reference_velocities
     from .fusion_inputs import native_boxes, paired_boxes
-    from .fusion_recovery import recover, scan_points
+    from .fusion_recovery import recover, recover_with_ground, scan_points
     from .fusion_scores import WEIGHTS, load_weights, rescore
     from .nuscenes_download import install_lock
     from .sensor_fault_ab import fault_frame, read_scene, regression_case, validate_fault
@@ -46,7 +46,7 @@ else:
     from fusion_offline import refine
     from fusion_velocity import VelocityReview, reference_velocities
     from fusion_inputs import native_boxes, paired_boxes
-    from fusion_recovery import recover, scan_points
+    from fusion_recovery import recover, recover_with_ground, scan_points
     from fusion_scores import WEIGHTS, load_weights, rescore
     from nuscenes_download import install_lock
     from sensor_fault_ab import fault_frame, read_scene, regression_case, validate_fault
@@ -203,12 +203,12 @@ def compare_events(frame, mode, baseline, actual, transitions):
         yield row
 
 
-def save_tracks(folder, frame, tracks, model):
+def save_boxes(folder, frame, boxes, model):
     payload = scene_payload(frame, model, "lidar_flu")
     local = np.linalg.inv(frame["world_from_lidar"])
     fields = ("id", "center", "size", "orientation_xyzw", "confidence", "class_name")
     payload["boxes"] = [transform_box({k: box[k] for k in fields}, local)
-                        for box in tracks]
+                        for box in boxes]
     write_json(folder / frame["scene"] / frame["frame"] / "scene.json", validate_scene(payload), compact=True)
 
 
@@ -243,9 +243,12 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
 
 def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(),
            *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None, vehicle_geometry=True,
-           detail=None, correction=None):
+           detail=None, correction=None, ground_masks=None):
     if mode == "lidar_dropout" and (offline or "sweeps" in streams or "fusion" in streams):
         raise ValueError("LiDAR dropout needs causal replay with native, single-scan detections.")
+    if mode == "ground_recovery" and (ground_masks is None or routing is None or not recovery or
+                                      offline or "fusion" in streams or "sweeps" in streams):
+        raise ValueError("Ground recovery needs classified single scans and native sparse recovery.")
     if "sweeps" in streams:
         if __package__:
             from .fusion_sweeps import supplement
@@ -259,6 +262,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     temporal = fusion_temporal.TemporalReview() if guard is not None else None
     zoom = fusion_detail.DetailReview(detail) if detail is not None and guard is not None else None
     router = fusion_routing.SparseRouter(routing) if routing is not None else None
+    ground_router = fusion_routing.SparseRouter(routing) if mode == "ground_recovery" else None
     metrics = SceneMetrics()
     events, inputs = timeline(frames, mode, settings, "fusion" in streams)
     if correction is not None:
@@ -293,6 +297,9 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                                           include_evidence=zoom is not None or policy.vehicle_appearance)
             if recovery and source == "adaptive":
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
+                if ground_router is not None:
+                    boxes = recover_with_ground(frame, boxes, cameras, ego_xy, points,
+                                                ground_masks[frame["frame"]], ground_router)
             if "sweeps" in streams and mode != "confirmed":
                 boxes = supplement(boxes, streams["sweeps"][i], cameras, weights, ego_xy)
                 if zoom is not None:
@@ -405,10 +412,12 @@ def alignment_trace(frames, detections, settings, mode):
 
 
 def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy(),
-             *, recovery=False, routing=None, offline=False, detail=None, lidar_dropout=False):
+             *, recovery=False, routing=None, offline=False, detail=None, lidar_dropout=False, ground_masks=None):
     modes = ["lidar", "normal", *FAULTS]
     if lidar_dropout:
         modes.append("lidar_dropout")
+    if ground_masks is not None:
+        modes.append("ground_recovery")
     if "fusion" not in streams:
         modes.insert(1, "confirmed")
     totals, runs, cases = {}, {}, []
@@ -416,7 +425,7 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
     motion = {}
     for mode in modes:
         label = {"lidar": "LiDAR only", "confirmed": "Camera check", "normal": "Fusion",
-                 "lidar_dropout": "LiDAR dropout"}.get(mode, mode.title())
+                 "lidar_dropout": "LiDAR dropout", "ground_recovery": "Pedestrian ground recovery"}.get(mode, mode.title())
         def progress(done, total):
             if done % max(1, total // 20) == 0 or done == total:
                 print(f"Tracking · {label} · {done}/{total}", flush=True)
@@ -425,7 +434,8 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
             motion[mode] = VelocityReview(reference_motion)
         rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy,
                                     recovery=recovery, routing=routing, progress=progress, offline=offline,
-                                    velocity_review=motion.get(mode), detail=detail)
+                                    velocity_review=motion.get(mode), detail=detail,
+                                    ground_masks=ground_masks if mode == "ground_recovery" else None)
         compare = mode not in ("confirmed", "lidar")
         if compare:
             baseline = "lidar" if mode == "normal" else "normal"
@@ -433,13 +443,16 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
         if "fusion" not in streams and mode in ("normal", "yaw"):
             totals[mode]["alignment"] = alignment_trace(frames, streams["lidar"], settings, mode)
         runs[mode] = rows
+        recorded_model = model + " + Patchwork++" if mode == "ground_recovery" else model
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
             if compare:
                 reference = "lidar" if mode == "normal" else "normal"
                 cases.extend(compare_events(frame, mode, runs[reference][i]["events"], row["events"],
                                             row["transitions"]))
             if mode != "confirmed":
-                save_tracks(folder / mode, frame, row["tracks"], model)
+                save_boxes(folder / mode, frame, row["tracks"], recorded_model)
+            if ground_masks is not None and mode in ("normal", "ground_recovery"):
+                save_boxes(folder / (mode + "-detections"), frame, row["detected"], recorded_model)
     if offline and "sweeps" in streams and "fusion" not in streams:
         for mode in ("normal", "yaw"):
             _, inputs = timeline(frames, mode, settings, False)
@@ -455,12 +468,20 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
             recovered["velocity_error_mps"] = review.compare(motion["yaw"])
             recovered["changes"] = recovery_changes(frames, runs["yaw"], rows)
             for frame, row in zip(frames, rows, strict=True):
-                save_tracks(folder / "recovered", frame, row["tracks"], model + " + yaw recovery")
+                save_boxes(folder / "recovered", frame, row["tracks"], model + " + yaw recovery")
             runs["recovered"], totals["recovered"] = rows, recovered
     if lidar_dropout:
         _, first, count, _, _ = settings
         totals["lidar_dropout"]["track_reacquisition"] = track_reacquisition(
             frames, truth, runs["normal"], runs["lidar_dropout"], first, count)
+    if ground_masks is not None:
+        resolved = []
+        for i, (targets, normal, candidate) in enumerate(zip(truth, runs["normal"], runs["ground_recovery"], strict=True), 1):
+            restored = normal["events"]["missed"].keys() - candidate["events"]["missed"].keys()
+            pedestrians = sorted(t["id"] for t in targets if t["kind"] == "person" and t["id"] in restored)
+            if pedestrians:
+                resolved.append(dict(frame=i, objects=pedestrians))
+        totals["ground_recovery"]["recovered_pedestrians"] = resolved
     records = []
     for i, frame in enumerate(frames):
         records.append(dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"],
@@ -489,6 +510,29 @@ def tracker_settings(args):
     return preset, TrackerPolicy()
 
 
+def prepare_ground_masks(frames, runner, workspace):
+    if __package__:
+        from .object_cloud_ground import classify_ground, read_ground_mask
+    else:
+        from object_cloud_ground import classify_ground, read_ground_mask
+    method = "patchworkpp"
+    binary = sha256(runner.read_bytes()).hexdigest()
+    start = perf_counter_ns()
+    folder = classify_ground({frame["frame"]: frame for frame in frames}, runner, workspace, method=method)
+    if sha256(runner.read_bytes()).hexdigest() != binary:
+        raise ValueError("Native ground executable changed during mask preparation.")
+    masks, checksum = {}, sha256()
+    for frame in frames:
+        token = frame["frame"]
+        _, mask = read_ground_mask(folder, token, Path(frame["lidar"]).stat().st_size // 20)
+        checksum.update(token.encode() + b"\0" + mask.tobytes())
+        masks[token] = mask
+    sources = (Path(__file__).with_name(name) for name in ("driving_frustum.py", "fusion_recovery.py"))
+    code = sha256(b"\0".join(path.read_bytes() for path in sources)).hexdigest()
+    return masks, dict(method=method, mask_sha256=checksum.hexdigest(), runner_sha256=binary, source_sha256=code,
+                       preparation_ms=(perf_counter_ns() - start) / 1.e6)
+
+
 def run(args):
     manifest = args.manifest.resolve(strict=True)
     content = manifest.read_bytes()
@@ -508,6 +552,7 @@ def run(args):
     two_sweeps = getattr(args, "previous_sweep", False)
     use_detail = getattr(args, "pedestrian_detail", False)
     lidar_dropout = getattr(args, "lidar_dropout", False)
+    ground_recovery = getattr(args, "compare_ground", False)
     if use_detail and not (two_sweeps and offline):
         raise ValueError("Pedestrian detail requires previous-scan recovery and the Mini offline tracker")
     if two_sweeps and (not sparse or preset not in ("mini", "mini-offline")):
@@ -519,6 +564,8 @@ def run(args):
         raise ValueError("Vehicle re-ID needs native detections with matched camera crops")
     if lidar_dropout and (offline or two_sweeps or args.lidar_json or args.fusion_json):
         raise ValueError("LiDAR dropout needs causal replay with native, single-scan detections.")
+    if ground_recovery and (offline or two_sweeps or not sparse or args.lidar_json or args.fusion_json):
+        raise ValueError("Ground recovery needs native, single-scan sparse recovery.")
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     if args.lidar_json or args.fusion_json:
@@ -598,8 +645,12 @@ def run(args):
         model += " + pedestrian detail"
     with TemporaryDirectory(dir=folder.parent, prefix=".fusion-") as temp:
         stage = Path(temp) / "result"
+        ground_masks = None
+        if ground_recovery:
+            ground_masks, provenance["ground_recovery"] = prepare_ground_masks(frames, args.runner, Path(temp))
         totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model, policy,
-                                 recovery=recovery, routing=routing, offline=offline, detail=detail, lidar_dropout=lidar_dropout)
+                                 recovery=recovery, routing=routing, offline=offline, detail=detail,
+                                 lidar_dropout=lidar_dropout, ground_masks=ground_masks)
         if detail:
             provenance["detail_inference"] = detail.stats()
         if manifest.read_bytes() != content:
@@ -616,7 +667,7 @@ def run(args):
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
                        frustum_recovery=recovery, sparse_recovery=sparse, tracker_preset=preset, tracker_policy=reported_policy,
                        offline_refinement=offline, previous_sweep=two_sweeps, pedestrian_detail=use_detail,
-                       lidar_dropout=lidar_dropout,
+                       lidar_dropout=lidar_dropout, ground_recovery=ground_recovery,
                        provenance=provenance, totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
         stage.rename(folder)
@@ -634,6 +685,8 @@ def main():
     parser.add_argument("--delay-ms", type=int, default=180)
     parser.add_argument("--lidar-dropout", action="store_true",
                         help="Also compare a missing LiDAR window with the camera stream intact")
+    parser.add_argument("--compare-ground", action="store_true",
+                        help="Compare an additional Patchwork++ pass for missed pedestrians")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--pedestrian-detail", action="store_true",

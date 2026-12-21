@@ -6,14 +6,14 @@ import numpy as np
 if __package__:
     from .camera_confirmation import overlap
     from .camera_cuboid_projection import image_box
-    from .driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, obstacle_returns, supplement
+    from .driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, classified_obstacles, obstacle_returns, supplement
     from .fusion_association import match_view
     from .fusion_scores import category
     from .perception_data import rigid_transform
 else:
     from camera_confirmation import overlap
     from camera_cuboid_projection import image_box
-    from driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, obstacle_returns, supplement
+    from driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, classified_obstacles, obstacle_returns, supplement
     from fusion_association import match_view
     from fusion_scores import category
     from perception_data import rigid_transform
@@ -49,7 +49,7 @@ def unmatched(boxes, cameras, threshold, minimum):
     return selected, detections
 
 
-def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None, router=None):
+def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None, router=None, ground_mask=None):
     """Complete only unmatched camera detections. Never consume rejected sensors or labels."""
     selected, detections = unmatched(boxes, cameras, threshold, MIN_IMAGE_SCORE)
     if not any(detections) and router is None:
@@ -61,7 +61,8 @@ def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None, router
     detector_from_lidar = rigid_transform(np.asarray(transform).tolist())
     if points is None:
         points = scan_points(frame)
-    obstacles = obstacle_returns(points, detector_from_lidar)
+    obstacles = (obstacle_returns(points, detector_from_lidar) if ground_mask is None else
+                 classified_obstacles(points, detector_from_lidar, ground_mask))
     candidates = supplement(points, detector_from_lidar, selected, cameras, detections, obstacles=obstacles)
     views = {camera["camera_id"]: camera for camera in cameras}
     added = []
@@ -94,3 +95,10 @@ def recover(frame, boxes, cameras, ego_xy, threshold=.35, *, points=None, router
                    np.linalg.norm(np.subtract(other["center"][:2], box["center"][:2])) <
                    SHAPES[category(box)].separate_m for other in added)
     return [box for box in boxes if not redundant(box)] + added
+
+
+def recover_with_ground(frame, boxes, cameras, ego_xy, points, ground_mask, router):
+    candidates = recover(frame, boxes, cameras, ego_xy, points=points, router=router, ground_mask=ground_mask)
+    existing = {id(box) for box in boxes}
+    return boxes + [dict(box, id=f"ground-{i}", ground_recovered=True) for i, box in enumerate(candidates)
+                    if id(box) not in existing and box["class_name"] == "pedestrian"]

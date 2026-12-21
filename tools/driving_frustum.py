@@ -61,6 +61,34 @@ def obstacle_returns(scan, detector_from_lidar):
     return scan[keep], oriented[keep], floor[keep]
 
 
+def classified_obstacles(scan, detector_from_lidar, ground_mask):
+    """Use classified nonground returns only where nearby ground supports a floor."""
+    if ground_mask.shape != (len(scan),):
+        raise ValueError("Ground mask does not match the current scan.")
+    aligned = scan @ detector_from_lidar[:3, :3].T + detector_from_lidar[:3, 3]
+    keep = (np.abs(aligned[:, :2]) < 42.).all(axis=1) & (np.abs(aligned[:, 2]) < 6.)
+    scan, aligned, ground_mask = scan[keep], aligned[keep], ground_mask[keep]
+    ground = ground_mask == 1
+    if not ground.any():
+        return scan[:0], aligned[:0], np.empty(0)
+
+    cells = np.floor(aligned[:, :2] + 42.).astype(int) // 2
+    keys = cells[:, 0] * 42 + cells[:, 1]
+    ground_z, ground_keys = aligned[ground, 2], keys[ground]
+    order = np.lexsort((ground_z, ground_keys))
+    unique, starts, counts = np.unique(ground_keys[order], return_index=True, return_counts=True)
+    medians = ground_z[order[starts + counts // 2]]
+    floor = np.full((42, 42), np.inf)
+    reliable = (counts >= 3) & (medians > -1.3) & (medians < .85)
+    floor.flat[unique[reliable]] = medians[reliable]
+    padded = np.pad(floor, 1, constant_values=np.inf)
+    nearby = np.minimum.reduce([padded[x:x + 42, y:y + 42] for x in range(3) for y in range(3)])
+    floor = np.where(np.isfinite(floor), floor, nearby)[cells[:, 0], cells[:, 1]]
+    height = aligned[:, 2] - floor
+    obstacle = (ground_mask == 0) & (height >= .12) & (height <= 2.7)
+    return scan[obstacle], aligned[obstacle], floor[obstacle]
+
+
 def best_depth_cluster(projection, bounds, shape):
     left, top, right, bottom = bounds
     width, height = right - left, bottom - top

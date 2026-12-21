@@ -261,6 +261,17 @@ void CheckSensorFaultReports(const fs::path& root)
   lidar_dropout["lidar_dropout"] = false;
   Write(report, lidar_dropout.dump());
   Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted LiDAR dropout when the run did not request it.");
+  auto ground = lidar_dropout;
+  ground["cases"][0]["mode"] = "ground_recovery";
+  ground["ground_recovery"] = true;
+  Write(report, ground.dump());
+  const auto recovery = ReadFailureQueue(cache);
+  Require(recovery.cases.size() == 1 && recovery.cases[0].sensor_fault &&
+          recovery.cases[0].sensor_fault->mode == "ground_recovery",
+          "Expected ground recovery cases in Failure Review.");
+  ground["ground_recovery"] = false;
+  Write(report, ground.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted ground recovery when the run did not request it.");
   Write(report, data.dump());
   Write(manifest, content + "\n");
   const auto stale = ReadFailureQueue(cache);
