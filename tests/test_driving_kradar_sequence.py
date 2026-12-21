@@ -86,10 +86,11 @@ class TestKradarSequence(unittest.TestCase):
         history = replay(frames, gap=3, period=7, adaptive_policy=mini_policy())
         self.assertEqual(history[4:7], [{}, {}, {}])
         self.assertTrue(history[0][0].startswith("track-"))
-        result = compare(frames, gap=3, period=7, adaptive=True)
-        adaptive = result["adaptive"]["totals"]
-        for key in ("all_links", "links", "recovery_links"):
-            self.assertEqual(adaptive[key], result["totals"][key])
+        result = compare(frames, gap=3, period=7, elevation=True)
+        for profile, elevation in (("adaptive", False), ("adaptive_elevation", True)):
+            self.assertEqual(result[profile]["policy"]["vehicle_elevation"], elevation)
+            for key in ("all_links", "links", "recovery_links"):
+                self.assertEqual(result[profile]["totals"][key], result["totals"][key])
 
     def test_broken_or_duplicate_references_do_not_count_as_swaps(self):
         frames = sequence(5)

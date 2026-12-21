@@ -44,6 +44,7 @@ class TrackerPolicy:
     young_vehicle_recovery: bool = False
     vehicle_appearance: bool = False
     clip_pedestrian_bearings: bool = False
+    vehicle_elevation: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -52,16 +53,18 @@ class TrackerPolicy:
         if any(type(flag) is not bool for flag in
                (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
                 self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance,
-                self.clip_pedestrian_bearings)):
+                self.clip_pedestrian_bearings, self.vehicle_elevation)):
             raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
 
-def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedestrian_bearings=False):
+def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedestrian_bearings=False,
+                vehicle_elevation=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
-                         vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings)
+                         vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
+                         vehicle_elevation=vehicle_elevation)
 
 
 def vehicle_axis(box):
@@ -167,6 +170,31 @@ class CuboidTrack:
         self.anchor = self.state[:3].copy()
         self.last_camera = None
         self.evidence = TrackEvidence(box["confidence"]) if policy.temporal_evidence else None
+        self.elevation_samples = (deque(maxlen=5) if policy.vehicle_elevation and
+                                  category(box) in ("car", "truck", "bus") else None)
+        self.vertical_speed = 0.
+        self.observe_elevation(box)
+
+    def observe_elevation(self, box):
+        history = self.elevation_samples
+        if history is None or box.get("frustum") or box["confidence"] < .5:
+            return
+        if history and self.stamp - history[-1][0] > 1_300_000_000:
+            history.clear()
+        if not history or self.stamp > history[-1][0]:
+            history.append((self.stamp, box["center"][2]))
+        samples = tuple(history)
+        # Median of pairwise slopes limits the influence of a single noisy box.
+        rates = [(after_z - before_z) * 1.e9 / (after - before)
+                 for i, (before, before_z) in enumerate(samples) for after, after_z in samples[i + 1:]
+                 if 150_000_000 <= after - before <= 1_000_000_000]
+        self.vertical_speed = 0.
+        if len(rates) < 3:
+            return
+        speed = float(np.median(rates))
+        if abs(speed) >= .3:
+            limit = min(6., .6 + .25 * np.linalg.norm(self.state[3:]))
+            self.vertical_speed = float(np.clip(speed, -limit, limit))
 
     def predict(self, stamp):
         dt = (stamp - self.stamp) * 1.e-9
@@ -188,6 +216,13 @@ class CuboidTrack:
         noise[2, 2] = .08 * dt
         self.state = transition @ self.state
         self.cov = transition @ self.cov @ transition.T + noise
+        if self.vertical_speed:
+            last_elevation = self.elevation_samples[-1][0]
+            before = min(1.2, (self.stamp - last_elevation) * 1.e-9)
+            after = min(1.2, (stamp - last_elevation) * 1.e-9)
+            self.state[2] += self.vertical_speed * (after - before)
+            # Integrate rate uncertainty across the gap regardless of camera event frequency.
+            self.cov[2, 2] += .64 * (after**2 - before**2)
         self.stamp = stamp
 
     def update(self, residual, jacobian, noise):
@@ -247,6 +282,7 @@ class CuboidTrack:
         self.motion_hits += 1
         self.confirmed = True
         self.anchor = self.state[:3].copy()
+        self.observe_elevation(box)
 
     def reanchor_lidar(self, box):
         # Retain the identity after an unsupported velocity sent the prediction away

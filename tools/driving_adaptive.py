@@ -50,9 +50,10 @@ class AdaptiveSceneTracker:
         self.weights = load_weights()
         self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps,
                                                 vehicle_appearance=vehicle_appearance,
-                                                clip_pedestrian_bearings=not offline))
-        if self.tracker.policy.clip_pedestrian_bearings:
-            self.provenance["clip_pedestrian_bearings"] = True
+                                                clip_pedestrian_bearings=not offline,
+                                                vehicle_elevation=not offline))
+        if not offline:
+            self.provenance.update(clip_pedestrian_bearings=True, vehicle_elevation=True)
         if vehicle_appearance:
             self.provenance.update(fusion_vehicle_links.provenance())
         self.offline = offline

@@ -119,7 +119,7 @@ def score_links(frames, chains, baseline, masked, gap, period):
     return dict(totals=totals, changes=events)
 
 
-def compare(frames, gap=3, period=24, *, adaptive=False):
+def compare(frames, gap=3, period=24, *, adaptive=False, elevation=False):
     if not 0 < gap < period - 1 or len(frames) <= period:
         raise ValueError("Choose 1 <= gap < period - 1 and provide more than one period of frames")
     chains, excluded = links(frames)
@@ -130,11 +130,14 @@ def compare(frames, gap=3, period=24, *, adaptive=False):
                   frames=len(frames), gap=gap, period=period, camera_offset_ms=[min(offsets), max(offsets)],
                   radar_to_lidar_m=frames[0].radar_to_lidar_m,
                   excluded=excluded, **score_links(frames, chains, baseline, masked, gap, period))
-    if adaptive:
-        policy = mini_policy()
+    profiles = [("adaptive", False)] if adaptive or elevation else []
+    if elevation:
+        profiles.append(("adaptive_elevation", True))
+    for name, vehicle_elevation in profiles:
+        policy = mini_policy(vehicle_elevation=vehicle_elevation)
         baseline = replay(frames, 0, period, adaptive_policy=policy)
         masked = replay(frames, gap, period, adaptive_policy=policy)
-        result["adaptive"] = dict(policy=asdict(policy), **score_links(frames, chains, baseline, masked, gap, period))
+        result[name] = dict(policy=asdict(policy), **score_links(frames, chains, baseline, masked, gap, period))
     return result
 
 
@@ -145,19 +148,24 @@ def main():
     parser.add_argument("--gap", type=int, default=3)
     parser.add_argument("--period", type=int, default=24)
     parser.add_argument("--compare-adaptive", action="store_true", help="Score Adaptive 3D using the same cuboids")
+    parser.add_argument("--compare-elevation", action="store_true",
+                        help="Also score Adaptive 3D with recent measured vehicle elevation")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.output.resolve() in (args.metadata.resolve(), args.odometry.resolve()):
         parser.error("Choose a separate output file")
     sources = {"metadata_sha256": digest(args.metadata), "odometry_sha256": digest(args.odometry)}
-    result = compare(load_sequence(args.metadata, args.odometry), args.gap, args.period, adaptive=args.compare_adaptive)
+    result = compare(load_sequence(args.metadata, args.odometry), args.gap, args.period,
+                     adaptive=args.compare_adaptive, elevation=args.compare_elevation)
     if sources != {"metadata_sha256": digest(args.metadata), "odometry_sha256": digest(args.odometry)}:
         parser.error("K-Radar inputs changed during evaluation")
     result["sources"] = sources
     atomic_json(args.output, result)
     print(result["input"], result["frames"], result["totals"], result["excluded"])
-    if args.compare_adaptive:
+    if "adaptive" in result:
         print("Adaptive 3D", result["adaptive"]["totals"])
+    if args.compare_elevation:
+        print("Adaptive 3D + vehicle elevation", result["adaptive_elevation"]["totals"])
 
 
 if __name__ == "__main__":

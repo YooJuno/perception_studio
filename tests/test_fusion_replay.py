@@ -88,10 +88,13 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.axial_velocity_prior and tuned.temporal_evidence and tuned.global_assignment)
         self.assertTrue(tuned.young_vehicle_recovery)
         self.assertTrue(tuned.clip_pedestrian_bearings)
+        self.assertTrue(tuned.vehicle_elevation)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
+        self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
         args.tracker_preset, args.lidar_json = "mini", Path("lidar.json")
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
+        self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
         args.lidar_json = None
         self.assertGreater(tuned.heading_cost, 0.)
         args.tracker_preset = "baseline"
@@ -153,6 +156,23 @@ class FusionReplayTests(unittest.TestCase):
         vehicle = CuboidTrack("car", car(), 0, policy)
         self.assertTrue(vehicle.observe_camera(projection, footprint, hit, (200, 150)))
         self.assertLess(vehicle.state[0], initial[0])
+
+    def test_vehicle_elevation_preserves_id_after_a_gap_on_a_slope(self):
+        restored = []
+
+        def on_slope(time):
+            return dict(car(), center=[10. + 15. * time, 0., .7 - 4. * time])
+
+        for enabled in (False, True):
+            tracker = FusionTracker(replay.mini_policy(vehicle_elevation=enabled))
+            for i in range(9):
+                tracks, _ = tracker.scan(i * 100_000_000, [on_slope(i / 10)], np.eye(4))
+            before, = (track for track in tracks if not track["coasting"])
+            tracks, _ = tracker.scan(1_700_000_000, [on_slope(1.7)], np.eye(4))
+            after, = (track for track in tracks if not track["coasting"])
+            restored.append(after["id"] == before["id"])
+            self.assertEqual(len(after["velocity"]), 2)
+        self.assertEqual(restored, [False, True])
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:

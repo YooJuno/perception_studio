@@ -21,18 +21,21 @@
 ```bash
 .venv/bin/python tools/kradar_id_review.py 1_meta.zip gt_01.txt --period 24 --gap 3 --output night.json
 .venv/bin/python tools/kradar_id_review.py 58_meta.zip gt_58.txt --period 24 --gap 3 --output snow.json
+.venv/bin/python tools/kradar_id_review.py 1_meta.zip gt_01.txt --period 24 --gap 8 --compare-elevation --output night-elevation.json
 ```
 
 주석의 차량 위치와 방향을 주행 화면의 기본 추적기에 입력한다. 정답 ID는 결과를 채점할 때만 사용한다. 카메라와 LiDAR 파일 번호, 시각은 센서별 기록에서 대조한다. 원본 영상이나 포인트 클라우드를 추론하지 않으므로 검출률과 카메라 장애에 대한 융합 성능은 이 결과로 판단할 수 없다.
 
 `--compare-adaptive`를 추가하면 **Adaptive 3D** 추적도 같은 차량 관측과 누락 구간으로 평가한다. 원본 v1 주석의 위치는 레이더에서 OS2 LiDAR 좌표로 옮기고 박스의 반길이는 전체 길이로 변환한다. 보고서에는 사용한 좌표 이동량과 원본 파일 해시를 기록한다. [K-Radar v1 주석 및 보정 로더](https://github.com/kaist-avelab/K-Radar/blob/main/datasets/kradar_tracking_v1_0.py)
 
-| 장면 | 매 24프레임의 누락 길이 | 비교한 ID 연결 | 기본 추적 ID 변경 | Adaptive 3D ID 변경 |
-|---|---:|---:|---:|---:|
-| 야간 도심 `1` | 3프레임 | 1,354 | 6 | 13 |
-| 야간 도심 `1` | 8프레임 | 1,031 | 5 | 22 |
-| 폭설 `58` | 3프레임 | 924 | 0 | 1 |
-| 폭설 `58` | 8프레임 | 712 | 0 | 1 |
+`--compare-elevation`은 같은 구간에서 차량 높이 변화율을 적용한 결과를 `adaptive_elevation`에 추가한다. 야간 도심의 조건별 비교에서 누락 중 예측한 높이가 실제 차량 위치와 벌어져 기존 ID가 끊기는 사례가 있었다. 8프레임을 가렸을 때 누락 조건에서만 생긴 Adaptive 3D의 ID 변경은 16건에서 1건으로 줄었다.
+
+| 장면 | 매 24프레임의 누락 길이 | 비교한 ID 연결 | 기본 추적 ID 변경 | Adaptive 3D ID 변경 | 높이 예측 적용 |
+|---|---:|---:|---:|---:|---:|
+| 야간 도심 `1` | 3프레임 | 1,354 | 6 | 13 | 7 |
+| 야간 도심 `1` | 8프레임 | 1,031 | 5 | 22 | 6 |
+| 폭설 `58` | 3프레임 | 924 | 0 | 1 | 1 |
+| 폭설 `58` | 8프레임 | 712 | 0 | 1 | 1 |
 
 - `all_normal_changes`는 누락 없이 재생했을 때 전체 구간에서 ID가 바뀐 횟수다.
 - 기본 설정은 매 24프레임 중 마지막 3프레임의 모든 차량 관측을 가린다. `normal_changes`와 `masked_changes`는 양쪽에서 모두 관측한 동일한 시점 쌍만 센다. 중간에 정답 연결이 끊기거나 중복되면 그 구간을 제외한다. 정답 연결 간격이 0.25초를 넘거나 이동량이 0.5m에 초당 45m의 이동 거리를 더한 값보다 크면 `excluded.jump`에 기록한다.
