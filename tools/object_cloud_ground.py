@@ -35,7 +35,7 @@ def classify_ground(frames, runner, workspace):
             writer.writerow((frame["scene"], token, frame["timestamp_ns"], 1, frame["lidar"],
                              *calibration[:3, :3].flat, *calibration[:3, 3]))
     directory = workspace / "object-ground"
-    run_backend(SimpleNamespace(runner=runner, studio_runner=True, python_root=None),
+    run_backend(SimpleNamespace(runner=runner, studio_runner=True, python_root=None, track=()),
                 "ground", METHOD, directory, manifest)
     return directory / "masks"
 

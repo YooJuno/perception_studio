@@ -1,13 +1,32 @@
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
-from tools.object_cloud_ground import read_ground_mask, remove_ground_from_crop
+from tools.object_cloud_ground import classify_ground, read_ground_mask, remove_ground_from_crop
 
 
 class ObjectCloudGroundTests(unittest.TestCase):
+    def test_linefit_launches_without_tracking_options(self):
+        token = "a" * 32
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            runner = root / "perception_studio"
+            runner.touch()
+            frames = {token: dict(frame=token, scene="scene-0061", timestamp_ns=100,
+                                  dataset="nuscenes", timestamp_domain="nuscenes_unix",
+                                  detector_from_lidar=np.eye(4).tolist(), lidar=str(root / "scan.bin"))}
+            with patch("benchmark_perception.subprocess.Popen") as launch:
+                launch.return_value.__enter__.return_value.stdout = iter(())
+                launch.return_value.__enter__.return_value.wait.return_value = 0
+                result = classify_ground(frames, runner, root)
+            command = launch.call_args.args[0]
+            self.assertEqual(command[-2:], ["--ground", "linefit"])
+            self.assertNotIn("--track", command)
+            self.assertEqual(result, root / "object-ground" / "masks")
+
     def test_only_classified_ground_in_the_object_floor_band_is_removed(self):
         indices = np.array([5, 2, 7, 4, 1])
         ground_mask = np.zeros(8, dtype=np.uint8)
