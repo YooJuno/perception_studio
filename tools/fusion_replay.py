@@ -163,7 +163,7 @@ def timeline(frames, mode, settings, paired):
     events, inputs = [], []
     channel, first, count, angle, delay_ms = settings
     for i, frame in enumerate(frames):
-        fault = mode if first <= i + 1 < first + count else "normal"
+        fault = mode if mode in FAULTS and first <= i + 1 < first + count else "normal"
         cameras, log = camera_events(frame, fault, channel, angle, delay_ms)
         # Precomputed results are bound to the exact inputs used at inference.
         if mode == "lidar" or (paired and fault in FAULTS and (fault == "yaw" or len(cameras) != len(log))):
@@ -191,6 +191,8 @@ def proposals(mode, boxes, cameras, weights, paired, degraded, ego_xy, *, global
 def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy(),
            *, recovery=False, routing=None, progress=None, offline=False, velocity_review=None, vehicle_geometry=True,
            detail=None, correction=None):
+    if mode == "lidar_dropout" and (offline or "sweeps" in streams or "fusion" in streams):
+        raise ValueError("LiDAR dropout needs causal replay with native, single-scan detections.")
     if "sweeps" in streams:
         if __package__:
             from .fusion_sweeps import supplement
@@ -211,11 +213,13 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         inputs = [(views, log) for views, (_, log) in zip(adjusted, inputs, strict=True)]
     times = np.zeros(len(frames))
     output, tentative = [], []
+    _, first, count, _, _ = settings
     for stamp, is_lidar, i, j in events:
         frame = frames[i]
         cameras, log = inputs[i]
+        dropped = mode == "lidar_dropout" and first <= i + 1 < first + count
         points = None
-        if recovery and is_lidar and cameras and mode != "confirmed" and "fusion" not in streams:
+        if recovery and is_lidar and not dropped and cameras and mode != "confirmed" and "fusion" not in streams:
             # The replay p95 measures fusion and tracking, excluding disk I/O.
             points = scan_points(frame)
         start = perf_counter_ns()
@@ -226,9 +230,14 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         else:
             paired = streams["fusion"][i] if "fusion" in streams else None
             ego_xy = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
-            boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy,
-                                      global_assignment=policy.global_assignment,
-                                      include_evidence=zoom is not None or policy.vehicle_appearance)
+            if dropped:
+                # Preserve the clock and camera bearing updates. The missing scan
+                # supplies neither a detection nor points for frustum recovery.
+                boxes, source = [], "camera_bearing" if cameras else "prediction"
+            else:
+                boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy,
+                                          global_assignment=policy.global_assignment,
+                                          include_evidence=zoom is not None or policy.vehicle_appearance)
             if recovery and source == "adaptive":
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
             if "sweeps" in streams and mode != "confirmed":
@@ -245,7 +254,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 surface.observe(stamp, tracks, world, ego_xy, cameras, points)
                 temporal.observe(stamp, tracker.live)
                 vehicles.observe(frame, tracker.live, cameras)
-            output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong))
+            output.append(dict(source=source, cameras=log, tracks=tracks, detected=strong,
+                               lidar_status="missing" if dropped else "accepted"))
             if offline:
                 tentative.append([t.output() for t in tracker.live if not t.confirmed and t.last_lidar == stamp])
         times[i] += (perf_counter_ns() - start) / 1.e6
@@ -297,6 +307,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                         sparse_accepted=router.accepted if router is not None else 0,
                         appearance_links=tracker.memory.recovered if tracker.memory is not None else 0,
                         vehicle_appearance_links=tracker.vehicle_memory.recovered if tracker.vehicle_memory is not None else 0,
+                        lidar_dropped_frames=sum(row["lidar_status"] == "missing" for row in output),
                         lidar_frames=sum(row["source"] == "lidar" for row in output),
                         replay_p95_ms=float(np.percentile(times, 95)))
 
@@ -341,15 +352,18 @@ def alignment_trace(frames, detections, settings, mode):
 
 
 def evaluate(frames, truth, streams, weights, settings, folder, model, policy=TrackerPolicy(),
-             *, recovery=False, routing=None, offline=False, detail=None):
+             *, recovery=False, routing=None, offline=False, detail=None, lidar_dropout=False):
     modes = ["lidar", "normal", *FAULTS]
+    if lidar_dropout:
+        modes.append("lidar_dropout")
     if "fusion" not in streams:
         modes.insert(1, "confirmed")
     totals, runs, cases = {}, {}, []
     reference_motion = reference_velocities(frames, truth)
     motion = {}
     for mode in modes:
-        label = {"lidar": "LiDAR only", "confirmed": "Camera check", "normal": "Fusion"}.get(mode, mode.title())
+        label = {"lidar": "LiDAR only", "confirmed": "Camera check", "normal": "Fusion",
+                 "lidar_dropout": "LiDAR dropout"}.get(mode, mode.title())
         def progress(done, total):
             if done % max(1, total // 20) == 0 or done == total:
                 print(f"Tracking · {label} · {done}/{total}", flush=True)
@@ -359,14 +373,15 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
         rows, totals[mode] = replay(frames, truth, streams, weights, settings, mode, policy,
                                     recovery=recovery, routing=routing, progress=progress, offline=offline,
                                     velocity_review=motion.get(mode), detail=detail)
-        if mode in FAULTS or mode == "normal":
+        compare = mode not in ("confirmed", "lidar")
+        if compare:
             baseline = "lidar" if mode == "normal" else "normal"
             totals[mode]["velocity_error_mps"] = motion[mode].compare(motion[baseline])
         if "fusion" not in streams and mode in ("normal", "yaw"):
             totals[mode]["alignment"] = alignment_trace(frames, streams["lidar"], settings, mode)
         runs[mode] = rows
         for i, (frame, row) in enumerate(zip(frames, rows, strict=True)):
-            if mode in FAULTS or mode == "normal":
+            if compare:
                 reference = "lidar" if mode == "normal" else "normal"
                 cases.extend(compare_events(frame, mode, runs[reference][i]["events"], row["events"],
                                             row["transitions"]))
@@ -435,6 +450,7 @@ def run(args):
     offline = preset == "mini-offline"
     two_sweeps = getattr(args, "previous_sweep", False)
     use_detail = getattr(args, "pedestrian_detail", False)
+    lidar_dropout = getattr(args, "lidar_dropout", False)
     if use_detail and not (two_sweeps and offline):
         raise ValueError("Pedestrian detail requires previous-scan recovery and the Mini offline tracker")
     if two_sweeps and (not sparse or preset not in ("mini", "mini-offline")):
@@ -444,6 +460,8 @@ def run(args):
         raise ValueError("Camera-guided recovery requires native detections")
     if policy.vehicle_appearance and (args.lidar_json or args.fusion_json):
         raise ValueError("Vehicle re-ID needs native detections with matched camera crops")
+    if lidar_dropout and (offline or two_sweeps or args.lidar_json or args.fusion_json):
+        raise ValueError("LiDAR dropout needs causal replay with native, single-scan detections.")
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     if args.lidar_json or args.fusion_json:
@@ -524,7 +542,7 @@ def run(args):
     with TemporaryDirectory(dir=folder.parent, prefix=".fusion-") as temp:
         stage = Path(temp) / "result"
         totals, cases = evaluate(frames, truth, streams, weights, settings, stage, model, policy,
-                                 recovery=recovery, routing=routing, offline=offline, detail=detail)
+                                 recovery=recovery, routing=routing, offline=offline, detail=detail, lidar_dropout=lidar_dropout)
         if detail:
             provenance["detail_inference"] = detail.stats()
         if manifest.read_bytes() != content:
@@ -541,6 +559,7 @@ def run(args):
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
                        frustum_recovery=recovery, sparse_recovery=sparse, tracker_preset=preset, tracker_policy=reported_policy,
                        offline_refinement=offline, previous_sweep=two_sweeps, pedestrian_detail=use_detail,
+                       lidar_dropout=lidar_dropout,
                        provenance=provenance, totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
         stage.rename(folder)
@@ -556,6 +575,8 @@ def main():
     parser.add_argument("--frame-count", type=int, required=True)
     parser.add_argument("--yaw-deg", type=float, default=2.)
     parser.add_argument("--delay-ms", type=int, default=180)
+    parser.add_argument("--lidar-dropout", action="store_true",
+                        help="Also compare a missing LiDAR window with the camera stream intact")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--cache", type=Path, required=True)
     parser.add_argument("--pedestrian-detail", action="store_true",

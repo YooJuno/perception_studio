@@ -250,6 +250,17 @@ void CheckSensorFaultReports(const fs::path& root)
   invalid["cases"][1]["track_transitions"]["car-1"]["current_id"] = "track-7";
   Write(report, invalid.dump());
   Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted identical IDs for an ID switch.");
+  auto lidar_dropout = data;
+  lidar_dropout["lidar_dropout"] = true;
+  lidar_dropout["cases"] = Json::array({
+      {{"frame", "old"}, {"timestamp_ns", 10}, {"mode", "lidar_dropout"}, {"kind", "missed"}, {"normal", 0}, {"fault", 1}}});
+  Write(report, lidar_dropout.dump());
+  const auto loss = ReadFailureQueue(cache);
+  Require(loss.cases.size() == 1 && loss.cases[0].sensor_fault && loss.cases[0].sensor_fault->mode == "lidar_dropout",
+          "Expected native LiDAR dropout cases in Failure Review.");
+  lidar_dropout["lidar_dropout"] = false;
+  Write(report, lidar_dropout.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted LiDAR dropout when the run did not request it.");
   Write(report, data.dump());
   Write(manifest, content + "\n");
   const auto stale = ReadFailureQueue(cache);

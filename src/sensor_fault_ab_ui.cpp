@@ -13,6 +13,7 @@
 #include <nlohmann/json.hpp>
 
 #include <algorithm>
+#include <array>
 #include <charconv>
 #include <cstdlib>
 #include <cstdio>
@@ -28,6 +29,9 @@ namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr char Title[] = "Sensor fault A/B";
 constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance", "mini", "mini-offline", "mini-vehicle"};
+constexpr std::array ComparisonModes{std::pair{"normal", "Fusion"}, std::pair{"dropout", "Camera dropout"},
+                                     std::pair{"yaw", "Yaw"}, std::pair{"delay", "Delay"},
+                                     std::pair{"lidar_dropout", "LiDAR dropout"}};
 
 struct Dialog {
   std::shared_ptr<const PreparedSession> session;
@@ -37,7 +41,7 @@ struct Dialog {
   float yaw{2.f};
   int pipeline{}, delay{180};
   int tracker{}, recovery{1};
-  bool tiny{}, mini{}, choosing_fusion{};
+  bool tiny{}, mini{}, choosing_fusion{}, lidar_dropout{};
   fs::path lidar_json, fusion_json;
   std::vector<std::size_t> indices;
   bool show{}, running{}, cancelled{};
@@ -50,6 +54,11 @@ struct Dialog {
 Dialog dialog;
 lidar_viewer::TrainingJob worker;
 lidar_viewer::FileDialog picker;
+
+bool CanDropLidar()
+{
+  return dialog.pipeline == 1 && dialog.tracker != 4 && dialog.recovery < 3;
+}
 
 void Start(const fs::path& directory)
 {
@@ -70,6 +79,7 @@ void Start(const fs::path& directory)
                                    "--tracker-preset", TrackerPresets[dialog.tracker]});
   }
   if (dialog.pipeline == 1) {
+    if (dialog.lidar_dropout && CanDropLidar()) command.emplace_back("--lidar-dropout");
     if (dialog.recovery) command.emplace_back(dialog.recovery >= 2 ? "--sparse-recovery" : "--recover-frustums");
     if (dialog.recovery == 4) command.emplace_back("--pedestrian-detail");
     if (dialog.recovery >= 3)
@@ -160,11 +170,13 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
 {
   const bool nominal = std::string_view(mode) == "normal";
   const bool recovered = std::string_view(mode) == "recovered";
+  const bool lidar_dropout = std::string_view(mode) == "lidar_dropout";
   const auto frame = dialog.indices.at(position);
   const auto camera = dialog.result.at("camera").get<std::string>();
   const auto root = dialog.report.parent_path();
   auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
   if (recovered) note = "A: Yaw    B: Yaw recovery    ·    Recorded projection";
+  if (lidar_dropout) note += "    ·    Recorded LiDAR shown for reference";
   std::string focus;
   if (increase) {
     focus = increase->at("track_b").get<std::string>();
@@ -183,7 +195,8 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
                                                   dialog.result.value("angle_limit_deg", 1.))};
   }
   OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
-                         camera == "all" ? "" : camera, note, root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw);
+                         camera == "all" || lidar_dropout ? "" : camera, note,
+                         root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw);
 }
 
 void DrawRegressionTimeline()
@@ -197,9 +210,10 @@ void DrawRegressionTimeline()
   ImGui::SeparatorText("Regressions by frame");
   ImGui::TextDisabled("Select a mark to compare tracks at that frame.");
   if (!ImGui::BeginTable("##RegressionGrid", 2, ImGuiTableFlags_SizingStretchProp)) return;
-  ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed, 80.f);
+  ImGui::TableSetupColumn("Source", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Camera dropout").x);
   ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch);
-  for (const auto& [mode, label] : {std::pair{"normal","Fusion"}, {"dropout","Dropout"}, {"yaw","Yaw"}, {"delay","Delay"}}) {
+  for (const auto& [mode, label] : ComparisonModes) {
+    if (!dialog.result.at("totals").contains(mode)) continue;
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(label);
     ImGui::TableNextColumn();
@@ -257,8 +271,7 @@ void DrawVelocityReview(const Json& totals)
     ImGui::TableSetupColumn("Largest increase", ImGuiTableColumnFlags_WidthStretch, 1.9f);
     ImGui::TableHeadersRow();
     bool any = false;
-    for (const auto& [mode, label] : {std::pair{"normal", "Fusion"}, {"dropout", "Dropout"},
-                                      {"yaw", "Yaw"}, {"delay", "Delay"}}) {
+    for (const auto& [mode, label] : ComparisonModes) {
       if (!totals.contains(mode) || !totals.at(mode).contains("velocity_error_mps")) continue;
       const auto& classes = totals.at(mode).at("velocity_error_mps");
       for (const auto& [kind, row] : classes.items()) {
@@ -560,7 +573,8 @@ void DrawResults()
     }
     ImGui::TableHeadersRow();
     for (const auto& [key, label] : {std::pair{"lidar", "LiDAR only"}, {"confirmed", "Camera check"},
-        {"normal", tracked ? "Fusion" : "Normal"}, {"dropout", "Dropout"}, {"yaw", "Yaw"}, {"delay", "Delay"}}) {
+        {"normal", tracked ? "Fusion" : "Normal"}, {"dropout", "Camera dropout"}, {"yaw", "Yaw"}, {"delay", "Delay"},
+        {"lidar_dropout", "LiDAR dropout"}}) {
       if (!totals.contains(key)) continue;
       const auto& row = totals.at(key);
       ImGui::TableNextColumn();
@@ -819,6 +833,10 @@ void DrawSensorFaultAB(const fs::path& directory)
     ImGui::SliderInt("Camera delay (ms)", &dialog.delay, 1, 2000, "%d", ImGuiSliderFlags_AlwaysClamp);
     ImGui::TextWrapped("Reject cameras arriving over 100 ms after LiDAR or rotated over 1° from recorded calibration.");
   }
+  if (CanDropLidar() && ImGui::Checkbox("Include LiDAR dropout", &dialog.lidar_dropout))
+    dialog.result = nullptr;
+  if (CanDropLidar())
+    ImGui::SetItemTooltip("Withhold the selected LiDAR scans while keeping the recorded camera stream.");
   if (previous != std::make_tuple(dialog.camera, dialog.first, dialog.count, dialog.yaw, dialog.delay))
     dialog.result = nullptr;
   const bool ready = dialog.pipeline == 0 || (dialog.pipeline == 1 && dialog.tiny) ||
@@ -857,9 +875,10 @@ void DrawSensorFaultAB(const fs::path& directory)
     }
     ImGui::Dummy({width, 27.f});
     ImGui::TextWrapped("Orange marks the fault window. Review also checks later frames for ID changes.");
-    ImGui::BulletText("Dropout · %s", camera_label(dialog.cameras.at(dialog.camera)));
+    ImGui::BulletText("Camera dropout · %s", camera_label(dialog.cameras.at(dialog.camera)));
     ImGui::BulletText("Calibration yaw · %+.1f°", dialog.yaw);
     if (dialog.pipeline) ImGui::BulletText("Camera delay · %d ms", dialog.delay);
+    if (CanDropLidar() && dialog.lidar_dropout) ImGui::BulletText("LiDAR dropout · camera stream intact");
     if (ImGui::Button("Review saved failures")) OpenFailureReview();
   }
   if (columns) ImGui::EndTable();

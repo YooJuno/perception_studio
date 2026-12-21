@@ -108,6 +108,8 @@ CLI에서 위 명령의 `--scene "$scene"`을 `--suite docs/experiments/frustum-
 
 라벨이 있는 nuScenes 녹화를 열고 **Driving → Perception → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
 
+단일 스캔 **Adaptive 3D**에서는 **Include LiDAR dropout**으로 같은 구간의 LiDAR만 끊는 조건을 추가한다. 현재 스캔의 검출과 점군 기반 복구는 빠지고 카메라 관측은 계속 들어온다.
+
 **Adaptive 3D**는 **Motion-aware** 추적과 **Camera-guided recovery**를 사용한다. 복원을 끄거나 **Baseline**을 선택해 같은 녹화에서 비교할 수 있다. **Added**는 카메라 박스와 LiDAR 반사점으로 복원한 추가 후보 수다.
 
 **Driving → Evaluation → Compare vehicle IDs**는 Mini 기본 추적과 차량 재식별을 켠 결과를 비교한다. **Vehicle re-ID regressions**에서 악화 프레임을 열고, **Perception**에서 차량을 선택하면 재연결 순간의 관측 공백, 영상 유사도와 예측 위치 차이를 확인할 수 있다.

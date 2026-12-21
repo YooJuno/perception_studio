@@ -134,7 +134,8 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     const auto kind = row.at("kind").get<std::string>();
     const auto counts = ReadSensorFaultCounts(row);
     const auto& timestamp = row.at("timestamp_ns");
-    const bool known_mode = mode == "dropout" || mode == "yaw" || (tracked && (mode == "normal" || mode == "delay"));
+    const bool known_mode = mode == "dropout" || mode == "yaw" || (tracked && (mode == "normal" || mode == "delay" ||
+        (mode == "lidar_dropout" && pipeline == "adaptive" && report.value("lidar_dropout", false))));
     if (!known_mode ||
         !capture.timestamp_ns || !timestamp.is_number_integer() ||
         timestamp.get<std::int64_t>() != *capture.timestamp_ns)

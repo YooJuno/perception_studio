@@ -80,6 +80,8 @@ def collect(manifest, runs, mode):
             raise ValueError("Use one replay configuration across the split")
         pipeline = settings
         selected = mode
+        if mode == "lidar_dropout" and not report.get("lidar_dropout", False):
+            raise ValueError("LiDAR dropout needs a recorded fault run for every scene")
         if mode == "recovered":
             plan = report.get("totals", {}).get("yaw", {}).get("yaw_review", {})
             if (not report["provenance"].get("yaw_review_sha256") or not report["provenance"].get("alignment_sha256")
@@ -89,13 +91,18 @@ def collect(manifest, runs, mode):
             # Include abstentions in the split, with the unmodified yaw results.
             selected = "recovered" if plan["applied"] else "yaw"
         scene = report["scene"]
-        for row in read_json(run / "replay.json"):
+        for index, row in enumerate(read_json(run / "replay.json"), 1):
             key = row["sample_token"]
             if key in detections or captured.get(key) != (scene, row["frame"], row["timestamp_ns"]):
                 raise ValueError("Duplicate or stale replay sample")
             if mode == "recovered" and ("recovered" in row["variants"]) != (selected == "recovered"):
                 raise ValueError("Yaw recovery does not match the replay")
             result = row["variants"][selected]
+            if mode == "lidar_dropout":
+                first, count = report["first_frame"], report["frame_count"]
+                missing = first <= index < first + count
+                if result.get("lidar_status") != ("missing" if missing else "accepted") or (missing and result["detected"]):
+                    raise ValueError("The saved replay does not match its LiDAR dropout window.")
             detections[key] = [submission_box(key, scene, box, False) for box in result["detected"]]
             tracks[key] = [submission_box(key, scene, box, True) for box in result["tracks"]
                            if box["class_name"] in ("car", "truck", "bus", "pedestrian", "bicycle", "trailer", "motorcycle")]
@@ -137,7 +144,8 @@ if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("recording", type=Path)
     parser.add_argument("--run", type=Path, required=True, action="append", help="Replay result directory, once per scene")
-    parser.add_argument("--mode", choices=("lidar", "confirmed", "normal", "dropout", "delay", "yaw", "recovered"), default="normal")
+    parser.add_argument("--mode", choices=("lidar", "confirmed", "normal", "dropout", "delay", "yaw",
+                                           "lidar_dropout", "recovered"), default="normal")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     print(evaluate(args.recording, args.run, args.mode, args.output))

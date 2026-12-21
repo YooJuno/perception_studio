@@ -125,6 +125,31 @@ class FusionReplayTests(unittest.TestCase):
         self.assertFalse(tracker.lidar(2_500_000_000, [], []))
         self.assertNotEqual(tracker.lidar(3_500_000_000, [car()], [])[0]["id"], identity)
 
+    def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
+        with tempfile.TemporaryDirectory() as folder:
+            scene, manifest = recording(Path(folder))
+            frames, truth = replay.read_scene(manifest, manifest.read_bytes(), scene)
+            for frame in frames:
+                frame["cameras"][0]["detections"] = [DETECTION]
+            streams = {"lidar": [[car()] for _ in frames]}
+            weights = np.zeros(len(FEATURES))
+            settings = ("all", 3, 3, .8, 180)
+            with patch.object(replay, "scan_points", wraps=replay.scan_points) as points:
+                rows, totals = replay.replay(frames, truth, streams, weights, settings, "lidar_dropout", recovery=True)
+            self.assertEqual([row["lidar_status"] for row in rows],
+                             ["accepted", "accepted", "missing", "missing", "missing", "accepted", "accepted"])
+            self.assertEqual([call.args[0]["frame"] for call in points.call_args_list],
+                             ["scan-1", "scan-2", "scan-6", "scan-7"])
+            self.assertEqual(totals["lidar_dropped_frames"], 3)
+            for row in rows[2:5]:
+                self.assertEqual(row["source"], "camera_bearing")
+                self.assertEqual(row["cameras"][0]["status"], "accepted")
+                self.assertFalse(row["detected"])
+                self.assertTrue(all(track["coasting"] for track in row["tracks"]))
+            self.assertTrue(rows[5]["detected"])
+            with self.assertRaisesRegex(ValueError, "single-scan"):
+                replay.replay(frames, truth, streams, weights, settings, "lidar_dropout", offline=True)
+
     def test_recent_lidar_box_recovers_id_after_an_inaccurate_initial_velocity(self):
         policy = replay.TrackerPolicy(axial_velocity_prior=True, young_vehicle_recovery=True)
         tracker = FusionTracker(policy)

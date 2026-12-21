@@ -95,7 +95,7 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
     const auto& fault = *item.sensor_fault;
     if (fault.mode == "yaw")
       yaw = CameraYawFault{fault.camera, fault.first, fault.length, fault.yaw_deg, fault.yaw_excluded};
-    if (item.sensor_fault->camera != "all" && CanPreviewCameraLidar(capture, item.sensor_fault->camera))
+    if (fault.mode != "lidar_dropout" && fault.camera != "all" && CanPreviewCameraLidar(capture, fault.camera))
       camera = item.sensor_fault->camera;
     predictions.clear();
     notice = "Recorded camera and LiDAR with original calibration.";
@@ -105,6 +105,7 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
       baseline = item.run / (mode == "normal" ? "lidar" : "normal");
       if (mode == "normal") notice = "A: LiDAR only    B: Fusion";
       else if (mode == "dropout") notice = "A: Fusion    B: Camera dropout";
+      else if (mode == "lidar_dropout") notice = "A: Fusion    B: LiDAR dropout    ·    Recorded LiDAR shown for reference";
       else if (mode == "yaw") notice = "A: Fusion    B: Calibration yaw";
       else notice = "A: Fusion    B: Camera delay";
     }
@@ -126,7 +127,8 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
 const char* VariantName(const std::string& mode)
 {
   if (mode == "normal") return "Fusion";
-  if (mode == "dropout") return "Dropout";
+  if (mode == "dropout") return "Camera dropout";
+  if (mode == "lidar_dropout") return "LiDAR dropout";
   if (mode == "delay") return "Delay";
   return "Yaw";
 }
@@ -219,7 +221,7 @@ void DrawCases()
     const auto& item = cases[i];
     if (!InSource(item)) continue;
     ++available;
-    constexpr const char* modes[] = {"", "normal", "dropout", "yaw", "delay"};
+    constexpr const char* modes[] = {"", "normal", "dropout", "yaw", "delay", "lidar_dropout"};
     if ((scene.empty() || item.session->frames[item.frame].scene == scene) &&
         (!input_filter || (item.sensor_fault && item.sensor_fault->mode == modes[input_filter])) &&
         (filter == 0 || filter == static_cast<int>(item.kind) + 1) &&
@@ -335,6 +337,7 @@ void DrawSelection(const fs::path& cache)
     else if (fault.mode == "delay") ImGui::TextWrapped("Delay %zu ms · %s · Scene frames %zu-%zu",
                                                       fault.delay_ms, camera, fault.first, last);
     else if (fault.mode == "dropout") ImGui::TextWrapped("Camera dropout · %s · Scene frames %zu-%zu", camera, fault.first, last);
+    else if (fault.mode == "lidar_dropout") ImGui::TextWrapped("LiDAR dropout · Scene frames %zu-%zu", fault.first, last);
     const char* before = fault.mode == "normal" ? "LiDAR" : "Normal";
     const char* after = fault.mode == "normal" ? "Fusion" : "With fault";
     if (fault.resolved)
@@ -480,7 +483,7 @@ void DrawFailureReview(const fs::path& cache)
     ImGui::Combo("##FailureKind", &filter, kinds, IM_ARRAYSIZE(kinds));
     SameLineIfFits("All inputs          ");
     ImGui::SetNextItemWidth(145.f);
-    ImGui::Combo("##InputMode", &input_filter, "All inputs\0Fusion\0Dropout\0Yaw\0Delay\0");
+    ImGui::Combo("##InputMode", &input_filter, "All inputs\0Fusion\0Camera dropout\0Yaw\0Delay\0LiDAR dropout\0");
     SameLineIfFits("Pending only");
     ImGui::Checkbox("Pending only", &pending_only);
     DrawSource();
