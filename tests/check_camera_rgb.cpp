@@ -1,5 +1,6 @@
 #include "perception/lidar_camera_rgb.hpp"
 #include "camera_point_projection.hpp"
+#include "driving_alignment_landmarks.hpp"
 
 #include <opencv2/imgcodecs.hpp>
 
@@ -44,6 +45,53 @@ void CheckProjectionIdentity()
   const auto selected = std::find_if(projected.begin(), projected.end(), [](const auto& point) { return point.scan_index == 1; });
   Check(selected != projected.end() && std::abs((selected->x - aligned[1].x) - 10.f) < 1.e-5f,
         "mount comparison follows the selected return and measures in original image pixels");
+}
+
+void CheckLandmarkComparison(const fs::path& dir)
+{
+  const auto image = dir / "front.png";
+  auto original = std::make_shared<PreparedSession>();
+  original->frames.resize(3);
+  for (std::size_t i = 0; i < original->frames.size(); ++i) {
+    auto& frame = original->frames[i];
+    frame.token = "frame-" + std::to_string(i);
+    frame.cameras = {Camera("other", image, -1.), Camera("front", image, 0.)};
+  }
+  auto corrected = std::make_shared<PreparedSession>(*original);
+  corrected->frames[0].cameras[1] = Camera("front", image, .5);
+  corrected->frames[1].cameras[1].image = dir / "rectified.png";
+  corrected->frames[2].cameras[1] = Camera("front", image, 10.);
+  DrivingSceneData source, active;
+  source.recording = original;
+  active.recording = corrected;
+  source.frames = active.frames = {0, 1, 2};
+  std::vector<DrivingAlignmentLandmark> marks;
+  for (std::size_t i = 0; i < original->frames.size(); ++i)
+    marks.push_back({i, 4, original->frames[i].token, "front", image, {5,5}, {0.,0.,2.}, {2.5,2.}});
+  const auto file = dir / "calibration" / "landmarks.json";
+  Check(ReadDrivingAlignmentLandmarks(file).empty(), "a recording starts with no saved landmarks");
+  SaveDrivingAlignmentLandmarks(file, marks);
+  Check(ReadDrivingAlignmentLandmarks(file) == marks, "save and restore original image and LiDAR coordinates");
+  const auto residuals = MeasureDrivingAlignmentLandmarks(source, active, marks);
+  Check(residuals.size() == 3 && residuals[0].source_px == .5 && residuals[0].active_px == 0.,
+        "evaluate the same return using the active and original poses");
+  Check(residuals[1].source_px == .5 && !residuals[1].active_px && residuals[2].source_px == .5 && !residuals[2].active_px,
+        "different rectification and out-of-view returns cannot affect paired statistics");
+  const auto paired = SummarizeDrivingAlignment(residuals);
+  Check(paired.common == 1 && paired.source_median == .5 && paired.active_p95 == 0., "summarize only the common landmarks");
+  const auto pooled = SummarizeDrivingAlignment({{8., 2.}, {1., 1.}, {3., 4.}, {100., {}}});
+  Check(pooled.common == 3 && pooled.source_median == 3. && pooled.active_median == 2. &&
+        std::abs(pooled.source_p95 - 7.5) < 1.e-10 && std::abs(pooled.active_p95 - 3.8) < 1.e-10,
+        "median and p95 are computed separately on the common samples");
+  auto revised = marks.front();
+  revised.pixel = {1.5, 2.};
+  Check(SameDrivingAlignmentReturn(revised, marks.front()) && !SameDrivingAlignmentReturn(revised, marks.back()),
+        "repicking the pixel updates the same scan return without affecting another frame");
+  revised.pixel[0] = 6.;
+  bool rejected = false;
+  try { SaveDrivingAlignmentLandmarks(file, {revised}); }
+  catch (const std::runtime_error&) { rejected = true; }
+  Check(rejected && ReadDrivingAlignmentLandmarks(file) == marks, "an invalid edit must leave saved marks intact");
 }
 
 void Test(const fs::path& dir)
@@ -119,6 +167,7 @@ int main()
   try {
     CheckProjectionIdentity();
     fs::create_directory(dir);
+    CheckLandmarkComparison(dir);
     Test(dir);
     fs::remove_all(dir);
   } catch (const std::exception& e) {

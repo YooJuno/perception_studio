@@ -55,7 +55,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/camera_frame_loader.cpp src/camera_box_support.cpp
   src/driving_data_catalog.cpp src/driving_perception_results.cpp src/driving_road_review.cpp src/driving_dashcam.cpp
   src/driving_sensor_view.cpp src/driving_studio_ui.cpp
-  src/driving_calibration.cpp src/driving_calibration_ui.cpp src/driving_road_map.cpp
+  src/driving_calibration.cpp src/driving_calibration_ui.cpp src/driving_alignment_landmarks.cpp src/driving_road_map.cpp
   src/failure_review_ui.cpp src/sensor_fault_ab_ui.cpp
   src/lidar_camera_rgb.cpp src/lidar_camera_rgb_ui.cpp
   src/camera_point_projection.cpp src/camera_image_labels.cpp src/camera_coco_export.cpp
@@ -136,7 +136,8 @@ if(BUILD_TESTING)
   target_include_directories(perception_track_review_test PRIVATE src)
   target_link_libraries(perception_track_review_test PRIVATE perception_review_core)
   add_test(NAME perception_track_review COMMAND perception_track_review_test)
-  add_executable(perception_camera_rgb_test tests/check_camera_rgb.cpp src/lidar_camera_rgb.cpp src/camera_point_projection.cpp)
+  add_executable(perception_camera_rgb_test tests/check_camera_rgb.cpp src/lidar_camera_rgb.cpp
+    src/camera_point_projection.cpp src/driving_alignment_landmarks.cpp)
   target_include_directories(perception_camera_rgb_test PRIVATE src)
   target_link_libraries(perception_camera_rgb_test PRIVATE perception_review_core lidar_viewer_roi ${OpenCV_LIBS})
   add_test(NAME perception_camera_rgb COMMAND perception_camera_rgb_test)

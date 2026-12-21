@@ -42,11 +42,24 @@ constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraM
 
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
+struct DrivingAlignmentReview {
+  std::filesystem::path file;
+  std::vector<DrivingAlignmentLandmark> landmarks;
+  std::vector<DrivingAlignmentResidual> residuals;
+  DrivingAlignmentSummary summary;
+  std::shared_ptr<const PreparedSession> scored_profile;
+  std::optional<std::size_t> selected;
+  std::optional<DrivingAlignmentLandmark> restore;
+  std::string error;
+  bool loaded{}, updated{};
+};
+
 struct State {
   DrivingDataCatalog catalog;
   std::future<DrivingDataCatalog> scan;
   std::optional<DrivingSceneData> base_scene, scene;
   DrivingCalibrationEditor calibration;
+  DrivingAlignmentReview alignment;
   DrivingPerceptionRun replay, comparison_replay;
   DrivingTrackReader history;
   DrivingRoadReview road;
@@ -208,6 +221,9 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.scene = std::move(calibrated);
   state.base_scene = scene;
   state.calibration.Reset(profile);
+  state.alignment = {};
+  state.calibration_preview.Reset();
+  state.calibration_preview_key.reset();
   state.comparison = nullptr;
   state.comparison_model.reset();
   state.completed_models.clear();
@@ -1373,10 +1389,119 @@ void DrawEvaluation(const fs::path& datasets)
   if (!state.comparison.is_null()) ComparisonTable(datasets);
 }
 
+void LoadAlignmentLandmarks(const fs::path& root, const DrivingSceneData& base)
+{
+  auto& review = state.alignment;
+  if (std::exchange(review.loaded, true)) return;
+  try {
+    const auto file = DrivingCalibrationLandmarkFile(root, base);
+    review.landmarks = ReadDrivingAlignmentLandmarks(file);
+    review.file = file;
+  } catch (const std::exception& problem) { review.error = problem.what(); }
+}
+
+bool UpdateAlignmentLandmarks(std::vector<DrivingAlignmentLandmark> landmarks)
+{
+  auto& review = state.alignment;
+  if (review.file.empty()) return false;
+  try {
+    auto latest = ReadDrivingAlignmentLandmarks(review.file);
+    if (latest != review.landmarks) {
+      review.landmarks = std::move(latest);
+      review.scored_profile.reset();
+      review.selected.reset();
+      review.restore.reset();
+      review.error = "Saved landmarks changed in another window. Review the updated list and try again.";
+      return false;
+    }
+    SaveDrivingAlignmentLandmarks(review.file, landmarks);
+    review.landmarks = std::move(landmarks);
+    review.scored_profile.reset();
+    review.error.clear();
+    review.updated = true;
+    return true;
+  } catch (const std::exception& problem) { review.error = problem.what(); }
+  return false;
+}
+
+void DrawAlignmentLandmarks(const DrivingSceneData& base, const DrivingSceneData& active)
+{
+  auto& review = state.alignment;
+  if (!review.error.empty()) ImGui::TextWrapped("%s", review.error.c_str());
+  if (review.updated) {
+    ImGui::SetNextItemOpen(true);
+    review.updated = false;
+  }
+  const auto title = "Saved landmarks (" + std::to_string(review.landmarks.size()) + ")###AlignmentLandmarks";
+  if (!ImGui::CollapsingHeader(title.c_str())) return;
+  if (review.landmarks.empty()) {
+    ImGui::TextWrapped("Use Measure alignment in the preview and save a landmark after marking its photo position.");
+    return;
+  }
+  if (review.scored_profile != active.recording) {
+    review.residuals = MeasureDrivingAlignmentLandmarks(base, active, review.landmarks);
+    review.summary = SummarizeDrivingAlignment(review.residuals);
+    review.scored_profile = active.recording;
+  }
+  const auto& summary = review.summary;
+  if (summary.common) {
+    ImGui::Text("Median  %.2f / %.2f px    P95  %.2f / %.2f px",
+                summary.source_median, summary.active_median, summary.source_p95, summary.active_p95);
+    ImGui::SetItemTooltip("Source / active calibration");
+  }
+  ImGui::TextDisabled("%zu / %zu visible in both projections", summary.common, review.landmarks.size());
+  ImGui::SetItemTooltip("Statistics compare the same marked pixels. A dash means a different image or an out-of-view return.");
+  const auto height = ImGui::GetTextLineHeightWithSpacing() * std::min<std::size_t>(review.landmarks.size() + 2, 9);
+  if (ImGui::BeginTable("##SavedLandmarks", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, height})) {
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Frame");
+    ImGui::TableSetupColumn("Camera");
+    ImGui::TableSetupColumn("Source px");
+    ImGui::TableSetupColumn("Active px");
+    ImGui::TableHeadersRow();
+    const auto value = [](const auto& residual) {
+      if (residual) ImGui::Text("%.2f", *residual);
+      else ImGui::TextDisabled("—");
+    };
+    for (std::size_t i = 0; i < review.landmarks.size(); ++i) {
+      const auto& mark = review.landmarks[i];
+      const auto& residual = review.residuals[i];
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::PushID(static_cast<int>(i));
+      const auto label = std::to_string(mark.frame + 1);
+      if (ImGui::Selectable(label.c_str(), review.selected == i, ImGuiSelectableFlags_SpanAllColumns)) {
+        review.selected = i;
+        const bool active_pixels = DrivingAlignmentCamera(active, mark) != nullptr;
+        const bool source_pixels = DrivingAlignmentCamera(base, mark) != nullptr;
+        if (active_pixels || source_pixels) {
+          SetPosition(mark.frame);
+          state.calibration.SelectChannel(mark.channel);
+          state.preview_source_calibration = !active_pixels && source_pixels;
+          review.restore = mark;
+          review.error.clear();
+        } else review.error = "Choose a calibration profile that uses this landmark's image.";
+      }
+      ImGui::PopID();
+      ImGui::TableNextColumn(); ImGui::TextUnformatted(mark.channel.c_str());
+      ImGui::TableNextColumn(); value(residual.source_px);
+      ImGui::TableNextColumn(); value(residual.active_px);
+    }
+    ImGui::EndTable();
+  }
+  if (review.selected && ImGui::SmallButton("Remove selected landmark")) {
+    auto revised = review.landmarks;
+    revised.erase(revised.begin() + static_cast<std::ptrdiff_t>(*review.selected));
+    if (UpdateAlignmentLandmarks(std::move(revised))) review.selected.reset();
+  }
+}
+
 void DrawCalibration(const fs::path& datasets)
 {
   if (!state.base_scene || !state.scene) { ChooseRecordingButton(); return; }
   const auto& base = *state.base_scene;
+  const auto root = datasets.parent_path() / "driving-calibrations";
+  LoadAlignmentLandmarks(root, base);
   const bool wide = ImGui::GetContentRegionAvail().x >= 930.f;
   if (!ImGui::BeginTable("##CalibrationViews", wide ? 2 : 1, ImGuiTableFlags_Resizable | ImGuiTableFlags_BordersInnerV)) return;
   if (wide) {
@@ -1386,7 +1511,7 @@ void DrawCalibration(const fs::path& datasets)
   ImGui::TableNextColumn();
   try {
     const auto& original = base.recording->frames.at(base.frames.at(state.cursor));
-    const auto choice = state.calibration.Draw(datasets.parent_path() / "driving-calibrations", base, *state.scene, original,
+    const auto choice = state.calibration.Draw(root, base, *state.scene, original,
         FrameAt(state.cursor), state.replay.Running() || state.evaluator.Running());
     if (choice) {
       auto selected = SceneWithCalibration(base, choice->profile);
@@ -1404,6 +1529,7 @@ void DrawCalibration(const fs::path& datasets)
       SetPosition(state.cursor);
     }
   } catch (const std::exception& problem) { state.error = problem.what(); }
+  DrawAlignmentLandmarks(base, *state.scene);
   ImGui::TableNextColumn();
   ImGui::PushID("Calibration preview");
   ImGui::SeparatorText("LiDAR projection");
@@ -1437,9 +1563,21 @@ void DrawCalibration(const fs::path& datasets)
     });
     const auto* source_camera = state.calibration.Active() && !source && original_camera != original.cameras.end()
                                ? &*original_camera : nullptr;
-    if (state.calibration_preview.Channel() == channel)
-      state.calibration_preview.DrawCalibrationPreview(preview_frame, source_camera);
-    else ImGui::TextDisabled("The selected camera image is unavailable.");
+    if (state.calibration_preview.Channel() == channel) {
+      if (auto restore = std::exchange(state.alignment.restore, {}))
+        state.calibration_preview.RestoreCalibrationLandmark(*restore);
+      if (auto mark = state.calibration_preview.DrawCalibrationPreview(preview_frame, source_camera)) {
+        mark->frame = state.cursor;
+        auto revised = state.alignment.landmarks;
+        auto existing = std::find_if(revised.begin(), revised.end(), [&](const auto& item) {
+          return SameDrivingAlignmentReturn(item, *mark);
+        });
+        const auto index = static_cast<std::size_t>(existing - revised.begin());
+        if (existing == revised.end()) revised.push_back(std::move(*mark));
+        else *existing = std::move(*mark);
+        if (UpdateAlignmentLandmarks(std::move(revised))) state.alignment.selected = index;
+      }
+    } else ImGui::TextDisabled("The selected camera image is unavailable.");
   }
   ImGui::PopID();
   ImGui::EndTable();

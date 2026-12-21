@@ -243,6 +243,7 @@ void DrivingSensorView::Reset()
   projection_.clear();
   projection_shift_.reset();
   calibration_sample_.reset();
+  saved_calibration_sample_.reset();
   scan_path_.clear();
   image_path_.clear();
   check_alignment_ = false;
@@ -297,11 +298,20 @@ void DrivingSensorView::SetRoadMap(const std::filesystem::path& file)
   map_error_.clear();
 }
 
-void DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame, const SessionCamera* source_camera)
+std::optional<DrivingAlignmentLandmark> DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame,
+                                                                                const SessionCamera* source_camera)
 {
   std::string unselected;
   Poll();
   DrawCamera(frame, nullptr, unselected, nullptr, nullptr, false, nullptr, source_camera);
+  return std::exchange(saved_calibration_sample_, {});
+}
+
+void DrivingSensorView::RestoreCalibrationLandmark(const DrivingAlignmentLandmark& mark)
+{
+  if (mark.token != token_ || mark.channel != shown_channel_ || mark.image != image_path_) return;
+  calibration_sample_ = CalibrationSample{mark.scan_index, mark.lidar_xyz, mark.pixel};
+  check_alignment_ = true;
 }
 
 void DrivingSensorView::DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera,
@@ -318,13 +328,16 @@ void DrivingSensorView::DrawCalibrationCheck(const SessionFrame& frame, const Se
   const char* hint = "Right-click the same landmark in the photo.";
   if (!calibration_sample_) hint = image_points_ ? "Right-click a visible LiDAR return." : "Turn on LiDAR on image to pick a return.";
   ImGui::TextDisabled("%s", hint);
-  if (!calibration_sample_ || !scan_ || calibration_sample_->scan_index >= scan_->size()) return;
-  const auto& point = (*scan_)[calibration_sample_->scan_index];
+  if (!calibration_sample_) return;
   const auto& geometry = *camera.geometry;
-  const Eigen::Vector3d xyz(point.x, point.y, point.z);
+  const Eigen::Map<const Eigen::Vector3d> xyz(calibration_sample_->lidar_xyz.data());
   ImGui::TextDisabled("Return %zu  ·  %.2f m", calibration_sample_->scan_index, xyz.norm());
   if (!calibration_sample_->observed_pixel) return;
   const auto [x, y] = *calibration_sample_->observed_pixel;
+  SameLineIfFits("Save landmark");
+  if (ImGui::SmallButton("Save landmark"))
+    saved_calibration_sample_ = DrivingAlignmentLandmark{0, calibration_sample_->scan_index, frame.token, camera.channel,
+        camera.image, geometry.image_size, calibration_sample_->lidar_xyz, *calibration_sample_->observed_pixel};
   const auto measure = [&](const char* label, const PinholeCamera& projection, ImU32 color) {
     if (const auto projected = projection.Project(xyz)) {
       const double du = projected->x - x, dv = projected->y - y;
@@ -344,7 +357,7 @@ void DrivingSensorView::DrawCalibrationCheck(const SessionFrame& frame, const Se
 void DrivingSensorView::DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                                               const SessionCamera* source_camera, const ImagePlacement& placement)
 {
-  if (!check_alignment_ || !scan_) return;
+  if (!check_alignment_) return;
   const auto& geometry = *camera.geometry;
   const auto [width, height] = geometry.image_size;
   const auto mouse = ImGui::GetMousePos();
@@ -363,17 +376,19 @@ void DrivingSensorView::DrawCalibrationMarkers(const SessionFrame& frame, const 
           picked = &point;
         }
       }
-      if (picked) calibration_sample_ = CalibrationSample{picked->scan_index, {}};
+      if (scan_ && picked && picked->scan_index < scan_->size()) {
+        const auto& point = (*scan_)[picked->scan_index];
+        calibration_sample_ = CalibrationSample{picked->scan_index, {point.x, point.y, point.z}, {}};
+      }
     } else calibration_sample_->observed_pixel = std::array{x, y};
   }
-  if (!calibration_sample_ || calibration_sample_->scan_index >= scan_->size()) return;
+  if (!calibration_sample_) return;
 
   auto* draw = ImGui::GetWindowDrawList();
   const auto screen = [&](double u, double v) {
     return ImVec2{placement.origin.x + float(u) * placement.scale, placement.origin.y + float(v) * placement.scale};
   };
-  const auto& point = (*scan_)[calibration_sample_->scan_index];
-  const Eigen::Vector3d xyz(point.x, point.y, point.z);
+  const Eigen::Map<const Eigen::Vector3d> xyz(calibration_sample_->lidar_xyz.data());
   std::optional<ImVec2> observed;
   if (calibration_sample_->observed_pixel) {
     const auto [u, v] = *calibration_sample_->observed_pixel;

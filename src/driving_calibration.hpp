@@ -24,6 +24,7 @@ struct DrivingCalibrationProfile {
 
 std::vector<DrivingCalibrationProfile> FindDrivingCalibrations(const std::filesystem::path& root,
                                                                const DrivingSceneData& base);
+std::filesystem::path DrivingCalibrationLandmarkFile(const std::filesystem::path& root, const DrivingSceneData& base);
 DrivingCalibrationProfile SaveDrivingCalibration(const std::filesystem::path& root, const DrivingSceneData& base,
                                                   const std::string& name, std::vector<CameraCalibrationChange> changes);
 std::optional<DrivingCalibrationProfile> LoadDefaultDrivingCalibration(const std::filesystem::path& root,

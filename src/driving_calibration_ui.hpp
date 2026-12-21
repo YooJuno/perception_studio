@@ -17,6 +17,7 @@ public:
       const DrivingSceneData& effective_scene, const SessionFrame& original, const SessionFrame& effective, bool busy);
   const std::optional<DrivingCalibrationProfile>& Active() const { return active_; }
   const std::string& Channel() const { return channel_; }
+  void SelectChannel(std::string_view channel) { channel_ = channel; }
 
 private:
   struct CameraTiming {

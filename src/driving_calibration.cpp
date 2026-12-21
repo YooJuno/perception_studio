@@ -278,6 +278,12 @@ std::optional<DrivingCalibrationProfile> LoadDefaultDrivingCalibration(const fs:
   return ReadProfile(folder / id, base, digest);
 }
 
+fs::path DrivingCalibrationLandmarkFile(const fs::path& root, const DrivingSceneData& base)
+{
+  const auto digest = ContentSha256(FileContents(base.recording->manifest, 128 * 1024 * 1024));
+  return CalibrationFolder(root, base, digest) / "landmarks.json";
+}
+
 void SetDefaultDrivingCalibration(const fs::path& root, const DrivingSceneData& base,
                                   const std::optional<DrivingCalibrationProfile>& profile)
 {

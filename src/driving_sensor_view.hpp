@@ -1,6 +1,7 @@
 #pragma once
 
 #include "camera_frame_loader.hpp"
+#include "driving_alignment_landmarks.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_road_map.hpp"
 #include "image_viewport.hpp"
@@ -24,7 +25,9 @@ public:
   void DrawLayoutControls();
   std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
   bool Details() const { return details_; }
-  void DrawCalibrationPreview(const SessionFrame& frame, const SessionCamera* source_camera = nullptr);
+  std::optional<DrivingAlignmentLandmark> DrawCalibrationPreview(const SessionFrame& frame,
+                                                                const SessionCamera* source_camera);
+  void RestoreCalibrationLandmark(const DrivingAlignmentLandmark& mark);
 
 private:
   std::size_t road_pick_{};
@@ -69,10 +72,12 @@ private:
   std::optional<PointProjectionShift> projection_shift_;
   struct CalibrationSample {
     std::size_t scan_index;
+    std::array<double, 3> lidar_xyz;
     std::optional<std::array<double, 2>> observed_pixel;
   };
   bool check_alignment_{};
   std::optional<CalibrationSample> calibration_sample_;
+  std::optional<DrivingAlignmentLandmark> saved_calibration_sample_;
   std::filesystem::path scan_path_, image_path_;
   std::filesystem::path map_file_, loading_map_;
   std::future<DrivingRoadMap> map_load_;
