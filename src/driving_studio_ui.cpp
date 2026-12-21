@@ -32,7 +32,7 @@
 namespace perception {
 namespace {
 namespace fs = std::filesystem;
-enum class Tab { Data, Calibration, Playback, Dashcam, Evaluation };
+enum class Tab { Data, Calibration, Playback, Evaluation };
 enum class DataFilter { All, Paired, Reference, Pose, Map };
 enum class ModelSetupGoal { Analyze, Compare };
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
@@ -81,7 +81,7 @@ struct State {
   std::optional<Tab> open_tab;
   bool open{}, use_active{}, playing{}, catalog_ready{}, evaluation_fresh{}, analyze_on_play = true;
   bool cold_comparison{}, include_transfusion{}, model_checked{}, open_example_after_download{};
-  bool preview_source_calibration{}, recent_loaded{};
+  bool preview_source_calibration{}, recent_loaded{}, video_review{};
   std::map<std::string_view, lidar_viewer::DetectorModelInstallation> model_installations;
   bool show_reference{}, reference_checked{};
 };
@@ -341,6 +341,14 @@ bool Matches(const DrivingSceneData& scene)
 
 void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedSession>& active)
 {
+  if (state.video_review) {
+    if (ImGui::Button("Back to recordings")) state.video_review = false;
+    if (state.video_review) {
+      ImGui::Spacing();
+      DrawDashcam(datasets.parent_path());
+    }
+    return;
+  }
   ImGui::BeginDisabled(state.replay.Running() || state.evaluator.Running() || state.picker.Active() || SettingUpModel());
   if (!state.scene) {
     LoadRecentRecording();
@@ -374,6 +382,9 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   }
   if (ImGui::Button("Open recording…")) state.picker.OpenFile(datasets);
   ImGui::SetItemTooltip("Add an existing frames.jsonl recording to your library.");
+  SameLineIfFits("Analyze video");
+  if (ImGui::Button("Analyze video")) state.video_review = true;
+  ImGui::SetItemTooltip("Open an MP4 or other camera video to review lanes, signals and signs.");
   SameLineIfFits("Public datasets");
   ImGui::BeginDisabled(state.acquisition.Running());
   if (ImGui::Button("Public datasets")) ImGui::OpenPopup("##PublicDrivingData");
@@ -1528,11 +1539,6 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
             if (visible) DrawPlaybackTransport();
           } else ChooseRecordingButton();
         } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
-        ImGui::EndTabItem();
-      }
-      if (ImGui::BeginTabItem("블랙박스", nullptr, flags(Tab::Dashcam))) {
-        state.playing = false;
-        DrawDashcam(datasets.parent_path());
         ImGui::EndTabItem();
       }
       if (ImGui::BeginTabItem("Evaluation", nullptr, flags(Tab::Evaluation))) {
