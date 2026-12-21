@@ -184,6 +184,10 @@ Mini 학습 8개 장면과 검증 2개 장면에 누락 구간 다섯 개씩을 
 
 이 비교는 앞선 예시의 정차 복구 설정에 `stationary_vehicle_consensus`를 양쪽 모두 켠 뒤, B에서만 `stationary_vehicle_occluded_return`을 켜서 재현한다.
 
+#### 스캔 주기가 다른 녹화
+
+정차 판정에는 최소 0.85초의 실측 이력이 필요하다. 최신 실측을 포함하고, 센서 시각이 350 ms 이상 떨어진 관측을 최대 다섯 건 고른다. 10 Hz에서도 정차한 차량의 위치가 안정적이었는지 판단할 수 있다. 직접 검출이 900 ms 넘게 끊기면 새 이력을 시작한다. 전후 비교에서는 `stationary_vehicle_time_history`만 바꾼다.
+
 ### 보행자 지면 복구 비교
 
 **Sensor fault A/B → Adaptive 3D → Camera + sparse LiDAR**에서 **Compare ground recovery**를 켠다. 정상 융합 결과를 유지한 채, 남은 카메라 보행자 검출에 Patchwork++가 분류한 현재 스캔의 비지면 점으로 한 번 더 3D 박스를 맞춘다. 주변 지면 높이를 확인할 수 있는 위치만 사용한다. CLI에서는 `--sparse-recovery --compare-ground`를 추가한다. [Patchwork++ 논문](https://arxiv.org/abs/2207.11919)

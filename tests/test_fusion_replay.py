@@ -94,11 +94,13 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.vehicle_elevation)
         self.assertTrue(tuned.stationary_vehicle_recovery)
         self.assertTrue(tuned.stationary_vehicle_consensus)
+        self.assertTrue(tuned.stationary_vehicle_time_history)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_recovery)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_consensus)
+        self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_time_history)
         args.tracker_preset, args.lidar_json = "mini", Path("lidar.json")
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -250,6 +252,25 @@ class FusionReplayTests(unittest.TestCase):
                     self.assertEqual(live, [track])
                     self.assertEqual(track.output()["stationary_relink"],
                                      dict(gap_s=2., residual_m=.85, occlusion_supported=True))
+
+    def test_stationary_history_uses_elapsed_sensor_time_at_higher_scan_rates(self):
+        pose = np.eye(4)
+        for interval, moving, timed, keeps_id in (
+                (100_000_000, False, False, False),
+                (100_000_000, False, True, True),
+                (100_000_000, True, True, False),
+                (500_000_000, False, True, True),
+                (500_000_000, True, True, False)):
+            with self.subTest(interval=interval, moving=moving, timed=timed):
+                tracker = FusionTracker(replay.mini_policy(stationary_vehicle_recovery=True,
+                                                           stationary_vehicle_consensus=True,
+                                                           stationary_vehicle_time_history=timed))
+                for stamp in range(0, 2_000_000_001, interval):
+                    observed = car(10. + stamp * 1.e-9 if moving else 10.)
+                    previous, = tracker.scan(stamp, [observed], pose)[0]
+                self.assertFalse(tracker.scan(6_000_000_000, [], pose)[0])
+                current, = tracker.scan(6_100_000_000, [observed], pose)[0]
+                self.assertEqual(current["id"] == previous["id"], keeps_id)
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:

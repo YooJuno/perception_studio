@@ -63,12 +63,15 @@ class AdaptiveTests(unittest.TestCase):
                                                 ("all", 1, 1, 2., 150), "normal",
                                                 mini_policy(clip_pedestrian_bearings=True, vehicle_elevation=True,
                                                             stationary_vehicle_recovery=True,
-                                                            stationary_vehicle_consensus=True),
+                                                            stationary_vehicle_consensus=True,
+                                                            stationary_vehicle_occluded_return=True,
+                                                            stationary_vehicle_time_history=True),
                                                 recovery=True, routing=fusion_routing.load_router())
         self.assertTrue(self.tracker.provenance["clip_pedestrian_bearings"])
         self.assertTrue(self.tracker.provenance["vehicle_elevation"])
         self.assertIn("stationary_vehicle_sha256", self.tracker.provenance)
         self.assertTrue(self.tracker.provenance["stationary_vehicle_consensus"])
+        self.assertTrue(self.tracker.provenance["stationary_vehicle_time_history"])
         self.assertTrue(actual[3][0]["camera_evidence"])
         self.assertTrue(actual[4][0]["coasting"])
         self.assertFalse(actual[4][0]["camera_evidence"])

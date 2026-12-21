@@ -14,6 +14,10 @@ else:
 
 
 MEMORY_NS = 6_000_000_000
+OBSERVATION_GAP_NS = 900_000_000
+SAMPLE_INTERVAL_NS = 350_000_000
+FOOTPRINT_SAMPLES = 5
+HISTORY_NS = (FOOTPRINT_SAMPLES - 1) * OBSERVATION_GAP_NS
 
 
 def fingerprint():
@@ -74,6 +78,18 @@ def stationary_footprint(observations, *, consensus=False):
     return min(fits)[-1] if fits else None
 
 
+def timed_samples(history):
+    """Keep the latest scan and earlier evidence separated in sensor time."""
+    selected = []
+    for stamp, box in reversed(history):
+        if selected and selected[-1][0] - stamp < SAMPLE_INTERVAL_NS:
+            continue
+        selected.append((stamp, box))
+        if len(selected) == FOOTPRINT_SAMPLES:
+            break
+    return selected[::-1]
+
+
 @dataclass
 class ParkedVehicle:
     track: object
@@ -84,12 +100,13 @@ class ParkedVehicle:
 class StationaryVehicleMemory:
     """Keep measured footprints separately from the live prediction lifetime."""
 
-    def __init__(self, *, consensus=False, occluded_return=False):
+    def __init__(self, *, consensus=False, occluded_return=False, time_history=False):
         self.history = {}
         self.parked = {}
         self.recovered = 0
         self.consensus = consensus
         self.occluded_return = occluded_return
+        self.time_history = time_history
 
     def forget(self, identity):
         self.parked.pop(identity, None)
@@ -105,11 +122,14 @@ class StationaryVehicleMemory:
             if not direct_vehicle(track.box):
                 self.history.pop(identity, None)
                 continue
-            history = self.history.setdefault(identity, deque(maxlen=5))
-            if history and stamp - history[-1][0] > 900_000_000:
+            history = self.history.setdefault(identity, deque(maxlen=None if self.time_history else FOOTPRINT_SAMPLES))
+            if history and stamp - history[-1][0] > OBSERVATION_GAP_NS:
                 history.clear()
             history.append((stamp, track.box))
-            footprint = stationary_footprint(history, consensus=self.consensus)
+            while stamp - history[0][0] > HISTORY_NS:
+                history.popleft()
+            samples = timed_samples(history) if self.time_history else history
+            footprint = stationary_footprint(samples, consensus=self.consensus)
             if footprint is not None:
                 self.parked[identity] = ParkedVehicle(track, footprint)
         hidden = self.parked.keys() - measured.keys()

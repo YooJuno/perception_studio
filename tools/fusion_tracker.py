@@ -53,6 +53,7 @@ class TrackerPolicy:
     stationary_vehicle_recovery: bool = False
     stationary_vehicle_consensus: bool = False
     stationary_vehicle_occluded_return: bool = False
+    stationary_vehicle_time_history: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -62,9 +63,12 @@ class TrackerPolicy:
                (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
                 self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance,
                 self.clip_pedestrian_bearings, self.vehicle_elevation, self.stationary_vehicle_recovery,
-                self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return)):
+                self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
+                self.stationary_vehicle_time_history)):
             raise ValueError("Tracker feature flags must be boolean")
-        if (self.stationary_vehicle_consensus or self.stationary_vehicle_occluded_return) and not self.stationary_vehicle_recovery:
+        stationary_options = (self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
+                              self.stationary_vehicle_time_history)
+        if any(stationary_options) and not self.stationary_vehicle_recovery:
             raise ValueError("Stationary recovery options need stationary vehicle recovery")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
@@ -72,13 +76,14 @@ class TrackerPolicy:
 
 def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedestrian_bearings=False,
                 vehicle_elevation=False, stationary_vehicle_recovery=False, stationary_vehicle_consensus=False,
-                stationary_vehicle_occluded_return=False):
+                stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
                          vehicle_elevation=vehicle_elevation, stationary_vehicle_recovery=stationary_vehicle_recovery,
                          stationary_vehicle_consensus=stationary_vehicle_consensus,
-                         stationary_vehicle_occluded_return=stationary_vehicle_occluded_return)
+                         stationary_vehicle_occluded_return=stationary_vehicle_occluded_return,
+                         stationary_vehicle_time_history=stationary_vehicle_time_history)
 
 
 def transform_box(box, transform):
@@ -327,7 +332,8 @@ class FusionTracker:
         self.memory = PedestrianMemory() if policy.appearance_recovery else None
         self.vehicle_memory = VehicleMemory() if policy.vehicle_appearance else None
         self.stationary_memory = (StationaryVehicleMemory(consensus=policy.stationary_vehicle_consensus,
-                                                         occluded_return=policy.stationary_vehicle_occluded_return)
+                                                         occluded_return=policy.stationary_vehicle_occluded_return,
+                                                         time_history=policy.stationary_vehicle_time_history)
                                   if policy.stationary_vehicle_recovery else None)
 
     def advance(self, stamp):
