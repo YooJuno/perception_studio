@@ -106,7 +106,7 @@ fs::path StatusPath(const fs::path& directory, const FailureCase& item)
 
 using FrameIndices = std::map<std::string, std::size_t>;
 
-std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::string& bytes, const fs::path& run,
+std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::string& revision, const fs::path& run,
     const std::shared_ptr<const PreparedSession>& session, const FrameIndices& frames)
 {
   const auto first = Count(report.at("first_frame"));
@@ -122,7 +122,6 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
   const auto delay = tracked ? Count(report.at("delay_ms")) : 0;
   if ((!pipeline.empty() && !tracked) || (tracked && (delay == 0 || delay > 2000)))
     throw std::runtime_error("Invalid 3D replay configuration.");
-  const auto revision = ContentSha256(bytes);
   const auto& rows = report.at("cases");
   if (!rows.is_array()) throw std::runtime_error("Sensor fault cases must be a list.");
   std::vector<FailureCase> cases;
@@ -242,6 +241,19 @@ const char* FailureKindLabel(FailureKind kind)
   throw std::invalid_argument("Unknown failure kind.");
 }
 
+Json ReadSavedComparison(const SavedComparison& comparison)
+{
+  if (!comparison.session || !comparison.has_alignment)
+    throw std::runtime_error("Camera alignment is unavailable for this comparison.");
+  const auto bytes = ReadReport(comparison.report);
+  if (ContentSha256(bytes) != comparison.report_sha256)
+    throw std::runtime_error("The comparison changed. Refresh the saved results.");
+  auto result = Json::parse(bytes);
+  if (ContentSha256(ReadReport(comparison.session->manifest, 128 * 1024 * 1024)) != result.at("prepared_sha256"))
+    throw std::runtime_error("The sensor fault recording changed.");
+  return result;
+}
+
 FailureQueue ReadFailureQueue(const fs::path& cache)
 {
   FailureQueue queue;
@@ -278,12 +290,21 @@ FailureQueue ReadFailureQueue(const fs::path& cache)
         auto& digest = manifest_digests[manifest];
         if (digest.empty()) digest = ContentSha256(ReadReport(manifest, 128 * 1024 * 1024));
         if (report.at("prepared_sha256") != digest) throw std::runtime_error("The sensor fault recording changed.");
-        auto cases = ReadSensorFaultCases(report, bytes, run, session, frames);
+        auto revision = ContentSha256(bytes);
+        auto cases = ReadSensorFaultCases(report, revision, run, session, frames);
+        const auto totals = report.find("totals");
+        const auto has_trace = [&](const char* name) {
+          if (totals == report.end()) return false;
+          const auto mode = totals->find(name);
+          if (mode == totals->end()) return false;
+          const auto trace = mode->find("alignment");
+          return trace != mode->end() && trace->is_array() && trace->size() == expected;
+        };
         SavedComparison comparison{file.path, scene, report.value("pipeline", ""),
             report.value("tracker_preset", ""), report.at("camera").get<std::string>(),
             Count(report.at("first_frame")), Count(report.at("frame_count")), cases.size(), false,
             report.value("frustum_recovery", false), report.value("sparse_recovery", false),
-            report.value("previous_sweep", false)};
+            report.value("previous_sweep", false), has_trace("normal") && has_trace("yaw"), session, std::move(revision)};
         // Reports arrive newest first. A clean run with no cases also supersedes
         // the preceding run, without discarding any prior decisions.
         comparison.latest = compared_scenes.insert(source).second;

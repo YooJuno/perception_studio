@@ -1,5 +1,6 @@
 #include "failure_review.hpp"
 #include "camera_lidar_preview.hpp"
+#include "sensor_fault_ab_ui.hpp"
 #include "session_labels.hpp"
 #include "session_review_bundle_ui.hpp"
 #include "perception/workspace.hpp"
@@ -224,6 +225,15 @@ void DrawSource()
   } else if (single && active != comparisons.end()) {
     ImGui::SetItemTooltip("%s · Frames %zu–%zu", active->camera.c_str(), active->first,
                           active->first + active->length - 1);
+    if (active->has_alignment) {
+      SameLineIfFits("Open A/B summary");
+      if (ImGui::SmallButton("Open A/B summary")) {
+        try {
+          OpenSavedSensorFaultAB(*active);
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+    }
   }
 }
 

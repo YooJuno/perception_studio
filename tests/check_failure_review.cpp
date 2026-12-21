@@ -216,6 +216,9 @@ void CheckSensorFaultReports(const fs::path& root)
   clean["cases"] = Json::array();
   clean["tracker_preset"] = "mini";
   clean["frustum_recovery"] = clean["sparse_recovery"] = true;
+  const auto trace = Json::array({{{"review", false}}, {{"review", true}}});
+  clean["totals"]["normal"]["alignment"] = trace;
+  clean["totals"]["yaw"]["alignment"] = trace;
   Write(newer, clean.dump());
   fs::last_write_time(newer, fs::last_write_time(report) + std::chrono::seconds(5));
   const auto history = ReadFailureQueue(cache);
@@ -225,6 +228,14 @@ void CheckSensorFaultReports(const fs::path& root)
           history.cases.size() == tracked.cases.size() && history.cases[0].sensor_fault->comparison_index == 1 &&
           history.cases[0].id == tracked.cases[0].id,
           "A clean comparison must remain selectable without reviving old cases or resetting their identity.");
+  Require(history.comparisons.front().has_alignment && !history.comparisons.back().has_alignment &&
+          ReadSavedComparison(history.comparisons.front()) == clean,
+          "Expected the selected comparison to reopen without requiring a failure case.");
+  Write(newer, data.dump());
+  bool changed_rejected = false;
+  try { ReadSavedComparison(history.comparisons.front()); }
+  catch (const std::runtime_error&) { changed_rejected = true; }
+  Require(changed_rejected, "Reopened an overwritten comparison from an outdated selection.");
   fs::remove(newer);
   auto replacements = data;
   replacements["cases"][0].update(Json{{"normal", 2}, {"fault", 1}, {"introduced", 1}, {"resolved", 2},

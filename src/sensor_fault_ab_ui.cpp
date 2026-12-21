@@ -45,7 +45,7 @@ struct Dialog {
   bool tiny{}, mini{}, choosing_fusion{}, lidar_dropout{}, ground_recovery{};
   fs::path lidar_json, fusion_json;
   std::vector<std::size_t> indices;
-  bool show{}, running{}, cancelled{};
+  bool show{}, running{}, cancelled{}, saved{};
   fs::path report, log;
   Json result, selected_changes;
   int change_frame{};
@@ -55,6 +55,27 @@ struct Dialog {
 Dialog dialog;
 lidar_viewer::TrainingJob worker;
 lidar_viewer::FileDialog picker;
+
+Dialog SceneDialog(std::shared_ptr<const PreparedSession> session, const std::string& scene)
+{
+  Dialog next;
+  next.scene = scene;
+  next.session = std::move(session);
+  next.cameras.emplace_back("all");
+  for (std::size_t i = 0; i < next.session->frames.size(); ++i) {
+    const auto& capture = next.session->frames[i];
+    if (capture.scene != next.scene || capture.dataset != "nuscenes") continue;
+    next.indices.push_back(i);
+    for (const auto& camera : capture.cameras) {
+      if (std::find(next.cameras.begin(), next.cameras.end(), camera.channel) == next.cameras.end())
+        next.cameras.push_back(camera.channel);
+    }
+  }
+  next.frames = static_cast<int>(next.indices.size());
+  const auto front = std::find(next.cameras.begin(), next.cameras.end(), "CAM_FRONT");
+  if (front != next.cameras.end()) next.camera = static_cast<int>(front - next.cameras.begin());
+  return next;
+}
 
 bool CanDropLidar()
 {
@@ -856,22 +877,9 @@ void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size
                        SensorFaultPreset preset)
 {
   if (!dialog.running) {
-    Dialog next;
-    next.scene = session->frames.at(frame).scene;
-    next.cameras.emplace_back("all");
-    for (std::size_t i = 0; i < session->frames.size(); ++i) {
-      const auto& capture = session->frames[i];
-      if (capture.scene != next.scene || capture.dataset != "nuscenes") continue;
-      next.indices.push_back(i);
-      ++next.frames;
-      if (i == frame) next.first = next.frames;
-      for (const auto& camera : capture.cameras) {
-        if (std::find(next.cameras.begin(), next.cameras.end(), camera.channel) == next.cameras.end())
-          next.cameras.push_back(camera.channel);
-      }
-    }
-    const auto front = std::find(next.cameras.begin(), next.cameras.end(), "CAM_FRONT");
-    if (front != next.cameras.end()) next.camera = static_cast<int>(front - next.cameras.begin());
+    auto next = SceneDialog(session, session->frames.at(frame).scene);
+    const auto position = std::find(next.indices.begin(), next.indices.end(), frame);
+    if (position != next.indices.end()) next.first = static_cast<int>(position - next.indices.begin()) + 1;
     if (next.first == 1 && next.frames >= 5) next.first = next.frames / 3 + 1;
     next.count = std::min(4, next.frames - next.first + 1);
     try {
@@ -894,10 +902,26 @@ void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size
         }
       }
     } catch (const std::exception& error) { next.error = error.what(); }
-    next.session = std::move(session);
     dialog = std::move(next);
   }
   dialog.show = true;
+}
+
+void OpenSavedSensorFaultAB(const SavedComparison& comparison)
+{
+  if (dialog.running) throw std::runtime_error("A sensor replay is still running.");
+  auto result = ReadSavedComparison(comparison);
+  auto next = SceneDialog(comparison.session, comparison.scene);
+  if (result.at("frames") != next.frames)
+    throw std::runtime_error("The saved comparison does not match the selected scene.");
+  next.report = comparison.report;
+  next.first = static_cast<int>(comparison.first);
+  next.count = static_cast<int>(comparison.length);
+  if (std::find(next.cameras.begin(), next.cameras.end(), comparison.camera) != next.cameras.end())
+    next.alignment_camera = comparison.camera;
+  next.result = std::move(result);
+  next.saved = next.show = true;
+  dialog = std::move(next);
 }
 
 void DrawSensorFaultAB(const fs::path& directory)
@@ -915,6 +939,16 @@ void DrawSensorFaultAB(const fs::path& directory)
   catch (const std::exception& problem) { dialog.error = problem.what(); }
   if (std::exchange(dialog.show, false)) OpenWorkspacePage(Title);
   if (!BeginWorkspacePage(Title)) return;
+  if (dialog.saved) {
+    ImGui::Text("%s  ·  %s  ·  %s  ·  Fault frames %d–%d", dialog.scene.c_str(),
+                dialog.report.parent_path().parent_path().filename().u8string().c_str(),
+                dialog.result.at("camera").get_ref<const std::string&>().c_str(),
+                dialog.first, dialog.first + dialog.count - 1);
+    DrawResults();
+    if (!dialog.error.empty()) ImGui::TextWrapped("%s", dialog.error.c_str());
+    EndWorkspacePage();
+    return;
+  }
   const bool columns = ImGui::GetContentRegionAvail().x >= 1180.f &&
     ImGui::BeginTable("Fault comparison", 2, ImGuiTableFlags_BordersInnerV);
   if (columns) {

@@ -53,6 +53,9 @@ struct SavedComparison {
   std::string scene, pipeline, tracker, camera;
   std::size_t first{}, length{}, cases{};
   bool latest{}, recovery{}, sparse{}, previous_sweep{};
+  bool has_alignment{};
+  std::shared_ptr<const PreparedSession> session;
+  std::string report_sha256;
 };
 
 struct FailureQueue {
@@ -64,6 +67,7 @@ struct FailureQueue {
 const char* FailureKindLabel(FailureKind kind);
 SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row);
 FailureQueue ReadFailureQueue(const std::filesystem::path& cache);
+nlohmann::json ReadSavedComparison(const SavedComparison& comparison);
 FailureStatus ReadFailureStatus(const std::filesystem::path& directory, const FailureCase& item);
 void SaveFailureStatus(const std::filesystem::path& directory, const FailureCase& item, FailureStatus status);
 
