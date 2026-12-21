@@ -84,6 +84,32 @@ class FusionOutageSweepTests(unittest.TestCase):
             with self.subTest(invalid=invalid), self.assertRaises(argparse.ArgumentTypeError):
                 sweep.window_arg(invalid)
 
+    def test_natural_occlusion_locates_measured_matches_to_other_objects(self):
+        frames = [dict(frame=f"capture-{i}", world_from_ego=np.eye(4)) for i in range(4)]
+        car = dict(id="subject", kind="car", xy=[10., 0.])
+        adjacent = dict(id="adjacent", kind="car", xy=[14., 0.])
+        truth = [[car, adjacent] for _ in frames]
+        visibility = {(frame["frame"], "subject"): level for frame, level in zip(frames, "3114", strict=True)}
+        first = dict(class_name="car", id="first", center=[10., 0., 0.], coasting=False)
+        other = dict(first, id="second", center=[14., 0., 0.])
+        departed = dict(first, center=other["center"])
+        returned = dict(other, center=first["center"])
+        runs = {
+            "swapped": [dict(tracks=tracks) for tracks in ([first, other], [other], [departed], [returned])],
+            "reused": [dict(tracks=tracks) for tracks in ([first], [departed], [], [first])],
+            "coasted": [dict(tracks=tracks) for tracks in ([first], [dict(departed, coasting=True)], [], [first])],
+        }
+        result = recovery(frames, truth, runs, visibility)
+        case, = result["cases"]
+        self.assertEqual(case["outcomes"]["swapped"]["outcome"], "new_id")
+        self.assertEqual(case["outcomes"]["swapped"]["departed_id_reused"],
+                         dict(track_id="first", target="adjacent", frame=3, capture="capture-2"))
+        self.assertEqual(case["outcomes"]["swapped"]["returning_id_from_other"],
+                         dict(track_id="second", target="adjacent", frame=2, capture="capture-1"))
+        self.assertEqual(case["outcomes"]["reused"]["outcome"], "same_id")
+        self.assertEqual(result["transfers"]["reused"]["car"], dict(departed_id_reused=1, returning_id_from_other=0))
+        self.assertEqual(result["transfers"]["coasted"]["car"], dict(departed_id_reused=0, returning_id_from_other=0))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12,8 +12,10 @@ from tools import fusion_replay as replay
 from tools.fusion_evaluation import collect
 from tools.fusion_inputs import paired_boxes, scan_progress
 from tools.fusion_scores import rescore, FEATURES
+from tools.fusion_stationary import ParkedVehicle, StationaryVehicleMemory
 from tools.fusion_tracker import CuboidTrack, FusionTracker
 from tools.fusion_vehicle_links import Crop, vehicle_crops
+from tools.fusion_visibility import SweepVisibility
 from test_sensor_fault_ab import recording, CAMERA_TRANSFORM, DETECTION
 
 
@@ -219,6 +221,35 @@ class FusionReplayTests(unittest.TestCase):
                 tracks, _ = tracker.scan(6_500_000_000, [car(centers[-1])], np.eye(4))
                 after, = tracks
                 self.assertEqual(after["id"] == before["id"], expected)
+
+    def test_shifted_stationary_return_needs_occlusion_and_an_unambiguous_direct_hit(self):
+        older = car()
+        last = dict(car(), center=[10., .77, .7])
+        returning = dict(car(score=.85), center=[10., .85, .7])
+        blocked = np.column_stack((np.full(8, 5.), np.linspace(-.15, .15, 8), np.full(8, .38)))
+        hit = np.array([[8.05, 1.02, .70]])
+        clear = blocked * 4.
+        for enabled, points, ambiguous, recovered in (
+                (True, np.vstack((blocked, hit)), False, True),
+                (False, np.vstack((blocked, hit)), False, False),
+                (True, hit, False, False),
+                (True, blocked, False, False),
+                (True, np.vstack((clear, hit)), False, False),
+                (True, np.vstack((blocked, hit)), True, False)):
+            with self.subTest(enabled=enabled, rays=len(points), ambiguous=ambiguous):
+                memory = StationaryVehicleMemory(occluded_return=enabled)
+                track = CuboidTrack("previous", last, 0, replay.mini_policy())
+                memory.parked[track.identity] = ParkedVehicle(track, older)
+                live = []
+                births = [returning]
+                if ambiguous:
+                    births.append(dict(returning, id="second", center=[10., .82, .7]))
+                remaining = memory.reconnect(live, 2_000_000_000, births, lambda: SweepVisibility(points, np.eye(4)))
+                self.assertEqual(remaining, [] if recovered else births)
+                if recovered:
+                    self.assertEqual(live, [track])
+                    self.assertEqual(track.output()["stationary_relink"],
+                                     dict(gap_s=2., residual_m=.85, occlusion_supported=True))
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:

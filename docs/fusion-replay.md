@@ -137,6 +137,8 @@ nuScenes Mini의 학습 세 씬과 검증 두 씬에서 같은 카메라·LiDAR 
 
 `--natural-only`를 사용하면 누락을 주입하지 않고 실제 영상 가시성이 낮아졌다가 회복한 구간만 평가한다. 기존 명령에서 `--window` 값을 빼면 된다. 장면별 `natural_occlusion`에는 60% 이상 가시성으로 시작해 적어도 한 시점에서 40% 이하였고 다시 60% 이상으로 돌아온 구간이 기록된다. 시작 프레임에 두 방식 모두 실측 추적 박스가 있던 객체를 같은 종료 프레임에서 비교하며, 예측만 남으면 미복구로 센다. 프레임 토큰, 기준 객체 ID와 가시성 주석 해시를 함께 저장한다. [nuScenes 가시성 라벨](https://www.nuscenes.org/tutorials/nuscenes_tutorial.html#8.-visibility)
 
+`departed_id_reused`는 가림 시작 뒤 원래 ID가 다른 정답 객체에 처음 매칭된 프레임이다. `returning_id_from_other`는 복귀한 새 ID가 구간 안에서 다른 정답에 마지막으로 매칭된 프레임이다. 두 지표는 30 m 범위에서 실측 박스만 사용한다. 가림 끝에 같은 ID가 돌아왔더라도 중간에 다른 객체에 매칭됐다면 기록한다. `scene-0103`에서는 19번에서 본 차의 `track-63`이 24번에서 옆 차량에 매칭되고, 원래 차량은 27번에서 `track-77`로 관측됐다.
+
 위 15개 장애 재생에서 양쪽이 공통으로 평가할 수 있었던 객체·구간 조합은 87개였다. LiDAR 복귀 뒤 기존 ID 유지는 Mini tuned 20건, Vehicle re-ID 25건이었다. 새 ID는 33건에서 28건으로 줄었고 미복구는 두 방식 모두 34건이었다. 같은 녹화에서 장애 없이 재생한 결과는 양쪽에서 같았다.
 
 nuScenes Mini 공식 검증용 `scene-0103`, `scene-0916`에 같은 구간을 적용했다. 10개 장애 재생의 151개 객체·구간 조합에서 두 방식의 기존 ID 유지, 새 ID, 미복구는 각각 53건, 67건, 31건으로 같았다.
@@ -171,6 +173,16 @@ jq '. + {clip_pedestrian_bearings: true, vehicle_elevation: true,
          stationary_vehicle_recovery: false}' tools/fusion_motion_mini.json > "$work/baseline.json"
 jq '.stationary_vehicle_recovery = true' "$work/baseline.json" > "$work/candidate.json"
 ```
+
+#### LiDAR 가림 근거를 반영한 재연결
+
+가림이 1.5–2.5초 지속됐고 최신 검출이 마지막 실측과 잘 맞으면, 정차 구간의 대표 박스에서 벗어난 검출도 비교한다. 현재 스캔에서 대표 박스 앞에 반사점이 있고 뒤쪽으로 통과한 빔이 거의 없어야 한다. 복귀 박스 자체에도 LiDAR 반사점이 필요하다. 주변의 다른 실측 트랙이나 둘 이상의 후보와 충돌하면 새 연결을 만들지 않는다. 해당 차량을 **Driving → Perception**에서 선택하면 **Details**에 `LiDAR occlusion`과 공백 길이가 표시된다.
+
+`scene-0103`의 차량 `#53`은 22번 이후 2.0초 동안 실측이 끊겼고 26번에서 기존 ID를 회복했다. 같은 카메라·LiDAR 검출로 평가한 두 Mini 검증 장면의 실제 가림 구간 19개에서 승용차 ID 유지는 14 → 15건, 새 ID는 3 → 2건이었다. 미복구는 2건이었다. 공식 `mini_val` 정상 재생의 전체 ID 변경은 30 → 29건이었고 mAP는 15.94%였다. 20~27번 LiDAR 누락의 공식 ID 변경은 37건으로 같았다.
+
+Mini 학습 8개 장면과 검증 2개 장면에 누락 구간 다섯 개씩을 적용했다. 50번 모두 LiDAR 복귀 직후 일치한 객체의 복구 분류가 같았다. 누락 구간 밖에서 같은 차량을 복구한 `scene-0103` 세 재생은 30 m 기준 ID 변경이 한 건씩 줄었다.
+
+이 비교는 앞선 예시의 정차 복구 설정에 `stationary_vehicle_consensus`를 양쪽 모두 켠 뒤, B에서만 `stationary_vehicle_occluded_return`을 켜서 재현한다.
 
 ### 보행자 지면 복구 비교
 

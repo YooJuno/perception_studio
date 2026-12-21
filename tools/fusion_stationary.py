@@ -84,11 +84,12 @@ class ParkedVehicle:
 class StationaryVehicleMemory:
     """Keep measured footprints separately from the live prediction lifetime."""
 
-    def __init__(self, *, consensus=False):
+    def __init__(self, *, consensus=False, occluded_return=False):
         self.history = {}
         self.parked = {}
         self.recovered = 0
         self.consensus = consensus
+        self.occluded_return = occluded_return
 
     def forget(self, identity):
         self.parked.pop(identity, None)
@@ -126,7 +127,7 @@ class StationaryVehicleMemory:
             if vehicle.free_scans >= 2:
                 self.forget(identity)
 
-    def reconnect(self, live, stamp, births):
+    def reconnect(self, live, stamp, births, visibility=None):
         candidates = [(i, box, vehicle_axis(box)) for i, box in enumerate(births) if direct_vehicle(box)]
         if not candidates or not self.parked:
             return births
@@ -143,25 +144,49 @@ class StationaryVehicleMemory:
                     continue
                 delta = np.subtract(box["center"], old["center"])
                 distance = np.linalg.norm(delta[:2])
-                if (distance > 1.05 or abs(delta[2]) > .48 or abs(delta[0] * axis[1] - delta[1] * axis[0]) > .50 or
-                        np.max(np.abs(np.log(np.divide(box["size"], old["size"])))) > .25 or bev_iou(old, box) < .45):
+                if abs(delta[2]) > .48 or np.max(np.abs(np.log(np.divide(box["size"], old["size"])))) > .25:
+                    continue
+                lateral = abs(delta[0] * axis[1] - delta[1] * axis[0])
+                overlap = bev_iou(old, box)
+                occluded = distance > 1.05 or lateral > .50 or overlap < .45
+                if occluded and (not self.occluded_return or visibility is None or age > 2_500_000_000 or
+                                 distance > 1.30 or lateral > .85 or overlap < .25 or
+                                 not occluded_footprint_return(visibility, old, track.box, box, heading)):
                     continue
                 if any(other.box["class_name"] == box["class_name"] and
                        dist(other.box["center"][:2], box["center"][:2]) < 1.35 for other in measured):
                     continue
-                links.append((identity, j, age, float(distance)))
-        tracks = Counter(identity for identity, _, _, _ in links)
-        detections = Counter(j for _, j, _, _ in links)
+                links.append((identity, j, age, float(distance), occluded))
+        tracks = Counter(link[0] for link in links)
+        detections = Counter(link[1] for link in links)
         linked = set()
-        for identity, j, age, distance in links:
+        for identity, j, age, distance, occluded in links:
             if tracks[identity] != 1 or detections[j] != 1:
                 continue
             track = self.parked[identity].track
             track.predict(stamp)
             track.reanchor_lidar(births[j])
-            track.stationary_relink = stamp, dict(gap_s=age * 1.e-9, residual_m=distance)
+            evidence = dict(gap_s=age * 1.e-9, residual_m=distance)
+            if occluded:
+                evidence["occlusion_supported"] = True
+            track.stationary_relink = stamp, evidence
             if track not in live:
                 live.append(track)
             linked.add(j)
         self.recovered += len(linked)
         return [box for j, box in enumerate(births) if j not in linked]
+
+
+def occluded_footprint_return(visibility, footprint, last, box, heading):
+    """Allow a shifted return only near the last direct observation and behind a measured occluder."""
+    axis = vehicle_axis(last)
+    delta = np.subtract(box["center"], last["center"])
+    if (box["confidence"] < .70 or not direct_vehicle(last) or axis is None or abs(axis @ heading) < .96 or
+            np.linalg.norm(delta[:2]) > .68 or abs(delta[2]) > .35 or bev_iou(last, box) < .45):
+        return False
+    sweep = visibility()
+    old = sweep.check(footprint)
+    if old.blocked < 6 or old.blocked < 3 * max(1, old.surface) or old.through > 1:
+        return False
+    current = sweep.check(box)
+    return 0 < current.surface and current.through <= current.surface

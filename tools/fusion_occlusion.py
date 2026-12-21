@@ -13,6 +13,7 @@ else:
 BINS = {"v0-40": "1", "v40-60": "2", "v60-80": "3", "v80-100": "4"}
 CLASSES = ("car", "person")
 OUTCOMES = ("same_id", "new_id", "missing")
+TRANSFERS = ("departed_id_reused", "returning_id_from_other")
 
 
 def annotation_visibility(content, frames):
@@ -44,6 +45,14 @@ def measured_matches(frames, truth, rows):
     return result
 
 
+def first_other_match(frames, owners, identity, target, indices):
+    for index in indices:
+        other = owners[index].get(identity)
+        if other is not None and other != target:
+            return dict(track_id=identity, target=other, frame=index + 1, capture=frames[index]["frame"])
+    return None
+
+
 def recovery(frames, truth, runs, visibility):
     sequences = defaultdict(list)
     for i, (frame, targets) in enumerate(zip(frames, truth, strict=True)):
@@ -55,9 +64,12 @@ def recovery(frames, truth, runs, visibility):
         return dict(status="no_visibility")
 
     measurements = {name: measured_matches(frames, truth, rows) for name, rows in runs.items()}
+    owners = {name: [{identity: target for target, identity in matches.items()} for matches in frames_matches]
+              for name, frames_matches in measurements.items()}
     windows = Counter(dict.fromkeys(CLASSES, 0))
     skipped = Counter(dict.fromkeys(CLASSES, 0))
     counts = {name: {kind: Counter(dict.fromkeys(OUTCOMES, 0)) for kind in CLASSES} for name in runs}
+    transfers = {name: {kind: Counter(dict.fromkeys(TRANSFERS, 0)) for kind in CLASSES} for name in runs}
     cases = []
     for (kind, target), rows in sequences.items():
         for (start, _), (end, _), low in occlusion_segments(rows):
@@ -71,10 +83,16 @@ def recovery(frames, truth, runs, visibility):
                 after = frames_matches[end].get(target)
                 outcome = "missing" if after is None else "same_id" if after == before[name] else "new_id"
                 counts[name][kind][outcome] += 1
-                outcomes[name] = dict(before=before[name], after=after, outcome=outcome)
+                departed = first_other_match(frames, owners[name], before[name], target, range(start + 1, end + 1))
+                returning = (first_other_match(frames, owners[name], after, target, range(end - 1, start - 1, -1))
+                             if outcome == "new_id" else None)
+                transfers[name][kind]["departed_id_reused"] += departed is not None
+                transfers[name][kind]["returning_id_from_other"] += returning is not None
+                outcomes[name] = dict(before=before[name], after=after, outcome=outcome,
+                                      departed_id_reused=departed, returning_id_from_other=returning)
             cases.append(dict(category=kind, target=target, first_frame=start + 1, restored_frame=end + 1,
                               before_capture=frames[start]["frame"], restored_capture=frames[end]["frame"],
                               low_visibility_frames=low, outcomes=outcomes))
     cases.sort(key=lambda case: (case["restored_frame"], case["target"]))
     return dict(status="scored", annotated_observations=annotated, windows=windows, skipped=skipped,
-                counts=counts, cases=cases)
+                counts=counts, transfers=transfers, cases=cases)

@@ -111,6 +111,7 @@ struct DrivingVehicleRelink {
 
 struct DrivingStationaryRelink {
   double gap{}, residual{};
+  bool occlusion_supported{};
 };
 
 struct DrivingObject {

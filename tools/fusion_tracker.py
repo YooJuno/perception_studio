@@ -2,6 +2,7 @@
 import json
 import math
 from collections import Counter, deque
+from functools import cache
 from pathlib import Path
 from dataclasses import dataclass
 
@@ -51,6 +52,7 @@ class TrackerPolicy:
     vehicle_elevation: bool = False
     stationary_vehicle_recovery: bool = False
     stationary_vehicle_consensus: bool = False
+    stationary_vehicle_occluded_return: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -60,21 +62,23 @@ class TrackerPolicy:
                (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
                 self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance,
                 self.clip_pedestrian_bearings, self.vehicle_elevation, self.stationary_vehicle_recovery,
-                self.stationary_vehicle_consensus)):
+                self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return)):
             raise ValueError("Tracker feature flags must be boolean")
-        if self.stationary_vehicle_consensus and not self.stationary_vehicle_recovery:
-            raise ValueError("Stationary consensus needs stationary vehicle recovery")
+        if (self.stationary_vehicle_consensus or self.stationary_vehicle_occluded_return) and not self.stationary_vehicle_recovery:
+            raise ValueError("Stationary recovery options need stationary vehicle recovery")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
 
 def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedestrian_bearings=False,
-                vehicle_elevation=False, stationary_vehicle_recovery=False, stationary_vehicle_consensus=False):
+                vehicle_elevation=False, stationary_vehicle_recovery=False, stationary_vehicle_consensus=False,
+                stationary_vehicle_occluded_return=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
                          vehicle_elevation=vehicle_elevation, stationary_vehicle_recovery=stationary_vehicle_recovery,
-                         stationary_vehicle_consensus=stationary_vehicle_consensus)
+                         stationary_vehicle_consensus=stationary_vehicle_consensus,
+                         stationary_vehicle_occluded_return=stationary_vehicle_occluded_return)
 
 
 def transform_box(box, transform):
@@ -322,7 +326,8 @@ class FusionTracker:
         self.young_vehicle_reconnections = 0
         self.memory = PedestrianMemory() if policy.appearance_recovery else None
         self.vehicle_memory = VehicleMemory() if policy.vehicle_appearance else None
-        self.stationary_memory = (StationaryVehicleMemory(consensus=policy.stationary_vehicle_consensus)
+        self.stationary_memory = (StationaryVehicleMemory(consensus=policy.stationary_vehicle_consensus,
+                                                         occluded_return=policy.stationary_vehicle_occluded_return)
                                   if policy.stationary_vehicle_recovery else None)
 
     def advance(self, stamp):
@@ -454,6 +459,7 @@ class FusionTracker:
                 strong.append(transform_box(box, world_from_lidar))
             elif allow_weak and box["confidence"] >= self.policy.weak_score:
                 weak.append(transform_box(box, world_from_lidar))
+        @cache
         def visibility():
             return SweepVisibility(points, world_from_lidar)
 
@@ -487,7 +493,7 @@ class FusionTracker:
         if self.vehicle_memory is not None:
             births = self.vehicle_memory.reconnect(self.live, stamp, births, vehicle_views or {})
         if self.stationary_memory is not None:
-            births = self.stationary_memory.reconnect(self.live, stamp, births)
+            births = self.stationary_memory.reconnect(self.live, stamp, births, visibility)
         for box in births:
             self.live.append(CuboidTrack(f"track-{self.next_id}", box, stamp, self.policy))
             self.next_id += 1

@@ -55,12 +55,13 @@ class AdaptiveSceneTracker:
                                                 clip_pedestrian_bearings=not offline,
                                                 vehicle_elevation=not offline,
                                                 stationary_vehicle_recovery=stationary_recovery,
-                                                stationary_vehicle_consensus=stationary_recovery))
+                                                stationary_vehicle_consensus=stationary_recovery,
+                                                stationary_vehicle_occluded_return=stationary_recovery))
         if not offline:
             self.provenance.update(clip_pedestrian_bearings=True, vehicle_elevation=True)
         if self.tracker.stationary_memory is not None:
             self.provenance.update(stationary_vehicle_sha256=fusion_stationary.fingerprint(),
-                                   stationary_vehicle_consensus=True)
+                                   stationary_vehicle_consensus=True, stationary_vehicle_occluded_return=True)
         if vehicle_appearance:
             self.provenance.update(fusion_vehicle_links.provenance())
         self.offline = offline

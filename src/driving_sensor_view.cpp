@@ -1191,8 +1191,14 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     }
     if (object.stationary_relink) {
       const auto& link = *object.stationary_relink;
-      ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  Stationary vehicle", link.gap);
-      ImGui::SetItemTooltip("The returning LiDAR detection is %.2f m from the last stationary footprint.", link.residual);
+      ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  %s", link.gap,
+                          link.occlusion_supported ? "LiDAR occlusion" : "Stationary vehicle");
+      if (link.occlusion_supported) {
+        ImGui::SetItemTooltip("LiDAR rays were blocked at the older footprint. The returning box matches the last "
+                              "direct observation and lies %.2f m from that older footprint.", link.residual);
+      } else {
+        ImGui::SetItemTooltip("The returning LiDAR detection is %.2f m from the last stationary footprint.", link.residual);
+      }
     }
     if (object.vehicle_review) {
       const auto& review = *object.vehicle_review;

@@ -645,8 +645,10 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       const auto& label = track.box.label;
       if (track.coasting || track.frustum || filtered || (label != "car" && label != "truck" && label != "bus"))
         throw std::runtime_error("Invalid stationary vehicle recovery.");
-      track.stationary_relink = DrivingStationaryRelink{Number(link, "gap_s", 1.5, 6.000001),
-                                                       Number(link, "residual_m", 0., 1.050001)};
+      const bool occluded = link.value("occlusion_supported", false);
+      track.stationary_relink = DrivingStationaryRelink{Number(link, "gap_s", 1.5, occluded ? 2.500001 : 6.000001),
+                                                       Number(link, "residual_m", 0., occluded ? 1.300001 : 1.050001),
+                                                       occluded};
     }
     if (row.contains("detail_returns")) {
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())
