@@ -98,6 +98,23 @@ nuScenes Mini `scene-0061`의 20–27번째 키프레임에서 LiDAR 입력만 �
 
 녹화 기준 보정과 1° 넘게 차이 나거나 LiDAR 시각보다 100 ms 넘게 늦게 도착한 카메라는 제외한다. 원본 보정을 아는 오프라인 시험이며 실제 장착 오차를 자동으로 알아내는 기능은 포함하지 않는다. 누락과 지연, 큰 각도 오차가 모두 같은 입력을 제외하면 결과도 같을 수 있다. 각 센서의 시각과 제외 사유는 `result/replay.json`에 남는다.
 
+### 반복 장애 평가
+
+같은 누락 구간을 여러 씬에 적용해 **Mini tuned**와 **Vehicle re-ID (Mini)**를 비교한다. 각 씬의 카메라와 CenterPoint 결과를 한 번 준비하고 두 추적기에 공유한다. 집계는 두 추적기 모두에서 평가할 수 있는 라벨만 사용한다. 누락 중에는 정답 위치와 2m 이내에서 매칭된 예측과 남은 예측을 따로 센다. 서로 겹치는 누락 구간을 실행하면 해당 프레임이 구간마다 집계된다.
+
+```bash
+.venv/bin/python tools/fusion_outage_sweep.py "$recording/frames.jsonl" \
+  --scene scene-0061 --scene scene-0796 --scene scene-1094 \
+  --window 10:4 --window 10:8 --window 20:4 --window 20:8 --window 28:4 \
+  --runner "$PWD/build/perception_studio" --python-root "$PWD/modules/lidar/python" \
+  --detector-config "$HOME/.config/lidar_viewer/detector.cfg" \
+  --cache "$studio_data/surround-tracking" --output ./lidar-outages.json
+```
+
+`--window`에는 장면 내 시작 프레임과 누락 길이를 지정한다. LiDAR 복귀 뒤 2초가 남는 구간을 선택한다. 보고서에는 씬·구간별 복구, 원본 검출과 라벨 해시, 누락 중 예측 건수를 저장한다.
+
+위 15개 장애 재생에서 양쪽이 공통으로 평가할 수 있었던 객체·구간 조합은 87개였다. LiDAR 복귀 뒤 기존 ID 유지는 Mini tuned 20건, Vehicle re-ID 25건이었다. 새 ID는 33건에서 28건으로 줄었고 미복구는 두 방식 모두 34건이었다. 같은 녹화에서 장애 없이 재생한 결과는 양쪽에서 같았다.
+
 ## 차량 방향과 카메라 관측을 사용한 추적
 
 **Adaptive 3D → Tracker**에서 **Motion-aware**를 선택하면 차량 방향을 반영한 초기 속도 공분산, 카메라별 일대일 최적 할당, 시간에 따른 트랙 신뢰도 갱신을 함께 사용한다. **Baseline**은 이전 결과 재현용이다. 한 번의 A/B 실행에서는 LiDAR 단독, 정상 융합, 각 장애 조건에 같은 추적 설정을 사용한다. 앱으로 가져온 v1.0-mini 녹화는 **Mini tuned**로 열린다. 다른 녹화의 Adaptive 3D에서는 Motion-aware, 외부 예측을 읽는 Paired 3D에서는 Baseline이 기본이다. 명령행에서는 `--tracker-preset motion` 또는 `--tracker-preset baseline`으로 선택한다. `--tracker-config`와 함께 사용할 수 없다. 결과의 `tracker_policy`에 실제 적용값이 남는다.
