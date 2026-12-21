@@ -91,10 +91,13 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
   std::string_view camera, notice;
   fs::path predictions = item.run / "labels", baseline;
   std::optional<CameraYawFault> yaw;
+  std::optional<LidarDropoutWindow> lidar_dropout;
   if (item.sensor_fault) {
     const auto& fault = *item.sensor_fault;
     if (fault.mode == "yaw")
       yaw = CameraYawFault{fault.camera, fault.first, fault.length, fault.yaw_deg, fault.yaw_excluded};
+    if (fault.mode == "lidar_dropout")
+      lidar_dropout = LidarDropoutWindow{fault.first, fault.length};
     if (fault.mode != "lidar_dropout" && fault.camera != "all" && CanPreviewCameraLidar(capture, fault.camera))
       camera = item.sensor_fault->camera;
     predictions.clear();
@@ -105,7 +108,7 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
       baseline = item.run / (mode == "normal" ? "lidar" : "normal");
       if (mode == "normal") notice = "A: LiDAR only    B: Fusion";
       else if (mode == "dropout") notice = "A: Fusion    B: Camera dropout";
-      else if (mode == "lidar_dropout") notice = "A: Fusion    B: LiDAR dropout    ·    Recorded LiDAR shown for reference";
+      else if (mode == "lidar_dropout") notice = "A: Fusion    B: LiDAR dropout";
       else if (mode == "yaw") notice = "A: Fusion    B: Calibration yaw";
       else notice = "A: Fusion    B: Camera delay";
     }
@@ -120,7 +123,7 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
     focus_layer = FailurePreviewFocus::Reference;
   OpenFailureCameraLidar(item.session, frame, predictions,
                          item.sensor_fault || item.kind == FailureKind::Missed,
-                         std::move(edit), camera, notice, baseline, focus, yaw, focus_layer);
+                         std::move(edit), camera, notice, baseline, focus, yaw, focus_layer, lidar_dropout);
   error.clear();
 }
 

@@ -86,7 +86,7 @@ scene-0916에서는 6대 중 5대만 보정했다. −0.8°의 끊김은 3건 �
 
 **Include LiDAR dropout**은 단일 스캔 **Adaptive 3D**에서 선택 구간의 LiDAR만 제외하는 비교를 추가한다. CLI 옵션은 `--lidar-dropout`이다. 구간 안에서는 LiDAR 검출과 점군 기반 복구를 모두 건너뛴다. 카메라 관측으로 이미 있는 트랙의 투영 방향을 보정하고, 깊이와 운동은 추적기의 예측을 유지한다. 이후 LiDAR가 돌아오면 정상 융합과 같은 기준으로 ID 변경을 센다.
 
-**Failure Review → LiDAR dropout**에서 누락 구간과 이후의 ID 변경을 열 수 있다. 검수 화면의 원본 LiDAR는 A/B 박스를 비교하기 위한 참고다. 실제 재생에 전달된 입력은 `replay.json`의 `lidar_status`로 확인한다.
+**Failure Review → LiDAR dropout**에서 누락 구간과 이후의 ID 변경을 열 수 있다. 프레임을 넘기면 B의 정상 입력, 누락 진행, 복귀 시점이 화면에 표시된다. 누락 중 표시되는 LiDAR 점은 녹화 원본이다. 실제 재생에 전달된 입력은 `replay.json`의 `lidar_status`로 확인한다.
 
 nuScenes Mini `scene-0061`의 20–27번째 키프레임에서 LiDAR 입력만 제외했다. 장면 전체의 30m 이내 승용차·보행자 ID 변경은 Mini tuned 기준 정상 4건, 누락 8건이었다. Vehicle re-ID를 켠 동일한 누락 재생에서는 차량 재연결 1건이 수락됐고 ID 변경은 7건이었다. 두 누락 재생 모두 검출 누락은 664건이었다. 정상 재생에서는 587건이었다.
 

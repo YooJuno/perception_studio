@@ -203,6 +203,7 @@ struct CameraLidarPreview {
   bool failure_review{};
   FailurePreviewFocus failure_focus_layer = FailurePreviewFocus::Prediction;
   std::string failure_notice, failure_focus;
+  std::optional<LidarDropoutWindow> lidar_dropout;
   std::function<void()> edit_failure_labels;
   std::size_t failure_frame_index{};
   bool show_failure_predictions{}, show_failure_reference{}, show_failure_baseline{};
@@ -2435,7 +2436,8 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
                            const std::filesystem::path& predictions, bool show_reference,
                            std::function<void()> edit_labels,
                            std::string_view preferred_camera, std::string_view notice, const std::filesystem::path& baseline,
-                           std::string_view focus, std::optional<CameraYawFault> yaw_fault, FailurePreviewFocus focus_layer)
+                           std::string_view focus, std::optional<CameraYawFault> yaw_fault,
+                           FailurePreviewFocus focus_layer, std::optional<LidarDropoutWindow> lidar_dropout)
 {
   if (!baseline.empty() || yaw_fault) {
     // A/B outputs belong to one scene. Navigation and frame numbers follow that scene.
@@ -2473,6 +2475,7 @@ void OpenFailureCameraLidar(std::shared_ptr<const PreparedSession> session, std:
   preview->failure_reference = reference;
   preview->failure_review = true;
   preview->failure_notice = notice;
+  preview->lidar_dropout = lidar_dropout;
   preview->yaw_fault = std::move(yaw_fault);
   preview->failure_focus = focus;
   preview->edit_failure_labels = std::move(edit_labels);
@@ -2524,6 +2527,18 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   }
   AdvanceCameraPlayback(state);
   DrawFrameNavigation(state);
+  if (state.lidar_dropout) {
+    const auto& window = *state.lidar_dropout;
+    const auto frame = state.frame_index + 1;
+    if (frame < window.first_frame) {
+      ImGui::TextDisabled("B: LiDAR active · Outage starts at frame %zu", window.first_frame);
+    } else if (frame - window.first_frame < window.frame_count) {
+      ImGui::TextColored({1.f, .76f, .35f, 1.f}, "B: LiDAR missing · %zu of %zu frames · Recorded points are for reference",
+                         frame - window.first_frame + 1, window.frame_count);
+    } else {
+      ImGui::TextDisabled("B: LiDAR restored at frame %zu", window.first_frame + window.frame_count);
+    }
+  }
   if (state.frame.cameras.size() > 1) {
     ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x, 1.f, 210.f));
     if (ImGui::BeginCombo("##CameraLidarChannel", state.frame.cameras[state.camera].channel.c_str())) {

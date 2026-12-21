@@ -176,7 +176,6 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
   const auto root = dialog.report.parent_path();
   auto note = std::string(nominal ? "A: LiDAR only    B: " : "A: Fusion    B: ") + label;
   if (recovered) note = "A: Yaw    B: Yaw recovery    ·    Recorded projection";
-  if (lidar_dropout) note += "    ·    Recorded LiDAR shown for reference";
   std::string focus;
   if (increase) {
     focus = increase->at("track_b").get<std::string>();
@@ -187,6 +186,8 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
     note += detail;
   }
   std::optional<CameraYawFault> yaw;
+  const auto window = lidar_dropout ? std::optional{LidarDropoutWindow{std::size_t(dialog.first), std::size_t(dialog.count)}}
+                                    : std::nullopt;
   if (std::string_view(mode) == "yaw") {
     const auto angle = dialog.result.at("yaw_deg").get<double>();
     yaw = CameraYawFault{camera, dialog.result.at("first_frame").get<std::size_t>(),
@@ -196,7 +197,8 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
   }
   OpenFailureCameraLidar(dialog.session, frame, root / mode, false, {},
                          camera == "all" || lidar_dropout ? "" : camera, note,
-                         root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw);
+                         root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw,
+                         FailurePreviewFocus::Prediction, window);
 }
 
 void DrawReacquisition(const Json& totals)
@@ -263,8 +265,8 @@ void DrawReacquisition(const Json& totals)
       try {
         const auto root = dialog.report.parent_path();
         OpenFailureCameraLidar(dialog.session, dialog.indices.at(frame - 1), root / "lidar_dropout", true, {}, {},
-                               "A: Fusion    B: LiDAR dropout    ·    Recorded LiDAR shown for reference",
-                               root / "normal", target, {}, FailurePreviewFocus::Reference);
+                               "A: Fusion    B: LiDAR dropout", root / "normal", target, {}, FailurePreviewFocus::Reference,
+                               LidarDropoutWindow{std::size_t(dialog.first), std::size_t(dialog.count)});
       } catch (const std::exception& error) { dialog.error = error.what(); }
     }
     ImGui::PopID();
