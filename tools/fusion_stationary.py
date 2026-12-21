@@ -27,7 +27,7 @@ def direct_vehicle(box):
             not box.get("frustum") and "sparse_probability" not in box)
 
 
-def stationary_footprint(observations):
+def compact_footprint(observations):
     if len(observations) < 3 or observations[-1][0] - observations[0][0] < 850_000_000:
         return None
     boxes = [box for _, box in observations]
@@ -43,6 +43,37 @@ def stationary_footprint(observations):
     return dict(nearest, center=center.tolist(), size=size.tolist())
 
 
+def stationary_footprint(observations, *, consensus=False):
+    footprint = compact_footprint(observations)
+    if footprint is not None or not consensus or len(observations) < 4:
+        return footprint
+
+    samples = list(observations)
+    latest = np.asarray(samples[-1][1]["center"])
+    fits = []
+    for i in range(len(samples)):
+        inliers = samples[:i] + samples[i + 1:]
+        candidate = compact_footprint(inliers)
+        if candidate is None:
+            continue
+        delta = latest - candidate["center"]
+        if np.linalg.norm(delta[:2]) > 1.10 or abs(delta[2]) > .60:
+            continue
+        stamps = np.asarray([stamp for stamp, _ in inliers], dtype=np.int64)
+        centers = np.asarray([box["center"][:2] for _, box in inliers])
+        # A slowly moving vehicle can fit a small footprint over a short interval.
+        before, after = np.triu_indices(len(inliers), 1)
+        elapsed = (stamps[after] - stamps[before]) * 1.e-9
+        if np.any(elapsed <= 0.):
+            continue
+        slope = np.median((centers[after] - centers[before]) / elapsed[:, None], axis=0)
+        if np.linalg.norm(slope) > .35:
+            continue
+        spread = float(np.linalg.norm(centers - np.asarray(candidate["center"][:2]), axis=1).mean())
+        fits.append((spread, -int(stamps[-1]), i, candidate))
+    return min(fits)[-1] if fits else None
+
+
 @dataclass
 class ParkedVehicle:
     track: object
@@ -53,10 +84,11 @@ class ParkedVehicle:
 class StationaryVehicleMemory:
     """Keep measured footprints separately from the live prediction lifetime."""
 
-    def __init__(self):
+    def __init__(self, *, consensus=False):
         self.history = {}
         self.parked = {}
         self.recovered = 0
+        self.consensus = consensus
 
     def forget(self, identity):
         self.parked.pop(identity, None)
@@ -76,7 +108,7 @@ class StationaryVehicleMemory:
             if history and stamp - history[-1][0] > 900_000_000:
                 history.clear()
             history.append((stamp, track.box))
-            footprint = stationary_footprint(history)
+            footprint = stationary_footprint(history, consensus=self.consensus)
             if footprint is not None:
                 self.parked[identity] = ParkedVehicle(track, footprint)
         hidden = self.parked.keys() - measured.keys()

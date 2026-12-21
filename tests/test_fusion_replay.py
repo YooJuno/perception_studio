@@ -91,10 +91,12 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.clip_pedestrian_bearings)
         self.assertTrue(tuned.vehicle_elevation)
         self.assertTrue(tuned.stationary_vehicle_recovery)
+        self.assertTrue(tuned.stationary_vehicle_consensus)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_recovery)
+        self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_consensus)
         args.tracker_preset, args.lidar_json = "mini", Path("lidar.json")
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -202,6 +204,21 @@ class FusionReplayTests(unittest.TestCase):
                 if kept:
                     self.assertEqual(kept[0]["stationary_relink"], dict(gap_s=4.5, residual_m=0.))
                     self.assertFalse(kept[0]["coasting"])
+
+    def test_stationary_consensus_tolerates_one_outlier_but_rejects_sustained_movement(self):
+        for centers, consensus, expected in (
+                ([10.85, 10., 10.02, 10.03, 10.02], False, False),
+                ([10.85, 10., 10.02, 10.03, 10.02], True, True),
+                ([10., 10.24, 10.48, 10.72, 10.96], True, False)):
+            with self.subTest(centers=centers, consensus=consensus):
+                policy = replay.mini_policy(stationary_vehicle_recovery=True, stationary_vehicle_consensus=consensus)
+                tracker = FusionTracker(policy)
+                for i, x in enumerate(centers):
+                    tracks, _ = tracker.scan(i * 500_000_000, [car(x)], np.eye(4))
+                before, = (box for box in tracks if not box["coasting"])
+                tracks, _ = tracker.scan(6_500_000_000, [car(centers[-1])], np.eye(4))
+                after, = tracks
+                self.assertEqual(after["id"] == before["id"], expected)
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:

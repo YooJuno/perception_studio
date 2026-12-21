@@ -531,9 +531,11 @@ def tracker_settings(args):
         motion = preset == "mini-offline" and getattr(args, "previous_sweep", False)
         paired = getattr(args, "lidar_json", None) or getattr(args, "fusion_json", None)
         native_causal = preset != "mini-offline" and not paired
+        stationary_recovery = native_causal and not getattr(args, "previous_sweep", False)
         return preset, mini_policy(pedestrian_motion=motion, vehicle_appearance=preset == "mini-vehicle",
                                    clip_pedestrian_bearings=native_causal, vehicle_elevation=native_causal,
-                                   stationary_vehicle_recovery=native_causal and not getattr(args, "previous_sweep", False))
+                                   stationary_vehicle_recovery=stationary_recovery,
+                                   stationary_vehicle_consensus=stationary_recovery)
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")
@@ -693,7 +695,7 @@ def run(args):
             raise ValueError("Recording changed during replay")
         reported_policy = asdict(policy)
         for feature in ("vehicle_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
-                        "stationary_vehicle_recovery"):
+                        "stationary_vehicle_recovery", "stationary_vehicle_consensus"):
             if not reported_policy[feature]:
                 del reported_policy[feature]
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),

@@ -1,5 +1,6 @@
 import argparse
 from hashlib import sha256
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -7,6 +8,7 @@ import unittest
 import numpy as np
 
 from tools import fusion_outage_sweep as sweep
+from tools.fusion_occlusion import annotation_visibility, recovery
 
 
 class FusionOutageSweepTests(unittest.TestCase):
@@ -49,6 +51,32 @@ class FusionOutageSweepTests(unittest.TestCase):
         rows[1]["tracks"] = [dict(predicted, coasting=False)]
         with self.assertRaisesRegex(ValueError, "LiDAR observation"):
             sweep.coast_counts(frames, truth, rows, 2, 1)
+
+    def test_natural_occlusion_requires_a_shared_measured_anchor_and_counts_a_coast_as_missing(self):
+        frames = [dict(frame=f"frame-{i}", sample_token=f"sample-{i}", timestamp_ns=i, scene="scene",
+                       world_from_ego=np.eye(4)) for i in range(3)]
+        targets = [dict(id="label", kind="car", xy=[10., 0.]), dict(id="other-label", kind="car", xy=[14., 0.])]
+        labels = ["v80-100", "v0-40", "v60-80"]
+        observations = [dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"],
+                             dataset_annotation={"visibility": level, "sample_token": frame["sample_token"]})
+                        for frame, level in zip(frames, labels, strict=True)]
+        tracklets = [dict(scene="scene", source="ground_truth", track_id=target["id"], observations=observations)
+                     for target in targets]
+        visibility = annotation_visibility("\n".join(map(json.dumps, tracklets)).encode(), frames)
+        first = dict(class_name="car", id="first", center=[10., 0., 0.], coasting=False)
+        other = dict(first, id="other", center=[14., 0., 0.])
+        baseline = [dict(tracks=[first, other]), dict(tracks=[]), dict(tracks=[first, other])]
+        candidate = [dict(tracks=[first]), dict(tracks=[]), dict(tracks=[dict(first, coasting=True), other])]
+        result = recovery(frames, [targets] * 3, dict(base=baseline, candidate=candidate), visibility)
+        self.assertEqual(result["windows"]["car"], 2)
+        self.assertEqual(result["skipped"]["car"], 1)
+        self.assertEqual(result["counts"]["base"]["car"]["same_id"], 1)
+        self.assertEqual(result["counts"]["candidate"]["car"]["missing"], 1)
+        case, = result["cases"]
+        self.assertEqual((case["first_frame"], case["restored_frame"], case["target"]), (1, 3, "label"))
+        observations[0]["dataset_annotation"]["sample_token"] = "wrong"
+        with self.assertRaisesRegex(ValueError, "recorded keyframe"):
+            annotation_visibility(json.dumps(tracklets[0]).encode(), frames)
 
     def test_outage_window_requires_one_based_preceding_sample(self):
         self.assertEqual(sweep.window_arg("2:8"), (2, 8))

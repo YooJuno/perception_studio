@@ -44,31 +44,36 @@ def match_centers(targets, predictions, previous=None):
 
 
 
-def occlusion_review(sequences):
+def occlusion_segments(entries):
     """Consecutive in-range labels, >=60% visible at both ends, <=40% at least once."""
+    before = previous = None
+    low = 0
+    for index, level, match in entries:
+        if previous is None or index != previous + 1 or level not in ("1", "2", "3", "4"):
+            before, low = None, 0
+        previous = index
+        if level in ("3", "4"):
+            if before is not None and low:
+                yield before, (index, match), low
+            before, low = (index, match), 0
+        elif level == "1":
+            low += 1
+
+
+def occlusion_review(sequences):
     events = []
     total = observed = 0
     for entries in sequences.values():
-        before = previous = None
-        low = 0
-        for index, level, match in entries:
-            if previous is None or index != previous + 1 or level not in ("1", "2", "3", "4"):
-                before, low = None, 0
-            previous = index
-            if level in ("3", "4"):
-                if before is not None and low:
-                    total += 1
-                    start, prior = before
-                    if prior is not None:
-                        observed += 1
-                        if match is not None:
-                            old_id, old_cam = prior
-                            ident, cam = match
-                            events.append(dict(before=start, index=index, low=low, old_id=old_id, id=ident,
-                                               old_camera=old_cam, camera=cam, switched=old_id != ident))
-                before, low = (index, match), 0
-            elif level == "1":
-                low += 1
+        for (start, prior), (index, match), low in occlusion_segments(entries):
+            total += 1
+            if prior is None:
+                continue
+            observed += 1
+            if match is not None:
+                old_id, old_cam = prior
+                ident, cam = match
+                events.append(dict(before=start, index=index, low=low, old_id=old_id, id=ident,
+                                   old_camera=old_cam, camera=cam, switched=old_id != ident))
     events.sort(key=lambda e: (not e["switched"], e["index"]))
     return dict(total=total, observed_before=observed, observed_both=len(events),
                 retained=sum(not e["switched"] for e in events), events=events)

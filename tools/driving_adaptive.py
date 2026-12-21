@@ -49,15 +49,18 @@ class AdaptiveSceneTracker:
                                routing_sha256=sha256(ROUTING_MODEL.read_bytes()).hexdigest())
         self.router = SparseRouter(load_router(provenance=self.provenance))
         self.weights = load_weights()
+        stationary_recovery = not offline and not two_sweeps
         self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps,
                                                 vehicle_appearance=vehicle_appearance,
                                                 clip_pedestrian_bearings=not offline,
                                                 vehicle_elevation=not offline,
-                                                stationary_vehicle_recovery=not offline and not two_sweeps))
+                                                stationary_vehicle_recovery=stationary_recovery,
+                                                stationary_vehicle_consensus=stationary_recovery))
         if not offline:
             self.provenance.update(clip_pedestrian_bearings=True, vehicle_elevation=True)
         if self.tracker.stationary_memory is not None:
-            self.provenance["stationary_vehicle_sha256"] = fusion_stationary.fingerprint()
+            self.provenance.update(stationary_vehicle_sha256=fusion_stationary.fingerprint(),
+                                   stationary_vehicle_consensus=True)
         if vehicle_appearance:
             self.provenance.update(fusion_vehicle_links.provenance())
         self.offline = offline

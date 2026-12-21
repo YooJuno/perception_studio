@@ -14,23 +14,25 @@ import cv2
 
 if __package__:
     from . import fusion_identity, fusion_replay as replay, fusion_routing, fusion_stationary, fusion_tracker, fusion_vehicle_links
+    from . import fusion_occlusion
+    from .fusion_occlusion import CLASSES, OUTCOMES
     from .fusion_tuning import IdentityScore, measures
     from .processing_queue import digest, stable_hash, write_json
 else:
     import fusion_identity
+    import fusion_occlusion
     import fusion_replay as replay
     import fusion_routing
     import fusion_stationary
     import fusion_tracker
     import fusion_vehicle_links
+    from fusion_occlusion import CLASSES, OUTCOMES
     from fusion_tuning import IdentityScore, measures
     from processing_queue import digest, stable_hash, write_json
 
 
 PRESETS = ("baseline", "motion", "mini", "mini-vehicle")
-OUTCOMES = ("same_id", "new_id", "missing")
 MODES = ("normal", "lidar_dropout")
-CLASSES = ("car", "person")
 
 
 def window_arg(value):
@@ -92,7 +94,7 @@ def coast_counts(frames, truth, rows, first, count):
     return dict(counts)
 
 
-def compare_scene(frames, truth, streams, weights, routing, windows, policies):
+def compare_scene(frames, truth, streams, weights, routing, windows, policies, visibility=None):
     nominal, normal_totals = {}, {}
     for name, policy in policies.items():
         rows, totals = replay.replay(frames, truth, streams, weights, ("all", 1, 1, .8, 180), "normal",
@@ -113,7 +115,9 @@ def compare_scene(frames, truth, streams, weights, routing, windows, policies):
         results.append(dict(first_frame=first, frame_count=count,
                             recovery=common_recovery({name: trial["reacquisition"] for name, trial in trials.items()}),
                             trackers=trials))
-    return dict(frames=len(frames), normal=normal_totals, windows=results)
+    natural = ({"status":"missing_tracklets"} if visibility is None
+               else fusion_occlusion.recovery(frames, truth, nominal, visibility))
+    return dict(frames=len(frames), normal=normal_totals, natural_occlusion=natural, windows=results)
 
 
 def policy_input(role, preset, config):
@@ -128,6 +132,8 @@ def policy_input(role, preset, config):
 
 
 def study(args):
+    if bool(args.window) == args.natural_only:
+        raise ValueError("Select one or more --window values, or use --natural-only.")
     if len(set(args.scene)) != len(args.scene) or len(set(args.window)) != len(args.window):
         raise ValueError("Scenes and outage windows must be distinct.")
     baseline, baseline_policy, baseline_source = policy_input("baseline", args.baseline, args.baseline_config)
@@ -158,6 +164,8 @@ def study(args):
     coast_totals = {name: Counter(matched=0, unmatched=0) for name in policies}
     provenance = dict(tracker_sha256=digest(Path(fusion_tracker.__file__)), replay_sha256=digest(Path(replay.__file__)),
                       tuning_sha256=digest(Path(__file__).with_name("fusion_tuning.py")),
+                      occlusion_sha256=digest(Path(fusion_occlusion.__file__)),
+                      matching_sha256=digest(Path(__file__).with_name("surround_metrics.py")),
                       score_model_sha256=digest(replay.WEIGHTS), routing_sha256=digest(fusion_routing.WEIGHTS))
     if any(policy.stationary_vehicle_recovery for policy in policies.values()):
         provenance["stationary_vehicle_sha256"] = fusion_stationary.fingerprint()
@@ -169,6 +177,11 @@ def study(args):
     use_appearance = any(policy.appearance_recovery for policy in policies.values())
     appearance = None
     for scene, (frames, truth) in recordings.items():
+        tracklets = manifest.parent / "labels" / scene / "tracklets.jsonl"
+        source = tracklets.read_bytes() if tracklets.is_file() else None
+        visibility = fusion_occlusion.annotation_visibility(source, frames) if source is not None else None
+        if args.natural_only and not (visibility and any(visibility.values())):
+            raise ValueError(f"{scene} has no recorded camera visibility labels.")
         native = replay.native_boxes(cache, frames, args.runner, args.python_root, args.detector_config)
         with replay.install_lock(cache / ".lock", wait=True):
             camera_weights = replay.detect_frames(cache, frames)
@@ -180,7 +193,13 @@ def study(args):
         if routing is None:
             routing = fusion_routing.load_router(provenance=provenance)
         crops = fusion_identity.prepare_appearance(frames, appearance) if appearance is not None else 0
-        result = compare_scene(frames, truth, {"lidar": native["boxes"]}, weights, routing, args.window, policies)
+        result = compare_scene(frames, truth, {"lidar": native["boxes"]}, weights, routing, args.window, policies,
+                               visibility=visibility)
+        if source is not None:
+            visibility_hash = sha256(source).hexdigest()
+            if digest(tracklets) != visibility_hash:
+                raise ValueError("Visibility tracklets changed during replay.")
+            result["natural_occlusion"]["visibility_sha256"] = visibility_hash
         result["native_sha256"] = native["version"]
         if appearance is not None:
             result["appearance_crops"] = crops
@@ -219,7 +238,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--scene", action="append", required=True)
-    parser.add_argument("--window", action="append", required=True, type=window_arg, metavar="FIRST:COUNT")
+    parser.add_argument("--window", action="append", default=[], type=window_arg, metavar="FIRST:COUNT")
+    parser.add_argument("--natural-only", action="store_true", help="Score original recording visibility without injected outages")
     for role in ("baseline", "candidate"):
         group = parser.add_mutually_exclusive_group()
         group.add_argument("--" + role, choices=PRESETS)
