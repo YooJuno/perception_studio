@@ -12,6 +12,7 @@ struct ProjectedPoint {
   float x{}, y{};
   double range{};
   double depth = std::numeric_limits<double>::infinity();
+  std::size_t scan_index{};
 };
 
 struct PointProjectionShift {

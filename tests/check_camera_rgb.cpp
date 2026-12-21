@@ -1,7 +1,9 @@
 #include "perception/lidar_camera_rgb.hpp"
+#include "camera_point_projection.hpp"
 
 #include <opencv2/imgcodecs.hpp>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <iostream>
@@ -25,6 +27,23 @@ SessionCamera Camera(const std::string& channel, const fs::path& path, double dx
   camera.geometry = SessionCameraGeometry{
     {2,0,2, 0,2,2, 0,0,1}, {1,0,0,dx, 0,1,0,0, 0,0,1,0, 0,0,0,1}, {5,5}};
   return camera;
+}
+
+void CheckProjectionIdentity()
+{
+  auto geometry = *Camera("front", {}, 0).geometry;
+  geometry.image_size = {320, 180};
+  geometry.intrinsics = {100,0,160, 0,100,90, 0,0,1};
+  const std::vector<KittiPoint> scan{{0,0,4,1}, {0,0,2,2}, {-2,0,4,3}, {0,0,-1,4}};
+  const auto aligned = ProjectCameraPoints(scan, geometry, geometry.camera_from_lidar);
+  Check(aligned.size() == 2, "only visible cells and their nearest return should be displayed");
+  Check(aligned[0].scan_index == 2 && aligned[1].scan_index == 1, "each overlay point retains its original scan index");
+  auto mount = geometry.camera_from_lidar;
+  mount[3] = .2;
+  const auto projected = ProjectCameraPoints(scan, geometry, mount);
+  const auto selected = std::find_if(projected.begin(), projected.end(), [](const auto& point) { return point.scan_index == 1; });
+  Check(selected != projected.end() && std::abs((selected->x - aligned[1].x) - 10.f) < 1.e-5f,
+        "mount comparison follows the selected return and measures in original image pixels");
 }
 
 void Test(const fs::path& dir)
@@ -98,6 +117,7 @@ int main()
   const auto dir = fs::temp_directory_path() /
     ("studio-camera-rgb-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
   try {
+    CheckProjectionIdentity();
     fs::create_directory(dir);
     Test(dir);
     fs::remove_all(dir);

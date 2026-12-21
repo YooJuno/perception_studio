@@ -2,6 +2,7 @@
 #include "driving_road_review.hpp"
 
 #include "perception/lidar_session.hpp"
+#include "pinhole_camera.hpp"
 #include "session_labels.hpp"
 #include "review_camera_selection.hpp"
 
@@ -104,6 +105,13 @@ bool Within(ImVec2 p, ImVec2 low, ImVec2 high)
   return p.x >= low.x && p.x <= high.x && p.y >= low.y && p.y <= high.y;
 }
 
+const SessionCameraGeometry* SharedImageGeometry(const SessionCamera& camera, const SessionCamera* source)
+{
+  if (!source || !source->geometry || source->image != camera.image ||
+      source->geometry->image_size != camera.geometry->image_size) return nullptr;
+  return &*source->geometry;
+}
+
 std::array<double, 3> PositionContour(const std::array<double, 3>& covariance)
 {
   const auto& [xx, xy, yy] = covariance;
@@ -174,12 +182,14 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
     follow_id_.clear();
     viewport_.Reset();
   }
-  if (frame.scene != scene_ || frame.token != token_) {
+  if (frame.scene != scene_ || frame.token != token_ || frame.scan != scan_path_) {
     if (detail_index_) viewport_.Reset();
     detail_index_.reset();
     scan_.reset();
     scan_ego_points_.reset();
+    calibration_sample_.reset();
   }
+  scan_path_ = frame.scan;
   scene_ = frame.scene;
   token_ = frame.token;
   texture_ = {};
@@ -197,7 +207,11 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
     error_ = "Camera unavailable for this frame";
     return;
   }
-  if (shown_channel_ != camera->channel) viewport_.Reset();
+  if (shown_channel_ != camera->channel || image_path_ != camera->image) {
+    viewport_.Reset();
+    if (calibration_sample_) calibration_sample_->observed_pixel.reset();
+  }
+  image_path_ = camera->image;
   shown_channel_ = camera->channel;
   camera_ = static_cast<std::size_t>(camera - frame.cameras.data());
   if (prefetched && prefetched->frame == &frame && prefetched->camera == camera && prefetched->request &&
@@ -228,6 +242,10 @@ void DrivingSensorView::Reset()
   scan_ego_points_.reset();
   projection_.clear();
   projection_shift_.reset();
+  calibration_sample_.reset();
+  scan_path_.clear();
+  image_path_.clear();
+  check_alignment_ = false;
   mount_only_ = false;
   road_pick_ = 0;
   follow_context_ = false;
@@ -279,15 +297,108 @@ void DrivingSensorView::SetRoadMap(const std::filesystem::path& file)
   map_error_.clear();
 }
 
-void DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame)
+void DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame, const SessionCamera* source_camera)
 {
   std::string unselected;
   Poll();
-  DrawCamera(frame, nullptr, unselected, nullptr, nullptr, false);
+  DrawCamera(frame, nullptr, unselected, nullptr, nullptr, false, nullptr, source_camera);
+}
+
+void DrivingSensorView::DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera,
+                                            const SessionCamera* source_camera)
+{
+  ImGui::Checkbox("Measure alignment", &check_alignment_);
+  ImGui::SetItemTooltip("Pick one LiDAR return and its corresponding landmark in this image.");
+  if (!check_alignment_) return;
+
+  if (calibration_sample_) {
+    SameLineIfFits("Clear measurement");
+    if (ImGui::SmallButton("Clear measurement")) calibration_sample_.reset();
+  }
+  const char* hint = "Right-click the same landmark in the photo.";
+  if (!calibration_sample_) hint = image_points_ ? "Right-click a visible LiDAR return." : "Turn on LiDAR on image to pick a return.";
+  ImGui::TextDisabled("%s", hint);
+  if (!calibration_sample_ || !scan_ || calibration_sample_->scan_index >= scan_->size()) return;
+  const auto& point = (*scan_)[calibration_sample_->scan_index];
+  const auto& geometry = *camera.geometry;
+  const Eigen::Vector3d xyz(point.x, point.y, point.z);
+  ImGui::TextDisabled("Return %zu  ·  %.2f m", calibration_sample_->scan_index, xyz.norm());
+  if (!calibration_sample_->observed_pixel) return;
+  const auto [x, y] = *calibration_sample_->observed_pixel;
+  const auto measure = [&](const char* label, const PinholeCamera& projection, ImU32 color) {
+    if (const auto projected = projection.Project(xyz)) {
+      const double du = projected->x - x, dv = projected->y - y;
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(color), "%s  %.2f px  (dx %+.2f, dy %+.2f)",
+                         label, std::hypot(du, dv), du, dv);
+    } else ImGui::TextDisabled("%s  ·  Outside the image", label);
+  };
+  ImGui::TextDisabled("Marked pixel  (%.1f, %.1f)", x, y);
+  measure("Capture aligned", PinholeCamera(geometry, geometry.camera_from_lidar), Fused);
+  if (const auto* mount = MountCalibration(frame, camera))
+    measure("Mount only", PinholeCamera(geometry, *mount), Lidar);
+  if (const auto* source = SharedImageGeometry(camera, source_camera))
+    measure("Source capture aligned", PinholeCamera(*source, source->camera_from_lidar), Comparison);
+  else if (source_camera) ImGui::TextDisabled("Source comparison needs the same image pixels.");
+}
+
+void DrivingSensorView::DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
+                                              const SessionCamera* source_camera, const ImagePlacement& placement)
+{
+  if (!check_alignment_ || !scan_) return;
+  const auto& geometry = *camera.geometry;
+  const auto [width, height] = geometry.image_size;
+  const auto mouse = ImGui::GetMousePos();
+  const double x = (mouse.x - placement.origin.x) / placement.scale;
+  const double y = (mouse.y - placement.origin.y) / placement.scale;
+  if (ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Right) &&
+      x >= 0 && x < width && y >= 0 && y < height) {
+    if (!calibration_sample_) {
+      double nearest = 8.;
+      const ProjectedPoint* picked = nullptr;
+      if (image_points_) for (const auto& point : projection_) {
+        if (point.range > range_) continue;
+        const double distance = placement.scale * std::hypot(point.x - x, point.y - y);
+        if (distance < nearest) {
+          nearest = distance;
+          picked = &point;
+        }
+      }
+      if (picked) calibration_sample_ = CalibrationSample{picked->scan_index, {}};
+    } else calibration_sample_->observed_pixel = std::array{x, y};
+  }
+  if (!calibration_sample_ || calibration_sample_->scan_index >= scan_->size()) return;
+
+  auto* draw = ImGui::GetWindowDrawList();
+  const auto screen = [&](double u, double v) {
+    return ImVec2{placement.origin.x + float(u) * placement.scale, placement.origin.y + float(v) * placement.scale};
+  };
+  const auto& point = (*scan_)[calibration_sample_->scan_index];
+  const Eigen::Vector3d xyz(point.x, point.y, point.z);
+  std::optional<ImVec2> observed;
+  if (calibration_sample_->observed_pixel) {
+    const auto [u, v] = *calibration_sample_->observed_pixel;
+    observed = screen(u, v);
+    draw->AddCircle(*observed, 5.f, IM_COL32_WHITE, 0, 1.6f);
+  }
+  const auto mark = [&](const PinholeCamera& projection, ImU32 color) {
+    if (const auto projected = projection.Project(xyz)) {
+      const auto p = screen(projected->x, projected->y);
+      if (observed) draw->AddLine(*observed, p, color, 1.5f);
+      draw->AddCircleFilled(p, 3.f, color);
+      draw->AddCircle(p, 4.f, IM_COL32(15, 18, 23, 230));
+    }
+  };
+  if (observed) {
+    if (const auto* source = SharedImageGeometry(camera, source_camera))
+      mark(PinholeCamera(*source, source->camera_from_lidar), Comparison);
+  }
+  const auto* mount = mount_only_ ? MountCalibration(frame, camera) : nullptr;
+  mark(PinholeCamera(geometry, mount ? *mount : geometry.camera_from_lidar), mount ? Lidar : Fused);
 }
 
 void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-                                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls, const RoadObservation* road)
+                                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls,
+                                   const RoadObservation* road, const SessionCamera* source_camera)
 {
   ProjectedView focus;
   if (controls && !selected.empty() && prediction) {
@@ -395,6 +506,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     ImGui::TextWrapped("%s", request_ ? "Decoding camera and LiDAR…" : error_.c_str());
     return;
   }
+  if (!controls) DrawCalibrationCheck(frame, camera, source_camera);
   const auto [width, height] = camera.geometry->image_size;
   const auto area = ImGui::GetContentRegionAvail();
   const ImVec2 source_size{float(width), float(height)};
@@ -438,6 +550,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       draw->AddRectFilled({p.x - radius, p.y - radius}, {p.x + radius, p.y + radius}, color);
     }
   }
+  if (!controls) DrawCalibrationMarkers(frame, camera, source_camera, *placement);
   if (road && road->channel == shown_channel_ && follow_id_.empty()) {
     if (road->show_paint) {
       std::vector<ImVec2> poly;

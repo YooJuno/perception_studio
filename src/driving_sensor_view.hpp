@@ -24,7 +24,7 @@ public:
   void DrawLayoutControls();
   std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
   bool Details() const { return details_; }
-  void DrawCalibrationPreview(const SessionFrame& frame);
+  void DrawCalibrationPreview(const SessionFrame& frame, const SessionCamera* source_camera = nullptr);
 
 private:
   std::size_t road_pick_{};
@@ -41,7 +41,10 @@ private:
                              const SessionCamera& camera, const PreviewScan& scan = {}) const;
   void DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
-                  const RoadObservation* road = nullptr);
+                  const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
+  void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
+  void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
+                              const SessionCamera* source_camera, const ImagePlacement& placement);
   void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
@@ -64,6 +67,13 @@ private:
   std::optional<std::vector<std::array<double, 2>>> scan_ego_points_;
   std::vector<ProjectedPoint> projection_;
   std::optional<PointProjectionShift> projection_shift_;
+  struct CalibrationSample {
+    std::size_t scan_index;
+    std::optional<std::array<double, 2>> observed_pixel;
+  };
+  bool check_alignment_{};
+  std::optional<CalibrationSample> calibration_sample_;
+  std::filesystem::path scan_path_, image_path_;
   std::filesystem::path map_file_, loading_map_;
   std::future<DrivingRoadMap> map_load_;
   std::optional<DrivingRoadMap> road_map_;

@@ -40,7 +40,7 @@ std::vector<ProjectedPoint> ProjectCameraPoints(const std::vector<KittiPoint>& s
     const auto row = std::min(rows - 1,static_cast<int>(pixel->y * rows / height));
     auto& nearest = points[static_cast<std::size_t>(row) * columns + column];
     if (pixel->depth < nearest.depth) {
-      nearest = {static_cast<float>(pixel->x),static_cast<float>(pixel->y),lidar.norm(),pixel->depth};
+      nearest = {static_cast<float>(pixel->x),static_cast<float>(pixel->y),lidar.norm(),pixel->depth,i};
     }
   }
   points.erase(std::remove_if(points.begin(),points.end(),[](const auto& p) { return !std::isfinite(p.depth); }),

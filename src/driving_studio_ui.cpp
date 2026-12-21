@@ -1420,7 +1420,14 @@ void DrawCalibration(const fs::path& datasets)
       state.calibration_preview.Select(preview_frame, channel);
       state.calibration_preview_key = key;
     }
-    if (state.calibration_preview.Channel() == channel) state.calibration_preview.DrawCalibrationPreview(preview_frame);
+    const auto& original = base.recording->frames.at(base.frames.at(state.cursor));
+    const auto original_camera = std::find_if(original.cameras.begin(), original.cameras.end(), [&](const auto& view) {
+      return view.channel == channel && view.geometry.has_value();
+    });
+    const auto* source_camera = state.calibration.Active() && !source && original_camera != original.cameras.end()
+                               ? &*original_camera : nullptr;
+    if (state.calibration_preview.Channel() == channel)
+      state.calibration_preview.DrawCalibrationPreview(preview_frame, source_camera);
     else ImGui::TextDisabled("The selected camera image is unavailable.");
   }
   ImGui::PopID();
