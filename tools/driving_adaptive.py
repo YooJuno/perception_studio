@@ -49,7 +49,10 @@ class AdaptiveSceneTracker:
         self.router = SparseRouter(load_router(provenance=self.provenance))
         self.weights = load_weights()
         self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps,
-                                                vehicle_appearance=vehicle_appearance))
+                                                vehicle_appearance=vehicle_appearance,
+                                                clip_pedestrian_bearings=not offline))
+        if self.tracker.policy.clip_pedestrian_bearings:
+            self.provenance["clip_pedestrian_bearings"] = True
         if vehicle_appearance:
             self.provenance.update(fusion_vehicle_links.provenance())
         self.offline = offline

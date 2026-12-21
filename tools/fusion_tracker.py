@@ -43,6 +43,7 @@ class TrackerPolicy:
     pedestrian_motion: bool = False
     young_vehicle_recovery: bool = False
     vehicle_appearance: bool = False
+    clip_pedestrian_bearings: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -50,16 +51,17 @@ class TrackerPolicy:
                   (.5, self.camera_scale, 5.), (.1, self.weak_score, .35))
         if any(type(flag) is not bool for flag in
                (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
-                self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance)):
+                self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance,
+                self.clip_pedestrian_bearings)):
             raise ValueError("Tracker feature flags must be boolean")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
 
-def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False):
+def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedestrian_bearings=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
-                         vehicle_appearance=vehicle_appearance)
+                         vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings)
 
 
 def vehicle_axis(box):
@@ -195,7 +197,7 @@ class CuboidTrack:
         remaining = np.eye(5) - gain @ jacobian
         self.cov = remaining @ self.cov @ remaining.T + gain @ noise @ gain.T
 
-    def observe_camera(self, projection, footprint, match):
+    def observe_camera(self, projection, footprint, match, image_size=None):
         # Update observable directions only. A pixel measurement cannot determine range.
         uvw = projection @ np.r_[self.state[:3], 1.]
         if uvw[2] <= .1:
@@ -204,8 +206,19 @@ class CuboidTrack:
         jac[:, :3] = (projection[:2, :3] - np.outer(uvw[:2] / uvw[2], projection[2, :3])) / uvw[2]
         residual = center(match["bounds"]) - center(footprint)
         scale = np.maximum(5., (footprint[2:] - footprint[:2]) * .18)
+        if self.pedestrian and self.policy.clip_pedestrian_bearings and image_size is not None:
+            bounds = np.asarray(match["bounds"])
+            # A clipped edge can drag the 2D box center. Keep the bearing only on axes
+            # where both the projected and detected extents fit in the image.
+            visible = ((np.minimum(footprint[:2], bounds[:2]) > 2.) &
+                       (np.maximum(footprint[2:], bounds[2:]) < np.asarray(image_size) - 2.))
+            if not visible.all():
+                if not visible.any():
+                    return False
+                residual, jac, scale = residual[visible], jac[visible], scale[visible]
         noise = np.diag((scale * self.policy.camera_scale)**2 / max(.1, match["score"]))
-        if residual @ np.linalg.solve(jac @ self.cov @ jac.T + noise, residual) > 9.21:
+        cutoff = 6.63 if len(residual) == 1 else 9.21  # 99% chi-square gate
+        if residual @ np.linalg.solve(jac @ self.cov @ jac.T + noise, residual) > cutoff:
             return False
         self.update(residual, jac, noise)
         if self.evidence:
@@ -295,7 +308,7 @@ class FusionTracker:
         matches = (match_view(boxes, view, footprints, [[i] for i in range(len(boxes))])
                    if self.policy.global_assignment else associate(boxes, view, view["detections"], footprints))
         for i, hit in matches.items():
-            if active[i].observe_camera(projection, footprints[i], hit):
+            if active[i].observe_camera(projection, footprints[i], hit, camera["image_size"]):
                 self.camera_updates += 1
 
     def associate_lidar(self, indices, boxes, weak=False, dormant=False):

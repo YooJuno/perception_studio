@@ -123,13 +123,15 @@ nuScenes Mini 공식 검증용 `scene-0103`, `scene-0916`에 같은 구간을 �
 
 결과의 **additional pedestrian observations**에서 프레임을 누르면 기본 검출, 추가 복구 검출, 기준 라벨을 같은 화면에서 볼 수 있다. **Scene totals**의 **Ground recovery** 행에서는 추적 결과를 비교한다. 새 오검출 및 ID 변경은 **Failure review → Ground recovery**에서 연다.
 
-Mini 검증용 두 씬 81프레임의 30m 이내 승용차·보행자 합계에서 미검출은 979건에서 966건으로 줄었다. 복구한 13건은 모두 보행자 프레임 관측이다. 오검출은 79건에서 82건으로 늘었고 ID 변경은 36건으로 같았다.
+지면 복구 도입 시 Mini 검증용 두 씬 81프레임의 30m 이내 승용차·보행자 합계에서 미검출은 979건에서 966건으로 줄었다. 복구한 13건은 모두 보행자 프레임 관측이다. 오검출은 79건에서 82건으로 늘었고 ID 변경은 36건으로 같았다.
 
-같은 씬의 공식 `mini_val` 평가에서는 전체 범주 mAP가 15.94%에서 16.04%로 올랐다. AMOTA는 32.13%에서 32.08%로, 공식 ID 변경은 33건에서 35건으로 바뀌었다. **Compare ground recovery**를 켜면 이 검출과 추적 결과를 함께 확인할 수 있다.
+같은 씬의 공식 `mini_val` 평가에서는 전체 범주 mAP가 15.94%에서 16.04%로 올랐다. AMOTA는 32.13%에서 32.08%로, 공식 ID 변경은 33건에서 35건으로 바뀌었다. 당시 추적 설정은 CLI의 `--tracker-config tools/fusion_motion_mini.json`으로 재현할 수 있다.
 
 ## 차량 방향과 카메라 관측을 사용한 추적
 
 **Adaptive 3D → Tracker**에서 **Motion-aware**를 선택하면 차량 방향을 반영한 초기 속도 공분산, 카메라별 일대일 최적 할당, 시간에 따른 트랙 신뢰도 갱신을 함께 사용한다. **Baseline**은 이전 결과 재현용이다. 한 번의 A/B 실행에서는 LiDAR 단독, 정상 융합, 각 장애 조건에 같은 추적 설정을 사용한다. 앱으로 가져온 v1.0-mini 녹화는 **Mini tuned**로 열린다. 다른 녹화의 Adaptive 3D에서는 Motion-aware, 외부 예측을 읽는 Paired 3D에서는 Baseline이 기본이다. 명령행에서는 `--tracker-preset motion` 또는 `--tracker-preset baseline`으로 선택한다. `--tracker-config`와 함께 사용할 수 없다. 결과의 `tracker_policy`에 실제 적용값이 남는다.
+
+카메라 가장자리에서 보행자 박스가 잘리면 잘린 축의 영상 중심을 위치 갱신에서 제외한다. 현재 프레임까지 쓰는 Mini 추적은 예측 박스와 검출 박스가 모두 영상 안에 들어온 축의 관측을 사용한다. 다섯 씬의 같은 검출로 비교했을 때 `scene-0916`의 정상 재생과 LiDAR 누락 재생에서 보행자 ID 변경이 각각 11건에서 9건으로 줄었다. 나머지 네 씬의 ID 변경은 같았다. `scene-0916` 보행자 IDF1은 정상 재생에서 64.21% → 64.64%, LiDAR 누락 재생에서 64.52% → 64.19%였다.
 
 **Vehicle re-ID (Mini)**는 가림 뒤 나타난 차량의 ID를 다시 찾는 실험 옵션이다. **Driving → Perception**의 **Vehicle re-ID (Mini)** 또는 **Sensor fault A/B**의 **Mini + vehicle re-ID**에서 켠다. CLI에서는 장애 평가 시 `--tracker-preset mini-vehicle`, 일반 주행 비교 시 `--model adaptive_mini --model adaptive_vehicle_mini`를 쓴다.
 

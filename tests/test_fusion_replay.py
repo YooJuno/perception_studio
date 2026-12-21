@@ -12,7 +12,7 @@ from tools import fusion_replay as replay
 from tools.fusion_evaluation import collect
 from tools.fusion_inputs import paired_boxes, scan_progress
 from tools.fusion_scores import rescore, FEATURES
-from tools.fusion_tracker import FusionTracker
+from tools.fusion_tracker import CuboidTrack, FusionTracker
 from tools.fusion_vehicle_links import Crop, vehicle_crops
 from test_sensor_fault_ab import recording, CAMERA_TRANSFORM, DETECTION
 
@@ -87,6 +87,12 @@ class FusionReplayTests(unittest.TestCase):
         self.assertEqual(name, "mini")
         self.assertTrue(tuned.axial_velocity_prior and tuned.temporal_evidence and tuned.global_assignment)
         self.assertTrue(tuned.young_vehicle_recovery)
+        self.assertTrue(tuned.clip_pedestrian_bearings)
+        args.tracker_preset = "mini-offline"
+        self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
+        args.tracker_preset, args.lidar_json = "mini", Path("lidar.json")
+        self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
+        args.lidar_json = None
         self.assertGreater(tuned.heading_cost, 0.)
         args.tracker_preset = "baseline"
         self.assertEqual(replay.tracker_settings(args), ("baseline", replay.TrackerPolicy()))
@@ -129,6 +135,24 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tracker.lidar(2_000_000_000, [], [])[0]["coasting"])
         self.assertFalse(tracker.lidar(2_500_000_000, [], []))
         self.assertNotEqual(tracker.lidar(3_500_000_000, [car()], [])[0]["id"], identity)
+
+    def test_clipped_pedestrian_measurement_keeps_only_visible_bearing(self):
+        projection = np.array([[500., 0., 0., 0.], [0., 500., 0., 0.], [0., 0., 0., 10.]])
+        footprint = np.array([0., 20., 60., 80.])
+        hit = dict(bounds=[0., 26., 44., 86.], score=.95, iou=.6)
+        pedestrian = dict(car(), class_name="pedestrian")
+        policy = replay.TrackerPolicy(clip_pedestrian_bearings=True)
+        track = CuboidTrack("pedestrian", pedestrian, 0, policy)
+        initial = track.state.copy()
+        self.assertTrue(track.observe_camera(projection, footprint, hit, (200, 150)))
+        self.assertEqual(track.state[0], initial[0])
+        self.assertGreater(track.state[1], initial[1])
+        both_clipped = dict(hit, bounds=[0., 26., 44., 150.])
+        self.assertFalse(track.observe_camera(projection, footprint, both_clipped, (200, 150)))
+
+        vehicle = CuboidTrack("car", car(), 0, policy)
+        self.assertTrue(vehicle.observe_camera(projection, footprint, hit, (200, 150)))
+        self.assertLess(vehicle.state[0], initial[0])
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:
