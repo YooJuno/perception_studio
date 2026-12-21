@@ -150,6 +150,39 @@ class FusionReplayTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "single-scan"):
                 replay.replay(frames, truth, streams, weights, settings, "lidar_dropout", offline=True)
 
+    def test_reacquisition_uses_shared_measured_tracks_and_elapsed_capture_time(self):
+        seconds = (0., .5, 1., 1.7, 2.4, 3., 3.1, 3.5)
+        frames = [dict(timestamp_ns=round(t * 1.e9), world_from_ego=np.eye(4)) for t in seconds]
+        coords = dict(same=3., changed=7., missing=11., left=15., coast_only=19.)
+        truth = [[dict(id=name, kind="car", xy=[x, 0.]) for name, x in coords.items()
+                  if name != "left" or i < 2] for i in range(len(frames))]
+
+        def scan(*tracks):
+            return dict(tracks=[dict(car(coords[target]), id=identity, coasting=coast)
+                                for target, identity, coast in tracks])
+
+        normal = [scan()] * len(frames)
+        fault = normal.copy()
+        normal[0] = scan(*[(target, target, False) for target in coords])
+        normal[2] = scan(("same", "same", False), ("changed", "changed", False), ("missing", "missing", False))
+        fault[0] = scan(*[(target, "b-" + target, target == "coast_only") for target in coords])
+        fault[2] = scan(("same", "b-same", False), ("changed", "b-changed", True))
+        fault[3] = scan(("changed", "new", False))
+        fault[6] = scan(("missing", "b-missing", False))  # Past the two-second cutoff
+        result = replay.track_reacquisition(frames, truth, normal, fault, first=2, count=1)
+        self.assertEqual((result["anchor_frame"], result["first_restored_frame"], result["last_frame"]), (1, 3, 6))
+        self.assertTrue(result["complete_window"])
+        self.assertEqual(result["excluded_not_visible"], 1)
+        self.assertEqual(result["counts"]["normal"], dict(same_id=3, new_id=0, missing=0))
+        self.assertEqual(result["counts"]["lidar_dropout"], dict(same_id=1, new_id=1, missing=1))
+        changed = next(row for row in result["objects"] if row["target"] == "changed")
+        self.assertEqual(changed["lidar_dropout"],
+                         dict(previous_id="b-changed", outcome="new_id", id="new", frame=4, latency_ms=700.))
+        self.assertEqual(replay.track_reacquisition(frames, truth, normal, fault, 1, 1)["status"], "no_anchor")
+        self.assertEqual(replay.track_reacquisition(frames, truth, normal, fault, 8, 1)["status"], "no_return")
+        self.assertFalse(replay.track_reacquisition(frames[:4], truth[:4], normal[:4], fault[:4], 2, 1)
+                         ["complete_window"])
+
     def test_recent_lidar_box_recovers_id_after_an_inaccurate_initial_velocity(self):
         policy = replay.TrackerPolicy(axial_velocity_prior=True, young_vehicle_recovery=True)
         tracker = FusionTracker(policy)

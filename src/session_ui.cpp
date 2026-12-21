@@ -1027,7 +1027,7 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
       {"OccTrack360", "Review labeled occupancy, LiDAR and instance tracks", available, OpenOccTrack360},
     }},
     {"Testing & review", {
-      {"Sensor fault A/B", "Compare camera dropout, yaw and delay against normal fusion on a labeled nuScenes scene",
+      {"Sensor fault A/B", "Compare missing sensors, camera misalignment and delays on a labeled nuScenes scene",
         data_available && frame && CanRunSensorFaultAB(*active_session, active_frame),
         [] { OpenSensorFaultAB(active_session, active_frame); }, "Open a labeled nuScenes recording in Driving, then choose Perception."},
       {"Failure review", "Review missed detections, false positives, track gaps and ID changes",

@@ -199,6 +199,79 @@ void ViewTracks(const char* mode, const char* label, std::size_t position, const
                          root / (nominal ? "lidar" : recovered ? "yaw" : "normal"), focus, yaw);
 }
 
+void DrawReacquisition(const Json& totals)
+{
+  const auto fault = totals.find("lidar_dropout");
+  if (fault == totals.end()) return;
+  const auto result = fault->find("track_reacquisition");
+  if (result == fault->end()) return;
+  ImGui::SeparatorText("Track reacquisition");
+  const auto status = result->at("status").get<std::string>();
+  if (status != "scored") {
+    ImGui::TextDisabled("%s", status == "no_anchor" ? "The outage starts on the first frame."
+                                                      : "LiDAR does not return within this scene.");
+    return;
+  }
+  const auto& objects = result->at("objects");
+  const auto window_seconds = result->at("window_ms").get<double>() / 1000.;
+  ImGui::Text("%zu labeled objects · LiDAR returns at frame %d · %.1f s window", objects.size(),
+              result->at("first_restored_frame").get<int>(), window_seconds);
+  if (!result->at("complete_window").get<bool>())
+    ImGui::TextDisabled("The scene ends before the recovery window closes.");
+  ImGui::TextDisabled("Both runs measured these objects before the outage. Predicted positions are excluded.");
+  if (ImGui::BeginTable("##ReacquisitionSummary", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+    for (const char* column : {"Input", "Same ID", "New ID", "Missing"}) ImGui::TableSetupColumn(column);
+    ImGui::TableHeadersRow();
+    const auto& counts = result->at("counts");
+    for (const char* mode : {"normal", "lidar_dropout"}) {
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(std::string_view(mode) == "normal" ? "Fusion" : "LiDAR dropout");
+      for (const char* key : {"same_id", "new_id", "missing"}) {
+        ImGui::TableNextColumn();
+        ImGui::Text("%zu", counts.at(mode).at(key).get<std::size_t>());
+      }
+    }
+    ImGui::EndTable();
+  }
+  if (objects.empty() || !ImGui::CollapsingHeader("Object reacquisition details")) return;
+  if (!ImGui::BeginTable("##ReacquisitionObjects", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp))
+    return;
+  for (const char* column : {"Object", "Fusion", "LiDAR dropout", "Frame"}) ImGui::TableSetupColumn(column);
+  ImGui::TableHeadersRow();
+  for (const auto& object : objects) {
+    const auto& target = object.at("target").get_ref<const std::string&>();
+    const auto& category = object.at("category").get_ref<const std::string&>();
+    ImGui::PushID(target.c_str());
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(category == "person" ? "Pedestrian" : "Car");
+    ImGui::SetItemTooltip("%s", target.c_str());
+    for (const char* mode : {"normal", "lidar_dropout"}) {
+      ImGui::TableNextColumn();
+      const auto& event = object.at(mode);
+      const auto outcome = event.at("outcome").get<std::string>();
+      if (outcome == "missing") ImGui::TextDisabled("Missing");
+      else {
+        ImGui::Text("%s · %.2f s", outcome == "same_id" ? "Same ID" : "New ID",
+                    event.at("latency_ms").get<double>() / 1000.);
+        ImGui::SetItemTooltip("%s → %s", event.at("previous_id").get_ref<const std::string&>().c_str(),
+                              event.at("id").get_ref<const std::string&>().c_str());
+      }
+    }
+    ImGui::TableNextColumn();
+    const auto frame = object.at("lidar_dropout").value("frame", object.at("first_reference_frame").get<int>());
+    if (ImGui::SmallButton(std::to_string(frame).c_str())) {
+      try {
+        const auto root = dialog.report.parent_path();
+        OpenFailureCameraLidar(dialog.session, dialog.indices.at(frame - 1), root / "lidar_dropout", true, {}, {},
+                               "A: Fusion    B: LiDAR dropout    ·    Recorded LiDAR shown for reference",
+                               root / "normal", target, {}, FailurePreviewFocus::Reference);
+      } catch (const std::exception& error) { dialog.error = error.what(); }
+    }
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+}
+
 void DrawRegressionTimeline()
 {
   using Counts = std::map<std::string, SensorFaultCounts>;
@@ -667,6 +740,7 @@ void DrawResults()
     ImGui::TextWrapped("Review compares fusion with LiDAR, then each fault with fusion. p95 excludes inference.");
   }
   const auto count = dialog.result.at("cases").size();
+  if (tracked) DrawReacquisition(totals);
   if (tracked) DrawYawRecovery(totals);
   if (tracked) DrawAlignment(totals);
   if (tracked) DrawVelocityReview(totals);

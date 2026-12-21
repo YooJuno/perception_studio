@@ -62,6 +62,7 @@ WAIT_NS = 100_000_000
 ANGLE_LIMIT_DEG = 1.
 METRICS = ("missed", "false_positive", "id_switch", "track_gap")
 FAULTS = ("dropout", "yaw", "delay")
+REACQUISITION_NS = 2_000_000_000
 
 
 def camera_events(frame, mode, channel, angle, delay_ms):
@@ -138,6 +139,58 @@ class SceneMetrics:
         scores = dict(missed=missed, false_positive=false, id_switch=switches, track_gap=recovered)
         self.totals.update({name: len(events) for name, events in scores.items()})
         return scores
+
+
+def track_reacquisition(frames, truth, normal, fault, first, count):
+    """Compare first measured track IDs on the same labeled objects after LiDAR returns."""
+    anchor = first - 2
+    restored = first + count - 1
+    if anchor < 0 or restored >= len(frames):
+        return dict(status="no_anchor" if anchor < 0 else "no_return")
+
+    def measured(index, rows):
+        tracks = local_objects([box for box in rows[index]["tracks"] if not box["coasting"]], frames[index])
+        targets = truth[index]
+        _, _, pairs = match_centers(targets, tracks)
+        return {targets[i]["id"]: tracks[j]["id"] for i, j in pairs}
+
+    modes = {"normal": normal, "lidar_dropout": fault}
+    before = {mode: measured(anchor, rows) for mode, rows in modes.items()}
+    common = before["normal"].keys() & before["lidar_dropout"].keys()
+    categories = {target["id"]: target["kind"] for target in truth[anchor]}
+    start = frames[restored]["timestamp_ns"]
+    end = start + REACQUISITION_NS
+    counts = {mode: dict(same_id=0, new_id=0, missing=0) for mode in modes}
+    references, found = {}, {mode: {} for mode in modes}
+    last = restored
+    for i in range(restored, len(frames)):
+        stamp = frames[i]["timestamp_ns"]
+        if stamp > end:
+            break
+        last = i
+        for target in truth[i]:
+            if target["id"] in common:
+                references.setdefault(target["id"], i + 1)
+        for mode, rows in modes.items():
+            for target, identity in measured(i, rows).items():
+                if target in common and target not in found[mode]:
+                    outcome = "same_id" if identity == before[mode][target] else "new_id"
+                    found[mode][target] = dict(outcome=outcome, id=identity, frame=i + 1,
+                                               latency_ms=(stamp - start) / 1_000_000)
+    objects = []
+    for target, frame in sorted(references.items()):
+        item = dict(target=target, category=categories[target], first_reference_frame=frame)
+        for mode in modes:
+            result = found[mode].get(target, {"outcome": "missing"})
+            item[mode] = dict(previous_id=before[mode][target], **result)
+            counts[mode][result["outcome"]] += 1
+        objects.append(item)
+    order = {"new_id": 0, "missing": 1, "same_id": 2}
+    objects.sort(key=lambda row: order[row["lidar_dropout"]["outcome"]])
+    return dict(status="scored", anchor_frame=anchor + 1, first_restored_frame=restored + 1,
+                last_frame=last + 1, window_ms=REACQUISITION_NS // 1_000_000,
+                complete_window=frames[-1]["timestamp_ns"] >= end,
+                excluded_not_visible=len(common) - len(references), counts=counts, objects=objects)
 
 
 def compare_events(frame, mode, baseline, actual, transitions):
@@ -404,6 +457,10 @@ def evaluate(frames, truth, streams, weights, settings, folder, model, policy=Tr
             for frame, row in zip(frames, rows, strict=True):
                 save_tracks(folder / "recovered", frame, row["tracks"], model + " + yaw recovery")
             runs["recovered"], totals["recovered"] = rows, recovered
+    if lidar_dropout:
+        _, first, count, _, _ = settings
+        totals["lidar_dropout"]["track_reacquisition"] = track_reacquisition(
+            frames, truth, runs["normal"], runs["lidar_dropout"], first, count)
     records = []
     for i, frame in enumerate(frames):
         records.append(dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"],
