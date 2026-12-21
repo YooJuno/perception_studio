@@ -414,7 +414,8 @@ def run(args):
     pedestrian_detail = args.camera_model == "detail_mini"
     two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
     offline = two_sweeps or args.camera_model == "offline_mini"
-    adaptive = offline or args.camera_model == "adaptive_mini"
+    vehicle_appearance = args.camera_model == "adaptive_vehicle_mini"
+    adaptive = offline or vehicle_appearance or args.camera_model == "adaptive_mini"
     frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
     segmenter = camera_silhouette if args.camera_model == "yolox_mask_frustum" else None
     buffered = []
@@ -456,7 +457,7 @@ def run(args):
             detail = CropPredictor(args.inference_cache, camera_key["weights_sha256"],
                                    progress=lambda n: print(f"Pedestrian crops · {n}", flush=True))
         tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline,
-                                       two_sweeps=two_sweeps, detail=detail)
+                                       two_sweeps=two_sweeps, detail=detail, vehicle_appearance=vehicle_appearance)
     else:
         tracker = SceneTracker(frames[0]["timestamp_ns"])
     try:
@@ -536,6 +537,7 @@ def run(args):
                                                       camera_score=None if adaptive else CAMERA_SCORE,
                                                       frustum_segmentation="grabcut" if segmenter is not None else None,
                                                       offline_refinement=refinement,
+                                                      vehicle_links=tracker.tracker.vehicle_memory.recovered if vehicle_appearance else None,
                                                       fusion_provenance=tracker.provenance if adaptive else None))
     finally:
         lidar.close()
@@ -550,7 +552,7 @@ if __name__ == "__main__":
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
     parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
-                                                   "transfusion_yolox_s", "adaptive_mini", "offline_mini",
+                                                   "transfusion_yolox_s", "adaptive_mini", "adaptive_vehicle_mini", "offline_mini",
                                                    "two_sweep_mini", "detail_mini"), default="yolox_s")
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)

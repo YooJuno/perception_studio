@@ -5,6 +5,7 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from tools import fusion_replay as replay
@@ -12,6 +13,7 @@ from tools.fusion_evaluation import collect
 from tools.fusion_inputs import paired_boxes, scan_progress
 from tools.fusion_scores import rescore, FEATURES
 from tools.fusion_tracker import FusionTracker
+from tools.fusion_vehicle_links import Crop, vehicle_crops
 from test_sensor_fault_ab import recording, CAMERA_TRANSFORM, DETECTION
 
 
@@ -171,6 +173,54 @@ class FusionReplayTests(unittest.TestCase):
         other = tracker.lidar(5_500_000_000, [car(20.)], [])[0]
         self.assertNotEqual(other["id"], initial)
         self.assertEqual(tracker.lidar(6_000_000_000, [car(20.)], [])[0]["id"], other["id"])
+
+    def test_vehicle_memory_needs_a_unique_match_with_image_and_lidar_evidence(self):
+        def view(path, channel="CAM_FRONT"):
+            return {channel: Crop(path, (20., 20., 80., 60.), (100, 80))}
+
+        with tempfile.TemporaryDirectory() as folder:
+            red = Path(folder) / "red.png"
+            blue = Path(folder) / "blue.png"
+            for file, color in ((red, (10, 18, 210)), (blue, (215, 20, 10))):
+                image = np.full((80, 100, 3), color, dtype=np.uint8)
+                self.assertTrue(cv2.imwrite(str(file), image))
+            policy = replay.mini_policy(vehicle_appearance=True)
+            cases = [
+                ([car(10.2)], {"car": view(red)}, True),
+                ([car(10.2)], {"car": view(blue)}, False),
+                ([car(10.2)], {"car": view(red, "CAM_BACK")}, False),
+                ([car(10.2)], {}, False),
+                ([car(19.)], {"car": view(red)}, False),
+                ([car(10.2), dict(car(10.6), id="other")], {"car": view(red), "other": view(red)}, False),
+            ]
+            for candidates, views, expected in cases:
+                with self.subTest(candidates=candidates, views=views):
+                    tracker = FusionTracker(policy)
+                    identity = tracker.lidar(0, [car()], [], vehicle_views={"car": view(red)})[0]["id"]
+                    for stamp in (500_000_000, 1_000_000_000):
+                        tracker.lidar(stamp, [car()], [], vehicle_views={"car": view(red)})
+                    self.assertEqual(tracker.lidar(3_000_000_000, [], []), [])
+                    result = tracker.lidar(5_200_000_000, candidates, [], vehicle_views=views)
+                    restored = [row for row in result if row["id"] == identity]
+                    self.assertEqual(bool(restored), expected)
+                    if restored:
+                        self.assertEqual(restored[0]["vehicle_relink"]["camera"], "CAM_FRONT")
+                        self.assertAlmostEqual(restored[0]["vehicle_relink"]["gap_s"], 4.2)
+                        follow = tracker.lidar(5_700_000_000, [car(10.25)], [], vehicle_views={"car": view(red)})
+                        self.assertEqual(follow[0]["id"], identity)
+                        self.assertNotIn("vehicle_relink", follow[0])
+                    self.assertEqual(tracker.vehicle_memory.recovered, int(expected))
+
+    def test_vehicle_gallery_excludes_missing_cameras_and_obscured_crops(self):
+        hit = dict(camera="CAM_FRONT", bounds=[35., 30., 87., 68.], score=.8, iou=.7)
+        box = dict(car(), camera_evidence=[hit])
+        view = dict(camera_id="CAM_FRONT", image="capture.png", image_size=[160, 120],
+                    detections=[dict(class_name="car", confidence=.8, bbox_xyxy=hit["bounds"])])
+        self.assertEqual(set(vehicle_crops([box], [view])["car"]), {"CAM_FRONT"})
+        self.assertEqual(vehicle_crops([box], []), {})
+        overlapping = dict(class_name="car", confidence=.8, bbox_xyxy=[55., 37., 86., 68.])
+        self.assertEqual(vehicle_crops([box], [dict(view, detections=[*view["detections"], overlapping])]), {})
+        self.assertEqual(vehicle_crops([dict(box, frustum=True)], [view]), {})
 
     def test_camera_score_requires_visibility(self):
         weights = np.zeros(len(FEATURES))

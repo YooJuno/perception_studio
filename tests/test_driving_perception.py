@@ -10,7 +10,7 @@ import numpy as np
 from tools.a2d2_recording import can_signals, ego_poses
 from tools.driving_benchmark import summarize, verify_suite
 from tools.driving_classes import reference_class
-from tools.driving_evaluation import frustum_regressions, gather
+from tools.driving_evaluation import gather, model_regressions
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
@@ -155,7 +155,7 @@ class DrivingPerceptionTests(unittest.TestCase):
                    extras=[dict(id=2, kind="car", xy=[0., 0.])])
         new = dict(missed={"lost": "car"}, matches={"recovered": 30}, switched={"same": 60, "changed": 41},
                    extras=[dict(id=22, kind="car", xy=[.1, 0.]), dict(id=32, kind="car", xy=[8., 0.])])
-        self.assertEqual(frustum_regressions([dict(index=17)], {0: old}, {0: new}), [
+        self.assertEqual(model_regressions([dict(index=17)], {0: old}, {0: new}), [
             dict(frame_index=17, kind="false_positive", track_id=32),
             dict(frame_index=17, kind="missed", reference_id="lost", baseline_track_id=10),
             dict(frame_index=17, kind="switch", reference_id="changed", track_id=41)])

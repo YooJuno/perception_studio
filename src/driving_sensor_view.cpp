@@ -1184,6 +1184,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                             "The triangle in the top view indicates the estimated front, even when reversing.",
                             review.correction, review.observed);
     }
+    if (object.vehicle_relink) {
+      const auto& link = *object.vehicle_relink;
+      ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  %.2f appearance", link.gap, link.similarity);
+      ImGui::SetItemTooltip("%s · new LiDAR box %.2f m from the predicted position", link.channel.c_str(), link.residual);
+    }
     if (object.vehicle_review) {
       const auto& review = *object.vehicle_review;
       ImGui::TextDisabled("Car to truck  ·  %zu/%zu scans", review.support, review.observed);

@@ -16,6 +16,7 @@ if __package__:
     from .fusion_scores import load_weights, rescore, WEIGHTS
     from .fusion_tracker import FusionTracker, mini_policy, transform_box
     from .fusion_visibility import SweepVisibility
+    from . import fusion_vehicle_links
     from .perception_data import rotation_xyzw
 else:
     import fusion_gaps
@@ -33,6 +34,7 @@ else:
     from fusion_scores import load_weights, rescore, WEIGHTS
     from fusion_tracker import FusionTracker, mini_policy, transform_box
     from fusion_visibility import SweepVisibility
+    import fusion_vehicle_links
     from perception_data import rotation_xyzw
 
 
@@ -41,12 +43,15 @@ def compact_covariance(matrix):
 
 
 class AdaptiveSceneTracker:
-    def __init__(self, camera_sha256, *, offline=False, two_sweeps=False, detail=None):
+    def __init__(self, camera_sha256, *, offline=False, two_sweeps=False, detail=None, vehicle_appearance=False):
         self.provenance = dict(yolox_sha256=camera_sha256, score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest(),
                                routing_sha256=sha256(ROUTING_MODEL.read_bytes()).hexdigest())
         self.router = SparseRouter(load_router(provenance=self.provenance))
         self.weights = load_weights()
-        self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps))
+        self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps,
+                                                vehicle_appearance=vehicle_appearance))
+        if vehicle_appearance:
+            self.provenance.update(fusion_vehicle_links.provenance())
         self.offline = offline
         self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
         self.detail = None
@@ -111,7 +116,8 @@ class AdaptiveSceneTracker:
             if self.detail is not None:
                 self.detail.observe(candidates, boxes, paired or [], views, ego, points)
             candidates = self.guard.filter(stamp, candidates, views, world, ego)
-        tracked, _ = self.tracker.scan(stamp, candidates, world)
+        crops = fusion_vehicle_links.vehicle_crops(candidates, views) if self.tracker.vehicle_memory is not None else None
+        tracked, _ = self.tracker.scan(stamp, candidates, world, vehicle_views=crops)
         if self.guard is not None:
             self.surface.observe(stamp, tracked, world, ego, views, points)
             self.views.append(views)

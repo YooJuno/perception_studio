@@ -5,7 +5,7 @@
 #include <memory>
 
 namespace perception {
-enum class SensorFaultPreset { Auto, MiniOffline, TwoSweep, Detail };
+enum class SensorFaultPreset { Auto, MiniOffline, TwoSweep, Detail, MiniVehicle };
 bool CanRunSensorFaultAB(const PreparedSession& session, std::size_t frame);
 void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size_t frame,
                        SensorFaultPreset preset = SensorFaultPreset::Auto);

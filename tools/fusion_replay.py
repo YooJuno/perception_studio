@@ -25,6 +25,7 @@ if __package__:
     from .sensor_fault_ab import fault_frame, read_scene, regression_case, validate_fault
     from .surround_observations import detect_frames
     from .fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
+    from . import fusion_vehicle_links
     from .perception_data import validate_scene
     from .processing_queue import write_json
     from .research_results import scene_payload
@@ -51,6 +52,7 @@ else:
     from sensor_fault_ab import fault_frame, read_scene, regression_case, validate_fault
     from surround_observations import detect_frames
     from fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
+    import fusion_vehicle_links
     from perception_data import validate_scene
     from processing_queue import write_json
     from research_results import scene_payload
@@ -226,7 +228,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             ego_xy = np.linalg.solve(world, frame["world_from_ego"])[:2, 3]
             boxes, source = proposals(mode, streams["lidar"][i], cameras, weights, paired, degraded, ego_xy,
                                       global_assignment=policy.global_assignment,
-                                      include_evidence=zoom is not None)
+                                      include_evidence=zoom is not None or policy.vehicle_appearance)
             if recovery and source == "adaptive":
                 boxes = recover(frame, boxes, cameras, ego_xy, points=points, router=router)
             if "sweeps" in streams and mode != "confirmed":
@@ -236,7 +238,9 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             if guard is not None:
                 boxes = guard.filter(stamp, boxes, cameras, world, ego_xy)
             features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
-            tracks, strong = tracker.scan(stamp, boxes, world, allow_weak=mode != "confirmed", features=features)
+            crops = fusion_vehicle_links.vehicle_crops(boxes, cameras) if policy.vehicle_appearance else None
+            tracks, strong = tracker.scan(stamp, boxes, world, allow_weak=mode != "confirmed", features=features,
+                                          vehicle_views=crops)
             if surface is not None:
                 surface.observe(stamp, tracks, world, ego_xy, cameras, points)
                 temporal.observe(stamp, tracker.live)
@@ -292,6 +296,7 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                         sparse_candidates=router.considered if router is not None else 0,
                         sparse_accepted=router.accepted if router is not None else 0,
                         appearance_links=tracker.memory.recovered if tracker.memory is not None else 0,
+                        vehicle_appearance_links=tracker.vehicle_memory.recovered if tracker.vehicle_memory is not None else 0,
                         lidar_frames=sum(row["source"] == "lidar" for row in output),
                         replay_p95_ms=float(np.percentile(times, 95)))
 
@@ -401,9 +406,9 @@ def tracker_settings(args):
         return "custom", TrackerPolicy(**json.loads(path.read_text()))
     if preset is None:
         preset = "baseline" if args.lidar_json or args.fusion_json else "motion"
-    if preset in ("mini", "mini-offline"):
+    if preset in ("mini", "mini-offline", "mini-vehicle"):
         motion = preset == "mini-offline" and getattr(args, "previous_sweep", False)
-        return preset, mini_policy(pedestrian_motion=motion)
+        return preset, mini_policy(pedestrian_motion=motion, vehicle_appearance=preset == "mini-vehicle")
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")
@@ -437,6 +442,8 @@ def run(args):
     routing = None
     if recovery and (args.lidar_json or args.fusion_json):
         raise ValueError("Camera-guided recovery requires native detections")
+    if policy.vehicle_appearance and (args.lidar_json or args.fusion_json):
+        raise ValueError("Vehicle re-ID needs native detections with matched camera crops")
     cache = args.cache.resolve()
     cache.mkdir(parents=True, exist_ok=True)
     if args.lidar_json or args.fusion_json:
@@ -465,6 +472,8 @@ def run(args):
                           detector_p95_ms=float(np.percentile(native["detector_ms"], 95)),
                           score_model_sha256=sha256(WEIGHTS.read_bytes()).hexdigest())
     provenance["tracker_sha256"] = sha256(Path(__file__).with_name("fusion_tracker.py").read_bytes()).hexdigest()
+    if policy.vehicle_appearance:
+        provenance.update(fusion_vehicle_links.provenance())
     if two_sweeps:
         streams["sweeps"] = sweeps
         provenance["scan_pairs"] = scan_pairs
@@ -486,6 +495,8 @@ def run(args):
         provenance["refinement_sha256"] = sha256(Path(__file__).with_name("fusion_offline.py").read_bytes()).hexdigest()
     elif preset == "mini":
         model += " (Mini tuned)"
+    elif preset == "mini-vehicle":
+        model += " (Mini + vehicle re-ID)"
     cv2.setNumThreads(4)
     with install_lock(cache / ".lock", wait=True):
         provenance["yolox_sha256"] = detect_frames(cache, frames)
@@ -518,6 +529,9 @@ def run(args):
             provenance["detail_inference"] = detail.stats()
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
+        reported_policy = asdict(policy)
+        if not policy.vehicle_appearance:
+            del reported_policy["vehicle_appearance"]
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),
                        prepared_sha256=sha256(content).hexdigest(), scene=args.scene, frames=len(frames),
                        camera=args.camera, first_frame=args.first_frame, frame_count=args.frame_count,
@@ -525,7 +539,7 @@ def run(args):
                        angle_limit_deg=ANGLE_LIMIT_DEG, range_m=30., match_distance_m=2.,
                        pipeline="paired" if weights is None else "adaptive", model=model,
                        replay_sha256=sha256((stage / "replay.json").read_bytes()).hexdigest(),
-                       frustum_recovery=recovery, sparse_recovery=sparse, tracker_preset=preset, tracker_policy=asdict(policy),
+                       frustum_recovery=recovery, sparse_recovery=sparse, tracker_preset=preset, tracker_policy=reported_policy,
                        offline_refinement=offline, previous_sweep=two_sweeps, pedestrian_detail=use_detail,
                        provenance=provenance, totals=totals, cases=cases)
         write_json(stage / "summary.json", summary)
@@ -554,7 +568,7 @@ def main():
     parser.add_argument("--recover-frustums", action="store_true",
                         help="Recover missed objects from accepted camera boxes and current LiDAR points")
     tracking = parser.add_mutually_exclusive_group()
-    tracking.add_argument("--tracker-preset", choices=["baseline", "motion", "appearance", "mini", "mini-offline"],
+    tracking.add_argument("--tracker-preset", choices=["baseline", "motion", "appearance", "mini", "mini-offline", "mini-vehicle"],
                           help="Default: motion for native detections, baseline for paired submissions")
     tracking.add_argument("--tracker-config", type=Path, help="Frozen 3D tracker policy JSON")
     for name in ("runner", "python-root", "detector-config", "lidar-json", "fusion-json"):

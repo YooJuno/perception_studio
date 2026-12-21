@@ -92,6 +92,14 @@ scene-0916에서는 6대 중 5대만 보정했다. −0.8°의 끊김은 3건 �
 
 **Adaptive 3D → Tracker**에서 **Motion-aware**를 선택하면 차량 방향을 반영한 초기 속도 공분산, 카메라별 일대일 최적 할당, 시간에 따른 트랙 신뢰도 갱신을 함께 사용한다. **Baseline**은 이전 결과 재현용이다. 한 번의 A/B 실행에서는 LiDAR 단독, 정상 융합, 각 장애 조건에 같은 추적 설정을 사용한다. 앱으로 가져온 v1.0-mini 녹화는 **Mini tuned**로 열린다. 다른 녹화의 Adaptive 3D에서는 Motion-aware, 외부 예측을 읽는 Paired 3D에서는 Baseline이 기본이다. 명령행에서는 `--tracker-preset motion` 또는 `--tracker-preset baseline`으로 선택한다. `--tracker-config`와 함께 사용할 수 없다. 결과의 `tracker_policy`에 실제 적용값이 남는다.
 
+**Vehicle re-ID (Mini)**는 가림 뒤 나타난 차량의 ID를 다시 찾는 실험 옵션이다. **Driving → Perception**의 **Vehicle re-ID (Mini)** 또는 **Sensor fault A/B**의 **Mini + vehicle re-ID**에서 켠다. CLI에서는 장애 평가 시 `--tracker-preset mini-vehicle`, 일반 주행 비교 시 `--model adaptive_mini --model adaptive_vehicle_mini`를 쓴다.
+
+- 기존 운동 기반 연결 뒤 남은 실측 차량 박스에만 적용한다. 1.1–4.8초 동안 LiDAR 관측이 끊긴 트랙 중 위치·높이·크기·방향이 맞는 후보를 확인한다.
+- 같은 카메라의 영상 관측에서 차량 중앙부 HSV 히스토그램을 비교한다. 가려지거나 잘린 박스는 특징을 모으지 않는다. 유사도가 0.85 이상이고 양쪽 차순위보다 0.07 이상 높아야 연결한다. 장애로 제외된 카메라의 영상은 사용하지 않는다. 이미지 조각과 특징은 결과 파일에 저장하지 않는다.
+- **ID recovered**는 재연결이 일어난 측정 프레임에 표시된다. 선택한 트랙에서 공백 길이와 영상 유사도를 읽고, 툴팁에서 카메라와 예측 위치 차이를 확인한다.
+
+`scene-0061`의 같은 차량에 약 4초 길이의 관측 공백 네 개를 각각 넣었을 때, 공백 직후 기존 ID 유지가 0/4에서 2/4로 바뀌었다. 실측 차량 관측을 추적기 입력에서 제외한 시험이며 네 구간은 서로 겹친다. 원본 `scene-0061`, `scene-0796`, `scene-1094`의 119프레임에서는 재연결이 발생하지 않았다. 양쪽의 승용차 30 m 기준 IDF1은 89.11%, ID 변경은 3건이었다.
+
 **Motion + OSNet**은 보행자가 가려진 뒤 다시 등장하는 경우를 위한 실험 옵션이다. 명령행에서는 `--tracker-preset appearance`를 사용한다. 첫 실행에서 [OSNet x0.25 MSMT17 ONNX](https://huggingface.co/anriha/osnet_x0_25_msmt17/blob/1e22b925c70caa5591e9fab3f5540af8484bcad8/osnet_x0_25_msmt17.onnx) 모델 907,169바이트를 받아 SHA-256을 확인한다. 이후에는 로컬 모델을 사용한다. 사람 영상 조각과 512차원 특징은 결과 파일에 쓰지 않는다.
 
 [Does Appearance Help? (2026), III절](https://arxiv.org/html/2606.07233v1)의 2단계 연결과 이동평균 특징을 적용했다. 기존 3D 연결이 끝난 뒤 남은 보행자 검출에만 두 번째 연결을 시도한다. 기존 트랙의 관측 지점과 예측 위치, 높이, 마지막 특징의 경과 시간(최대 5초)을 확인한다. 가장 잘 맞는 카메라의 영상 특징으로 코사인 유사도가 0.70 이상이고 양쪽 차순위와 0.04 이상 차이 날 때만 연결한다. 추출기, 거리 조건, 임계값은 이 앱의 녹화 조건에 맞췄다. 장애로 제외된 카메라와 LiDAR 단독 비교에는 해당 영상 특징을 전달하지 않는다.

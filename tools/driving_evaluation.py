@@ -18,13 +18,15 @@ else:
     from surround_metrics import evaluate, match_centers
 
 
-MODELS = {"detail_mini": "Two-scan + detail (Mini)", "two_sweep_mini": "Two-scan offline (Mini)", "offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint", "nanodet": "NanoDet + CenterPoint",
+MODELS = {"detail_mini": "Two-scan + detail (Mini)", "two_sweep_mini": "Two-scan offline (Mini)", "offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)",
+          "adaptive_vehicle_mini": "Vehicle re-ID (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint", "nanodet": "NanoDet + CenterPoint",
           "yolox_frustum": "Fused + LiDAR frustums", "yolox_mask_frustum": "Fused + masked frustums",
           "transfusion_yolox_s": "YOLOX-s + TransFusion"}
 RANGES_M = (15, 30, 50)
 COUNTS = ("idf1", "switches", "matched", "missed", "false_positives", "median_position_m",
           "identity_tp", "identity_fp", "identity_fn")
 FRUSTUM_MODELS = ("yolox_frustum", "yolox_mask_frustum")
+VEHICLE_LINK_MODELS = ("adaptive_mini", "adaptive_vehicle_mini")
 
 
 def read_json(path):
@@ -177,7 +179,7 @@ def gather(manifest, scene, folders):
                 reference_sha256=digest.hexdigest(), models=details, gate_m=2.0, frames=scored)
 
 
-def frustum_regressions(rows, baseline, modified):
+def model_regressions(rows, baseline, modified):
     changes = []
     for position, row in enumerate(rows):
         a, b = baseline[position], modified[position]
@@ -201,15 +203,18 @@ def frustum_regressions(rows, baseline, modified):
 def scores(data):
     rows = data.pop("frames")
     data["scores"] = {}
-    compare_frustums = all(model in data["models"] for model in FRUSTUM_MODELS)
-    if compare_frustums:
-        data["frustum_regressions"] = {}
+    comparisons = {name: pair for name, pair in (("frustum_regressions", FRUSTUM_MODELS),
+                                                  ("vehicle_regressions", VEHICLE_LINK_MODELS))
+                   if all(model in data["models"] for model in pair)}
+    for name in comparisons:
+        data[name] = {}
+    compared = {model for pair in comparisons.values() for model in pair}
     for radius in RANGES_M:
         summaries = {}
-        frustums = {}
+        objects_by_model = {}
         for model in data["models"]:
             counts = {}
-            objects = frustums.setdefault(model, {}) if compare_frustums and model in FRUSTUM_MODELS else None
+            objects = objects_by_model.setdefault(model, {}) if model in compared else None
             overall = evaluate(rows, model, radius, frame_counts=counts, frame_objects=objects)
             by_class = {}
             for category in CLASSES:
@@ -230,8 +235,8 @@ def scores(data):
                          coasting=event["coasting"], error_m=event["error_m"], normalized_squared_error=event["nees"])
                     for event in uncertainty["events"]]}
         data["scores"][str(radius)] = summaries
-        if compare_frustums:
-            data["frustum_regressions"][str(radius)] = frustum_regressions(rows, *(frustums[model] for model in FRUSTUM_MODELS))
+        for name, (base, candidate) in comparisons.items():
+            data[name][str(radius)] = model_regressions(rows, objects_by_model[base], objects_by_model[candidate])
     return data
 
 

@@ -81,7 +81,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   for (const auto* source : {"driving_perception.py", "fusion_association.py", "surround_filter.py"})
     append(ToolsDirectory() / source);
   const bool offline = model == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model);
-  const bool mini = model == DrivingCameraModel::AdaptiveMini || offline;
+  const bool mini = model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::VehicleMini || offline;
   if (UsesTwoSweeps(model)) {
     if (model == DrivingCameraModel::DetailMini) {
       append(ToolsDirectory() / "fusion_detail.py");
@@ -111,6 +111,10 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
       append(ToolsDirectory() / source);
   }
   if (model == DrivingCameraModel::MaskFrustum) append(ToolsDirectory() / "driving_frustum_mask.py");
+  if (model == DrivingCameraModel::VehicleMini) {
+    append(ToolsDirectory() / "fusion_vehicle_links.py");
+    append(ToolsDirectory() / "surround_relink.py");
+  }
   if (mini) {
     for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py",
                                "fusion_recovery.py", "fusion_scores.py", "fusion_visibility.py", "fusion_alignment.py",
@@ -172,6 +176,7 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
   if (UsesTwoSweeps(model)) return "two_sweep_mini";
   if (model == DrivingCameraModel::OfflineMini) return "offline_mini";
   if (model == DrivingCameraModel::AdaptiveMini) return "adaptive_mini";
+  if (model == DrivingCameraModel::VehicleMini) return "adaptive_vehicle_mini";
   if (model == DrivingCameraModel::LidarOnly) return "none";
   if (model == DrivingCameraModel::Frustum) return "yolox_frustum";
   if (model == DrivingCameraModel::MaskFrustum) return "yolox_mask_frustum";
@@ -185,6 +190,7 @@ const char* DrivingCameraModelLabel(DrivingCameraModel model)
   if (UsesTwoSweeps(model)) return "Two-scan offline (Mini)";
   if (model == DrivingCameraModel::OfflineMini) return "Offline fusion (Mini)";
   if (model == DrivingCameraModel::AdaptiveMini) return "Adaptive fusion (Mini)";
+  if (model == DrivingCameraModel::VehicleMini) return "Vehicle re-ID (Mini)";
   if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
   if (model == DrivingCameraModel::Frustum) return "Fused + LiDAR frustums";
   if (model == DrivingCameraModel::MaskFrustum) return "Fused + masked frustums";
@@ -202,7 +208,8 @@ bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel mode
   if (UsesTwoSweeps(model))
     return SupportsDrivingModel(scene, DrivingCameraModel::OfflineMini) && scene.frames.size() > 1 &&
            IsFile(scene.recording->manifest.parent_path() / "import.json");
-  if (model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::OfflineMini)
+  if (model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::VehicleMini ||
+      model == DrivingCameraModel::OfflineMini)
     return scene.recording && !scene.frames.empty() && scene.recording->frames.at(scene.frames.front()).dataset == "nuscenes";
   if (model != DrivingCameraModel::TransFusion) return true;
   const auto& dataset = scene.recording->frames.at(scene.frames.front()).dataset;
@@ -623,6 +630,15 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       const auto selected = used.get<std::size_t>(), rejected = excluded.get<std::size_t>();
       track.frustum_evidence.push_back({hit.channel, method, selected, rejected,
                                         samples("selected", selected), samples("rejected", rejected)});
+    }
+    if (row.contains("vehicle_relink")) {
+      const auto& link = row.at("vehicle_relink");
+      const auto channel = link.at("camera").get<std::string>();
+      if (track.coasting || track.frustum || filtered || track.box.label != "car" ||
+          std::none_of(track.evidence.begin(), track.evidence.end(), [&](const auto& hit) { return hit.channel == channel; }))
+        throw std::runtime_error("Invalid camera evidence for a recovered vehicle identity.");
+      track.vehicle_relink = DrivingVehicleRelink{channel, Number(link, "similarity", .85, 1.),
+          Number(link, "gap_s", 1.1, 4.800001), Number(link, "residual_m", 0., 5.341)};
     }
     if (row.contains("detail_returns")) {
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())

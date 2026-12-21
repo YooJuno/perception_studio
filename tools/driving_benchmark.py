@@ -20,7 +20,7 @@ else:
 
 
 TOOLS = Path(__file__).resolve().parent
-DEFAULT_MODELS = tuple(key for key in MODELS if key not in ("transfusion_yolox_s", "adaptive_mini", "offline_mini",
+DEFAULT_MODELS = tuple(key for key in MODELS if key not in ("transfusion_yolox_s", "adaptive_mini", "adaptive_vehicle_mini", "offline_mini",
                                                             "two_sweep_mini", "detail_mini", "yolox_mask_frustum"))
 COUNT_KEYS = ("matched", "missed", "false_positives", "switches", "identity_tp", "identity_fp", "identity_fn")
 

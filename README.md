@@ -110,6 +110,8 @@ CLI에서 위 명령의 `--scene "$scene"`을 `--suite docs/experiments/frustum-
 
 **Adaptive 3D**는 **Motion-aware** 추적과 **Camera-guided recovery**를 사용한다. 복원을 끄거나 **Baseline**을 선택해 같은 녹화에서 비교할 수 있다. **Added**는 카메라 박스와 LiDAR 반사점으로 복원한 추가 후보 수다.
 
+**Driving → Evaluation → Compare vehicle IDs**는 Mini 기본 추적과 차량 재식별을 켠 결과를 비교한다. **Vehicle re-ID regressions**에서 악화 프레임을 열고, **Perception**에서 차량을 선택하면 재연결 순간의 관측 공백, 영상 유사도와 예측 위치 차이를 확인할 수 있다.
+
 [3D 융합, 비동기 추적, nuScenes 평가와 Autoware 데이터 교환](docs/fusion-replay.md)
 
 [KAIST K-Radar와 국내 블랙박스로 차선·신호등·한글 표지판 검수하기](docs/road-review.md)

@@ -27,7 +27,7 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 constexpr char Title[] = "Sensor fault A/B";
-constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance", "mini", "mini-offline"};
+constexpr const char* TrackerPresets[]{"motion", "baseline", "appearance", "mini", "mini-offline", "mini-vehicle"};
 
 struct Dialog {
   std::shared_ptr<const PreparedSession> session;
@@ -502,6 +502,7 @@ void DrawResults()
   if (offline)
     ImGui::TextWrapped("Offline tracking uses later frames. Hover Joined for details.");
   const bool appearance = tracked && dialog.result.value("provenance", Json::object()).contains("appearance_sha256");
+  const bool vehicle_link = tracked && dialog.result.value("provenance", Json::object()).contains("vehicle_link_sha256");
   if (appearance) {
     const auto& provenance = dialog.result.at("provenance");
     ImGui::TextDisabled("OSNet · %zu crops · %.1f s preprocessing",
@@ -543,7 +544,7 @@ void DrawResults()
     }
   }
   const bool recovery = tracked && dialog.result.value("frustum_recovery", false);
-  if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) + int(offline) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
+  if (ImGui::BeginTable("Replay results", tracked ? 7 + int(recovery) + int(appearance) + int(vehicle_link) + int(offline) : 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {
     ImGui::TableSetupColumn("Input", ImGuiTableColumnFlags_WidthStretch, 1.7f);
     ImGui::TableSetupColumn("Missed");
     ImGui::TableSetupColumn("ID changes", ImGuiTableColumnFlags_WidthStretch, 1.35f);
@@ -552,6 +553,7 @@ void DrawResults()
       ImGui::TableSetupColumn("Gaps");
       if (recovery) ImGui::TableSetupColumn("Added");
       if (appearance) ImGui::TableSetupColumn("Re-linked");
+      if (vehicle_link) ImGui::TableSetupColumn("Vehicle IDs");
       if (offline) ImGui::TableSetupColumn("Joined");
       ImGui::TableSetupColumn("p95 ms");
       ImGui::TableSetupColumn("Tracks");
@@ -604,6 +606,14 @@ void DrawResults()
         else {
           ImGui::Text("%zu", row.at("appearance_links").get<std::size_t>());
           ImGui::SetItemTooltip("Pedestrian IDs restored after motion matching. Check the ID changes for errors.");
+        }
+      }
+      if (vehicle_link) {
+        ImGui::TableNextColumn();
+        if (std::string_view(key) == "lidar") ImGui::TextDisabled("—");
+        else {
+          ImGui::Text("%zu", row.value("vehicle_appearance_links", std::size_t{}));
+          ImGui::SetItemTooltip("Vehicle identities restored with a new LiDAR detection and matching appearance.");
         }
       }
       if (offline) {
@@ -702,7 +712,7 @@ void OpenSensorFaultAB(std::shared_ptr<const PreparedSession> session, std::size
                       metadata.contains("source") && metadata["source"].contains("release") &&
                       metadata["source"]["release"] == "v1.0-mini";
           if (next.mini || preset != SensorFaultPreset::Auto) {
-            next.tracker = preset == SensorFaultPreset::Auto ? 3 : 4;
+            next.tracker = preset == SensorFaultPreset::Auto ? 3 : preset == SensorFaultPreset::MiniVehicle ? 5 : 4;
             next.recovery = preset == SensorFaultPreset::Detail ? 4 : preset == SensorFaultPreset::TwoSweep ? 3 : 2;
           }
         }
@@ -748,7 +758,10 @@ void DrawSensorFaultAB(const fs::path& directory)
   }
   if (dialog.pipeline) {
     ImGui::SetNextItemWidth(190.f);
-    if (ImGui::Combo("Tracker", &dialog.tracker, "Motion-aware\0Baseline\0Motion + OSNet\0Mini tuned\0Mini offline\0"))
+    const char* trackers = dialog.pipeline == 1
+        ? "Motion-aware\0Baseline\0Motion + OSNet\0Mini tuned\0Mini offline\0Mini + vehicle re-ID\0"
+        : "Motion-aware\0Baseline\0Motion + OSNet\0Mini tuned\0Mini offline\0";
+    if (ImGui::Combo("Tracker", &dialog.tracker, trackers))
       dialog.result = nullptr;
     ImGui::SetItemTooltip("Motion-aware uses vehicle heading, one-to-one camera matching and track confidence over time.\n"
                           "Motion + OSNet also checks appearance for unmatched pedestrians.\n"
@@ -757,11 +770,13 @@ void DrawSensorFaultAB(const fs::path& directory)
       ImGui::TextWrapped("Recorded scenes only. Uses later frames to reconnect IDs and fill short gaps.");
     if (dialog.tracker == 2)
       ImGui::TextWrapped("Experimental pedestrian re-linking. Downloads 0.9 MB on first use.");
+    if (dialog.tracker == 5)
+      ImGui::TextWrapped("Checks unmatched vehicle detections against earlier views and LiDAR motion.");
   }
   if (dialog.pipeline == 1) {
     ImGui::SetNextItemWidth(222.f);
-    if (dialog.tracker < 4 && dialog.recovery == 4) dialog.recovery = 3;
-    if (dialog.tracker < 3 && dialog.recovery == 3) dialog.recovery = 2;
+    if (dialog.tracker != 4 && dialog.recovery == 4) dialog.recovery = 3;
+    if (dialog.tracker != 3 && dialog.tracker != 4 && dialog.recovery == 3) dialog.recovery = 2;
     const auto* recovery = dialog.tracker == 4
         ? "Off\0Camera-guided\0Camera + sparse LiDAR\0Sparse + prior scan\0Prior scan + detail\0"
         : dialog.tracker == 3
