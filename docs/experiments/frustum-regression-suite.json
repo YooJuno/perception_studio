@@ -1,0 +1,46 @@
+{
+  "type": "FrustumRegressionSuite",
+  "schema_version": 1,
+  "name": "nuScenes Mini fixed frustum regression",
+  "dataset": "nuscenes",
+  "release": "v1.0-mini",
+  "scenes": [
+    {
+      "scene": "scene-0553",
+      "tags": [
+        "intersection",
+        "crosswalk",
+        "pedestrians",
+        "large vehicle"
+      ],
+      "frames": 41,
+      "frames_sha256": "04a78fe3b4bc561f56045d74422209f24e14749fc498d041036eb6c689f10b1c",
+      "reference_sha256": "6f00daf7b441cd4d9d55f792a466da2d68eeae665bb82059b6017cb05a6dd7e8",
+      "tracklets_sha256": "74c7ca64f50a73cce6662a83556f205e2d4e8e8804006e89c881edd0024eb964"
+    },
+    {
+      "scene": "scene-0796",
+      "tags": [
+        "intersection",
+        "overtaking",
+        "cyclists"
+      ],
+      "frames": 40,
+      "frames_sha256": "7cefe20dcf53cacea61d0791d80675e285629b7fd5c40ecde8afcf714a8177ec",
+      "reference_sha256": "a2a58ebe62d4e20463c9d3577de82dcd68cdbc54fb839ff06d859459a882a8fe",
+      "tracklets_sha256": "eb107309ffffe689ad5d692210e1ef33a6f6e314b02597920c4f45fca1d56180"
+    },
+    {
+      "scene": "scene-1094",
+      "tags": [
+        "night",
+        "wet road",
+        "pedestrians"
+      ],
+      "frames": 40,
+      "frames_sha256": "759d653924023fc718c4554d9e2b8f7bdf5a5b2a400e4d8296f4434184bdcf5b",
+      "reference_sha256": "55e4126b78da98230b6eaae49d48f55d1bd54eec1cb006dc0bfca58f184f3c88",
+      "tracklets_sha256": "742a39c364595971bcb6f40056aa7ec5288de674ce3fa699fcdc115153d75dc1"
+    }
+  ]
+}

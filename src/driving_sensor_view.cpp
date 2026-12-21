@@ -673,8 +673,9 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       if (std::hypot(label.center[0], label.center[1]) > range_) continue;
       const auto projected = ProjectReviewBox(label, calibrated);
       if (!projected) continue;
+      const bool focused = !reference_focus_.empty() && label.id == reference_focus_;
       for (const auto& edge : projected->edges)
-        draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), Reference, 1.f);
+        draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), focused ? Selected : Reference, focused ? 2.8f : 1.f);
     }
   }
   const auto draw_comparison = [&] {
@@ -744,6 +745,13 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       }
     }
     if (focused) {
+      if (details_) {
+        for (const auto& support : object.frustum_evidence) {
+          if (support.channel != camera.channel) continue;
+          for (const auto& [u, v] : support.rejected) draw->AddCircleFilled(screen(u, v), 1.6f, IM_COL32(169, 177, 190, 212));
+          for (const auto& [u, v] : support.selected) draw->AddCircleFilled(screen(u, v), 2.3f, IM_COL32(97, 249, 217, 255));
+        }
+      }
       for (const auto& hit : object.evidence) if (hit.channel == camera.channel) {
         const auto& b = hit.bounds;
         draw->AddRect(screen(b[0], b[1]), screen(b[2], b[3]), Fused, 2.f, 0, 1.5f);
@@ -981,7 +989,8 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       const Eigen::Vector3d direction = ego.topLeftCorner<3,3>() * (rotation * Eigen::Vector3d::UnitX());
       const auto corners = footprint(point.x(), point.y(), std::atan2(direction.y(), direction.x()),
                                      label.size[0] * .5, label.size[1] * .5);
-      draw->AddPolyline(corners.data(), corners.size(), Reference, ImDrawFlags_Closed, 1.f);
+      const bool focused = !reference_focus_.empty() && label.id == reference_focus_;
+      draw->AddPolyline(corners.data(), corners.size(), focused ? Selected : Reference, ImDrawFlags_Closed, focused ? 2.8f : 1.f);
     }
   }
   if (prediction) {
@@ -1271,6 +1280,16 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("Current sweep only. Counts returns on, before and beyond the tracked box.\n"
                             "Rays near the edges are excluded. A blocked ray cannot rule out an object.");
     }
+    if (details_) {
+      for (const auto& support : object.frustum_evidence) {
+        if (support.channel != shown_channel_) continue;
+        const char* method = support.method == "mask" ? "Mask + 3D cluster" :
+                             support.method == "box_fallback" ? "Box fallback" : "Box frustum";
+        ImGui::TextDisabled("%s  ·  %zu kept  ·  %zu excluded", method, support.selected_count, support.rejected_count);
+        ImGui::SetItemTooltip("Sampled returns in the camera view. Cyan is kept and gray is excluded.\n"
+                             "Counts refer to non-ground returns in the projected 2D box.");
+      }
+    }
     const auto& evidence = object.evidence;
     if (!evidence.empty()) {
       for (const auto& hit : evidence) {
@@ -1364,9 +1383,26 @@ void DrivingSensorView::DrawLayoutControls()
   ImGui::SetItemTooltip("Show reference labels, filtered tracks, timing and projection controls");
 }
 
+void DrivingSensorView::FocusReference(std::string_view id)
+{
+  reference_focus_ = id;
+  select_reference_view_ = !id.empty();
+}
+
 void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road)
 {
+  if (!selected.empty()) FocusReference();
+  if (reference && select_reference_view_) {
+    select_reference_view_ = false;
+    const auto label = std::find_if(reference->begin(), reference->end(), [&](const auto& box) { return box.id == reference_focus_; });
+    if (label != reference->end()) {
+      follow_id_.clear();
+      viewport_.Reset();
+      const auto target = BestProjectedView(frame, *label, shown_channel_);
+      if (target.camera) Select(frame, target.camera->channel);
+    }
+  }
   // Display a filtered track only during explicit inspection. Keep model
   // outputs and object counts unchanged for evaluation and comparisons.
   if (detail_index_ && (!prediction || *detail_index_ >= prediction->pedestrians.size() || !selected.empty() ||

@@ -12,17 +12,19 @@ import numpy as np
 
 if __package__:
     from .driving_classes import CLASSES, reference_class
-    from .surround_metrics import evaluate
+    from .surround_metrics import evaluate, match_centers
 else:
     from driving_classes import CLASSES, reference_class
-    from surround_metrics import evaluate
+    from surround_metrics import evaluate, match_centers
 
 
 MODELS = {"detail_mini": "Two-scan + detail (Mini)", "two_sweep_mini": "Two-scan offline (Mini)", "offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint", "nanodet": "NanoDet + CenterPoint",
-          "yolox_frustum": "YOLOX-s + CenterPoint + LiDAR frustums", "transfusion_yolox_s": "YOLOX-s + TransFusion"}
+          "yolox_frustum": "Fused + LiDAR frustums", "yolox_mask_frustum": "Fused + masked frustums",
+          "transfusion_yolox_s": "YOLOX-s + TransFusion"}
 RANGES_M = (15, 30, 50)
 COUNTS = ("idf1", "switches", "matched", "missed", "false_positives", "median_position_m",
           "identity_tp", "identity_fp", "identity_fn")
+FRUSTUM_MODELS = ("yolox_frustum", "yolox_mask_frustum")
 
 
 def read_json(path):
@@ -175,14 +177,40 @@ def gather(manifest, scene, folders):
                 reference_sha256=digest.hexdigest(), models=details, gate_m=2.0, frames=scored)
 
 
+def frustum_regressions(rows, baseline, modified):
+    changes = []
+    for position, row in enumerate(rows):
+        a, b = baseline[position], modified[position]
+        frame = row["index"]
+        for target in b["missed"].keys() - a["missed"].keys():
+            changes.append(dict(frame_index=frame, kind="missed", reference_id=target,
+                                baseline_track_id=a["matches"].get(target)))
+        for target in b["switched"].keys() - a["switched"].keys():
+            changes.append(dict(frame_index=frame, kind="switch", reference_id=target, track_id=b["switched"][target]))
+        # Tracking IDs belong to an individual run. Match persistent false
+        # positives by class and center before calling a false positive new.
+        _, _, matches = match_centers(a["extras"], b["extras"])
+        persistent = {j for _, j in matches}
+        for j, extra in enumerate(b["extras"]):
+            if j not in persistent:
+                changes.append(dict(frame_index=frame, kind="false_positive", track_id=extra["id"]))
+    return sorted(changes, key=lambda case: (case["frame_index"], case["kind"],
+                                             case.get("reference_id", ""), case.get("track_id", 0)))
+
+
 def scores(data):
     rows = data.pop("frames")
     data["scores"] = {}
+    compare_frustums = all(model in data["models"] for model in FRUSTUM_MODELS)
+    if compare_frustums:
+        data["frustum_regressions"] = {}
     for radius in RANGES_M:
         summaries = {}
+        frustums = {}
         for model in data["models"]:
             counts = {}
-            overall = evaluate(rows, model, radius, frame_counts=counts)
+            objects = frustums.setdefault(model, {}) if compare_frustums and model in FRUSTUM_MODELS else None
+            overall = evaluate(rows, model, radius, frame_counts=counts, frame_objects=objects)
             by_class = {}
             for category in CLASSES:
                 selected = [{**row, "gt": [obj for obj in row["gt"] if obj["kind"] == category],
@@ -202,6 +230,8 @@ def scores(data):
                          coasting=event["coasting"], error_m=event["error_m"], normalized_squared_error=event["nees"])
                     for event in uncertainty["events"]]}
         data["scores"][str(radius)] = summaries
+        if compare_frustums:
+            data["frustum_regressions"][str(radius)] = frustum_regressions(rows, *(frustums[model] for model in FRUSTUM_MODELS))
     return data
 
 

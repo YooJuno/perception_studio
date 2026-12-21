@@ -10,15 +10,18 @@ import sys
 from tempfile import TemporaryDirectory
 
 if __package__:
-    from .driving_evaluation import MODELS, RANGES_M, completed_run, read_json, recording_frames
+    from .driving_evaluation import FRUSTUM_MODELS, MODELS, RANGES_M, completed_run, read_json, recording_frames
     from .nuscenes_download import install_lock
+    from .processing_queue import write_json
 else:
-    from driving_evaluation import MODELS, RANGES_M, completed_run, read_json, recording_frames
+    from driving_evaluation import FRUSTUM_MODELS, MODELS, RANGES_M, completed_run, read_json, recording_frames
     from nuscenes_download import install_lock
+    from processing_queue import write_json
 
 
 TOOLS = Path(__file__).resolve().parent
-DEFAULT_MODELS = tuple(key for key in MODELS if key not in ("transfusion_yolox_s", "adaptive_mini", "offline_mini", "two_sweep_mini", "detail_mini"))
+DEFAULT_MODELS = tuple(key for key in MODELS if key not in ("transfusion_yolox_s", "adaptive_mini", "offline_mini",
+                                                            "two_sweep_mini", "detail_mini", "yolox_mask_frustum"))
 COUNT_KEYS = ("matched", "missed", "false_positives", "switches", "identity_tp", "identity_fp", "identity_fn")
 
 
@@ -81,7 +84,7 @@ def evaluate_scene(args, scene):
             if (report.get("type") == "DrivingEvaluation" and report.get("manifest_sha256") == fingerprint
                     and report.get("scene") == scene and set(report["models"]) == set(outputs)):
                 print(standard / "report.json", flush=True)
-                return
+                return standard / "report.json"
         key = sha256(json.dumps(list(outputs), separators=(",", ":")).encode()).hexdigest()[:12]
         comparison = folder / f"comparison-{key}" if standard.exists() else standard
         if not (comparison / "report.json").is_file():
@@ -92,6 +95,7 @@ def evaluate_scene(args, scene):
                 command.extend(("--run", str(model)))
             subprocess.run(command, check=True)
         print(comparison / "report.json", flush=True)
+        return comparison / "report.json"
 
 
 def identity_counts(score):
@@ -164,12 +168,76 @@ def aggregate(reports, group, requested=None):
                 reference_frames=sum(item["reference_frames"] for item in documents), scores=scores)
 
 
+def verify_suite(recording, suite):
+    if suite.get("type") != "FrustumRegressionSuite" or suite.get("schema_version") != 1:
+        raise ValueError("Expected a version 1 frustum regression suite.")
+    entries = suite["scenes"]
+    keys = [entry["scene"] for entry in entries]
+    if not keys or len(set(keys)) != len(keys):
+        raise ValueError("A regression suite needs distinct scenes.")
+    for entry in entries:
+        scene = entry["scene"]
+        if not scene or Path(scene).name != scene or scene in (".", ".."):
+            raise ValueError("A benchmark scene must have a single identifier.")
+        frames, _ = recording_frames(recording, scene)
+        captures = [[row["frame"], row["timestamp_ns"]] for _, row in frames]
+        digest = sha256(json.dumps(captures, separators=(",", ":")).encode()).hexdigest()
+        if (len(frames) != entry["frames"] or digest != entry["frames_sha256"] or
+                any(row["dataset"] != suite["dataset"] for _, row in frames)):
+            raise ValueError(f"Recorded frames differ from the fixed suite: {scene}")
+        root = recording.parent / "labels" / scene
+        labels = sha256()
+        for token, _ in captures:
+            if not token or Path(token).name != token or token in (".", ".."):
+                raise ValueError("A labeled frame must have a single identifier.")
+            labels.update((root / token / "scene.json").read_bytes())
+        if (labels.hexdigest() != entry["reference_sha256"] or
+                sha256((root / "tracklets.jsonl").read_bytes()).hexdigest() != entry["tracklets_sha256"]):
+            raise ValueError(f"Reference labels differ from the fixed suite: {scene}")
+    return keys
+
+
+def run_suite(args):
+    suite = read_json(args.suite)
+    scenes = verify_suite(args.recording, suite)
+    receipt = dict(suite_sha256=sha256(args.suite.read_bytes()).hexdigest(),
+                   sources={name: sha256((TOOLS / name).read_bytes()).hexdigest() for name in (
+                       "driving_benchmark.py", "driving_evaluation.py", "surround_metrics.py", "driving_perception.py",
+                       "driving_frustum.py", "driving_frustum_mask.py", "fusion_association.py", "surround_filter.py")})
+    args.model = FRUSTUM_MODELS
+    output = args.output
+    output.mkdir(parents=True, exist_ok=True)
+    with install_lock(output / ".suite.lock", wait=True):
+        run_receipt = output / "suite-inputs.json"
+        if run_receipt.is_file():
+            if read_json(run_receipt) != receipt:
+                raise ValueError("Suite or implementation changed. Choose a new --output directory.")
+        else:
+            if any((output / scene).exists() for scene in scenes):
+                raise ValueError("Choose a new suite output directory for a provenance-checked run.")
+            write_json(run_receipt, receipt)
+        reports = [evaluate_scene(args, scene) for scene in scenes]
+        result = aggregate(reports, suite["name"], FRUSTUM_MODELS)
+        result["suite"] = receipt
+        result["scene_regressions"] = {}
+        for entry, path in zip(suite["scenes"], reports, strict=True):
+            report = read_json(path)
+            if report["reference_sha256"] != entry["reference_sha256"] or report["reference_frames"] != entry["frames"]:
+                raise ValueError(f"Scored references differ from the fixed suite: {entry['scene']}")
+            result["scene_regressions"][entry["scene"]] = {
+                "tags": entry["tags"], "report": str(path.resolve()), "cases": report["frustum_regressions"]}
+        write_json(output / "suite-summary.json", result)
+        print(output / "suite-summary.json", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Run missing analyses and score each selected scene.")
     run.add_argument("recording", type=Path)
-    run.add_argument("--scene", action="append", required=True)
+    selection = run.add_mutually_exclusive_group(required=True)
+    selection.add_argument("--scene", action="append")
+    selection.add_argument("--suite", type=Path, help="Run the fixed box-versus-mask frustum regression suite.")
     run.add_argument("--model", choices=MODELS, action="append")
     for path in ("output", "python-root", "detector-config", "native-dir", "inference-cache", "runtime-root"):
         run.add_argument(f"--{path}", type=Path, required=True)
@@ -184,6 +252,10 @@ def main():
     args = parser.parse_args()
     try:
         if args.command == "run":
+            if args.suite is not None:
+                if args.model or args.perception_only:
+                    raise ValueError("--suite always runs and scores both frustum models.")
+                return run_suite(args)
             args.model = tuple(dict.fromkeys(args.model or DEFAULT_MODELS))
             for scene in dict.fromkeys(args.scene):
                 evaluate_scene(args, scene)

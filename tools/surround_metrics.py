@@ -92,7 +92,7 @@ def crossings(sequences):
                 missing=missing, events=events)
 
 
-def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None):
+def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None, frame_objects=None):
     from trackeval.metrics import CLEAR, Identity
     sequences = defaultdict(list)
     transitions = defaultdict(list)
@@ -127,6 +127,7 @@ def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None)
             observed = {}
             matched_views = {}
             matched = 0
+            changed_ids = {}
             parked_count += sum(o["kind"] == "car" and o["parked"] for o in gt)
             d, sim, pairs = match_centers(gt, tracks, previous)
             if gt and tracks:
@@ -161,6 +162,8 @@ def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None)
                         before, old_id, old_cam, was_parked, old_center, was_measured = last[token]
                         switched = old_id != ident
                         switches += int(switched)
+                        if switched and frame_objects is not None:
+                            changed_ids[token] = ident
                         transfer = index == before + 1 and None not in (old_cam, cam) and old_cam != cam
                         velocity = track.get("velocity")
                         if (velocity is not None and gt[i]["kind"] == "car" and not gt[i]["parked"] and not was_parked and
@@ -195,6 +198,13 @@ def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None)
             data["similarity_scores"].append(sim)
             if frame_counts is not None:
                 frame_counts[index] = dict(matched=matched, missed=len(gt)-matched, false_positives=len(tracks)-matched)
+            if frame_objects is not None:
+                matched_targets = {i for i, _ in pairs}
+                matched_tracks = {j for _, j in pairs}
+                frame_objects[index] = dict(missed={row["id"]: row["kind"] for i, row in enumerate(gt) if i not in matched_targets},
+                                            extras=[row for j, row in enumerate(tracks) if j not in matched_tracks],
+                                            switched=changed_ids,
+                                            matches={gt[i]["id"]: tracks[j]["id"] for i, j in pairs})
         for label, lookup in ids.items():
             data["num_" + label + "_ids"] = len(lookup)
             data["num_" + label + "_dets"] = sum(map(len, data[label + "_ids"]))

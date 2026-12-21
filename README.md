@@ -94,6 +94,16 @@ scene="scene-0103"
 
 `--scene`을 여러 번 지정할 수 있다. `driving_benchmark.py aggregate`는 공통 모델의 개별 씬 보고서를 받아 전체 IDF1·정밀도·재현율을 다시 계산한다. 공식 3D 주석이 없는 샘플에서는 `run --perception-only`로 추론·추적을 실행한다. [실제 데이터 평가 결과](docs/experiments/driving-perception-workbench.json)
 
+#### 프러스텀 비교
+
+- **Driving → Perception**에서 **Fused + LiDAR frustums** 또는 **Fused + masked frustums**를 선택한다. 두 모드는 같은 YOLOX-s와 CenterPoint를 사용한다. 마스크 모드는 YOLOX-s 박스에서 GrabCut으로 전경을 분리하고, 마스크 안에 투영된 점을 깊이와 3D 연결성으로 걸러낸다. 마스크나 점 그룹의 근거가 부족하면 박스 방식으로 돌아간다.
+- **Details**를 켜고 복구된 물체를 선택한다. 영상에서 청록색은 박스 피팅에 쓴 점, 회색은 2D 박스에 들어왔지만 제외된 점이다. 노면 필터를 통과한 점을 세고 화면에는 일부를 표시한다.
+- **Driving → Evaluation → Compare frustums**는 같은 공식 주석으로 두 모드를 평가한다. **Frustum regressions**를 열어 새 미검출·오검출·ID 변경을 확인하고, 행을 누르면 두 결과를 메인 화면에서 비교할 수 있다. 미검출과 ID 변경은 같은 정답 객체를 기준으로 비교한다.
+
+CLI에서 위 명령의 `--scene "$scene"`을 `--suite docs/experiments/frustum-regression-suite.json`으로 바꾸면 교차로·추월·비 온 뒤 야간의 세 씬을 고정해서 평가한다. 세 씬이 모두 있는 nuScenes Mini 준비 녹화를 사용한다. 프레임, 공식 주석, 트랙 주석의 해시가 달라지면 실행을 중단한다. `suite-summary.json`에 거리별 집계와 씬별 악화 사례를 저장한다. 코드 버전이 바뀌면 새로운 출력 폴더를 사용한다. 이 세 씬은 기존 Mini 개발 자료에 포함돼 있으므로 별도 데이터셋에서의 일반화 검증이 필요하다. [고정 평가 세트](docs/experiments/frustum-regression-suite.json)
+
+세 씬의 121프레임에서 30 m 기준 IDF1은 두 방식 모두 58.98%, 미검출 747건, 오검출 238건, ID 변경 22건이었다. `scene-0553`의 30번째 프레임에서는 보행자 #38의 피팅에 쓴 점이 29개에서 13개로 줄었다.
+
 ### 녹화 기반 센서 장애 A/B와 실패 프레임 검수
 
 라벨이 있는 nuScenes 녹화를 열고 **Driving → Perception → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.

@@ -11,7 +11,8 @@
 #include <map>
 
 namespace perception {
-enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, TransFusion, AdaptiveMini, OfflineMini, TwoSweepMini, DetailMini };
+enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, MaskFrustum, TransFusion,
+                                AdaptiveMini, OfflineMini, TwoSweepMini, DetailMini };
 constexpr bool UsesTwoSweeps(DrivingCameraModel model)
 {
   return model == DrivingCameraModel::TwoSweepMini || model == DrivingCameraModel::DetailMini;
@@ -97,6 +98,12 @@ struct PedestrianDetection {
   std::size_t partner_returns{};
 };
 
+struct DrivingFrustumEvidence {
+  std::string channel, method;
+  std::size_t selected_count{}, rejected_count{};
+  std::vector<std::array<double, 2>> selected, rejected;
+};
+
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
@@ -121,6 +128,7 @@ struct DrivingObject {
   std::optional<std::array<double, 3>> position_covariance;
   std::vector<std::array<double, 2>> trail;
   std::vector<FusionCameraEvidence> evidence;
+  std::vector<DrivingFrustumEvidence> frustum_evidence;
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{}, repair_returns{}, detail_returns{};
   double pair_separation{};

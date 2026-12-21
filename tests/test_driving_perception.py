@@ -1,4 +1,5 @@
 import json
+from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
@@ -7,11 +8,12 @@ import unittest
 import numpy as np
 
 from tools.a2d2_recording import can_signals, ego_poses
-from tools.driving_benchmark import summarize
+from tools.driving_benchmark import summarize, verify_suite
 from tools.driving_classes import reference_class
-from tools.driving_evaluation import gather
+from tools.driving_evaluation import frustum_regressions, gather
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
+from tools.driving_frustum_mask import connected_returns, silhouette
 from tools.driving_inference_cache import InferenceCache
 from tools.driving_perception import SceneTracker, decode_boxes, fuse
 from tools.perception_data import align_kitti_captures
@@ -125,6 +127,61 @@ class DrivingPerceptionTests(unittest.TestCase):
         self.assertGreaterEqual(predicted[0]["lidar_returns"], 4)
         self.assertAlmostEqual(predicted[0]["center"][0], 12.23, delta=.15)
         self.assertEqual(supplement(np.concatenate((ground, returns)), pose, predicted, [camera], [[detection]]), predicted)
+
+        def run(segment):
+            return supplement(np.concatenate((ground, returns)), pose, [], [camera], [[detection]],
+                              segmenter=lambda _: segment, inspect=True)[0]["camera_evidence"][0]["frustum_points"]
+
+        masked = run(lambda _: lambda pixels: (pixels[:, 0] < 101.) & (pixels[:, 1] < 111.))
+        fallback = run(lambda _: lambda pixels: np.zeros(len(pixels), dtype=bool))
+        self.assertEqual(masked["method"], "mask")
+        self.assertGreater(masked["rejected_count"], 0)
+        self.assertTrue(all(u < 101. and v < 111. for u, v in masked["selected"]))
+        self.assertEqual(fallback["method"], "box_fallback")
+        self.assertEqual(fallback["selected_count"], predicted[0]["lidar_returns"])
+
+    def test_silhouette_and_connected_returns_keep_local_support(self):
+        image = np.full((90, 140, 3), 70, np.uint8)
+        image[32:56, 50:84] = (210, 35, 170)
+        mask = silhouette(image, [36., 20., 98., 69.])
+        self.assertIsNotNone(mask)
+        np.testing.assert_array_equal(mask(np.array([[70., 40.], [40., 24.], [150., 40.]])), [True, False, False])
+        cloud = np.column_stack((np.r_[np.arange(8) * .08, 2. + np.arange(3) * .08], np.zeros((11, 2))))
+        cluster = np.column_stack((np.zeros((11, 3)), np.arange(11)))
+        np.testing.assert_array_equal(connected_returns(cluster, cloud, 8, vehicle=True), cluster[:8])
+
+    def test_frustum_regressions_keep_new_misses_even_when_counts_are_equal(self):
+        old = dict(missed={"recovered": "car"}, matches={"lost": 10}, switched={"same": 20},
+                   extras=[dict(id=2, kind="car", xy=[0., 0.])])
+        new = dict(missed={"lost": "car"}, matches={"recovered": 30}, switched={"same": 60, "changed": 41},
+                   extras=[dict(id=22, kind="car", xy=[.1, 0.]), dict(id=32, kind="car", xy=[8., 0.])])
+        self.assertEqual(frustum_regressions([dict(index=17)], {0: old}, {0: new}), [
+            dict(frame_index=17, kind="false_positive", track_id=32),
+            dict(frame_index=17, kind="missed", reference_id="lost", baseline_track_id=10),
+            dict(frame_index=17, kind="switch", reference_id="changed", track_id=41)])
+
+    def test_fixed_suite_rejects_a_changed_keyframe_or_reference(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            manifest = root / "frames.jsonl"
+            row = dict(scene="demo", dataset="nuscenes", timestamp_ns=12, frame="token")
+            manifest.write_text(json.dumps(row) + "\n")
+            labels = root / "labels" / "demo"
+            (labels / "token").mkdir(parents=True)
+            refs = labels / "token" / "scene.json"
+            refs.write_bytes(b"{}\n")
+            (labels / "tracklets.jsonl").write_bytes(b"{}\n")
+            ref = sha256(b"{}\n").hexdigest()
+            suite = dict(type="FrustumRegressionSuite", schema_version=1, dataset="nuscenes",
+                         scenes=[dict(scene="demo", frames=1, frames_sha256=sha256(b'[["token",12]]').hexdigest(),
+                                      reference_sha256=ref, tracklets_sha256=ref)])
+            self.assertEqual(verify_suite(manifest, suite), ["demo"])
+            refs.write_bytes(b'{"another":"label"}\n')
+            with self.assertRaisesRegex(ValueError, "Reference labels differ"):
+                verify_suite(manifest, suite)
+            manifest.write_text(json.dumps(dict(row, timestamp_ns=13)) + "\n")
+            with self.assertRaisesRegex(ValueError, "Recorded frames differ"):
+                verify_suite(manifest, suite)
 
 
     def test_driving_events_need_observed_motion_across_a_fixed_heading(self):

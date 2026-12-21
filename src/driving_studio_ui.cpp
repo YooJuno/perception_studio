@@ -34,9 +34,15 @@ namespace {
 namespace fs = std::filesystem;
 enum class Tab { Data, Calibration, Playback, Evaluation };
 enum class DataFilter { All, Paired, Reference, Pose, Map };
-enum class ModelSetupGoal { Analyze, Compare };
+enum class ModelSetupGoal { Analyze, Compare, CompareFrustums };
+constexpr std::array FrustumModels{DrivingCameraModel::Frustum, DrivingCameraModel::MaskFrustum};
+
+bool IsFrustumModel(DrivingCameraModel model)
+{
+  return std::find(FrustumModels.begin(), FrustumModels.end(), model) != FrustumModels.end();
+}
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
-                                   DrivingCameraModel::Frustum, DrivingCameraModel::AdaptiveMini,
+                                   DrivingCameraModel::Frustum, DrivingCameraModel::MaskFrustum, DrivingCameraModel::AdaptiveMini,
                                    DrivingCameraModel::OfflineMini, DrivingCameraModel::TwoSweepMini,
                                    DrivingCameraModel::DetailMini, DrivingCameraModel::TransFusion};
 
@@ -74,6 +80,7 @@ struct State {
   std::map<DrivingCameraModel, fs::path> completed_models;
   std::vector<DrivingCameraModel> comparison_queue;
   std::optional<DrivingCameraModel> model_before_comparison;
+  bool compare_frustums{};
   fs::path public_report, evaluation_file, event_report, event_run;
   fs::path recent_file;
   std::optional<RecentRecording> recent;
@@ -174,6 +181,7 @@ void SetPosition(std::size_t cursor)
   state.comparison_result.reset();
   state.reference.reset();
   state.reference_checked = false;
+  state.sensors.FocusReference();
   state.sensors.Select(FrameAt(cursor));
 }
 
@@ -957,6 +965,7 @@ void BeginEvaluation(const fs::path& datasets)
     state.scene->recording->manifest.u8string(), "--scene", state.scene->scene, "--output", output.u8string(),
     "--runtime-root", (root / "tracking-evaluations").u8string()};
   for (const auto& [model, result] : state.completed_models) {
+    if (state.compare_frustums && !IsFrustumModel(model)) continue;
     if (model == DrivingCameraModel::TransFusion && !state.include_transfusion) continue;
     arguments.push_back("--run");
     arguments.push_back(result.u8string());
@@ -988,13 +997,15 @@ void QueueComparisonModel(const fs::path& datasets)
   state.selected.clear();
 }
 
-void RunModelComparison(const fs::path& datasets)
+void RunModelComparison(const fs::path& datasets, bool frustums)
 {
   RefreshModels(datasets);
   SelectComparisonModel(datasets, std::nullopt);
   state.comparison_queue.clear();
   state.model_before_comparison = state.model;
+  state.compare_frustums = frustums;
   for (const auto model : DrivingModels) {
+    if (frustums && !IsFrustumModel(model)) continue;
     if (!SupportsDrivingModel(*state.scene, model) || (model == DrivingCameraModel::TransFusion && !state.include_transfusion)) continue;
     if (model == DrivingCameraModel::DetailMini && state.model != model) continue;
     if (state.cold_comparison || !state.completed_models.count(model)) state.comparison_queue.push_back(model);
@@ -1003,14 +1014,14 @@ void RunModelComparison(const fs::path& datasets)
   QueueComparisonModel(datasets);
 }
 
-void StartModelComparison(const fs::path& datasets)
+void StartModelComparison(const fs::path& datasets, bool frustums = false)
 {
   if (!ModelInstalled(DrivingCameraModel::LidarOnly))
-    SetUpModel(DrivingCameraModel::LidarOnly, ModelSetupGoal::Compare);
-  else if (state.include_transfusion && SupportsDrivingModel(*state.scene, DrivingCameraModel::TransFusion) &&
+    SetUpModel(DrivingCameraModel::LidarOnly, frustums ? ModelSetupGoal::CompareFrustums : ModelSetupGoal::Compare);
+  else if (!frustums && state.include_transfusion && SupportsDrivingModel(*state.scene, DrivingCameraModel::TransFusion) &&
            !ModelInstalled(DrivingCameraModel::TransFusion))
     SetUpModel(DrivingCameraModel::TransFusion, ModelSetupGoal::Compare);
-  else RunModelComparison(datasets);
+  else RunModelComparison(datasets, frustums);
 }
 
 void ChooseRecordingButton()
@@ -1147,7 +1158,8 @@ void DrawEventSearch(const fs::path& datasets)
   ImGui::EndTable();
 }
 
-void OpenComparisonFrame(const fs::path& datasets, DrivingCameraModel model, std::size_t index)
+void OpenComparisonFrame(const fs::path& datasets, DrivingCameraModel model, std::size_t index,
+                         std::optional<DrivingCameraModel> baseline = std::nullopt)
 {
   const auto& indexes = state.scene->frames;
   const auto found = std::find(indexes.begin(), indexes.end(), index);
@@ -1159,7 +1171,7 @@ void OpenComparisonFrame(const fs::path& datasets, DrivingCameraModel model, std
   SelectComparisonModel(datasets, std::nullopt);
   const auto& models = state.comparison.at("models");
   const auto alternative = std::find_if(DrivingModels.begin(), DrivingModels.end(), [&](const auto candidate) {
-    return candidate != model && models.contains(DrivingCameraModelID(candidate));
+    return candidate != model && (!baseline || candidate == *baseline) && models.contains(DrivingCameraModelID(candidate));
   });
   if (alternative != DrivingModels.end())
     SelectComparisonModel(datasets, *alternative,
@@ -1270,6 +1282,44 @@ void ComparisonTable(const fs::path& datasets)
   ImGui::TextDisabled("Same-class horizontal centers within 2 m · TrackEval %s",
                       state.comparison.at("trackeval").get_ref<const std::string&>().c_str());
   const auto& methods = state.comparison.at("scores").at(std::to_string(state.evaluation_range));
+  if (state.comparison.contains("frustum_regressions")) {
+    const auto& cases = state.comparison.at("frustum_regressions").at(std::to_string(state.evaluation_range));
+    if (ImGui::TreeNode("Frustum regressions", "Frustum regressions  ·  %zu", cases.size())) {
+      ImGui::TextDisabled("New errors in the mask run compared with the box run");
+      if (ImGui::BeginTable("##FrustumRegressions", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
+                            {0.f, 154.f})) {
+        for (const auto* title : {"Frame", "Error", "Object"}) ImGui::TableSetupColumn(title);
+        ImGui::TableHeadersRow();
+        ImGui::BeginDisabled(state.replay.Running());
+        for (std::size_t i = 0; i < cases.size(); ++i) {
+          const auto& row = cases.at(i);
+          const auto index = row.at("frame_index").get<std::size_t>();
+          const auto& kind = row.at("kind").get_ref<const std::string&>();
+          const auto* error = kind == "missed" ? "New miss" : kind == "switch" ? "New ID change" : "New false positive";
+          ImGui::PushID(static_cast<int>(i));
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          if (ImGui::Selectable(std::to_string(index + 1).c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) {
+            OpenComparisonFrame(datasets, DrivingCameraModel::MaskFrustum, index, DrivingCameraModel::Frustum);
+            if (row.contains("track_id")) state.selected = std::to_string(row.at("track_id").get<int>());
+            else state.sensors.FocusReference(row.at("reference_id").get_ref<const std::string&>());
+          }
+          ImGui::TableNextColumn(); ImGui::TextUnformatted(error);
+          ImGui::TableNextColumn();
+          if (row.contains("track_id")) ImGui::Text("#%d", row.at("track_id").get<int>());
+          else {
+            const auto& reference = row.at("reference_id").get_ref<const std::string&>();
+            ImGui::Text("GT %.8s", reference.c_str());
+            ImGui::SetItemTooltip("%s", reference.c_str());
+          }
+          ImGui::PopID();
+        }
+        ImGui::EndDisabled();
+        ImGui::EndTable();
+      }
+      ImGui::TreePop();
+    }
+  }
   constexpr const char* columns[]{"Model", "IDF1", "ID switches", "Matched", "Missed", "False positives", "Center error", "p95 replay"};
   if (ImGui::BeginTable("##ModelComparison", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
     for (const auto* column : columns) ImGui::TableSetupColumn(column);
@@ -1360,6 +1410,9 @@ void DrawEvaluation(const fs::path& datasets)
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("%s", ready ? "Prepares missing models and compares the same labeled frames." :
       "Choose a recording with official 3D labels and synchronized sensor calibration.");
+  SameLineIfFits("Compare frustums");
+  if (ImGui::Button("Compare frustums")) StartModelComparison(datasets, true);
+  ImGui::SetItemTooltip("Compare the box and object mask frustums on the selected scene.");
   SameLineIfFits("Cold runs");
   ImGui::Checkbox("Cold runs", &state.cold_comparison);
   ImGui::SetItemTooltip("Run all models again without reusing sensor inference.");
@@ -1616,7 +1669,8 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       if (setup.stage == lidar_viewer::DetectorSetupStage::Failed) state.error = setup.error;
       state.model_checked = false;
       if (const auto goal = std::exchange(state.model_setup_goal, {}); goal && setup.stage == lidar_viewer::DetectorSetupStage::Ready) {
-        if (*goal == ModelSetupGoal::Compare) StartModelComparison(datasets);
+        if (*goal == ModelSetupGoal::Compare || *goal == ModelSetupGoal::CompareFrustums)
+          StartModelComparison(datasets, *goal == ModelSetupGoal::CompareFrustums);
         else {
           state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", state.model);
           StartPerception();

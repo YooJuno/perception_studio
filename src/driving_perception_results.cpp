@@ -106,10 +106,11 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     append(scene.recording->manifest.parent_path() / "import.json");
   }
   if (offline) append(ToolsDirectory() / "fusion_offline.py");
-  if (model == DrivingCameraModel::Frustum || mini) {
+  if (model == DrivingCameraModel::Frustum || model == DrivingCameraModel::MaskFrustum || mini) {
     for (const auto* source : {"driving_frustum.py", "surround_depth.py"})
       append(ToolsDirectory() / source);
   }
+  if (model == DrivingCameraModel::MaskFrustum) append(ToolsDirectory() / "driving_frustum_mask.py");
   if (mini) {
     for (const auto* source : {"driving_adaptive.py", "fusion_tracker.py", "fusion_routing.py",
                                "fusion_recovery.py", "fusion_scores.py", "fusion_visibility.py", "fusion_alignment.py",
@@ -173,6 +174,7 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
   if (model == DrivingCameraModel::AdaptiveMini) return "adaptive_mini";
   if (model == DrivingCameraModel::LidarOnly) return "none";
   if (model == DrivingCameraModel::Frustum) return "yolox_frustum";
+  if (model == DrivingCameraModel::MaskFrustum) return "yolox_mask_frustum";
   if (model == DrivingCameraModel::TransFusion) return "transfusion_yolox_s";
   return model == DrivingCameraModel::YoloX ? "yolox_s" : "nanodet";
 }
@@ -185,6 +187,7 @@ const char* DrivingCameraModelLabel(DrivingCameraModel model)
   if (model == DrivingCameraModel::AdaptiveMini) return "Adaptive fusion (Mini)";
   if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
   if (model == DrivingCameraModel::Frustum) return "Fused + LiDAR frustums";
+  if (model == DrivingCameraModel::MaskFrustum) return "Fused + masked frustums";
   if (model == DrivingCameraModel::TransFusion) return "YOLOX-s + TransFusion";
   return model == DrivingCameraModel::YoloX ? "YOLOX-s + CenterPoint" : "NanoDet + CenterPoint";
 }
@@ -596,6 +599,30 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     for (const auto& evidence : row.at("camera_evidence")) {
       if (track.coasting) throw std::runtime_error("Unexpected camera detection on a predicted track.");
       track.evidence.push_back(camera_hit(evidence));
+      if (!evidence.contains("frustum_points")) continue;
+      const auto& hit = track.evidence.back();
+      const auto& support = evidence.at("frustum_points");
+      const auto method = support.at("method").get<std::string>();
+      const auto& used = support.at("selected_count");
+      const auto& excluded = support.at("rejected_count");
+      if (!track.frustum || filtered || (method != "mask" && method != "box" && method != "box_fallback") ||
+          !used.is_number_unsigned() || used < 1 || used > result.lidar_points ||
+          !excluded.is_number_unsigned() || excluded > result.lidar_points - used.get<std::size_t>())
+        throw std::runtime_error("Invalid frustum return counts.");
+      const auto samples = [&](const char* key, std::size_t count) {
+        const auto& list = support.at(key);
+        if (!list.is_array() || list.size() != std::min(count, std::size_t{96}))
+          throw std::runtime_error("Invalid frustum return samples.");
+        auto points = list.get<std::vector<std::array<double, 2>>>();
+        const auto& [l, t, r, b] = hit.bounds;
+        for (const auto& [u, v] : points)
+          if (!std::isfinite(u) || !std::isfinite(v) || u < l - .01 || u > r + .01 || v < t - .01 || v > b + .01)
+            throw std::runtime_error("Invalid frustum return projection.");
+        return points;
+      };
+      const auto selected = used.get<std::size_t>(), rejected = excluded.get<std::size_t>();
+      track.frustum_evidence.push_back({hit.channel, method, selected, rejected,
+                                        samples("selected", selected), samples("rejected", rejected)});
     }
     if (row.contains("detail_returns")) {
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())

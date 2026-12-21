@@ -254,6 +254,24 @@ def camera_detector(model, *, adaptive=False):
                        opencv=cv2.__version__)
 
 
+def camera_silhouette(camera):
+    if __package__:
+        from .driving_frustum_mask import silhouette
+    else:
+        from driving_frustum_mask import silhouette
+    image = None
+
+    def segment(bounds):
+        nonlocal image
+        if image is None:
+            image = cv2.imread(str(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+            if image is None or list(image.shape[1::-1]) != camera["image_size"]:
+                raise ValueError(f"Camera image size differs from calibration: {camera['image'].name}")
+        return silhouette(image, bounds)
+
+    return segment
+
+
 def lidar_identity(settings, python_root, threads, model, minimum_score=RECOVERY_SCORE):
     python, weights, cpu, _ = settings
     from lidar_detection.models import MODELS
@@ -397,6 +415,8 @@ def run(args):
     two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
     offline = two_sweeps or args.camera_model == "offline_mini"
     adaptive = offline or args.camera_model == "adaptive_mini"
+    frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
+    segmenter = camera_silhouette if args.camera_model == "yolox_mask_frustum" else None
     buffered = []
     refinement = None
     if adaptive and frames[0]["dataset"] != "nuscenes":
@@ -414,7 +434,7 @@ def run(args):
     cache = InferenceCache(args.inference_cache)
     lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, args.lidar_threads,
                            lidar_model, minimum, cache)
-    camera_name = "yolox_s" if adaptive or args.camera_model in ("yolox_frustum", "transfusion_yolox_s") else args.camera_model
+    camera_name = "yolox_s" if adaptive or frustum or args.camera_model == "transfusion_yolox_s" else args.camera_model
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
     provider = None
     lidar_hits = camera_hits = pair_hits = 0
@@ -461,8 +481,9 @@ def run(args):
                     objects = tracker.update(frame, boxes, cameras, observations, points, paired=paired)
                 else:
                     fused = fuse(boxes, cameras, observations)
-                    if args.camera_model == "yolox_frustum":
-                        fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations)
+                    if frustum:
+                        fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations,
+                                              segmenter=segmenter, inspect=True)
                     objects = tracker.update(frame, fused)
                 image_hits = sum(hit for _, hit in detected)
                 lidar_hits += lidar_hit
@@ -513,6 +534,7 @@ def run(args):
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
                                                       camera_score=None if adaptive else CAMERA_SCORE,
+                                                      frustum_segmentation="grabcut" if segmenter is not None else None,
                                                       offline_refinement=refinement,
                                                       fusion_provenance=tracker.provenance if adaptive else None))
     finally:
@@ -527,7 +549,9 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "transfusion_yolox_s", "adaptive_mini", "offline_mini", "two_sweep_mini", "detail_mini"), default="yolox_s")
+    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
+                                                   "transfusion_yolox_s", "adaptive_mini", "offline_mini",
+                                                   "two_sweep_mini", "detail_mini"), default="yolox_s")
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)

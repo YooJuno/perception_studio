@@ -84,7 +84,22 @@ def best_depth_cluster(projection, bounds, shape):
     return cluster
 
 
-def proposal(detection, camera, projection, aligned, floors, detector_from_lidar, *, sparse=False):
+def review_points(projection, cluster, bounds, method):
+    left, top, right, bottom = bounds
+    u, v = projection[:, :2].T
+    inside = (u >= left) & (u <= right) & (v >= top) & (v <= bottom)
+    rejected = projection[inside & ~np.isin(projection[:, 3], cluster[:, 3])]
+
+    def sample(rows):
+        indices = np.linspace(0, len(rows), min(len(rows), 96), endpoint=False, dtype=int)
+        return rows[indices, :2].round(2).tolist()
+
+    return dict(method=method, selected_count=len(cluster), rejected_count=len(rejected),
+                selected=sample(cluster), rejected=sample(rejected))
+
+
+def proposal(detection, camera, projection, aligned, floors, detector_from_lidar, *,
+             sparse=False, segment=None, inspect=False):
     kind = "pedestrian" if detection["class_name"] == "person" else detection["class_name"]
     shape = (SPARSE_SHAPES if sparse else SHAPES).get(kind)
     if shape is None or detection["confidence"] < (SPARSE_IMAGE_SCORE if sparse else MIN_IMAGE_SCORE):
@@ -93,10 +108,30 @@ def proposal(detection, camera, projection, aligned, floors, detector_from_lidar
     width_px, height_px = camera["image_size"]
     if not (2 <= left < right < width_px - 2 and 2 <= top < bottom < height_px - 2 and right-left >= 8 and bottom-top >= 12):
         return None
-    cluster = best_depth_cluster(projection, detection["bbox_xyxy"], shape)
+    bounds = detection["bbox_xyxy"]
+    intrinsics = np.asarray(camera["K"])
+    scale_y = (bottom - top) / intrinsics[1, 1]
+    method = "box"
+    cluster = None
+    if segment is not None:
+        if __package__:
+            from .driving_frustum_mask import connected_returns
+        else:
+            from driving_frustum_mask import connected_returns
+        method = "box_fallback"
+        mask = segment(bounds)
+        if mask is not None:
+            cluster = best_depth_cluster(projection[mask(projection[:, :2])], bounds, shape)
+            if cluster is not None:
+                cluster = connected_returns(cluster, aligned, shape.minimum_points, vehicle=kind == "car")
+            if cluster is not None and shape.height_limits[0] <= np.median(cluster[:, 2]) * scale_y <= shape.height_limits[1]:
+                method = "mask"
+            else:
+                cluster = None
+    if cluster is None:
+        cluster = best_depth_cluster(projection, bounds, shape)
     if cluster is None:
         return None
-    intrinsics = np.asarray(camera["K"])
     depth = float(np.median(cluster[:, 2]))
     apparent_height = (bottom - top) * depth / intrinsics[1, 1]
     if not shape.height_limits[0] <= apparent_height <= shape.height_limits[1]:
@@ -122,6 +157,8 @@ def proposal(detection, camera, projection, aligned, floors, detector_from_lidar
     center = lidar_from_detector[:3, :3] @ center + lidar_from_detector[:3, 3]
     confidence = detection["confidence"]
     hit = dict(camera=camera["camera_id"], bounds=detection["bbox_xyxy"], score=confidence, iou=0., lidar_returns=len(indices))
+    if inspect:
+        hit["frustum_points"] = review_points(projection, cluster, bounds, method)
     if sparse:
         # Local support for a second pass. Keep only statistics, never full point lists.
         u, v, ranges = projection[:, :3].T
@@ -137,7 +174,8 @@ def proposal(detection, camera, projection, aligned, floors, detector_from_lidar
                 frustum=True, lidar_returns=len(indices)), set(indices)
 
 
-def supplement(scan, detector_from_lidar, boxes, cameras, detections, *, sparse=False, obstacles=None):
+def supplement(scan, detector_from_lidar, boxes, cameras, detections, *, sparse=False, obstacles=None,
+               segmenter=None, inspect=False):
     points, aligned, floors = obstacles if obstacles is not None else obstacle_returns(scan, detector_from_lidar)
     used = {(hit["camera"], tuple(hit["bounds"])) for box in boxes for hit in box["camera_evidence"]}
     candidates = []
@@ -146,8 +184,10 @@ def supplement(scan, detector_from_lidar, boxes, cameras, detections, *, sparse=
         if not remaining:
             continue
         pixels = project(points, camera, with_indices=True)
+        segment = segmenter(camera) if segmenter is not None else None
         for detection in remaining:
-            fit = proposal(detection, camera, pixels, aligned, floors, detector_from_lidar, sparse=sparse)
+            fit = proposal(detection, camera, pixels, aligned, floors, detector_from_lidar,
+                           sparse=sparse, segment=segment, inspect=inspect)
             if fit is not None:
                 candidates.append(fit)
 
