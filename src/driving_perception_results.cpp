@@ -647,15 +647,22 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         throw std::runtime_error("Invalid stationary vehicle recovery.");
       const bool occluded = link.value("occlusion_supported", false);
       std::optional<DrivingRelinkHeight> height;
+      std::optional<DrivingRelinkWeakReturn> weak;
       if (const auto support = link.find("height_support"); support != link.end()) {
         const auto& returns = support->at("shared_returns");
         if (occluded || !returns.is_number_unsigned() || returns < 4 || returns > result.lidar_points)
           throw std::runtime_error("Invalid stationary height evidence.");
         height = DrivingRelinkHeight{Number(*support, "shift_m", .48, .650001), returns.get<std::size_t>()};
       }
+      if (const auto support = link.find("weak_support"); support != link.end()) {
+        const auto& returns = support->at("shared_returns");
+        if (occluded || height || !returns.is_number_unsigned() || returns < 8 || returns > result.lidar_points)
+          throw std::runtime_error("Invalid evidence for a weak stationary vehicle return.");
+        weak = DrivingRelinkWeakReturn{Number(*support, "score", .22, .35), returns.get<std::size_t>()};
+      }
       const double max_residual = height ? .550001 : (occluded ? 1.300001 : 1.050001);
-      track.stationary_relink = DrivingStationaryRelink{Number(link, "gap_s", 1.5, occluded ? 2.500001 : 6.000001),
-                                                       Number(link, "residual_m", 0., max_residual), occluded, height};
+      track.stationary_relink = DrivingStationaryRelink{Number(link, "gap_s", weak ? 1.6 : 1.5, occluded ? 2.500001 : 6.000001),
+                                                       Number(link, "residual_m", 0., max_residual), occluded, height, weak};
     }
     if (const auto surface = row.find("vehicle_surface"); surface != row.end()) {
       const auto channel = surface->at("camera").get<std::string>();

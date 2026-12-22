@@ -1202,8 +1202,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       const auto& link = *object.stationary_relink;
       const char* reason = link.occlusion_supported ? "LiDAR occlusion" : "Stationary vehicle";
       if (link.height_support) reason = "LiDAR height alignment";
+      if (link.weak_support) reason = "Partial LiDAR return";
       ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  %s", link.gap, reason);
-      if (link.height_support) {
+      if (link.weak_support) {
+        ImGui::SetItemTooltip("%zu LiDAR returns supported both the saved footprint and this detection.\n"
+                              "Detection score %.2f · %.2f m from the saved footprint.",
+                              link.weak_support->shared_returns, link.weak_support->score, link.residual);
+      } else if (link.height_support) {
         ImGui::SetItemTooltip("%zu LiDAR returns supported both boxes after aligning a %.2f m height difference.",
                               link.height_support->shared_returns, link.height_support->shift);
       } else if (link.occlusion_supported) {

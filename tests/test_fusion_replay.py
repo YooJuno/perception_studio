@@ -113,6 +113,7 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.stationary_vehicle_time_history)
         self.assertTrue(tuned.stationary_vehicle_ownership_guard)
         self.assertTrue(tuned.stationary_vehicle_partial_support)
+        self.assertTrue(tuned.stationary_vehicle_weak_return)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -365,6 +366,69 @@ class FusionReplayTests(unittest.TestCase):
                 remaining = memory.reconnect(live, 4_000_000_000, births, lambda: sweep)
                 self.assertEqual(live, [] if ambiguous else [normal])
                 self.assertEqual(remaining, births if ambiguous else [])
+
+    def test_parked_weak_return_needs_recent_occlusion_and_current_shared_returns(self):
+        def rays(x):
+            return np.column_stack((np.full(8, x), np.linspace(-.12, .12, 8), np.full(8, .7 * x / 8.2)))
+
+        pose = np.eye(4)
+        for scenario in ("match", "disabled", "unseen", "stale", "blocked", "clear", "ambiguous", "strong"):
+            with self.subTest(scenario=scenario):
+                policy = replay.mini_policy(stationary_vehicle_recovery=True, stationary_vehicle_weak_return=scenario != "disabled")
+                tracker = FusionTracker(policy)
+                for i in range(4):
+                    previous, = tracker.scan(i * 500_000_000, [car()], pose)[0]
+                if scenario != "unseen":
+                    when = 4_000_000_000 if scenario == "stale" else 5_000_000_000
+                    tracker.scan(when, [], pose, points=rays(5.))
+                if scenario == "clear":
+                    tracker.scan(5_500_000_000, [], pose, points=rays(18.))
+                returning = [car(10.04, score=.28)]
+                if scenario == "ambiguous":
+                    returning.append(dict(car(10.02, score=.27), id="second"))
+                if scenario == "strong":
+                    returning.append(dict(car(10.02, score=.8), id="direct"))
+                weak_hits, strong = tracker.scan(6_000_000_000, returning, pose,
+                                                 points=rays(5.) if scenario == "blocked" else rays(8.2))
+                if scenario == "match":
+                    restored, = weak_hits
+                    self.assertEqual(restored["id"], previous["id"])
+                    self.assertFalse(restored["coasting"])
+                    evidence = restored["stationary_relink"]
+                    self.assertEqual(evidence["gap_s"], 4.5)
+                    self.assertEqual(evidence["weak_support"], dict(score=.28, shared_returns=8))
+                    foreground, = [row for row in tracker.scan(6_900_000_000, [car(14.)], pose)[0]
+                                   if not row["coasting"]]
+                    self.assertNotEqual(foreground["id"], previous["id"])
+                    direct, = [row for row in tracker.scan(8_000_000_000, [car(10.1)], pose)[0] if not row["coasting"]]
+                    self.assertEqual(direct["id"], previous["id"])
+                    self.assertNotIn("stationary_relink", direct)
+                elif scenario == "strong":
+                    restored, = weak_hits
+                    self.assertEqual(restored["id"], previous["id"])
+                    self.assertNotIn("weak_support", restored["stationary_relink"])
+                else:
+                    self.assertFalse(weak_hits)
+                self.assertEqual(len(strong), int(scenario == "strong"))
+
+    def test_weak_return_preserves_full_footprint_lifetime_without_repeated_revival(self):
+        pose = np.eye(4)
+        blocked = np.column_stack((np.full(8, 5.), np.linspace(-.12, .12, 8), np.full(8, .4)))
+        surface = np.column_stack((np.full(8, 8.2), np.linspace(-.20, .20, 8), np.full(8, .7)))
+        policy = replay.mini_policy(stationary_vehicle_recovery=True, stationary_vehicle_weak_return=True)
+        for stamp, expected in ((7_000_000_000, True), (7_500_000_001, False)):
+            with self.subTest(stamp=stamp):
+                tracker = FusionTracker(policy)
+                for i in range(4):
+                    previous, = tracker.scan(i * 500_000_000, [car()], pose)[0]
+                tracker.scan(2_000_000_000, [], pose, points=blocked)
+                weak = car(10.04, score=.28)
+                restored, = tracker.scan(3_200_000_000, [weak], pose, points=surface)[0]
+                self.assertIn("weak_support", restored["stationary_relink"])
+                tracker.scan(4_400_000_000, [], pose, points=blocked)
+                self.assertFalse(tracker.scan(5_000_000_000, [weak], pose, points=surface)[0])
+                direct, = tracker.scan(stamp, [car()], pose, points=surface)[0]
+                self.assertEqual(direct["id"] == previous["id"], expected)
 
     def test_lidar_only_replay_reads_returns_for_the_partial_footprint(self):
         def cloud(x, z):

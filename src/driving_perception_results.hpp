@@ -114,10 +114,16 @@ struct DrivingRelinkHeight {
   std::size_t shared_returns{};
 };
 
+struct DrivingRelinkWeakReturn {
+  double score{};
+  std::size_t shared_returns{};
+};
+
 struct DrivingStationaryRelink {
   double gap{}, residual{};
   bool occlusion_supported{};
   std::optional<DrivingRelinkHeight> height_support;
+  std::optional<DrivingRelinkWeakReturn> weak_support;
 };
 
 struct DrivingVehicleSurface {

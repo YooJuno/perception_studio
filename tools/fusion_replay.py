@@ -380,6 +380,9 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     from_sweeps = sum(bool(b.get("previous_sweep")) and not b["coasting"] for row in output for b in row["tracks"])
     if policy.vehicle_surface_update:
         refinement["vehicle_surface_updates"] = sum("vehicle_surface" in box for row in output for box in row["tracks"])
+    if policy.stationary_vehicle_weak_return:
+        refinement["weak_stationary_links"] = sum("weak_support" in box.get("stationary_relink", {})
+                                                   for row in output for box in row["tracks"])
     return output, dict(metrics.totals, **refinement, pair_updates=from_sweeps,
                         camera_updates=tracker.camera_updates, recovered_boxes=restored,
                         young_vehicle_reconnections=tracker.young_vehicle_reconnections,
@@ -550,6 +553,7 @@ def tracker_settings(args):
                                    stationary_vehicle_time_history=stationary_recovery,
                                    stationary_vehicle_ownership_guard=stationary_recovery,
                                    stationary_vehicle_partial_support=stationary_recovery,
+                                   stationary_vehicle_weak_return=stationary_recovery,
                                    vehicle_surface_update=stationary_recovery)
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
@@ -714,7 +718,7 @@ def run(args):
         for feature in ("vehicle_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
                         "stationary_vehicle_recovery", "stationary_vehicle_consensus", "stationary_vehicle_occluded_return",
                         "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard",
-                        "stationary_vehicle_partial_support", "vehicle_surface_update"):
+                        "stationary_vehicle_partial_support", "stationary_vehicle_weak_return", "vehicle_surface_update"):
             if not reported_policy[feature]:
                 del reported_policy[feature]
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),

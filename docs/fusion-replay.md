@@ -230,10 +230,29 @@ from dataclasses import asdict
 from tools.fusion_replay import tracker_settings
 
 _, policy = tracker_settings(Namespace(tracker_preset="mini"))
-print(json.dumps(asdict(policy)))
+settings = asdict(policy)
+settings["stationary_vehicle_weak_return"] = False
+print(json.dumps(settings))
 PY
 jq '.vehicle_surface_update = false' "$work/candidate.json" > "$work/baseline.json"
 ```
+
+#### 약한 LiDAR 검출로 정차 ID 복구
+
+- 정차 위치가 최근 1.5초 안에 가렸던 차량을 대상으로 한다. 일반 연관에서 남은 점수 0.22–0.35의 직접 LiDAR 검출과 저장된 정차 박스를 비교한다. 두 박스의 크기·방향·위치가 맞고 같은 스캔의 반사점이 두 박스를 8개 이상 함께 지지해야 한다.
+- 주변 차량에 이미 연결된 검출과 여러 후보가 겹치는 경우는 건너뛴다. 복구한 박스 중심에서 수평 1.35 m 이내에 새 직접 관측이 들어올 때까지 카메라 방위와 약한 검출로 트랙을 갱신하지 않는다. 저장한 정차 박스는 마지막 강한 관측 기준으로 만료된다. 신뢰도가 높은 검출을 먼저 연결하는 순서는 두 단계 연관 연구를 참고했다. [카메라·LiDAR 3D 추적 연구](https://www.sciencedirect.com/science/article/abs/pii/S0925231225023598)
+- **Driving → Perception**에서 복구된 객체를 선택하면 `Partial LiDAR return`에 관측 공백과 공동 반사점 수가 표시된다. 위 거리 갱신의 후보 설정을 기준으로, 비교군에서만 `stationary_vehicle_weak_return`을 켠다.
+
+`scene-0916`의 차량 `#22`는 8번 프레임 이후 4.50초 동안 실측이 끊겼다. 17번 프레임에서 점수 0.253인 후보가 정차 박스와 반사점 15개를 공유해 같은 ID로 복구됐다. 19번 프레임은 계속 가려져 있었고 21번 프레임에서 `#22`로 다시 실측됐다. 기준선은 22번 프레임에 `#63`을 이 차량에 부여했다.
+
+공식 `mini_val` 정상 재생에서 AMOTA는 32.54%에서 32.55%로 바뀌었다. 검출 mAP는 15.94%로 같았다. devkit은 각 결과에서 MOTA가 최대인 점수 기준으로 ID 변경을 집계한다. 이 기준이 승용차에서 0.681 → 0.563으로 바뀌면서 전체 ID 변경이 26 → 29건, 끊김이 20 → 23건이 됐다. [nuScenes devkit 집계 코드](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/tracking/evaluate.py)
+
+| 공통 승용차 점수 기준 | ID 변경 전후 | 매칭 전후 | 추적 오검출 전후 |
+|---|---:|---:|---:|
+| 0.681 | 12 → 12 | 1,034 → 1,027 | 31 → 31 |
+| 0.563 | 16 → 15 | 1,068 → 1,080 | 55 → 55 |
+
+Mini 검증 누락 재생 10건 중 두 건에서 30 m 내 ID 변경이 한 건씩 줄었다. 네 건에서 17번 프레임의 실측을 되살렸고, 다시 가려진 구간이 생겨 끊김이 한 건씩 늘었다. 학습 분할 8개 장면과 Argoverse 2 녹화 313프레임에서는 이 복구 조건을 충족한 사례가 없었다.
 
 #### 스캔 주기가 다른 녹화
 

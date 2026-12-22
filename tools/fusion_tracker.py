@@ -58,6 +58,7 @@ class TrackerPolicy:
     stationary_vehicle_time_history: bool = False
     stationary_vehicle_ownership_guard: bool = False
     stationary_vehicle_partial_support: bool = False
+    stationary_vehicle_weak_return: bool = False
     vehicle_surface_update: bool = False
 
     def __post_init__(self):
@@ -70,11 +71,12 @@ class TrackerPolicy:
                 self.clip_pedestrian_bearings, self.vehicle_elevation, self.stationary_vehicle_recovery,
                 self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                 self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
-                self.stationary_vehicle_partial_support, self.vehicle_surface_update)):
+                self.stationary_vehicle_partial_support, self.stationary_vehicle_weak_return,
+                self.vehicle_surface_update)):
             raise ValueError("Tracker feature flags must be boolean")
         stationary_options = (self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                               self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
-                              self.stationary_vehicle_partial_support)
+                              self.stationary_vehicle_partial_support, self.stationary_vehicle_weak_return)
         if any(stationary_options) and not self.stationary_vehicle_recovery:
             raise ValueError("Stationary recovery options need stationary vehicle recovery")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
@@ -85,7 +87,7 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                 vehicle_elevation=False, stationary_vehicle_recovery=False, stationary_vehicle_consensus=False,
                 stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False,
                 stationary_vehicle_ownership_guard=False, stationary_vehicle_partial_support=False,
-                vehicle_surface_update=False):
+                stationary_vehicle_weak_return=False, vehicle_surface_update=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
@@ -95,6 +97,7 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                          stationary_vehicle_time_history=stationary_vehicle_time_history,
                          stationary_vehicle_ownership_guard=stationary_vehicle_ownership_guard,
                          stationary_vehicle_partial_support=stationary_vehicle_partial_support,
+                         stationary_vehicle_weak_return=stationary_vehicle_weak_return,
                          vehicle_surface_update=vehicle_surface_update)
 
 
@@ -326,6 +329,10 @@ class CuboidTrack:
         self.observe_lidar(box)
         self.reanchored_at = self.stamp
 
+    def awaits_direct_after_weak_return(self):
+        return (self.stationary_relink is not None and self.stationary_relink[0] == self.last_lidar and
+                "weak_support" in self.stationary_relink[1])
+
     def surface_candidate(self, stamp):
         return (self.confirmed and self.hits >= 2 and category(self.box) == "car" and direct_vehicle(self.box) and
                 350_000_000 <= stamp - self.last_lidar <= 1_600_000_000 and self.surface_view is not None and
@@ -374,7 +381,8 @@ class FusionTracker:
                                                          occluded_return=policy.stationary_vehicle_occluded_return,
                                                          time_history=policy.stationary_vehicle_time_history,
                                                          ownership_guard=policy.stationary_vehicle_ownership_guard,
-                                                         partial_support=policy.stationary_vehicle_partial_support)
+                                                         partial_support=policy.stationary_vehicle_partial_support,
+                                                         weak_return=policy.stationary_vehicle_weak_return)
                                   if policy.stationary_vehicle_recovery else None)
 
     def advance(self, stamp):
@@ -396,7 +404,8 @@ class FusionTracker:
         transform = np.asarray(camera["T_camera_source"]) @ np.linalg.inv(world_from_lidar)
         view = {**camera, "T_camera_source": transform}
         projection = np.asarray(camera["K"]) @ transform[:3]
-        active = [t for t in self.live if t.stamp - t.last_lidar <= 1_600_000_000]
+        active = [t for t in self.live if t.stamp - t.last_lidar <= 1_600_000_000 and
+                  not t.awaits_direct_after_weak_return()]
         boxes = [track.output() for track in active]
         footprints = [image_box(box, view) for box in boxes]
         # Existing identities are distinct even when their projections overlap.
@@ -429,7 +438,8 @@ class FusionTracker:
             position = track.state[:3]
             if dormant and np.linalg.norm(track.state[3:]) < .5:
                 position = track.anchor
-            if weak and track.hits < 2:
+            needs_direct = track.awaits_direct_after_weak_return()
+            if weak and (track.hits < 2 or needs_direct):
                 continue
             elapsed = (track.stamp - track.last_lidar) * 1.e-9
             gate = (1. if track.pedestrian else 2.) if dormant else 1. + (3. if track.pedestrian else 18.) * elapsed
@@ -446,6 +456,11 @@ class FusionTracker:
             blocked = None
             for j in nearby:
                 box, delta = boxes[j], offsets[j]
+                # Prevent a foreground observation from claiming a recently restored stationary ID.
+                if needs_direct and (box.get("frustum") or "sparse_probability" in box or
+                                     math.dist(box["center"][:2], track.anchor[:2]) > 1.35 or
+                                     abs(box["center"][2] - track.anchor[2]) > .35):
+                    continue
                 if np.linalg.norm(delta) > gate:
                     continue
                 if (track.motion is not None and not dormant and
@@ -541,7 +556,7 @@ class FusionTracker:
         self.advance(stamp)
         active, tentative, dormant = [], [], []
         for i, track in enumerate(self.live):
-            if stamp - track.last_lidar > 1_600_000_000:
+            if stamp - track.last_lidar > 1_600_000_000 and not track.awaits_direct_after_weak_return():
                 dormant.append(i)
             elif track.confirmed:
                 active.append(i)
@@ -549,7 +564,7 @@ class FusionTracker:
                 tentative.append(i)
         remaining, births = self.associate_lidar(active, strong, visibility=visibility)
         if remaining and weak:
-            self.associate_lidar(remaining, weak, weak=True)
+            _, weak = self.associate_lidar(remaining, weak, weak=True)
         if dormant and births:
             _, births = self.associate_lidar(dormant, births, dormant=True)
         if tentative and births:
@@ -563,6 +578,8 @@ class FusionTracker:
         for box in births:
             self.live.append(CuboidTrack(f"track-{self.next_id}", box, stamp, self.policy))
             self.next_id += 1
+        if self.policy.stationary_vehicle_weak_return:
+            self.stationary_memory.reconnect_weak(self.live, stamp, weak, visibility)
         if self.memory is not None:
             self.memory.remember(self.live, stamp, features or {})
         if self.vehicle_memory is not None:
