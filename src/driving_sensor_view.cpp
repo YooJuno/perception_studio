@@ -57,6 +57,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
+  if (object.vehicle_relink) return "ID recovered";
   if (object.vehicle_surface) return "Range update";
   if (object.detail_link) return "Rejoined";
   if (object.detail_extension) return "Extended";
@@ -70,6 +71,7 @@ const char* EvidenceLabel(const DrivingObject& object)
 ImU32 EvidenceColor(const DrivingObject& object)
 {
   if (object.surface_review) return Filtered;
+  if (object.vehicle_relink) return Fused;
   return object.coasting ? Predicted : object.frustum ? Frustum : object.evidence.empty() ? Lidar : Fused;
 }
 
@@ -752,6 +754,14 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
           for (const auto& [u, v] : support.rejected) draw->AddCircleFilled(screen(u, v), 1.6f, IM_COL32(169, 177, 190, 212));
           for (const auto& [u, v] : support.selected) draw->AddCircleFilled(screen(u, v), 2.3f, IM_COL32(97, 249, 217, 255));
         }
+        if (object.vehicle_relink && object.vehicle_relink->channel == camera.channel &&
+            object.vehicle_relink->projected_crop) {
+          const auto& [l, t, r, b] = object.vehicle_relink->projected_crop->bounds;
+          ComparisonEdge(*draw, screen(l, t), screen(r, t));
+          ComparisonEdge(*draw, screen(r, t), screen(r, b));
+          ComparisonEdge(*draw, screen(r, b), screen(l, b));
+          ComparisonEdge(*draw, screen(l, b), screen(l, t));
+        }
       }
       for (const auto& hit : object.evidence) if (hit.channel == camera.channel) {
         const auto& b = hit.bounds;
@@ -1188,7 +1198,19 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     if (object.vehicle_relink) {
       const auto& link = *object.vehicle_relink;
       ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  %.2f appearance", link.gap, link.similarity);
-      ImGui::SetItemTooltip("%s · new LiDAR box %.2f m from the predicted position", link.channel.c_str(), link.residual);
+      if (link.projected_crop) {
+        ImGui::SetItemTooltip("%s · %zu LiDAR returns support the projected image crop\n"
+                              "New LiDAR box %.2f m from the predicted position", link.channel.c_str(),
+                              link.projected_crop->returns, link.residual);
+        if (details_ && (shown_channel_ != link.channel || !image_boxes_) && ImGui::SmallButton("Show projected crop")) {
+          image_boxes_ = true;
+          follow_id_.clear();
+          viewport_.Reset();
+          Select(frame, link.channel);
+        }
+      } else {
+        ImGui::SetItemTooltip("%s · new LiDAR box %.2f m from the predicted position", link.channel.c_str(), link.residual);
+      }
     }
     if (object.vehicle_surface) {
       const auto& surface = *object.vehicle_surface;

@@ -53,6 +53,7 @@ class AdaptiveSceneTracker:
         stationary_recovery = not offline and not two_sweeps
         self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps,
                                                 vehicle_appearance=vehicle_appearance,
+                                                vehicle_projected_appearance=vehicle_appearance and stationary_recovery,
                                                 clip_pedestrian_bearings=not offline,
                                                 vehicle_elevation=not offline,
                                                 stationary_vehicle_recovery=stationary_recovery,
@@ -76,6 +77,8 @@ class AdaptiveSceneTracker:
                                    stationary_vehicle_occlusion_confidence=True)
         if vehicle_appearance:
             self.provenance.update(fusion_vehicle_links.provenance())
+        if self.tracker.policy.vehicle_projected_appearance:
+            self.provenance["vehicle_projected_appearance"] = True
         if self.tracker.policy.vehicle_surface_update:
             self.provenance.update(fusion_vehicle_surface.provenance())
         if self.tracker.policy.vehicle_surface_motion:
@@ -147,8 +150,10 @@ class AdaptiveSceneTracker:
                 self.detail.observe(candidates, boxes, paired or [], views, ego, points)
             candidates = self.guard.filter(stamp, candidates, views, world, ego)
         crops = fusion_vehicle_links.vehicle_crops(candidates, views) if self.tracker.vehicle_memory is not None else None
+        projection = fusion_vehicle_links.ProjectedVehicleCrops(candidates, views, points, stamp) if (
+            self.tracker.policy.vehicle_projected_appearance and points is not None and views and candidates) else None
         tracked, _ = self.tracker.scan(stamp, candidates, world, vehicle_views=crops, points=points,
-                                      point_offsets=point_offsets)
+                                      vehicle_projection=projection, point_offsets=point_offsets)
         if self.guard is not None:
             self.surface.observe(stamp, tracked, world, ego, views, points)
             self.views.append(views)

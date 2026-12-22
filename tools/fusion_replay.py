@@ -293,13 +293,15 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         point_offsets = None
         memory = tracker.stationary_memory
         needs_visibility = memory is not None and bool(memory.parked or memory.partial_parked)
+        projects = policy.vehicle_projected_appearance and cameras and mode not in ("lidar", "confirmed")
         if is_lidar and not dropped and "fusion" not in streams:
             needs_surface = policy.vehicle_surface_update and any(t.surface_candidate(stamp) for t in tracker.live)
             needs_hold = policy.single_hit_vehicle_hold and any(t.can_hold_vehicle_id(stamp) for t in tracker.live)
             # The replay p95 measures fusion and tracking, excluding scan decoding.
             if policy.vehicle_surface_motion and mode != "lidar":
                 points, point_offsets = scan_points(frame, with_timing=True)
-            elif needs_visibility or needs_surface or needs_hold or (recovery and cameras and mode != "confirmed"):
+            elif (needs_visibility or needs_surface or needs_hold or (projects and tracker.vehicle_memory.tracks) or
+                  (recovery and cameras and mode != "confirmed")):
                 points = scan_points(frame)
         start = perf_counter_ns()
         world = np.asarray(frame["world_from_lidar"])
@@ -330,8 +332,11 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                 boxes = guard.filter(stamp, boxes, cameras, world, ego_xy)
             features = fusion_identity.person_features(boxes, cameras) if policy.appearance_recovery else None
             crops = fusion_vehicle_links.vehicle_crops(boxes, cameras) if policy.vehicle_appearance else None
+            projection = fusion_vehicle_links.ProjectedVehicleCrops(boxes, cameras, points, stamp) if (
+                projects and points is not None and boxes) else None
             tracks, strong = tracker.scan(stamp, boxes, world, allow_weak=mode != "confirmed", features=features,
-                                          vehicle_views=crops, points=points, point_offsets=point_offsets)
+                                          vehicle_views=crops, vehicle_projection=projection,
+                                          points=points, point_offsets=point_offsets)
             if surface is not None:
                 surface.observe(stamp, tracks, world, ego_xy, cameras, points)
                 temporal.observe(stamp, tracker.live)
@@ -389,6 +394,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
                                                     for row in output for box in row["tracks"])
     if policy.single_hit_vehicle_hold:
         refinement["single_hit_vehicle_links"] = tracker.single_hit_vehicle_links
+    if policy.vehicle_projected_appearance:
+        refinement["vehicle_projected_links"] = tracker.vehicle_memory.projected_recovered
     if policy.stationary_vehicle_weak_return:
         refinement["weak_stationary_links"] = sum("weak_support" in box.get("stationary_relink", {})
                                                    for row in output for box in row["tracks"])
@@ -558,6 +565,7 @@ def tracker_settings(args):
         native_causal = preset != "mini-offline" and not paired
         stationary_recovery = native_causal and not getattr(args, "previous_sweep", False)
         return preset, mini_policy(pedestrian_motion=motion, vehicle_appearance=preset == "mini-vehicle",
+                                   vehicle_projected_appearance=preset == "mini-vehicle" and stationary_recovery,
                                    clip_pedestrian_bearings=native_causal, vehicle_elevation=native_causal,
                                    stationary_vehicle_recovery=stationary_recovery,
                                    stationary_vehicle_consensus=stationary_recovery,
@@ -665,6 +673,8 @@ def run(args):
     provenance["tracker_sha256"] = sha256(Path(__file__).with_name("fusion_tracker.py").read_bytes()).hexdigest()
     if policy.vehicle_appearance:
         provenance.update(fusion_vehicle_links.provenance())
+    if policy.vehicle_projected_appearance:
+        provenance["vehicle_projected_appearance"] = True
     if policy.stationary_vehicle_recovery:
         provenance["stationary_vehicle_sha256"] = fusion_stationary.fingerprint()
     if policy.vehicle_surface_update:
@@ -733,7 +743,7 @@ def run(args):
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
         reported_policy = asdict(policy)
-        for feature in ("vehicle_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
+        for feature in ("vehicle_appearance", "vehicle_projected_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
                         "stationary_vehicle_recovery", "stationary_vehicle_consensus", "stationary_vehicle_occluded_return",
                         "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard",
                         "stationary_vehicle_partial_support", "stationary_vehicle_weak_return",

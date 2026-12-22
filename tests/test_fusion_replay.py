@@ -15,7 +15,7 @@ from tools.fusion_inputs import paired_boxes, scan_progress
 from tools.fusion_scores import rescore, FEATURES
 from tools.fusion_stationary import ParkedVehicle, PartialVehicle, StationaryVehicleMemory
 from tools.fusion_tracker import CuboidTrack, FusionTracker
-from tools.fusion_vehicle_links import Crop, vehicle_crops
+from tools.fusion_vehicle_links import Crop, ProjectedVehicleCrops, vehicle_crops
 from tools.fusion_visibility import SweepVisibility
 from test_sensor_fault_ab import recording, CAMERA_TRANSFORM, DETECTION
 
@@ -143,6 +143,9 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.stationary_vehicle_occlusion_confidence)
         self.assertTrue(tuned.vehicle_surface_motion)
         self.assertTrue(tuned.single_hit_vehicle_hold)
+        self.assertFalse(tuned.vehicle_projected_appearance)
+        args.tracker_preset = "mini-vehicle"
+        self.assertTrue(replay.tracker_settings(args)[1].vehicle_projected_appearance)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -690,6 +693,41 @@ class FusionReplayTests(unittest.TestCase):
         overlapping = dict(class_name="car", confidence=.8, bbox_xyxy=[55., 37., 86., 68.])
         self.assertEqual(vehicle_crops([box], [dict(view, detections=[*view["detections"], overlapping])]), {})
         self.assertEqual(vehicle_crops([dict(box, frustum=True)], [view]), {})
+
+    def test_vehicle_reidentification_uses_lidar_projected_crop_when_the_image_detector_misses(self):
+        stamp = 5_200_000_000
+        side, height = np.meshgrid(np.linspace(-.60, .60, 4), [.38, .76, 1.14])
+        surface = np.column_stack((np.full(side.size, 8.4), side.ravel(), height.ravel()))
+        obstruction = np.column_stack((np.full(side.size, 4.5), side.ravel() * .5, height.ravel() * .5))
+        policy = replay.mini_policy(vehicle_appearance=True, vehicle_projected_appearance=True)
+        with tempfile.TemporaryDirectory() as folder:
+            red = Path(folder) / "red.png"
+            blue = Path(folder) / "blue.png"
+            for file, color in ((red, (10, 18, 210)), (blue, (215, 20, 10))):
+                self.assertTrue(cv2.imwrite(str(file), np.full((120, 160, 3), color, dtype=np.uint8)))
+            camera = dict(camera_id="CAM_FRONT", image=str(red), image_size=(160, 120), timestamp_ns=stamp,
+                          T_camera_source=[[0., -1., 0., 0.], [0., 0., -1., 0.], [1., 0., 0., 0.], [0., 0., 0., 1.]],
+                          K=[[210., 0., 80.], [0., 210., 60.], [0., 0., 1.]])
+            candidate = car(10.15)
+            for case in ("visible", "blocked", "too few returns", "stale camera", "different side", "different color"):
+                with self.subTest(case=case):
+                    points = {"blocked": np.vstack((surface, obstruction)), "too few returns": surface[:7]}.get(case, surface)
+                    view = {"stale camera": dict(camera, timestamp_ns=stamp - 56_000_000),
+                            "different color": dict(camera, image=str(blue))}.get(case, camera)
+                    bearing = (1., 0.) if case == "different side" else (-1., 0.)
+                    old = {"CAM_FRONT": Crop(red, (50., 22., 108., 65.), (160, 120), bearing)}
+                    tracker = FusionTracker(policy)
+                    for when in (0, 500_000_000, 1_000_000_000):
+                        previous, = tracker.lidar(when, [car()], [], vehicle_views={"car": old})
+                    projection = ProjectedVehicleCrops([candidate], [view], points, stamp)
+                    current, = tracker.lidar(stamp, [candidate], [], vehicle_projection=projection)
+                    self.assertEqual(current["id"] == previous["id"], case == "visible")
+                    if case == "visible":
+                        link = current["vehicle_relink"]
+                        self.assertEqual(link["camera"], "CAM_FRONT")
+                        self.assertEqual(link["projected_crop"]["returns"], 12)
+                        self.assertFalse(current.get("camera_evidence"))
+                    self.assertEqual(tracker.vehicle_memory.projected_recovered, int(case == "visible"))
 
     def test_camera_score_requires_visibility(self):
         weights = np.zeros(len(FEATURES))

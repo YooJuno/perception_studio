@@ -634,11 +634,27 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     if (row.contains("vehicle_relink")) {
       const auto& link = row.at("vehicle_relink");
       const auto channel = link.at("camera").get<std::string>();
-      if (track.coasting || track.frustum || filtered || track.box.label != "car" ||
-          std::none_of(track.evidence.begin(), track.evidence.end(), [&](const auto& hit) { return hit.channel == channel; }))
+      if (track.coasting || track.frustum || track.recovered || filtered || track.box.label != "car")
         throw std::runtime_error("Invalid camera evidence for a recovered vehicle identity.");
+      std::optional<DrivingProjectedVehicleCrop> projected;
+      if (const auto crop = link.find("projected_crop"); crop != link.end()) {
+        const auto camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& stream) {
+          return stream.channel == channel;
+        });
+        const auto bounds = crop->at("bounds").get<std::array<double, 4>>();
+        const auto& returns = crop->at("returns");
+        if (camera == frame.cameras.end() || !FittingRect(bounds, *camera) ||
+            bounds[2] - bounds[0] < 32. || bounds[3] - bounds[1] < 28. ||
+            !returns.is_number_unsigned() || returns < 8 || returns > result.lidar_points)
+          throw std::runtime_error("Invalid LiDAR-projected crop for a recovered vehicle identity.");
+        projected = DrivingProjectedVehicleCrop{bounds, returns.get<std::size_t>()};
+      } else if (std::none_of(track.evidence.begin(), track.evidence.end(), [&](const auto& hit) {
+                   return hit.channel == channel;
+                 })) {
+        throw std::runtime_error("Invalid camera evidence for a recovered vehicle identity.");
+      }
       track.vehicle_relink = DrivingVehicleRelink{channel, Number(link, "similarity", .85, 1.),
-          Number(link, "gap_s", 1.1, 4.800001), Number(link, "residual_m", 0., 5.341)};
+          Number(link, "gap_s", 1.1, 4.800001), Number(link, "residual_m", 0., 5.341), projected};
     }
     if (row.contains("stationary_relink")) {
       const auto& link = row.at("stationary_relink");

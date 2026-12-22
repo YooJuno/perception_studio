@@ -104,9 +104,15 @@ struct DrivingFrustumEvidence {
   std::vector<std::array<double, 2>> selected, rejected;
 };
 
+struct DrivingProjectedVehicleCrop {
+  std::array<double, 4> bounds;
+  std::size_t returns{};
+};
+
 struct DrivingVehicleRelink {
   std::string channel;
   double similarity{}, gap{}, residual{};
+  std::optional<DrivingProjectedVehicleCrop> projected_crop;
 };
 
 struct DrivingRelinkHeight {
