@@ -86,7 +86,7 @@ const std::vector<std::string>* ReviewObjects(const FailureCase& item)
   return &objects;
 }
 
-void OpenFrame(const FailureCase& item, std::size_t frame)
+void OpenFrame(const FailureCase& item, std::size_t frame, std::string_view focus = {})
 {
   const auto& capture = item.session->frames.at(frame);
   if (!CanPreviewCameraLidar(capture))
@@ -134,15 +134,16 @@ void OpenFrame(const FailureCase& item, std::size_t frame)
   } else if (frame == item.frame) {
     edit = [item] { EditLabels(item); };
   }
-  std::string_view focus;
   auto focus_layer = FailurePreviewFocus::Prediction;
-  if (const auto* track = SelectedTransition(item))
-    focus = frame == item.frame ? track->current_id : track->previous_id;
-  else if (const auto* objects = ReviewObjects(item); objects && frame == item.frame) {
-    if (item.kind == FailureKind::Missed) {
-      focus = objects->at(selected_track);
-      focus_layer = FailurePreviewFocus::Reference;
-    } else if (compare_detections) focus = objects->at(selected_track);
+  if (focus.empty()) {
+    if (const auto* track = SelectedTransition(item))
+      focus = frame == item.frame ? track->current_id : track->previous_id;
+    else if (const auto* objects = ReviewObjects(item); objects && frame == item.frame) {
+      if (item.kind == FailureKind::Missed) {
+        focus = objects->at(selected_track);
+        focus_layer = FailurePreviewFocus::Reference;
+      } else if (compare_detections) focus = objects->at(selected_track);
+    }
   }
   OpenFailureCameraLidar(item.session, frame, predictions,
                          item.sensor_fault || item.kind == FailureKind::Missed,
@@ -402,7 +403,15 @@ void DrawSelection(const fs::path& cache)
     } else ImGui::TextUnformatted(title.c_str());
     const auto& active = changes[selected_track];
     prior = active.previous_frame;
-    if (active.previous_still_visible && active.previous_id != active.current_id) {
+    if (!active.previous_other_target.empty()) {
+      SameLineIfFits("Show reused ID");
+      if (ImGui::SmallButton("Show reused ID")) {
+        try { OpenFrame(item, item.frame, active.previous_id); }
+        catch (const std::exception& problem) { error = problem.what(); }
+      }
+      ImGui::SetItemTooltip("The previous ID matches reference object %s in this frame.",
+                            active.previous_other_target.c_str());
+    } else if (active.previous_still_visible && active.previous_id != active.current_id) {
       SameLineIfFits("Previous ID still present");
       ImGui::TextDisabled("Previous ID still present");
     }

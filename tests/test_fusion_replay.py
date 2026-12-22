@@ -31,6 +31,22 @@ def camera(stamp, channel="CAM_FRONT"):
 
 
 class FusionReplayTests(unittest.TestCase):
+    def test_id_switch_links_previous_id_only_when_measured_on_another_reference(self):
+        targets = [dict(id="subject", kind="car", xy=[10., 0.]),
+                   dict(id="nearby", kind="car", xy=[14., 0.])]
+        first = dict(frame="first", world_from_ego=np.eye(4))
+        current = dict(first, frame="current")
+        for x, coasting, expected in ((14., False, "nearby"), (14., True, None), (20., False, None)):
+            with self.subTest(x=x, coasting=coasting):
+                metric = replay.SceneMetrics()
+                metric.score(first, targets, [], [dict(car(), id="old"), dict(car(14.), id="neighbor")])
+                scores = metric.score(current, targets, [],
+                                      [dict(car(), id="new"), dict(car(x), id="old", coasting=coasting)])
+                self.assertEqual(scores["id_switch"]["subject"], "first")
+                transition = metric.transitions["subject"]
+                self.assertTrue(transition["previous_still_visible"])
+                self.assertEqual(transition.get("previous_other_target"), expected)
+
     def test_object_regression_survives_equal_or_lower_frame_totals(self):
         frame = dict(frame="frame-3", timestamp_ns=300)
         before = dict(missed={"old": None, "also-old": None}, false_positive={"lidar-7": None},

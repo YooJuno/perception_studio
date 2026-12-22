@@ -205,6 +205,12 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
             transition.previous_id.empty() || transition.current_id.empty() ||
             (issue == FailureKind::IdSwitch && transition.previous_id == transition.current_id))
           throw std::runtime_error("Invalid track transition.");
+        if (const auto other = detail.find("previous_other_target"); other != detail.end()) {
+          transition.previous_other_target = other->get<std::string>();
+          if (transition.previous_other_target.empty() || transition.previous_other_target == object ||
+              !transition.previous_still_visible || transition.previous_id == transition.current_id)
+            throw std::runtime_error("Invalid previous track assignment.");
+        }
         comparison.transitions.push_back(std::move(transition));
       }
     }

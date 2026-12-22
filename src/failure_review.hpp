@@ -14,6 +14,7 @@ struct TrackTransition {
   std::string category, previous_id, current_id;
   std::size_t previous_frame;
   bool previous_still_visible;
+  std::string previous_other_target{};
 };
 
 struct SensorFaultComparison {

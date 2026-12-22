@@ -209,7 +209,8 @@ void CheckSensorFaultReports(const fs::path& root)
           "Only the adaptive replay excluded this camera.");
   const auto& changes = tracked.cases[2].sensor_fault->transitions;
   Require(changes.size() == 1 && changes[0].previous_frame == 0 && changes[0].previous_id == "track-7" &&
-          changes[0].current_id == "track-12" && changes[0].previous_still_visible,
+          changes[0].current_id == "track-12" && changes[0].previous_still_visible &&
+          changes[0].previous_other_target.empty(),
           "Expected the selected object's earlier and current track numbers.");
   const auto newer = root / "sensor-fault-ab" / "run2" / "result" / "summary.json";
   auto clean = data;
@@ -242,12 +243,14 @@ void CheckSensorFaultReports(const fs::path& root)
                                         {"new_ids", Json::array({"object-9"})}});
   replacements["cases"][1].update(Json{{"normal", 1}, {"fault", 1}, {"introduced", 1}, {"resolved", 1},
                                         {"new_ids", Json::array({"car-1"})}});
+  replacements["cases"][1]["track_transitions"]["car-1"]["previous_other_target"] = "car-2";
   Write(report, replacements.dump());
   const auto object_review = ReadFailureQueue(cache);
   Require(object_review.cases.size() == 4 &&
           object_review.cases[0].count == 1 && object_review.cases[0].sensor_fault->resolved == 2 &&
           object_review.cases[0].sensor_fault->missed_objects == std::vector<std::string>{"object-9"} &&
-          object_review.cases[2].previous == 0 && object_review.cases[2].sensor_fault->resolved == 1,
+          object_review.cases[2].previous == 0 && object_review.cases[2].sensor_fault->resolved == 1 &&
+          object_review.cases[2].sensor_fault->transitions.front().previous_other_target == "car-2",
           "New regressions must be reviewable even when other objects cancel the total increase.");
   auto incorrect_count = replacements;
   incorrect_count["cases"][0]["resolved"] = 1;
@@ -257,6 +260,10 @@ void CheckSensorFaultReports(const fs::path& root)
   incorrect_count["cases"][1]["new_ids"] = Json::array({"different-object"});
   Write(report, incorrect_count.dump());
   Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted a transition for an unrelated object.");
+  auto incorrect_owner = replacements;
+  incorrect_owner["cases"][1]["track_transitions"]["car-1"]["previous_other_target"] = "car-1";
+  Write(report, incorrect_owner.dump());
+  Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted an ID as reused by the same reference.");
   auto invalid = data;
   invalid["cases"][1]["track_transitions"]["car-1"]["current_id"] = "track-7";
   Write(report, invalid.dump());

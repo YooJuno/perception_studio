@@ -121,6 +121,8 @@ class SceneMetrics:
         switches, recovered = {}, {}
         self.transitions = {}
         visible_ids = {box["id"] for box in estimates}
+        measured_ids = {box["id"] for box in tracks if not box.get("coasting", False)}
+        measured_owners = {identity: target for target, identity in current.items() if identity in measured_ids}
         categories = {target["id"]: target["kind"] for target in targets}
         for gt, identity in current.items():
             if gt in self.last:
@@ -130,8 +132,11 @@ class SceneMetrics:
                 if gt in self.gaps:
                     recovered[gt] = token
                 if gt in switches or gt in recovered:
-                    self.transitions[gt] = dict(category=categories[gt], previous_id=previous,
-                                                current_id=identity, previous_still_visible=previous in visible_ids)
+                    transition = dict(category=categories[gt], previous_id=previous, current_id=identity,
+                                      previous_still_visible=previous in visible_ids)
+                    if identity != previous and previous in measured_owners:
+                        transition["previous_other_target"] = measured_owners[previous]
+                    self.transitions[gt] = transition
             self.last[gt] = identity, frame["frame"]
         present = {t["id"] for t in targets}
         self.gaps = (self.last.keys() & present) - current.keys()
