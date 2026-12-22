@@ -232,6 +232,7 @@ from tools.fusion_replay import tracker_settings
 _, policy = tracker_settings(Namespace(tracker_preset="mini"))
 settings = asdict(policy)
 settings["stationary_vehicle_weak_return"] = False
+settings["stationary_vehicle_occlusion_confidence"] = False
 print(json.dumps(settings))
 PY
 jq '.vehicle_surface_update = false' "$work/candidate.json" > "$work/baseline.json"
@@ -253,6 +254,33 @@ jq '.vehicle_surface_update = false' "$work/candidate.json" > "$work/baseline.js
 | 0.563 | 16 → 15 | 1,068 → 1,080 | 55 → 55 |
 
 Mini 검증 누락 재생 10건 중 두 건에서 30 m 내 ID 변경이 한 건씩 줄었다. 네 건에서 17번 프레임의 실측을 되살렸고, 다시 가려진 구간이 생겨 끊김이 한 건씩 늘었다. 학습 분할 8개 장면과 Argoverse 2 녹화 313프레임에서는 이 복구 조건을 충족한 사례가 없었다.
+
+#### 가림을 확인한 트랙의 신뢰도
+
+- 정차 박스 앞에서 막힌 LiDAR 빔이 6개 이상이고 표면 반사보다 많거나 같을 때, 연속 두 스캔의 차단 비율 중 작은 값으로 그 사이의 가림 시간을 가중한다. 센서 입력과 차단 근거가 이어진 구간만 누적한다.
+- 확인한 가림 시간의 지수 감쇠율은 초당 1/6, 나머지 시간의 감쇠율은 기존과 같은 초당 1이다. 정차 박스가 마지막으로 실측됐을 때의 점수를 상한으로 쓴다. 그 점수는 예측 트랙이나 현재 LiDAR로 확인한 재연결에서만 반영한다. [가림에 따른 검출 확률을 적용한 OptiPMB](https://arxiv.org/abs/2503.12968)
+- 객체 상세의 `LiDAR occlusion`에서 점수에 반영된 차단 시간과 점수 변화를 확인할 수 있다. 비교할 때는 `stationary_vehicle_occlusion_confidence`만 바꾼다. 공식 평가의 `--tracking-threshold`를 반복해서 지정하면, AMOTA와 별도로 동일한 점수 기준의 클래스별 매칭·ID 변경·미검출·오검출 수를 `scores.json`에 저장한다.
+
+`scene-0916`의 차량 `#22`는 17번 프레임에서 차단 비율을 반영한 가림 시간이 2.83초였다. LiDAR 검출을 합산한 최종 점수는 0.262 → 0.337이었다. Mini 검증 81프레임의 정상 재생에서 점수가 다시 계산된 프레임·트랙 조합은 37건이었다. 모든 검출 박스, 추적 위치와 ID는 같았다.
+
+| 공통 승용차 점수 기준 | 매칭 전후 | ID 변경 전후 | 추적 오검출 전후 |
+|---|---:|---:|---:|
+| 0.681 | 1,027 → 1,033 | 12 → 13 | 31 → 31 |
+| 0.563 | 1,080 → 1,080 | 15 → 15 | 55 → 55 |
+
+공식 Mini 정상 재생의 AMOTA는 32.55%, 전체 ID 변경은 29건으로 전후가 같았다. 20~27번 LiDAR 누락 재생은 AMOTA 25.92%, 전체 ID 변경 37건이었다.
+
+별도로 점수 기준 0.50부터 0.90까지 0.05 간격 아홉 곳에서도 같은 승용차 지표를 비교했다. 아홉 기준에서 매칭, ID 변경, 미검출과 추적 오검출은 같았다.
+
+Mini 검증 2개 장면과 학습 8개 장면의 누락 재생 총 50건에서 30 m 내 미검출·오검출·ID 변경과 복귀 분류가 같았다. 누락 재생 중 신뢰도를 보정한 프레임·트랙 조합은 검증 분할 21건, 학습 분할 30건이었다.
+
+Argoverse 2의 10 Hz 녹화 313프레임에서도 추적 위치와 ID를 유지한 채 점수만 바뀌었다. 0.681로 자른 교차로 정상 재생에서 승용차 매칭이 한 건, 매칭되지 않은 추적 박스가 두 건 늘었다. 같은 기준의 누락 재생 여섯 건을 합치면 각각 여섯 건과 일곱 건 늘었다. 자전거가 있는 도로 장면의 두 공통 점수 기준에서는 결과가 같았다.
+
+위 표를 다시 계산하려면 아래 두 인수를 기준선과 비교군의 공식 평가 명령에 똑같이 추가한다.
+
+```bash
+--tracking-threshold 0.6813527584204703 --tracking-threshold 0.5630643769893674
+```
 
 #### 스캔 주기가 다른 녹화
 

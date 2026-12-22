@@ -132,6 +132,10 @@ struct DrivingVehicleSurface {
   double residual{}, span{}, camera_age_ms{};
 };
 
+struct DrivingOcclusionConfidence {
+  double coverage{}, before{}, prior{};
+};
+
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
@@ -144,6 +148,7 @@ struct DrivingObject {
   std::optional<DrivingVehicleRelink> vehicle_relink;
   std::optional<DrivingStationaryRelink> stationary_relink;
   std::optional<DrivingVehicleSurface> vehicle_surface;
+  std::optional<DrivingOcclusionConfidence> occlusion_confidence;
   bool heading_uncertain{};
   std::optional<DrivingTemporalSupport> temporal_support;
   std::optional<PedestrianLink> detail_link;

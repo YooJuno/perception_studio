@@ -675,6 +675,14 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
           Number(*surface, "residual_m", -.40, .62), Number(*surface, "span_m", .65, 71.),
           Number(*surface, "camera_age_ms", 0., 75.)};
     }
+    if (const auto score = row.find("occlusion_confidence"); score != row.end()) {
+      const auto& label = track.box.label;
+      const double before = Number(*score, "before", 0., 1.);
+      const double prior = Number(*score, "prior", before, track.confidence);
+      if (filtered || (label != "car" && label != "truck" && label != "bus") || prior <= before)
+        throw std::runtime_error("Invalid occlusion confidence evidence.");
+      track.occlusion_confidence = DrivingOcclusionConfidence{Number(*score, "coverage_s", 0., 6.000001), before, prior};
+    }
     if (row.contains("detail_returns")) {
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())
         throw std::runtime_error("Invalid pedestrian detail evidence.");

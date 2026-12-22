@@ -2,7 +2,7 @@
 from collections import Counter, deque
 from dataclasses import dataclass
 from hashlib import sha256
-from math import dist
+from math import dist, exp
 from pathlib import Path
 
 import numpy as np
@@ -100,11 +100,38 @@ def occluding_returns(rays):
 
 
 @dataclass
+class ParkedConfidence:
+    stamp: int
+    score: float
+    covered_s: float = 0.
+    last_scan: tuple[int, float] | None = None
+
+    def observe(self, stamp, rays):
+        previous = self.last_scan
+        self.last_scan = None
+        if rays is None or rays.blocked < max(6, rays.surface) or rays.through > 1:
+            return
+        fraction = rays.blocked / (rays.blocked + rays.surface + rays.through)
+        self.last_scan = stamp, fraction
+        # Count only intervals bounded by adjacent observations, at their lower occlusion fraction.
+        if previous is not None and 0 < stamp - previous[0] <= OBSERVATION_GAP_NS:
+            self.covered_s += (stamp - previous[0]) * 1.e-9 * min(fraction, previous[1])
+
+    def prior(self, stamp):
+        elapsed = (stamp - self.stamp) * 1.e-9
+        covered = min(elapsed, self.covered_s)
+        # Even a fully occluded footprint loses confidence over the archive's lifetime.
+        effective = elapsed - covered + covered / (MEMORY_NS * 1.e-9)
+        return self.score * exp(-effective)
+
+
+@dataclass
 class ParkedVehicle:
     track: object
     footprint: dict
     free_scans: int = 0
     blocked_at: int | None = None
+    confidence: ParkedConfidence | None = None
 
 
 @dataclass
@@ -135,7 +162,7 @@ class StationaryVehicleMemory:
     """Keep measured footprints separately from the live prediction lifetime."""
 
     def __init__(self, *, consensus=False, occluded_return=False, time_history=False, ownership_guard=False,
-                 partial_support=False, weak_return=False):
+                 partial_support=False, weak_return=False, occlusion_confidence=False):
         self.history = {}
         self.parked = {}
         self.partial_parked = {}
@@ -146,6 +173,7 @@ class StationaryVehicleMemory:
         self.ownership_guard = ownership_guard
         self.partial_support = partial_support
         self.weak_return = weak_return
+        self.occlusion_confidence = occlusion_confidence
 
     def forget(self, identity):
         self.parked.pop(identity, None)
@@ -164,6 +192,8 @@ class StationaryVehicleMemory:
             recent = self.history.get(identity)
             if parked is not None and track.awaits_direct_after_weak_return():
                 # A partial return revives the track while the footprint keeps its original lifetime.
+                if parked.confidence is not None:
+                    parked.confidence.observe(stamp, None)
                 self.parked[identity] = parked
                 continue
             if self.partial_support:
@@ -171,6 +201,8 @@ class StationaryVehicleMemory:
             if not direct_vehicle(track.box):
                 if self.keep_weak_footprint(parked, recent, stamp, track.box, visibility):
                     parked.free_scans = 0
+                    if parked.confidence is not None:
+                        parked.confidence.observe(stamp, None)
                     self.parked[identity] = parked
                     self.partial_parked.pop(identity, None)
                     continue
@@ -185,16 +217,35 @@ class StationaryVehicleMemory:
             samples = timed_samples(history) if self.time_history else history
             footprint = stationary_footprint(samples, consensus=self.consensus)
             if footprint is not None:
-                self.parked[identity] = ParkedVehicle(track, footprint)
+                confidence = (ParkedConfidence(stamp, track.evidence.score) if self.occlusion_confidence else None)
+                self.parked[identity] = ParkedVehicle(track, footprint, confidence=confidence)
                 self.partial_parked.pop(identity, None)
         hidden = self.parked.keys() - measured.keys()
         partial_hidden = self.partial_parked.keys() - measured.keys()
-        if visibility is None or not (hidden or partial_hidden):
+        if not (hidden or partial_hidden):
+            return
+        if visibility is None:
+            if self.occlusion_confidence:
+                for identity in hidden:
+                    confidence = self.parked[identity].confidence
+                    if confidence is not None:
+                        confidence.observe(stamp, None)
+                for identity in partial_hidden:
+                    confidence = self.partial_parked[identity].vehicle.confidence
+                    if confidence is not None:
+                        confidence.observe(stamp, None)
             return
         sweep = visibility()
+        living = {track.identity for track in live} if self.occlusion_confidence else ()
         for identity in hidden:
             vehicle = self.parked[identity]
             rays = check_hidden_vehicle(vehicle, sweep)
+            confidence = vehicle.confidence
+            if confidence is not None:
+                confidence.observe(stamp, rays)
+                if (identity in living and vehicle.track.last_lidar == confidence.stamp and
+                        confidence.last_scan is not None and confidence.covered_s > 0.):
+                    vehicle.track.use_occlusion_prior(confidence.prior(stamp), confidence.covered_s)
             if self.weak_return and rays is not None and occluding_returns(rays):
                 vehicle.blocked_at = stamp
             if vehicle.free_scans >= 2:
@@ -202,6 +253,8 @@ class StationaryVehicleMemory:
         for identity in partial_hidden:
             partial = self.partial_parked[identity]
             rays = check_hidden_vehicle(partial.vehicle, sweep)
+            if partial.vehicle.confidence is not None:
+                partial.vehicle.confidence.observe(stamp, rays)
             if partial.vehicle.free_scans >= 2:
                 del self.partial_parked[identity]
             elif rays is not None and partial.repeated and occluding_returns(rays):
@@ -210,12 +263,15 @@ class StationaryVehicleMemory:
     def observe_partial(self, track, parked, history, stamp, visibility):
         partial = self.partial_parked.pop(track.identity, None)
         if parked is not None and history:
-            partial = PartialVehicle(ParkedVehicle(track, parked.footprint), history[-1][0], stamp)
+            partial = PartialVehicle(ParkedVehicle(track, parked.footprint, confidence=parked.confidence),
+                                     history[-1][0], stamp)
         if partial is None or not holds_partial_footprint(partial, stamp, track.box, visibility):
             return
         partial.repeated = stamp - partial.first_partial_at >= SAMPLE_INTERVAL_NS
         partial.blocked = False
         partial.vehicle.free_scans = 0
+        if partial.vehicle.confidence is not None:
+            partial.vehicle.confidence.observe(stamp, None)
         self.partial_parked[track.identity] = partial
 
     def keep_weak_footprint(self, parked, history, stamp, box, visibility):
@@ -274,12 +330,12 @@ class StationaryVehicleMemory:
                     evidence["occlusion_supported"] = True
                 links.append((track, j, evidence))
         covered = {j for _, j, _ in links}
-        linked = apply_unique_links(live, stamp, births, links)
+        linked = self.apply_links(live, stamp, births, links, visibility)
         if visibility is not None and self.partial_parked:
             remaining = [candidate for candidate in candidates if candidate[0] not in covered]
             measured = [track for track in live if track.last_lidar == stamp]
             links = self.height_links(stamp, remaining, measured, visibility)
-            linked.update(apply_unique_links(live, stamp, births, links))
+            linked.update(self.apply_links(live, stamp, births, links, visibility))
         self.recovered += len(linked)
         return [box for j, box in enumerate(births) if j not in linked]
 
@@ -321,7 +377,7 @@ class StationaryVehicleMemory:
                 if shared >= 8:
                     support = dict(score=box["confidence"], shared_returns=shared)
                     links.append((track, j, dict(gap_s=age * 1.e-9, residual_m=distance, weak_support=support)))
-        self.recovered += len(apply_unique_links(live, stamp, boxes, links))
+        self.recovered += len(self.apply_links(live, stamp, boxes, links, visibility))
 
     def height_links(self, stamp, candidates, measured, visibility):
         links = []
@@ -350,20 +406,34 @@ class StationaryVehicleMemory:
         return links
 
 
-def apply_unique_links(live, stamp, births, links):
-    tracks = Counter(track.identity for track, _, _ in links)
-    detections = Counter(j for _, j, _ in links)
-    linked = set()
-    for track, j, evidence in links:
-        if tracks[track.identity] != 1 or detections[j] != 1:
-            continue
-        track.predict(stamp)
-        track.reanchor_lidar(births[j])
-        track.stationary_relink = stamp, evidence
-        if track not in live:
-            live.append(track)
-        linked.add(j)
-    return linked
+    def apply_links(self, live, stamp, births, links, visibility):
+        tracks = Counter(track.identity for track, _, _ in links)
+        detections = Counter(j for _, j, _ in links)
+        linked = set()
+        for track, j, evidence in links:
+            if tracks[track.identity] != 1 or detections[j] != 1:
+                continue
+            track.predict(stamp)
+            if self.occlusion_confidence and visibility is not None:
+                self.restore_confidence(track, stamp, births[j], evidence, visibility)
+            track.reanchor_lidar(births[j])
+            track.stationary_relink = stamp, evidence
+            if track not in live:
+                live.append(track)
+            linked.add(j)
+        return linked
+
+    def restore_confidence(self, track, stamp, box, evidence, visibility):
+        if "height_support" in evidence:
+            vehicle = self.partial_parked[track.identity].vehicle
+        else:
+            vehicle = self.parked[track.identity]
+        confidence = vehicle.confidence
+        if confidence is None or confidence.covered_s == 0.:
+            return
+        if ("height_support" in evidence or "weak_support" in evidence or
+                visibility().shared_surface_returns(vehicle.footprint, box) >= 4):
+            track.use_occlusion_prior(confidence.prior(stamp), confidence.covered_s)
 
 
 def holds_partial_footprint(partial, stamp, box, visibility):

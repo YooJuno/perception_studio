@@ -1,5 +1,6 @@
 import argparse
 import json
+import math
 from pathlib import Path
 import tempfile
 import unittest
@@ -114,6 +115,7 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.stationary_vehicle_ownership_guard)
         self.assertTrue(tuned.stationary_vehicle_partial_support)
         self.assertTrue(tuned.stationary_vehicle_weak_return)
+        self.assertTrue(tuned.stationary_vehicle_occlusion_confidence)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -429,6 +431,63 @@ class FusionReplayTests(unittest.TestCase):
                 self.assertFalse(tracker.scan(5_000_000_000, [weak], pose, points=surface)[0])
                 direct, = tracker.scan(stamp, [car()], pose, points=surface)[0]
                 self.assertEqual(direct["id"] == previous["id"], expected)
+
+    def test_stationary_confidence_counts_only_consecutive_measured_occlusion(self):
+        pose = np.eye(4)
+        blocked = np.column_stack((np.full(8, 5.), np.linspace(-.12, .12, 8), np.full(8, .4)))
+        surface = np.column_stack((np.full(8, 8.2), np.linspace(-.20, .20, 8), np.full(8, .7)))
+        for mode in ("disabled", "blocked", "missing", "visible", "through"):
+            with self.subTest(mode=mode):
+                policy = replay.mini_policy(stationary_vehicle_recovery=True,
+                                             stationary_vehicle_occlusion_confidence=mode != "disabled")
+                tracker = FusionTracker(policy)
+                for stamp in (0, 500_000_000, 1_000_000_000, 1_500_000_000):
+                    measured, = tracker.scan(stamp, [car()], pose)[0]
+                tracker.scan(1_700_000_000, [], pose, points=blocked)
+                middle = {"missing": None, "visible": surface, "through": blocked * 4.}.get(mode, blocked)
+                tracker.scan(1_900_000_000, [], pose, points=middle)
+                (predicted,), detected = tracker.scan(2_100_000_000, [], pose, points=blocked)
+                self.assertFalse(detected)
+                self.assertTrue(predicted["coasting"])
+                self.assertEqual(predicted["id"], measured["id"])
+                self.assertEqual(predicted["center"], measured["center"])
+                uncorrected = measured["confidence"] * math.exp(-.6)
+                if mode == "blocked":
+                    evidence = predicted["occlusion_confidence"]
+                    self.assertAlmostEqual(evidence["coverage_s"], .4)
+                    self.assertGreater(evidence["prior"], uncorrected)
+                    self.assertEqual(predicted["confidence"], evidence["prior"])
+                    (later,), _ = tracker.scan(2_300_000_000, [], pose)
+                    self.assertNotIn("occlusion_confidence", later)
+                    self.assertAlmostEqual(later["confidence"], predicted["confidence"] * math.exp(-.2))
+                else:
+                    self.assertNotIn("occlusion_confidence", predicted)
+                    self.assertAlmostEqual(predicted["confidence"], uncorrected)
+
+    def test_stationary_confidence_carries_verified_occlusion_into_weak_return(self):
+        pose = np.eye(4)
+        blocked = np.column_stack((np.full(8, 5.), np.linspace(-.12, .12, 8), np.full(8, .4)))
+        surface = np.column_stack((np.full(8, 8.2), np.linspace(-.20, .20, 8), np.full(8, .7)))
+        recovered = []
+        for enabled in (False, True):
+            tracker = FusionTracker(replay.mini_policy(stationary_vehicle_recovery=True,
+                                                        stationary_vehicle_weak_return=True,
+                                                        stationary_vehicle_occlusion_confidence=enabled))
+            for stamp in (0, 500_000_000, 1_000_000_000, 1_500_000_000):
+                measured, = tracker.scan(stamp, [car()], pose)[0]
+            for stamp in range(2_000_000_000, 5_000_000_001, 500_000_000):
+                tracker.scan(stamp, [], pose, points=blocked)
+            (restored,), detected = tracker.scan(5_500_000_000, [car(10.05, .28)], pose, points=surface)
+            self.assertFalse(detected)
+            self.assertEqual(restored["id"], measured["id"])
+            self.assertIn("weak_support", restored["stationary_relink"])
+            recovered.append(restored)
+        earlier, later = recovered
+        self.assertEqual(earlier["center"], later["center"])
+        self.assertEqual(earlier["velocity"], later["velocity"])
+        self.assertNotIn("occlusion_confidence", earlier)
+        self.assertAlmostEqual(later["occlusion_confidence"]["coverage_s"], 3.)
+        self.assertGreater(later["confidence"], earlier["confidence"])
 
     def test_lidar_only_replay_reads_returns_for_the_partial_footprint(self):
         def cloud(x, z):

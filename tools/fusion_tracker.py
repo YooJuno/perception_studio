@@ -59,6 +59,7 @@ class TrackerPolicy:
     stationary_vehicle_ownership_guard: bool = False
     stationary_vehicle_partial_support: bool = False
     stationary_vehicle_weak_return: bool = False
+    stationary_vehicle_occlusion_confidence: bool = False
     vehicle_surface_update: bool = False
 
     def __post_init__(self):
@@ -72,13 +73,16 @@ class TrackerPolicy:
                 self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                 self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
                 self.stationary_vehicle_partial_support, self.stationary_vehicle_weak_return,
-                self.vehicle_surface_update)):
+                self.stationary_vehicle_occlusion_confidence, self.vehicle_surface_update)):
             raise ValueError("Tracker feature flags must be boolean")
         stationary_options = (self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                               self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
-                              self.stationary_vehicle_partial_support, self.stationary_vehicle_weak_return)
+                              self.stationary_vehicle_partial_support, self.stationary_vehicle_weak_return,
+                              self.stationary_vehicle_occlusion_confidence)
         if any(stationary_options) and not self.stationary_vehicle_recovery:
             raise ValueError("Stationary recovery options need stationary vehicle recovery")
+        if self.stationary_vehicle_occlusion_confidence and not self.temporal_evidence:
+            raise ValueError("Occlusion confidence needs temporal evidence")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
@@ -87,7 +91,8 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                 vehicle_elevation=False, stationary_vehicle_recovery=False, stationary_vehicle_consensus=False,
                 stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False,
                 stationary_vehicle_ownership_guard=False, stationary_vehicle_partial_support=False,
-                stationary_vehicle_weak_return=False, vehicle_surface_update=False):
+                stationary_vehicle_weak_return=False, stationary_vehicle_occlusion_confidence=False,
+                vehicle_surface_update=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
@@ -98,6 +103,7 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                          stationary_vehicle_ownership_guard=stationary_vehicle_ownership_guard,
                          stationary_vehicle_partial_support=stationary_vehicle_partial_support,
                          stationary_vehicle_weak_return=stationary_vehicle_weak_return,
+                         stationary_vehicle_occlusion_confidence=stationary_vehicle_occlusion_confidence,
                          vehicle_surface_update=vehicle_surface_update)
 
 
@@ -193,6 +199,7 @@ class CuboidTrack:
         self.reanchored_at = None
         self.vehicle_relink = None
         self.stationary_relink = None
+        self.occlusion_confidence = None
         self.confirmed = box["confidence"] >= policy.birth_score
         self.anchor = self.state[:3].copy()
         self.last_camera = None
@@ -333,6 +340,12 @@ class CuboidTrack:
         return (self.stationary_relink is not None and self.stationary_relink[0] == self.last_lidar and
                 "weak_support" in self.stationary_relink[1])
 
+    def use_occlusion_prior(self, prior, coverage):
+        before = self.evidence.score
+        if prior > before:
+            self.evidence.score = prior
+            self.occlusion_confidence = self.stamp, dict(coverage_s=coverage, before=before, prior=prior)
+
     def surface_candidate(self, stamp):
         return (self.confirmed and self.hits >= 2 and category(self.box) == "car" and direct_vehicle(self.box) and
                 350_000_000 <= stamp - self.last_lidar <= 1_600_000_000 and self.surface_view is not None and
@@ -362,6 +375,8 @@ class CuboidTrack:
             box["vehicle_relink"] = self.vehicle_relink[1]
         if self.stationary_relink is not None and self.stationary_relink[0] == self.stamp:
             box["stationary_relink"] = self.stationary_relink[1]
+        if self.occlusion_confidence is not None and self.occlusion_confidence[0] == self.stamp:
+            box["occlusion_confidence"] = self.occlusion_confidence[1]
         if self.surface_observation is not None and self.surface_observation[0] == self.stamp:
             _, hit, observation = self.surface_observation
             box.update(coasting=False, camera_recovered=False, camera_evidence=[hit], vehicle_surface=observation)
@@ -382,7 +397,8 @@ class FusionTracker:
                                                          time_history=policy.stationary_vehicle_time_history,
                                                          ownership_guard=policy.stationary_vehicle_ownership_guard,
                                                          partial_support=policy.stationary_vehicle_partial_support,
-                                                         weak_return=policy.stationary_vehicle_weak_return)
+                                                         weak_return=policy.stationary_vehicle_weak_return,
+                                                         occlusion_confidence=policy.stationary_vehicle_occlusion_confidence)
                                   if policy.stationary_vehicle_recovery else None)
 
     def advance(self, stamp):

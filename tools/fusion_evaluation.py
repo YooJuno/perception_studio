@@ -122,10 +122,32 @@ def collect(manifest, runs, mode):
     return dict(meta=meta, results=detections), dict(meta=meta, results=tracks)
 
 
-def evaluate(recording, runs, mode, output):
+def fixed_tracking_thresholds(tracker, thresholds):
+    """Count official tracking events at the same score cutoffs for every replay."""
+    from nuscenes.eval.tracking.algo import TrackingEvaluation
+
+    cfg = tracker.cfg
+    points = [dict(threshold=threshold, classes={}) for threshold in thresholds]
+    for kind in cfg.class_names:
+        evaluation = TrackingEvaluation(tracker.tracks_gt, tracker.tracks_pred, kind,
+                                        cfg.dist_fcn_callable, cfg.dist_th_tp, cfg.min_recall,
+                                        cfg.num_thresholds, cfg.metric_worst, verbose=False)
+        for point in points:
+            events, _ = evaluation.accumulate_threshold(point["threshold"])
+            counts = events["Type"].value_counts()
+            point["classes"][kind] = {name: int(counts.get(event, 0)) for name, event in
+                                      (("matches", "MATCH"), ("id_switches", "SWITCH"),
+                                       ("misses", "MISS"), ("false_positives", "FP"))}
+    return points
+
+
+def evaluate(recording, runs, mode, output, *, tracking_thresholds=()):
     from nuscenes.eval.common.config import config_factory
     from nuscenes.eval.tracking.evaluate import TrackingEval
 
+    thresholds = sorted(set(tracking_thresholds))
+    if any(not 0. <= value <= 1. for value in thresholds):
+        raise ValueError("Tracking score thresholds must be between zero and one")
     manifest, root, release, split = recording_source(recording, None, None)
     if output.exists():
         raise FileExistsError("Choose a new evaluation directory")
@@ -144,6 +166,8 @@ def evaluate(recording, runs, mode, output):
                                nusc_dataroot=str(root), verbose=False)
         result = tracker.main(render_curves=False)
         scores.update({k: result[k] for k in ("amota", "ids", "frag")})
+        if thresholds:
+            scores["fixed_tracking_thresholds"] = fixed_tracking_thresholds(tracker, thresholds)
         scores.update(mode=mode, runs=[sha256(run / "summary.json") for run in runs])
         write_json(stage / "scores.json", scores)
         stage.rename(output)
@@ -156,6 +180,8 @@ if __name__ == "__main__":
     parser.add_argument("--run", type=Path, required=True, action="append", help="Replay result directory, once per scene")
     parser.add_argument("--mode", choices=("lidar", "confirmed", "normal", "dropout", "delay", "yaw",
                                            "lidar_dropout", "ground_recovery", "recovered"), default="normal")
+    parser.add_argument("--tracking-threshold", action="append", type=float, default=[],
+                        help="Also score at this fixed track confidence. Can be repeated.")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    print(evaluate(args.recording, args.run, args.mode, args.output))
+    print(evaluate(args.recording, args.run, args.mode, args.output, tracking_thresholds=args.tracking_threshold))

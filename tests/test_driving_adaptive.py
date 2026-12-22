@@ -69,6 +69,7 @@ class AdaptiveTests(unittest.TestCase):
                                                             stationary_vehicle_ownership_guard=True,
                                                             stationary_vehicle_partial_support=True,
                                                             stationary_vehicle_weak_return=True,
+                                                            stationary_vehicle_occlusion_confidence=True,
                                                             vehicle_surface_update=True),
                                                 recovery=True, routing=fusion_routing.load_router())
         self.assertTrue(self.tracker.provenance["clip_pedestrian_bearings"])
@@ -79,6 +80,7 @@ class AdaptiveTests(unittest.TestCase):
         self.assertTrue(self.tracker.provenance["stationary_vehicle_ownership_guard"])
         self.assertTrue(self.tracker.provenance["stationary_vehicle_partial_support"])
         self.assertTrue(self.tracker.provenance["stationary_vehicle_weak_return"])
+        self.assertTrue(self.tracker.provenance["stationary_vehicle_occlusion_confidence"])
         self.assertTrue(actual[3][0]["camera_evidence"])
         self.assertTrue(actual[4][0]["coasting"])
         self.assertFalse(actual[4][0]["camera_evidence"])

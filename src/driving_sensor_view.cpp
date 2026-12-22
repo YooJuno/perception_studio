@@ -1198,6 +1198,13 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                             "The tracker updates range using the previous box shape.",
                             surface.channel.c_str(), surface.camera_age_ms, surface.residual, surface.span);
     }
+    if (object.occlusion_confidence) {
+      const auto& score = *object.occlusion_confidence;
+      ImGui::TextDisabled("LiDAR occlusion  ·  confidence %.2f", object.confidence);
+      ImGui::SetItemTooltip("Equivalent blocked time %.2f s across consecutive scans.\n"
+                            "Confidence before the current measurement: %.2f to %.2f.",
+                            score.coverage, score.before, score.prior);
+    }
     if (object.stationary_relink) {
       const auto& link = *object.stationary_relink;
       const char* reason = link.occlusion_supported ? "LiDAR occlusion" : "Stationary vehicle";
