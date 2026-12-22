@@ -289,7 +289,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         cameras, log = inputs[i]
         dropped = mode == "lidar_dropout" and first <= i + 1 < first + count
         points = None
-        needs_visibility = tracker.stationary_memory is not None and bool(tracker.stationary_memory.parked)
+        memory = tracker.stationary_memory
+        needs_visibility = memory is not None and bool(memory.parked or memory.partial_parked)
         if is_lidar and not dropped and "fusion" not in streams and (needs_visibility or
                 (recovery and cameras and mode != "confirmed")):
             # The replay p95 measures fusion and tracking, excluding disk I/O.
@@ -543,7 +544,8 @@ def tracker_settings(args):
                                    stationary_vehicle_consensus=stationary_recovery,
                                    stationary_vehicle_occluded_return=stationary_recovery,
                                    stationary_vehicle_time_history=stationary_recovery,
-                                   stationary_vehicle_ownership_guard=stationary_recovery)
+                                   stationary_vehicle_ownership_guard=stationary_recovery,
+                                   stationary_vehicle_partial_support=stationary_recovery)
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")
@@ -704,7 +706,8 @@ def run(args):
         reported_policy = asdict(policy)
         for feature in ("vehicle_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
                         "stationary_vehicle_recovery", "stationary_vehicle_consensus", "stationary_vehicle_occluded_return",
-                        "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard"):
+                        "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard",
+                        "stationary_vehicle_partial_support"):
             if not reported_policy[feature]:
                 del reported_policy[feature]
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),

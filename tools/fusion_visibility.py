@@ -10,6 +10,10 @@ else:
     from perception_data import rotation_xyzw
 
 
+CORE = [.65, .65, .55]
+SURFACE_MARGIN_M = .20
+
+
 @dataclass(frozen=True)
 class RaySupport:
     surface: int = 0
@@ -65,23 +69,52 @@ class SweepVisibility:
         a, b = self.angles.searchsorted([low, high])
         return self.ranges[a:b], self.directions[a:b]
 
-    def check(self, box):
+    def box_rays(self, box, extent):
+        center = np.subtract(box["center"], self.origin)
+        return self.rays(center @ self.rotation, np.linalg.norm(extent))
+
+    def depth_window(self, box, directions):
         center = np.subtract(box["center"], self.origin)
         axes = rotation_xyzw(box["orientation_xyzw"])
         origin = -center @ axes
         half = np.asarray(box["size"]) * .5
         if np.all(np.abs(origin) <= half):
-            return RaySupport()
+            return np.zeros(len(directions), dtype=bool), np.empty(0), np.empty(0)
         # Disregard grazing rays near box edges, roof and road. Test the
         # full box for surface hits so a return at the facing side counts.
-        core = half * [.65, .65, .55]
-        distances, directions = self.rays(center @ self.rotation, np.linalg.norm(core))
         local = directions @ (self.rotation.T @ axes)
-        _, _, intersect = interval(origin, local, core)
-        if not np.any(intersect):
-            return RaySupport()
+        _, _, intersect = interval(origin, local, half * CORE)
         entry, exit_, _ = interval(origin, local[intersect], half)
+        return intersect, entry, exit_
+
+    def check(self, box):
+        distances, directions = self.box_rays(box, np.asarray(box["size"]) * .5 * CORE)
+        intersect, entry, exit_ = self.depth_window(box, directions)
         ranges = distances[intersect]
-        blocked = int(np.count_nonzero(ranges < entry - .2))
-        through = int(np.count_nonzero(ranges > exit_ + .2))
+        blocked = int(np.count_nonzero(ranges < entry - SURFACE_MARGIN_M))
+        through = int(np.count_nonzero(ranges > exit_ + SURFACE_MARGIN_M))
         return RaySupport(len(ranges) - blocked - through, blocked, through)
+
+    def shared_surface_returns(self, first, second):
+        """Count beams whose measured depth agrees with both cuboids."""
+        ranges, directions = self.box_rays(first, np.asarray(first["size"]) * .5 * CORE)
+
+        def supported(box):
+            intersect, entry, exit_ = self.depth_window(box, directions)
+            observed = ranges[intersect]
+            compatible = (observed >= entry - SURFACE_MARGIN_M) & (observed <= exit_ + SURFACE_MARGIN_M)
+            return np.flatnonzero(intersect)[compatible]
+
+        return len(np.intersect1d(supported(first), supported(second), assume_unique=True))
+
+    def shared_body_returns(self, first, second):
+        """Count actual XYZ points in the middle 70% of both bodies."""
+        def body(box):
+            return np.asarray(box["size"]) * [.5, .5, .35]
+
+        ranges, directions = self.box_rays(first, body(first))
+        points = (ranges[:, None] * directions) @ self.rotation.T + self.origin
+        for box in (first, second):
+            local = (points - box["center"]) @ rotation_xyzw(box["orientation_xyzw"])
+            points = points[np.all(np.abs(local) <= body(box), axis=1)]
+        return len(points)

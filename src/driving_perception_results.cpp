@@ -646,9 +646,16 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       if (track.coasting || track.frustum || filtered || (label != "car" && label != "truck" && label != "bus"))
         throw std::runtime_error("Invalid stationary vehicle recovery.");
       const bool occluded = link.value("occlusion_supported", false);
+      std::optional<DrivingRelinkHeight> height;
+      if (const auto support = link.find("height_support"); support != link.end()) {
+        const auto& returns = support->at("shared_returns");
+        if (occluded || !returns.is_number_unsigned() || returns < 4 || returns > result.lidar_points)
+          throw std::runtime_error("Invalid stationary height evidence.");
+        height = DrivingRelinkHeight{Number(*support, "shift_m", .48, .650001), returns.get<std::size_t>()};
+      }
+      const double max_residual = height ? .550001 : (occluded ? 1.300001 : 1.050001);
       track.stationary_relink = DrivingStationaryRelink{Number(link, "gap_s", 1.5, occluded ? 2.500001 : 6.000001),
-                                                       Number(link, "residual_m", 0., occluded ? 1.300001 : 1.050001),
-                                                       occluded};
+                                                       Number(link, "residual_m", 0., max_residual), occluded, height};
     }
     if (row.contains("detail_returns")) {
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())

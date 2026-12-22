@@ -34,3 +34,12 @@ class VisibilityTests(unittest.TestCase):
         self.assertEqual(SweepVisibility(np.empty((0, 3)), np.eye(4)).check(cuboid(10.)), RaySupport())
         with self.assertRaisesRegex(ValueError, "finite"):
             SweepVisibility([[np.nan, 0., 0.]], np.eye(4))
+
+    def test_shared_surfaces_require_the_same_return(self):
+        first = cuboid(10.)
+        shifted = dict(first, center=[10., 1., 0.])
+        scan = SweepVisibility([[9., -.1, 0.], [9., .9, 0.]], np.eye(4))
+        self.assertEqual(scan.check(first).surface, 1)
+        self.assertEqual(scan.check(shifted).surface, 1)
+        self.assertEqual(scan.shared_surface_returns(first, shifted), 0)
+        self.assertEqual(scan.shared_surface_returns(first, first), 1)

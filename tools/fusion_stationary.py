@@ -91,7 +91,10 @@ def timed_samples(history):
 
 
 def footprint_blocked(sweep, footprint):
-    rays = sweep.check(footprint)
+    return occluding_returns(sweep.check(footprint))
+
+
+def occluding_returns(rays):
     return rays.blocked >= 6 and rays.blocked >= 3 * max(1, rays.surface) and rays.through <= 1
 
 
@@ -102,17 +105,44 @@ class ParkedVehicle:
     free_scans: int = 0
 
 
+@dataclass
+class PartialVehicle:
+    vehicle: ParkedVehicle
+    anchored_at: int
+    first_partial_at: int
+    repeated: bool = False
+    blocked: bool = False
+
+
+def check_hidden_vehicle(vehicle, sweep):
+    if dist(vehicle.footprint["center"], sweep.origin) > 45.:
+        vehicle.free_scans = 0
+        return None
+    rays = sweep.check(vehicle.footprint)
+    free = rays.through >= 6 and rays.through >= 3 * max(1, rays.surface) and rays.through >= rays.blocked
+    vehicle.free_scans = vehicle.free_scans + 1 if free else 0
+    return rays
+
+
+def has_measured_neighbor(box, tracks):
+    return any(other.box["class_name"] == box["class_name"] and
+               dist(other.box["center"][:2], box["center"][:2]) < 1.35 for other in tracks)
+
+
 class StationaryVehicleMemory:
     """Keep measured footprints separately from the live prediction lifetime."""
 
-    def __init__(self, *, consensus=False, occluded_return=False, time_history=False, ownership_guard=False):
+    def __init__(self, *, consensus=False, occluded_return=False, time_history=False, ownership_guard=False,
+                 partial_support=False):
         self.history = {}
         self.parked = {}
+        self.partial_parked = {}
         self.recovered = 0
         self.consensus = consensus
         self.occluded_return = occluded_return
         self.time_history = time_history
         self.ownership_guard = ownership_guard
+        self.partial_support = partial_support
 
     def forget(self, identity):
         self.parked.pop(identity, None)
@@ -122,13 +152,20 @@ class StationaryVehicleMemory:
         for identity in tuple(self.history):
             if stamp - self.history[identity][-1][0] > MEMORY_NS:
                 self.forget(identity)
+        for identity in tuple(self.partial_parked):
+            if stamp - self.partial_parked[identity].anchored_at > MEMORY_NS:
+                del self.partial_parked[identity]
         measured = {track.identity: track for track in live if track.last_lidar == stamp and track.confirmed}
         for identity, track in measured.items():
             parked = self.parked.pop(identity, None)
+            recent = self.history.get(identity)
+            if self.partial_support:
+                self.observe_partial(track, parked, recent, stamp, visibility)
             if not direct_vehicle(track.box):
-                if self.keep_weak_footprint(parked, self.history.get(identity), stamp, track.box, visibility):
+                if self.keep_weak_footprint(parked, recent, stamp, track.box, visibility):
                     parked.free_scans = 0
                     self.parked[identity] = parked
+                    self.partial_parked.pop(identity, None)
                     continue
                 self.history.pop(identity, None)
                 continue
@@ -142,20 +179,35 @@ class StationaryVehicleMemory:
             footprint = stationary_footprint(samples, consensus=self.consensus)
             if footprint is not None:
                 self.parked[identity] = ParkedVehicle(track, footprint)
+                self.partial_parked.pop(identity, None)
         hidden = self.parked.keys() - measured.keys()
-        if visibility is None or not hidden:
+        partial_hidden = self.partial_parked.keys() - measured.keys()
+        if visibility is None or not (hidden or partial_hidden):
             return
         sweep = visibility()
         for identity in hidden:
             vehicle = self.parked[identity]
-            if dist(vehicle.footprint["center"], sweep.origin) > 45.:
-                vehicle.free_scans = 0
-                continue
-            rays = sweep.check(vehicle.footprint)
-            free = rays.through >= 6 and rays.through >= 3 * max(1, rays.surface) and rays.through >= rays.blocked
-            vehicle.free_scans = vehicle.free_scans + 1 if free else 0
+            check_hidden_vehicle(vehicle, sweep)
             if vehicle.free_scans >= 2:
                 self.forget(identity)
+        for identity in partial_hidden:
+            partial = self.partial_parked[identity]
+            rays = check_hidden_vehicle(partial.vehicle, sweep)
+            if partial.vehicle.free_scans >= 2:
+                del self.partial_parked[identity]
+            elif rays is not None and partial.repeated and occluding_returns(rays):
+                partial.blocked = True
+
+    def observe_partial(self, track, parked, history, stamp, visibility):
+        partial = self.partial_parked.pop(track.identity, None)
+        if parked is not None and history:
+            partial = PartialVehicle(ParkedVehicle(track, parked.footprint), history[-1][0], stamp)
+        if partial is None or not holds_partial_footprint(partial, stamp, track.box, visibility):
+            return
+        partial.repeated = stamp - partial.first_partial_at >= SAMPLE_INTERVAL_NS
+        partial.blocked = False
+        partial.vehicle.free_scans = 0
+        self.partial_parked[track.identity] = partial
 
     def keep_weak_footprint(self, parked, history, stamp, box, visibility):
         # Keep the footprint fixed through a weak update when LiDAR rays show
@@ -178,11 +230,11 @@ class StationaryVehicleMemory:
 
     def reconnect(self, live, stamp, births, visibility=None):
         candidates = [(i, box, vehicle_axis(box)) for i, box in enumerate(births) if direct_vehicle(box)]
-        if not candidates or not self.parked:
+        if not candidates or not (self.parked or self.partial_parked):
             return births
         measured = [track for track in live if track.last_lidar == stamp]
         links = []
-        for identity, vehicle in self.parked.items():
+        for vehicle in self.parked.values():
             track, old = vehicle.track, vehicle.footprint
             age = stamp - track.last_lidar
             axis = vehicle_axis(old)
@@ -193,7 +245,8 @@ class StationaryVehicleMemory:
                     continue
                 delta = np.subtract(box["center"], old["center"])
                 distance = np.linalg.norm(delta[:2])
-                if abs(delta[2]) > .48 or np.max(np.abs(np.log(np.divide(box["size"], old["size"])))) > .25:
+                size_error = np.max(np.abs(np.log(np.divide(box["size"], old["size"]))))
+                if abs(delta[2]) > .48 or size_error > .25:
                     continue
                 lateral = abs(delta[0] * axis[1] - delta[1] * axis[0])
                 overlap = bev_iou(old, box)
@@ -202,28 +255,92 @@ class StationaryVehicleMemory:
                                  distance > 1.30 or lateral > .85 or overlap < .25 or
                                  not occluded_footprint_return(visibility, old, track.box, box, heading)):
                     continue
-                if any(other.box["class_name"] == box["class_name"] and
-                       dist(other.box["center"][:2], box["center"][:2]) < 1.35 for other in measured):
+                if has_measured_neighbor(box, measured):
                     continue
-                links.append((identity, j, age, float(distance), occluded))
-        tracks = Counter(link[0] for link in links)
-        detections = Counter(link[1] for link in links)
-        linked = set()
-        for identity, j, age, distance, occluded in links:
-            if tracks[identity] != 1 or detections[j] != 1:
-                continue
-            track = self.parked[identity].track
-            track.predict(stamp)
-            track.reanchor_lidar(births[j])
-            evidence = dict(gap_s=age * 1.e-9, residual_m=distance)
-            if occluded:
-                evidence["occlusion_supported"] = True
-            track.stationary_relink = stamp, evidence
-            if track not in live:
-                live.append(track)
-            linked.add(j)
+                evidence = dict(gap_s=age * 1.e-9, residual_m=float(distance))
+                if occluded:
+                    evidence["occlusion_supported"] = True
+                links.append((track, j, evidence))
+        covered = {j for _, j, _ in links}
+        linked = apply_unique_links(live, stamp, births, links)
+        if visibility is not None and self.partial_parked:
+            remaining = [candidate for candidate in candidates if candidate[0] not in covered]
+            measured = [track for track in live if track.last_lidar == stamp]
+            links = self.height_links(stamp, remaining, measured, visibility)
+            linked.update(apply_unique_links(live, stamp, births, links))
         self.recovered += len(linked)
         return [box for j, box in enumerate(births) if j not in linked]
+
+    def height_links(self, stamp, candidates, measured, visibility):
+        links = []
+        for partial in self.partial_parked.values():
+            track, old = partial.vehicle.track, partial.vehicle.footprint
+            age = stamp - track.last_lidar
+            axis = vehicle_axis(old)
+            if not partial.blocked or not 1_500_000_000 <= age <= MEMORY_NS or axis is None:
+                continue
+            for j, box, heading in candidates:
+                if (box["class_name"] != old["class_name"] or box["confidence"] < .70 or
+                        heading is None or abs(axis @ heading) < .97):
+                    continue
+                dx, dy, dz = np.subtract(box["center"], old["center"])
+                distance = dist(box["center"][:2], old["center"][:2])
+                height = abs(dz)
+                if (distance > .55 or abs(dx * axis[1] - dy * axis[0]) > .40 or bev_iou(old, box) < .65 or
+                        not .48 < height <= min(.65, .4 * min(old["size"][2], box["size"][2])) or
+                        np.max(np.abs(np.log(np.divide(box["size"], old["size"])))) > .18 or
+                        has_measured_neighbor(box, measured)):
+                    continue
+                shared = confirmed_height_returns(visibility(), old, box)
+                if shared >= 4:
+                    support = dict(shift_m=float(height), shared_returns=shared)
+                    links.append((track, j, dict(gap_s=age * 1.e-9, residual_m=distance, height_support=support)))
+        return links
+
+
+def apply_unique_links(live, stamp, births, links):
+    tracks = Counter(track.identity for track, _, _ in links)
+    detections = Counter(j for _, j, _ in links)
+    linked = set()
+    for track, j, evidence in links:
+        if tracks[track.identity] != 1 or detections[j] != 1:
+            continue
+        track.predict(stamp)
+        track.reanchor_lidar(births[j])
+        track.stationary_relink = stamp, evidence
+        if track not in live:
+            live.append(track)
+        linked.add(j)
+    return linked
+
+
+def holds_partial_footprint(partial, stamp, box, visibility):
+    """Preserve a stationary footprint when two cuboids share actual body returns."""
+    old = partial.vehicle.footprint
+    if (visibility is None or stamp - partial.anchored_at > 1_650_000_000 or
+            box["class_name"] != old["class_name"] or box.get("frustum") or "sparse_probability" in box):
+        return False
+    offset = np.subtract(box["center"], old["center"])
+    first, second = vehicle_axis(old), vehicle_axis(box)
+    if first is None or second is None or np.linalg.norm(offset[:2]) > 1. or abs(offset[2]) > .45:
+        return False
+    heading = abs(first @ second)
+    if heading < .75 or (heading >= .92 and direct_vehicle(box)) or bev_iou(old, box) < .30:
+        return False
+    sweep = visibility()
+    observed = sweep.check(old)
+    return observed.surface >= 3 and observed.through <= 1 and sweep.shared_body_returns(old, box) >= 4
+
+
+def confirmed_height_returns(sweep, footprint, box):
+    """Check the archived footprint at the returning detection's measured height."""
+    observed = sweep.check(box)
+    if observed.surface < 6 or observed.through > 1 or sweep.check(footprint).through > 1:
+        return 0
+    shifted = dict(footprint, center=[*footprint["center"][:2], box["center"][2]])
+    if sweep.check(shifted).through > 1:
+        return 0
+    return sweep.shared_surface_returns(shifted, box)
 
 
 def occluded_footprint_return(visibility, footprint, last, box, heading):

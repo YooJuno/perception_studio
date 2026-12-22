@@ -109,9 +109,15 @@ struct DrivingVehicleRelink {
   double similarity{}, gap{}, residual{};
 };
 
+struct DrivingRelinkHeight {
+  double shift{};
+  std::size_t shared_returns{};
+};
+
 struct DrivingStationaryRelink {
   double gap{}, residual{};
   bool occlusion_supported{};
+  std::optional<DrivingRelinkHeight> height_support;
 };
 
 struct DrivingObject {

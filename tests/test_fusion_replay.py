@@ -12,7 +12,7 @@ from tools import fusion_replay as replay
 from tools.fusion_evaluation import collect
 from tools.fusion_inputs import paired_boxes, scan_progress
 from tools.fusion_scores import rescore, FEATURES
-from tools.fusion_stationary import ParkedVehicle, StationaryVehicleMemory
+from tools.fusion_stationary import ParkedVehicle, PartialVehicle, StationaryVehicleMemory
 from tools.fusion_tracker import CuboidTrack, FusionTracker
 from tools.fusion_vehicle_links import Crop, vehicle_crops
 from tools.fusion_visibility import SweepVisibility
@@ -112,6 +112,7 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.stationary_vehicle_consensus)
         self.assertTrue(tuned.stationary_vehicle_time_history)
         self.assertTrue(tuned.stationary_vehicle_ownership_guard)
+        self.assertTrue(tuned.stationary_vehicle_partial_support)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -119,6 +120,7 @@ class FusionReplayTests(unittest.TestCase):
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_consensus)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_time_history)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_ownership_guard)
+        self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_partial_support)
         args.tracker_preset, args.lidar_json = "mini", Path("lidar.json")
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -309,6 +311,80 @@ class FusionReplayTests(unittest.TestCase):
                 tracks, _ = tracker.scan(3_500_000_000, [car(10.05)], pose, points=occluder)
                 returning, = (box for box in tracks if not box["coasting"])
                 self.assertEqual(returning["id"] == parked["id"], guarded)
+
+    def test_parked_height_alignment_needs_repeated_partial_hits_and_one_returning_candidate(self):
+        def rays(x, z):
+            return np.column_stack((np.full(8, x), np.linspace(-.20, .20, 8), np.full(8, z)))
+
+        for mode in ("baseline", "one_partial", "unknown", "cleared", "ambiguous", "aligned"):
+            with self.subTest(mode=mode):
+                policy = replay.mini_policy(stationary_vehicle_recovery=True, stationary_vehicle_consensus=True,
+                                             stationary_vehicle_partial_support=mode != "baseline")
+                tracker = FusionTracker(policy)
+                pose = np.eye(4)
+                for stamp in (0, 500_000_000, 1_000_000_000, 1_500_000_000):
+                    previous, = tracker.scan(stamp, [car()], pose)[0]
+                weak = car(10.04, .32)
+                tracker.scan(2_000_000_000, [weak], pose, points=rays(8.2, .65))
+                if mode != "one_partial":
+                    tracker.scan(2_500_000_000, [weak], pose, points=rays(8.2, .65))
+                tracker.scan(3_000_000_000, [], pose, points=None if mode == "unknown" else rays(5., .37))
+                if mode == "cleared":
+                    for stamp in (3_500_000_000, 4_000_000_000):
+                        tracker.scan(stamp, [], pose, points=rays(20., 1.4))
+                lower = dict(car(), center=[10., 0., .18])
+                detections = [lower]
+                if mode == "ambiguous":
+                    detections.append(dict(lower, id="second", center=[10., .02, .18]))
+                observations, _ = tracker.scan(6_100_000_000, detections, pose, points=rays(8.2, .18))
+                matched = [track for track in observations if track["id"] == previous["id"]]
+                self.assertEqual(bool(matched), mode == "aligned")
+                if matched:
+                    self.assertEqual(matched[0]["stationary_relink"]["height_support"], dict(shift_m=.52, shared_returns=8))
+                    self.assertEqual(matched[0]["center"], lower["center"])
+
+    def test_parked_height_alignment_leaves_existing_recovery_candidates_to_the_regular_pass(self):
+        old = car()
+        lower = dict(old, center=[10., 0., .18])
+        points = np.column_stack((np.full(8, 8.2), np.linspace(-.20, .20, 8), np.full(8, .18)))
+        sweep = SweepVisibility(points, np.eye(4))
+        for ambiguous in (False, True):
+            with self.subTest(ambiguous=ambiguous):
+                policy = replay.mini_policy()
+                normal = CuboidTrack("normal", lower, 0, policy)
+                alternative = CuboidTrack("alternative", lower, 0, policy)
+                approximate = CuboidTrack("approximate", old, 0, policy)
+                memory = StationaryVehicleMemory(partial_support=True)
+                memory.parked[normal.identity] = ParkedVehicle(normal, lower)
+                if ambiguous:
+                    memory.parked[alternative.identity] = ParkedVehicle(alternative, lower)
+                memory.partial_parked[approximate.identity] = PartialVehicle(
+                    ParkedVehicle(approximate, old), 0, 0, repeated=True, blocked=True)
+                live = []
+                births = [lower]
+                remaining = memory.reconnect(live, 4_000_000_000, births, lambda: sweep)
+                self.assertEqual(live, [] if ambiguous else [normal])
+                self.assertEqual(remaining, births if ambiguous else [])
+
+    def test_lidar_only_replay_reads_returns_for_the_partial_footprint(self):
+        def cloud(x, z):
+            return np.column_stack((np.full(8, x), np.linspace(-.20, .20, 8), np.full(8, z)))
+
+        pose = np.eye(4)
+        times = (0., .5, 1., 1.5, 2., 2.5, 3., 6.1)
+        frames = [dict(timestamp_ns=round(t * 1.e9), frame=f"scan-{i}", world_from_lidar=pose,
+                       world_from_ego=pose, cameras=[]) for i, t in enumerate(times)]
+        lower = dict(car(), center=[10., 0., .18])
+        detections = [[car()] for _ in range(4)] + [[car(10.04, .32)], [car(10.04, .32)], [], [lower]]
+        returns = {"scan-3": cloud(8.2, .65), "scan-4": cloud(8.2, .65), "scan-5": cloud(8.2, .65),
+                   "scan-6": cloud(5., .37), "scan-7": cloud(8.2, .18)}
+        policy = replay.mini_policy(stationary_vehicle_recovery=True, stationary_vehicle_partial_support=True)
+        with patch.object(replay, "scan_points", side_effect=lambda frame: returns[frame["frame"]]):
+            rows, _ = replay.replay(frames, [[] for _ in times], {"lidar": detections}, None,
+                                    ("all", 1, 1, .8, 180), "lidar", policy)
+        returning, = rows[-1]["tracks"]
+        self.assertEqual(returning["id"], rows[0]["tracks"][0]["id"])
+        self.assertEqual(returning["stationary_relink"]["height_support"]["shared_returns"], 8)
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:
