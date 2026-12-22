@@ -23,6 +23,7 @@ if __package__:
     from .driving_inference_cache import InferenceCache
     from .fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from .fusion_comparison import records, sensor_path
+    from .fusion_moving_surface import firing_offsets
     from .perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
     from .surround_filter import Tracker
 else:
@@ -32,6 +33,7 @@ else:
     from driving_inference_cache import InferenceCache
     from fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from fusion_comparison import records, sensor_path
+    from fusion_moving_surface import firing_offsets
     from perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
     from surround_filter import Tracker
 
@@ -189,7 +191,7 @@ class LidarWorker:
             self.process.stdout.close()
 
 
-def read_points(frame, with_intensity=False):
+def read_points(frame, with_intensity=False, *, with_timing=False):
     channels = SCAN_CHANNELS[frame["dataset"]]
     cloud = frame["cloud"]
     size = cloud.stat().st_size
@@ -198,7 +200,8 @@ def read_points(frame, with_intensity=False):
     raw = np.fromfile(cloud, dtype="<f4").reshape(-1, channels)
     if not np.isfinite(raw[:, :4]).all():
         raise ValueError(f"Non-finite LiDAR point: {cloud.name}")
-    points = raw[np.any(raw[:, :3] != 0., axis=1), :4 if with_intensity else 3]
+    valid = np.any(raw[:, :3] != 0., axis=1)
+    points = raw[valid, :4 if with_intensity else 3]
     if with_intensity and frame["dataset"] == "argoverse2":
         if "original_lidar_feather" not in frame or np.any((points[:, 3] < 0.) | (points[:, 3] > 1.)):
             raise ValueError("TransFusion needs the original AV2 import with reversible 8-bit LiDAR reflectivity.")
@@ -206,6 +209,9 @@ def read_points(frame, with_intensity=False):
         if not np.allclose(values, np.rint(values), atol=.001, rtol=0):
             raise ValueError("AV2 reflectivity does not correspond to the recorded 8-bit values.")
         points[:, 3] = np.rint(values)
+    if with_timing:
+        offsets = firing_offsets(raw[:, 4]) if frame["dataset"] == "nuscenes" else None
+        return points, offsets[valid] if offsets is not None else None
     return points
 
 
@@ -478,8 +484,12 @@ def run(args):
                     pair_hits += pair_hit
                     paired = decode_boxes(frame, np.asarray(pair["raw"], dtype=float).reshape(-1, 9))
                 if adaptive:
-                    points = read_points(frame)
-                    objects = tracker.update(frame, boxes, cameras, observations, points, paired=paired)
+                    if tracker.tracker.policy.vehicle_surface_motion:
+                        points, offsets = read_points(frame, with_timing=True)
+                    else:
+                        points, offsets = read_points(frame), None
+                    objects = tracker.update(frame, boxes, cameras, observations, points, paired=paired,
+                                             point_offsets=offsets)
                 else:
                     fused = fuse(boxes, cameras, observations)
                     if frustum:

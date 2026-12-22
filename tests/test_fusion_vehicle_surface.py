@@ -3,6 +3,7 @@ import unittest
 import numpy as np
 
 from tools.camera_cuboid_projection import image_box
+from tools.fusion_moving_surface import firing_offsets
 from tools.fusion_tracker import FusionTracker, TrackerPolicy
 
 
@@ -121,3 +122,50 @@ class VehicleSurfaceTests(unittest.TestCase):
         self.assertTrue(row["coasting"])
         self.assertNotIn("vehicle_surface", row)
         self.assertAlmostEqual(row["center"][0], 14.)
+
+    def test_return_clock_requires_intact_firing_columns(self):
+        rings = np.tile(np.arange(32, dtype=float), 1080)
+        offsets = firing_offsets(rings).reshape(-1, 32)
+        self.assertTrue(np.all(offsets == offsets[:, :1]))
+        self.assertAlmostEqual(offsets[0, 0], -.050)
+        self.assertAlmostEqual(offsets[540, 31], -.025)
+        self.assertAlmostEqual(offsets[-1, 31], -.050 / 1080)
+        self.assertIsNone(firing_offsets(rings[:-1]))
+        rings[31] = 0.
+        self.assertIsNone(firing_offsets(rings))
+
+    def test_moving_surface_updates_horizontal_position_at_sweep_end(self):
+        offsets = np.linspace(-.039, -.021, 12)
+        surface = np.column_stack((np.full(12, -1.8), np.linspace(-.64, .64, 12), np.zeros(12)))
+        reference_returns = surface + [16.5, 0., 0.] + offsets[:, None] * [9., 0., 0.]
+        for name in ("timed", "disabled", "wrong camera phase", "no reference"):
+            with self.subTest(case=name):
+                policy = TrackerPolicy(vehicle_surface_update=True, vehicle_surface_motion=name != "disabled")
+                tracking = FusionTracker(policy)
+                tracking.scan(0, [vehicle(12.)], WORLD)
+                tracking.scan(LAST_LIDAR // 2, [vehicle(14.25)], WORLD)
+                tracking.scan(LAST_LIDAR, [vehicle(16.5)], WORLD, points=reference_returns,
+                              point_offsets=None if name == "no reference" else offsets)
+                camera(tracking, SCAN - 30_000_000)
+                track = tracking.live[0]
+                center = track.state[:3] + .030 * np.r_[track.state[3:], 0.]
+                returns = center + [.22, 0., 0.] + surface + offsets[:, None] * np.r_[track.state[3:], 0.]
+                velocity = track.state[3:].copy()
+                (row,), detections = tracking.scan(SCAN, [], WORLD, points=returns,
+                                                     point_offsets=np.full(12, -.049) if name == "wrong camera phase"
+                                                     else offsets)
+                self.assertEqual(row["id"], "track-1")
+                self.assertFalse(detections)
+                np.testing.assert_array_equal(row["velocity"], velocity)
+                self.assertEqual(track.last_lidar, LAST_LIDAR)
+                if name == "timed":
+                    self.assertFalse(row["coasting"])
+                    self.assertEqual(row["vehicle_surface"]["returns"], 12)
+                    self.assertAlmostEqual(row["vehicle_surface"]["point_age_ms"], 30.)
+                    self.assertAlmostEqual(row["vehicle_surface"]["residual_m"], .22, delta=.015)
+                    self.assertGreater(row["center"][0], center[0] + .1)
+                    self.assertAlmostEqual(row["center"][1], center[1])
+                    self.assertEqual(row["center"][2], center[2])
+                else:
+                    self.assertNotIn("vehicle_surface", row)
+                    self.assertTrue(row["coasting"])

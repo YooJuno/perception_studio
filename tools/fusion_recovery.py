@@ -8,6 +8,7 @@ if __package__:
     from .camera_cuboid_projection import image_box
     from .driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, classified_obstacles, obstacle_returns, supplement
     from .fusion_association import match_view
+    from .fusion_moving_surface import firing_offsets
     from .fusion_scores import category
     from .perception_data import rigid_transform
 else:
@@ -15,19 +16,21 @@ else:
     from camera_cuboid_projection import image_box
     from driving_frustum import MIN_IMAGE_SCORE, SPARSE_IMAGE_SCORE, SHAPES, classified_obstacles, obstacle_returns, supplement
     from fusion_association import match_view
+    from fusion_moving_surface import firing_offsets
     from fusion_scores import category
     from perception_data import rigid_transform
 
 
-def scan_points(frame):
+def scan_points(frame, *, with_timing=False):
     path = Path(frame["lidar"])
     size = path.stat().st_size
     if size % 20 or not 0 < size <= 20 * 1_000_000:
         raise ValueError("Invalid nuScenes return layout for camera-guided recovery")
-    scan = np.fromfile(path, dtype="<f4").reshape(-1, 5)[:, :3]
-    if not np.isfinite(scan).all():
+    scan = np.fromfile(path, dtype="<f4").reshape(-1, 5)
+    points = scan[:, :3]
+    if not np.isfinite(points).all():
         raise ValueError("Non-finite LiDAR returns")
-    return scan
+    return (points, firing_offsets(scan[:, 4])) if with_timing else points
 
 
 def unmatched(boxes, cameras, threshold, minimum):

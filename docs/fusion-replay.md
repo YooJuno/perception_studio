@@ -233,10 +233,28 @@ _, policy = tracker_settings(Namespace(tracker_preset="mini"))
 settings = asdict(policy)
 settings["stationary_vehicle_weak_return"] = False
 settings["stationary_vehicle_occlusion_confidence"] = False
+settings["vehicle_surface_motion"] = False
 print(json.dumps(settings))
 PY
 jq '.vehicle_surface_update = false' "$work/candidate.json" > "$work/baseline.json"
 ```
+
+#### 주행 차량의 표면 정합
+
+- nuScenes 단일 스캔의 발사 열 순서와 20 Hz 회전 주기로 반사 시각을 추정한다. 녹화의 점에는 센서 차량의 운동이 이미 보정되어 있다. 추적 차량의 운동만 적용해 반사점이 카메라 노출 시점과 LiDAR 스캔 종료 시점에 각각 어디에 있었는지 계산한다. [nuScenes 스캔 형식](https://nvidia.github.io/ncore/conversions/nuscenes/nuscenes.html)
+- 추정 속도가 6–26 m/s인 승용차에서 직전 직접 LiDAR 관측의 표면을 기준으로 쓴다. 현재 카메라 검출 내부로 투영되는 반사점 중 두 방향 최근접 대응이 일치하는 점을 고른다. 가림·통과 반사, 관측 방향 변화, 좁은 대응 범위를 검사한 뒤 거리 잔차의 중앙값으로 수평 위치를 갱신한다. 해당 관측에서 속도와 높이는 유지한다.
+- **Driving → Perception**에서 `Details`를 열고 차량을 선택한다. `LiDAR range`에 마우스를 올리면 대응점 수, 거리 잔차와 추정 반사 시각을 볼 수 있다. 스캔 종료 시점 기준 시차는 재생 결과에 `camera_age_ms`, `point_age_ms`로 저장된다.
+
+| `scene-1077` · 차량 `track-4` | 추정 속도 | 대응점 | 수평 위치 오차 |
+| --- | ---: | ---: | ---: |
+| 18번 프레임 | 46.5 km/h | 8 | 32.8 → 27.9 cm |
+| 26번 프레임 | 49.4 km/h | 9 | 70.3 → 65.1 cm |
+
+같은 장면의 28–31번 프레임에서 LiDAR를 제외했을 때 두 설정 모두 ID를 유지했다. 위 수치는 두 갱신 프레임에서 정답 박스 중심과 비교한 결과다. 공식 검증용 `mini_val` 81프레임에서는 움직이는 차량의 갱신 조건을 만족한 사례가 없었다. 정상 재생 AMOTA 32.55%, ID 변경 29건과 20–27번 LiDAR 누락 재생 AMOTA 25.92%, ID 변경 37건은 각각 전후가 같았다.
+
+검증 2개 장면과 학습 8개 장면의 정상 재생 10건과 누락 재생 50건에서 30 m 내 미검출·오검출·ID 변경 및 복귀 결과가 같았다. `scene-1094`에서도 갱신 한 건이 발생했다. 차량이 약 31.4 m에 있어 이 평가의 위치 오차 집계 범위를 벗어났다.
+
+추정 시각은 발사 열 순서가 확인된 nuScenes 단일 스캔에 적용한다. 발사 사이의 센서 차량 움직임과 추적 차량의 움직임은 짧은 구간에서 선형으로 근사한다. 같은 검출로 비교하려면 반복 장애 평가에서 현재 Mini 정책을 복사하고 기준선의 `vehicle_surface_motion`만 끈다.
 
 #### 약한 LiDAR 검출로 정차 ID 복구
 

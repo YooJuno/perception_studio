@@ -63,7 +63,8 @@ class AdaptiveSceneTracker:
                                                 stationary_vehicle_partial_support=stationary_recovery,
                                                 stationary_vehicle_weak_return=stationary_recovery,
                                                 stationary_vehicle_occlusion_confidence=stationary_recovery,
-                                                vehicle_surface_update=stationary_recovery))
+                                                vehicle_surface_update=stationary_recovery,
+                                                vehicle_surface_motion=stationary_recovery))
         if not offline:
             self.provenance.update(clip_pedestrian_bearings=True, vehicle_elevation=True)
         if self.tracker.stationary_memory is not None:
@@ -76,6 +77,8 @@ class AdaptiveSceneTracker:
             self.provenance.update(fusion_vehicle_links.provenance())
         if self.tracker.policy.vehicle_surface_update:
             self.provenance.update(fusion_vehicle_surface.provenance())
+        if self.tracker.policy.vehicle_surface_motion:
+            self.provenance["vehicle_surface_motion"] = True
         self.offline = offline
         self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
         self.detail = None
@@ -105,7 +108,7 @@ class AdaptiveSceneTracker:
         self.paths = {}
         self.scene = self.stamp = None
 
-    def update(self, frame, boxes, cameras, detections, points, *, paired=None):
+    def update(self, frame, boxes, cameras, detections, points, *, paired=None, point_offsets=None):
         stamp = frame["timestamp_ns"]
         if self.scene is not None and (self.scene != frame["scene"] or stamp <= self.stamp):
             raise ValueError("Adaptive fusion requires one ordered scene")
@@ -141,7 +144,8 @@ class AdaptiveSceneTracker:
                 self.detail.observe(candidates, boxes, paired or [], views, ego, points)
             candidates = self.guard.filter(stamp, candidates, views, world, ego)
         crops = fusion_vehicle_links.vehicle_crops(candidates, views) if self.tracker.vehicle_memory is not None else None
-        tracked, _ = self.tracker.scan(stamp, candidates, world, vehicle_views=crops, points=points)
+        tracked, _ = self.tracker.scan(stamp, candidates, world, vehicle_views=crops, points=points,
+                                      point_offsets=point_offsets)
         if self.guard is not None:
             self.surface.observe(stamp, tracked, world, ego, views, points)
             self.views.append(views)

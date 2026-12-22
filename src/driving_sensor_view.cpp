@@ -1193,10 +1193,18 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     if (object.vehicle_surface) {
       const auto& surface = *object.vehicle_surface;
       ImGui::TextDisabled("LiDAR range  ·  %zu returns", surface.returns);
-      ImGui::SetItemTooltip("%s · %.0f ms before LiDAR\n"
-                            "Median range residual %+.2f m across %.2f m of the vehicle surface.\n"
-                            "The tracker updates range using the previous box shape.",
-                            surface.channel.c_str(), surface.camera_age_ms, surface.residual, surface.span);
+      if (ImGui::BeginItemTooltip()) {
+        ImGui::Text("%s · %.0f ms before sweep end", surface.channel.c_str(), surface.camera_age_ms);
+        ImGui::Text("Median range residual %+.2f m across %.2f m of the vehicle surface.",
+                    surface.residual, surface.span);
+        if (surface.point_age_ms) {
+          ImGui::Text("Matched to the last measured surface after motion compensation.");
+          ImGui::Text("Estimated LiDAR return age %.1f ms.", *surface.point_age_ms);
+        } else {
+          ImGui::TextUnformatted("The tracker updates range using the previous box shape.");
+        }
+        ImGui::EndTooltip();
+      }
     }
     if (object.occlusion_confidence) {
       const auto& score = *object.occlusion_confidence;

@@ -12,7 +12,7 @@ MAX_SPEED_MPS = 6.
 
 def provenance():
     folder = Path(__file__).parent
-    sources = (__file__, folder / "fusion_tracker.py", folder / "fusion_visibility.py")
+    sources = (__file__, folder / "fusion_moving_surface.py", folder / "fusion_tracker.py", folder / "fusion_visibility.py")
     return {"vehicle_surface_sha256": sha256(b"\0".join(Path(source).read_bytes() for source in sources)).hexdigest()}
 
 
@@ -39,6 +39,16 @@ class SurfaceRange:
     sigma: float
     returns: int
     span: float
+    point_age_ms: float | None = None
+
+
+def inside_detection(points, view):
+    uvw = points @ view.projection[:, :3].T + view.projection[:, 3]
+    in_front = uvw[:, 2] > .1
+    pixels = np.divide(uvw[:, :2], uvw[:, 2, None], out=np.zeros_like(uvw[:, :2]), where=in_front[:, None])
+    top_left, bottom_right = np.asarray(view.hit["bounds"]).reshape(2, 2)
+    margin = .05 * (bottom_right - top_left)
+    return in_front & np.all((pixels >= top_left + margin) & (pixels <= bottom_right - margin), axis=1)
 
 
 def measure(sweep, box, view):
@@ -53,13 +63,7 @@ def measure(sweep, box, view):
         return None
     ranges = ranges[intersect]
     points = (ranges[:, None] * directions[intersect]) @ sweep.rotation.T + sweep.origin
-    uvw = points @ view.projection[:, :3].T + view.projection[:, 3]
-    in_front = uvw[:, 2] > .1
-    pixels = np.divide(uvw[:, :2], uvw[:, 2, None], out=np.zeros_like(uvw[:, :2]), where=in_front[:, None])
-    top_left, bottom_right = np.asarray(view.hit["bounds"]).reshape(2, 2)
-    margin = .05 * (bottom_right - top_left)
-    inside = in_front & np.all((pixels >= top_left + margin) & (pixels <= bottom_right - margin), axis=1)
-
+    inside = inside_detection(points, view)
     residuals = ranges - entry
     supported = inside & (residuals >= -.40) & (residuals <= .62) & (ranges <= exit_ + .15)
     count = int(np.count_nonzero(supported))

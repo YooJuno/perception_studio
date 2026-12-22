@@ -14,6 +14,7 @@ if __package__:
     from .camera_cuboid_projection import image_box
     from .fusion_association import bev_iou, initial_vehicle_velocity, match_view, vehicle_axis
     from .fusion_identity import PedestrianMemory
+    from .fusion_moving_surface import MAX_MOVING_SPEED_MPS, TimedSweep, capture_reference, measure as measure_moving
     from .fusion_stationary import StationaryVehicleMemory, direct_vehicle, footprint_blocked
     from .fusion_vehicle_surface import MAX_CAMERA_AGE_NS, MAX_SPEED_MPS, SurfaceView, measure as measure_surface
     from .fusion_vehicle_links import VehicleMemory
@@ -25,6 +26,7 @@ else:
     from camera_cuboid_projection import image_box
     from fusion_association import bev_iou, initial_vehicle_velocity, match_view, vehicle_axis
     from fusion_identity import PedestrianMemory
+    from fusion_moving_surface import MAX_MOVING_SPEED_MPS, TimedSweep, capture_reference, measure as measure_moving
     from fusion_stationary import StationaryVehicleMemory, direct_vehicle, footprint_blocked
     from fusion_vehicle_surface import MAX_CAMERA_AGE_NS, MAX_SPEED_MPS, SurfaceView, measure as measure_surface
     from fusion_vehicle_links import VehicleMemory
@@ -61,6 +63,7 @@ class TrackerPolicy:
     stationary_vehicle_weak_return: bool = False
     stationary_vehicle_occlusion_confidence: bool = False
     vehicle_surface_update: bool = False
+    vehicle_surface_motion: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -73,7 +76,7 @@ class TrackerPolicy:
                 self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                 self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
                 self.stationary_vehicle_partial_support, self.stationary_vehicle_weak_return,
-                self.stationary_vehicle_occlusion_confidence, self.vehicle_surface_update)):
+                self.stationary_vehicle_occlusion_confidence, self.vehicle_surface_update, self.vehicle_surface_motion)):
             raise ValueError("Tracker feature flags must be boolean")
         stationary_options = (self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                               self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
@@ -83,6 +86,8 @@ class TrackerPolicy:
             raise ValueError("Stationary recovery options need stationary vehicle recovery")
         if self.stationary_vehicle_occlusion_confidence and not self.temporal_evidence:
             raise ValueError("Occlusion confidence needs temporal evidence")
+        if self.vehicle_surface_motion and not self.vehicle_surface_update:
+            raise ValueError("Moving surface updates need vehicle surface updates")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
@@ -92,7 +97,7 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                 stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False,
                 stationary_vehicle_ownership_guard=False, stationary_vehicle_partial_support=False,
                 stationary_vehicle_weak_return=False, stationary_vehicle_occlusion_confidence=False,
-                vehicle_surface_update=False):
+                vehicle_surface_update=False, vehicle_surface_motion=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
@@ -104,7 +109,7 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                          stationary_vehicle_partial_support=stationary_vehicle_partial_support,
                          stationary_vehicle_weak_return=stationary_vehicle_weak_return,
                          stationary_vehicle_occlusion_confidence=stationary_vehicle_occlusion_confidence,
-                         vehicle_surface_update=vehicle_surface_update)
+                         vehicle_surface_update=vehicle_surface_update, vehicle_surface_motion=vehicle_surface_motion)
 
 
 def transform_box(box, transform):
@@ -205,6 +210,7 @@ class CuboidTrack:
         self.last_camera = None
         self.surface_view = None
         self.surface_observation = None
+        self.surface_reference = None
         self.evidence = TrackEvidence(box["confidence"]) if policy.temporal_evidence else None
         self.elevation_samples = (deque(maxlen=5) if policy.vehicle_elevation and
                                   category(box) in ("car", "truck", "bus") else None)
@@ -261,9 +267,11 @@ class CuboidTrack:
             self.cov[2, 2] += .64 * (after**2 - before**2)
         self.stamp = stamp
 
-    def update(self, residual, jacobian, noise):
+    def update(self, residual, jacobian, noise, *, horizontal_only=False):
         innovation = jacobian @ self.cov @ jacobian.T + noise
         gain = np.linalg.solve(innovation, jacobian @ self.cov).T
+        if horizontal_only:
+            gain[2:] = 0.
         self.state += gain @ residual
         remaining = np.eye(5) - gain @ jacobian
         self.cov = remaining @ self.cov @ remaining.T + gain @ noise @ gain.T
@@ -346,23 +354,33 @@ class CuboidTrack:
             self.evidence.score = prior
             self.occlusion_confidence = self.stamp, dict(coverage_s=coverage, before=before, prior=prior)
 
-    def surface_candidate(self, stamp):
+    def moving_surface_ready(self, speed):
+        return (MAX_SPEED_MPS < speed <= MAX_MOVING_SPEED_MPS and self.motion_hits >= 3 and
+                np.max(np.diag(self.cov[3:, 3:])) <= 4.5**2)
+
+    def surface_candidate(self, stamp, *, timed=False):
+        speed = np.linalg.norm(self.state[3:])
         return (self.confirmed and self.hits >= 2 and category(self.box) == "car" and direct_vehicle(self.box) and
                 350_000_000 <= stamp - self.last_lidar <= 1_600_000_000 and self.surface_view is not None and
                 0 <= stamp - self.surface_view.stamp <= MAX_CAMERA_AGE_NS and
                 (self.surface_observation is None or self.surface_observation[0] <= self.last_lidar) and
-                # The sweep points have no compensation for the target's motion within the scan.
-                np.linalg.norm(self.state[3:]) <= MAX_SPEED_MPS)
+                (speed <= MAX_SPEED_MPS or
+                 (timed and self.moving_surface_ready(speed) and self.surface_reference is not None and
+                  self.surface_reference.stamp == self.last_lidar)))
 
     def observe_surface(self, observation):
         axis = observation.axis
+        timed = observation.point_age_ms is not None
+        # A partial surface can improve range, but it cannot anchor a new velocity estimate.
         self.update(np.array([observation.residual]), np.array([[axis[0], axis[1], 0., 0., 0.]]),
-                    np.array([[observation.sigma**2]]))
+                    np.array([[observation.sigma**2]]), horizontal_only=timed)
         view = self.surface_view
         self.surface_observation = (self.stamp, view.hit,
                                     dict(camera=view.hit["camera"], returns=observation.returns,
                                          residual_m=observation.residual, span_m=observation.span,
                                          camera_age_ms=(self.stamp - view.stamp) / 1.e6))
+        if timed:
+            self.surface_observation[2]["point_age_ms"] = observation.point_age_ms
 
     def output(self):
         age = (self.stamp - self.last_lidar) * 1.e-9
@@ -390,6 +408,7 @@ class FusionTracker:
         self.next_id = 1
         self.camera_updates = 0
         self.young_vehicle_reconnections = 0
+        self.previous_scan_pose = None
         self.memory = PedestrianMemory() if policy.appearance_recovery else None
         self.vehicle_memory = VehicleMemory() if policy.vehicle_appearance else None
         self.stationary_memory = (StationaryVehicleMemory(consensus=policy.stationary_vehicle_consensus,
@@ -547,7 +566,8 @@ class FusionTracker:
             used_boxes.add(j)
         return [i for i in indices if i not in used_tracks], [box for j, box in enumerate(boxes) if j not in used_boxes]
 
-    def scan(self, stamp, boxes, world_from_lidar, *, allow_weak=True, features=None, vehicle_views=None, points=None):
+    def scan(self, stamp, boxes, world_from_lidar, *, allow_weak=True, features=None, vehicle_views=None, points=None,
+             point_offsets=None):
         """Apply the same world-frame update to replay and interactive driving."""
         strong, weak = [], []
         for box in boxes:
@@ -559,16 +579,26 @@ class FusionTracker:
         def visibility():
             return SweepVisibility(points, world_from_lidar)
 
+        previous = self.previous_scan_pose
+
+        @cache
+        def timed_sweep():
+            return TimedSweep.from_poses(stamp, points, point_offsets, world_from_lidar, previous)
+
+        if self.policy.vehicle_surface_motion:
+            self.previous_scan_pose = stamp, world_from_lidar.copy()
         needs_visibility = self.stationary_memory is not None or self.policy.vehicle_surface_update
         tracks = self.lidar(stamp, strong, weak, features=features, vehicle_views=vehicle_views,
-                            visibility=visibility if points is not None and needs_visibility else None)
+                            visibility=visibility if points is not None and needs_visibility else None,
+                            timed_sweep=timed_sweep if self.policy.vehicle_surface_motion and point_offsets is not None
+                            else None)
         velocities = {track.box["id"]: track.state[3:].tolist() for track in self.live
                       if track.last_lidar == stamp}
         for box in strong:
             box["velocity"] = velocities[box["id"]]
         return tracks, strong
 
-    def lidar(self, stamp, strong, weak, *, features=None, vehicle_views=None, visibility=None):
+    def lidar(self, stamp, strong, weak, *, features=None, vehicle_views=None, visibility=None, timed_sweep=None):
         self.advance(stamp)
         active, tentative, dormant = [], [], []
         for i, track in enumerate(self.live):
@@ -603,20 +633,34 @@ class FusionTracker:
         if self.stationary_memory is not None:
             self.stationary_memory.remember(self.live, stamp, visibility)
         if self.policy.vehicle_surface_update and visibility is not None:
-            self.observe_vehicle_surfaces(stamp, visibility)
+            self.observe_vehicle_surfaces(stamp, visibility, timed_sweep)
         return [t.output() for t in self.live if t.confirmed and (t.last_lidar == stamp or
                 (t.hits >= 2 and (stamp - t.last_lidar <= self.policy.coast_s * 1.e9 or
                                  (t.last_camera is not None and stamp - t.last_camera < 150_000_000))))]
 
-    def observe_vehicle_surfaces(self, stamp, visibility):
-        candidates = [(track, track.output()) for track in self.live if track.surface_candidate(stamp)]
+    def observe_vehicle_surfaces(self, stamp, visibility, timed_sweep):
+        measured = [track for track in self.live if track.confirmed and track.last_lidar == stamp]
+        if timed_sweep is not None:
+            for track in measured:
+                if (track.box["confidence"] >= .50 and category(track.box) == "car" and direct_vehicle(track.box) and
+                        track.moving_surface_ready(np.linalg.norm(track.state[3:])) and (sweep := timed_sweep()) is not None):
+                    track.surface_reference = capture_reference(sweep, track.box, track.state[3:])
+        candidates = [(track, track.output()) for track in self.live
+                      if track.surface_candidate(stamp, timed=timed_sweep is not None)]
         if not candidates:
             return
-        measured = [track.output() for track in self.live if track.confirmed and track.last_lidar == stamp]
+        measured = [track.output() for track in measured]
         for track, box in candidates:
             if any(bev_iou(box, other) > .15 for other in measured):
                 continue
             if any(other is not track and bev_iou(box, prediction) > .15 for other, prediction in candidates):
                 continue
-            if (observation := measure_surface(visibility(), box, track.surface_view)) is not None:
+            if np.linalg.norm(track.state[3:]) <= MAX_SPEED_MPS:
+                observation = measure_surface(visibility(), box, track.surface_view)
+            elif (sweep := timed_sweep()) is not None:
+                observation = measure_moving(sweep, box, track.surface_view, track.state[3:], track.cov[3:, 3:],
+                                             track.surface_reference)
+            else:
+                continue
+            if observation is not None:
                 track.observe_surface(observation)

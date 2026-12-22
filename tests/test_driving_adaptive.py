@@ -70,7 +70,7 @@ class AdaptiveTests(unittest.TestCase):
                                                             stationary_vehicle_partial_support=True,
                                                             stationary_vehicle_weak_return=True,
                                                             stationary_vehicle_occlusion_confidence=True,
-                                                            vehicle_surface_update=True),
+                                                            vehicle_surface_update=True, vehicle_surface_motion=True),
                                                 recovery=True, routing=fusion_routing.load_router())
         self.assertTrue(self.tracker.provenance["clip_pedestrian_bearings"])
         self.assertTrue(self.tracker.provenance["vehicle_elevation"])

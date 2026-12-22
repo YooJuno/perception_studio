@@ -130,6 +130,7 @@ struct DrivingVehicleSurface {
   std::string channel;
   std::size_t returns{};
   double residual{}, span{}, camera_age_ms{};
+  std::optional<double> point_age_ms;
 };
 
 struct DrivingOcclusionConfidence {

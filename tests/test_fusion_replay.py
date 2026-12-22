@@ -116,6 +116,7 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.stationary_vehicle_partial_support)
         self.assertTrue(tuned.stationary_vehicle_weak_return)
         self.assertTrue(tuned.stationary_vehicle_occlusion_confidence)
+        self.assertTrue(tuned.vehicle_surface_motion)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)

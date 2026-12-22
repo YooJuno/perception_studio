@@ -671,9 +671,11 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
           !returns.is_number_unsigned() || returns < 5 || returns > result.lidar_points ||
           std::none_of(track.evidence.begin(), track.evidence.end(), [&](const auto& hit) { return hit.channel == channel; }))
         throw std::runtime_error("Invalid vehicle range evidence.");
+      std::optional<double> point_age;
+      if (surface->contains("point_age_ms")) point_age = Number(*surface, "point_age_ms", 0., 50.001);
       track.vehicle_surface = DrivingVehicleSurface{channel, returns.get<std::size_t>(),
-          Number(*surface, "residual_m", -.40, .62), Number(*surface, "span_m", .65, 71.),
-          Number(*surface, "camera_age_ms", 0., 75.)};
+          Number(*surface, "residual_m", point_age ? -.50 : -.40, point_age ? .50 : .62),
+          Number(*surface, "span_m", .65, 71.), Number(*surface, "camera_age_ms", 0., point_age ? 54. : 75.), point_age};
     }
     if (const auto score = row.find("occlusion_confidence"); score != row.end()) {
       const auto& label = track.box.label;
