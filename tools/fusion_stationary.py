@@ -90,6 +90,11 @@ def timed_samples(history):
     return selected[::-1]
 
 
+def footprint_blocked(sweep, footprint):
+    rays = sweep.check(footprint)
+    return rays.blocked >= 6 and rays.blocked >= 3 * max(1, rays.surface) and rays.through <= 1
+
+
 @dataclass
 class ParkedVehicle:
     track: object
@@ -100,13 +105,14 @@ class ParkedVehicle:
 class StationaryVehicleMemory:
     """Keep measured footprints separately from the live prediction lifetime."""
 
-    def __init__(self, *, consensus=False, occluded_return=False, time_history=False):
+    def __init__(self, *, consensus=False, occluded_return=False, time_history=False, ownership_guard=False):
         self.history = {}
         self.parked = {}
         self.recovered = 0
         self.consensus = consensus
         self.occluded_return = occluded_return
         self.time_history = time_history
+        self.ownership_guard = ownership_guard
 
     def forget(self, identity):
         self.parked.pop(identity, None)
@@ -118,8 +124,12 @@ class StationaryVehicleMemory:
                 self.forget(identity)
         measured = {track.identity: track for track in live if track.last_lidar == stamp and track.confirmed}
         for identity, track in measured.items():
-            self.parked.pop(identity, None)
+            parked = self.parked.pop(identity, None)
             if not direct_vehicle(track.box):
+                if self.keep_weak_footprint(parked, self.history.get(identity), stamp, track.box, visibility):
+                    parked.free_scans = 0
+                    self.parked[identity] = parked
+                    continue
                 self.history.pop(identity, None)
                 continue
             history = self.history.setdefault(identity, deque(maxlen=None if self.time_history else FOOTPRINT_SAMPLES))
@@ -146,6 +156,25 @@ class StationaryVehicleMemory:
             vehicle.free_scans = vehicle.free_scans + 1 if free else 0
             if vehicle.free_scans >= 2:
                 self.forget(identity)
+
+    def keep_weak_footprint(self, parked, history, stamp, box, visibility):
+        # Keep the footprint fixed through a weak update when LiDAR rays show
+        # that the previous location is occluded.
+        return (self.ownership_guard and visibility is not None and parked is not None and bool(history) and
+                stamp - history[-1][0] <= OBSERVATION_GAP_NS and
+                box["class_name"] == parked.footprint["class_name"] and
+                not box.get("frustum") and "sparse_probability" not in box and
+                dist(box["center"], parked.footprint["center"]) <= 1.15 and
+                footprint_blocked(visibility(), parked.footprint))
+
+    def motion_envelope(self, track):
+        if not self.ownership_guard or (parked := self.parked.get(track.identity)) is None:
+            return None
+        elapsed = (track.stamp - self.history[track.identity][-1][0]) * 1.e-9
+        if not .85 <= elapsed <= 2.:
+            return None
+        # Allow 1 m of cuboid error plus departure from rest at 4 m/s².
+        return parked.footprint, 1. + 2. * elapsed**2
 
     def reconnect(self, live, stamp, births, visibility=None):
         candidates = [(i, box, vehicle_axis(box)) for i, box in enumerate(births) if direct_vehicle(box)]
@@ -205,8 +234,7 @@ def occluded_footprint_return(visibility, footprint, last, box, heading):
             np.linalg.norm(delta[:2]) > .68 or abs(delta[2]) > .35 or bev_iou(last, box) < .45):
         return False
     sweep = visibility()
-    old = sweep.check(footprint)
-    if old.blocked < 6 or old.blocked < 3 * max(1, old.surface) or old.through > 1:
+    if not footprint_blocked(sweep, footprint):
         return False
     current = sweep.check(box)
     return 0 < current.surface and current.through <= current.surface

@@ -542,7 +542,8 @@ def tracker_settings(args):
                                    stationary_vehicle_recovery=stationary_recovery,
                                    stationary_vehicle_consensus=stationary_recovery,
                                    stationary_vehicle_occluded_return=stationary_recovery,
-                                   stationary_vehicle_time_history=stationary_recovery)
+                                   stationary_vehicle_time_history=stationary_recovery,
+                                   stationary_vehicle_ownership_guard=stationary_recovery)
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")
@@ -703,7 +704,7 @@ def run(args):
         reported_policy = asdict(policy)
         for feature in ("vehicle_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
                         "stationary_vehicle_recovery", "stationary_vehicle_consensus", "stationary_vehicle_occluded_return",
-                        "stationary_vehicle_time_history"):
+                        "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard"):
             if not reported_policy[feature]:
                 del reported_policy[feature]
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),

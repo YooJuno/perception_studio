@@ -14,7 +14,7 @@ if __package__:
     from .camera_cuboid_projection import image_box
     from .fusion_association import initial_vehicle_velocity, match_view, vehicle_axis
     from .fusion_identity import PedestrianMemory
-    from .fusion_stationary import StationaryVehicleMemory
+    from .fusion_stationary import StationaryVehicleMemory, footprint_blocked
     from .fusion_vehicle_links import VehicleMemory
     from .fusion_visibility import SweepVisibility
     from .fusion_scores import category
@@ -24,7 +24,7 @@ else:
     from camera_cuboid_projection import image_box
     from fusion_association import initial_vehicle_velocity, match_view, vehicle_axis
     from fusion_identity import PedestrianMemory
-    from fusion_stationary import StationaryVehicleMemory
+    from fusion_stationary import StationaryVehicleMemory, footprint_blocked
     from fusion_vehicle_links import VehicleMemory
     from fusion_visibility import SweepVisibility
     from fusion_scores import category
@@ -54,6 +54,7 @@ class TrackerPolicy:
     stationary_vehicle_consensus: bool = False
     stationary_vehicle_occluded_return: bool = False
     stationary_vehicle_time_history: bool = False
+    stationary_vehicle_ownership_guard: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -64,10 +65,10 @@ class TrackerPolicy:
                 self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance,
                 self.clip_pedestrian_bearings, self.vehicle_elevation, self.stationary_vehicle_recovery,
                 self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
-                self.stationary_vehicle_time_history)):
+                self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard)):
             raise ValueError("Tracker feature flags must be boolean")
         stationary_options = (self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
-                              self.stationary_vehicle_time_history)
+                              self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard)
         if any(stationary_options) and not self.stationary_vehicle_recovery:
             raise ValueError("Stationary recovery options need stationary vehicle recovery")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
@@ -76,14 +77,16 @@ class TrackerPolicy:
 
 def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedestrian_bearings=False,
                 vehicle_elevation=False, stationary_vehicle_recovery=False, stationary_vehicle_consensus=False,
-                stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False):
+                stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False,
+                stationary_vehicle_ownership_guard=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
                          vehicle_elevation=vehicle_elevation, stationary_vehicle_recovery=stationary_vehicle_recovery,
                          stationary_vehicle_consensus=stationary_vehicle_consensus,
                          stationary_vehicle_occluded_return=stationary_vehicle_occluded_return,
-                         stationary_vehicle_time_history=stationary_vehicle_time_history)
+                         stationary_vehicle_time_history=stationary_vehicle_time_history,
+                         stationary_vehicle_ownership_guard=stationary_vehicle_ownership_guard)
 
 
 def transform_box(box, transform):
@@ -333,7 +336,8 @@ class FusionTracker:
         self.vehicle_memory = VehicleMemory() if policy.vehicle_appearance else None
         self.stationary_memory = (StationaryVehicleMemory(consensus=policy.stationary_vehicle_consensus,
                                                          occluded_return=policy.stationary_vehicle_occluded_return,
-                                                         time_history=policy.stationary_vehicle_time_history)
+                                                         time_history=policy.stationary_vehicle_time_history,
+                                                         ownership_guard=policy.stationary_vehicle_ownership_guard)
                                   if policy.stationary_vehicle_recovery else None)
 
     def advance(self, stamp):
@@ -365,22 +369,23 @@ class FusionTracker:
             if active[i].observe_camera(projection, footprints[i], hit, camera["image_size"]):
                 self.camera_updates += 1
 
-    def associate_lidar(self, indices, boxes, weak=False, dormant=False):
+    def associate_lidar(self, indices, boxes, weak=False, dormant=False, *, visibility=None):
         # Ordinary detections have first claim on an identity, even when a sparse
         # estimate is closer to its predicted position.
         sparse = [b for b in boxes if "sparse_probability" in b]
         if not sparse:
-            return self.match_geometry(indices, boxes, weak, dormant)
+            return self.match_geometry(indices, boxes, weak, dormant, visibility=visibility)
         direct = [b for b in boxes if "sparse_probability" not in b]
-        remaining, births = self.match_geometry(indices, direct, weak, dormant)
-        remaining, extra = self.match_geometry(remaining, sparse, weak, dormant)
+        remaining, births = self.match_geometry(indices, direct, weak, dormant, visibility=visibility)
+        remaining, extra = self.match_geometry(remaining, sparse, weak, dormant, visibility=visibility)
         return remaining, births + extra
 
-    def match_geometry(self, indices, boxes, weak, dormant):
+    def match_geometry(self, indices, boxes, weak, dormant, *, visibility=None):
         costs = np.full((len(indices), len(boxes)), 1.e6)
         centers = np.asarray([box["center"] for box in boxes], dtype=float).reshape(-1, 3)
         categories = np.asarray([category(box) for box in boxes], dtype=object)
         axes = [vehicle_axis(box) for box in boxes] if self.policy.heading_cost else None
+        memory = self.stationary_memory if visibility is not None and not weak and not dormant else None
         for row, i in enumerate(indices):
             track = self.live[i]
             heading = vehicle_axis(track.box) if axes is not None else None
@@ -400,6 +405,8 @@ class FusionTracker:
                 continue
             innovation = track.cov[:3, :3] + np.diag([.25, .25, .36])
             log_det = np.linalg.slogdet(innovation)[1]
+            envelope = memory.motion_envelope(track) if memory is not None else None
+            blocked = None
             for j in nearby:
                 box, delta = boxes[j], offsets[j]
                 if np.linalg.norm(delta) > gate:
@@ -413,6 +420,13 @@ class FusionTracker:
                 size_error = np.log(np.divide(box["size"], track.box["size"]))
                 if dormant and np.max(np.abs(size_error)) > .35:
                     continue
+                if envelope is not None:
+                    footprint, radius = envelope
+                    if math.dist(box["center"][:2], footprint["center"][:2]) > radius:
+                        if blocked is None:
+                            blocked = footprint_blocked(visibility(), footprint)
+                        if blocked:
+                            continue
                 costs[row, j] = d2 + 2. * (size_error @ size_error) + log_det
                 if heading is not None and axes[j] is not None:
                     costs[row, j] += self.policy.heading_cost * (1. - (heading @ axes[j]) ** 2)
@@ -495,7 +509,7 @@ class FusionTracker:
                 active.append(i)
             else:
                 tentative.append(i)
-        remaining, births = self.associate_lidar(active, strong)
+        remaining, births = self.associate_lidar(active, strong, visibility=visibility)
         if remaining and weak:
             self.associate_lidar(remaining, weak, weak=True)
         if dormant and births:

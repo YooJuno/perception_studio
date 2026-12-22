@@ -111,12 +111,14 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.stationary_vehicle_recovery)
         self.assertTrue(tuned.stationary_vehicle_consensus)
         self.assertTrue(tuned.stationary_vehicle_time_history)
+        self.assertTrue(tuned.stationary_vehicle_ownership_guard)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_recovery)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_consensus)
         self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_time_history)
+        self.assertFalse(replay.tracker_settings(args)[1].stationary_vehicle_ownership_guard)
         args.tracker_preset, args.lidar_json = "mini", Path("lidar.json")
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -287,6 +289,26 @@ class FusionReplayTests(unittest.TestCase):
                 self.assertFalse(tracker.scan(6_000_000_000, [], pose)[0])
                 current, = tracker.scan(6_100_000_000, [observed], pose)[0]
                 self.assertEqual(current["id"] == previous["id"], keeps_id)
+
+    def test_stationary_ownership_guard_requires_a_measured_occluder_after_a_weak_hit(self):
+        pose = np.eye(4)
+        occluder = np.column_stack((np.full(8, 5.), np.linspace(-.12, .12, 8), np.full(8, .38)))
+        for name, enabled, points, guarded in (("off", False, occluder, False),
+                                                ("missing", True, None, False),
+                                                ("clear", True, occluder * 4., False),
+                                                ("blocked", True, occluder, True)):
+            with self.subTest(name=name):
+                policy = replay.mini_policy(stationary_vehicle_recovery=True, stationary_vehicle_consensus=True,
+                                            stationary_vehicle_ownership_guard=enabled)
+                tracker = FusionTracker(policy)
+                for i in range(4):
+                    parked, = tracker.scan(i * 500_000_000, [car()], pose)[0]
+                tracker.scan(2_000_000_000, [car(10.8, score=.22)], pose, points=occluder)
+                distant, = tracker.scan(3_000_000_000, [car(16.)], pose, points=points)[0]
+                self.assertEqual(distant["id"] != parked["id"], guarded)
+                tracks, _ = tracker.scan(3_500_000_000, [car(10.05)], pose, points=occluder)
+                returning, = (box for box in tracks if not box["coasting"])
+                self.assertEqual(returning["id"] == parked["id"], guarded)
 
     def test_lidar_dropout_keeps_cameras_but_withholds_scans_and_point_recovery(self):
         with tempfile.TemporaryDirectory() as folder:
