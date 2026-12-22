@@ -64,7 +64,8 @@ class AdaptiveSceneTracker:
                                                 stationary_vehicle_weak_return=stationary_recovery,
                                                 stationary_vehicle_occlusion_confidence=stationary_recovery,
                                                 vehicle_surface_update=stationary_recovery,
-                                                vehicle_surface_motion=stationary_recovery))
+                                                vehicle_surface_motion=stationary_recovery,
+                                                single_hit_vehicle_hold=stationary_recovery))
         if not offline:
             self.provenance.update(clip_pedestrian_bearings=True, vehicle_elevation=True)
         if self.tracker.stationary_memory is not None:
@@ -79,6 +80,8 @@ class AdaptiveSceneTracker:
             self.provenance.update(fusion_vehicle_surface.provenance())
         if self.tracker.policy.vehicle_surface_motion:
             self.provenance["vehicle_surface_motion"] = True
+        if self.tracker.policy.single_hit_vehicle_hold:
+            self.provenance["single_hit_vehicle_hold"] = True
         self.offline = offline
         self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
         self.detail = None

@@ -234,6 +234,7 @@ settings = asdict(policy)
 settings["stationary_vehicle_weak_return"] = False
 settings["stationary_vehicle_occlusion_confidence"] = False
 settings["vehicle_surface_motion"] = False
+settings["single_hit_vehicle_hold"] = False
 print(json.dumps(settings))
 PY
 jq '.vehicle_surface_update = false' "$work/candidate.json" > "$work/baseline.json"
@@ -255,6 +256,17 @@ jq '.vehicle_surface_update = false' "$work/candidate.json" > "$work/baseline.js
 검증 2개 장면과 학습 8개 장면의 정상 재생 10건과 누락 재생 50건에서 30 m 내 미검출·오검출·ID 변경 및 복귀 결과가 같았다. `scene-1094`에서도 갱신 한 건이 발생했다. 차량이 약 31.4 m에 있어 이 평가의 위치 오차 집계 범위를 벗어났다.
 
 추정 시각은 발사 열 순서가 확인된 nuScenes 단일 스캔에 적용한다. 발사 사이의 센서 차량 움직임과 추적 차량의 움직임은 짧은 구간에서 선형으로 근사한다. 같은 검출로 비교하려면 반복 장애 평가에서 현재 Mini 정책을 복사하고 기준선의 `vehicle_surface_motion`만 끈다.
+
+#### 인접 차량과 ID 분리
+
+- LiDAR로 한 번 직접 관측한 저속 승용차와 거의 평행한 옆 차량이 등장하면 두 박스의 가로 이동량과 겹침을 확인한다. 기존 박스에 표면 반사점이 8개 이상 남고 앞쪽 일부가 가려졌을 때 기존 ID를 잠시 보존한다.
+- 마지막 실측 시각부터 최대 2.25초 동안 보존한다. 이 구간에는 예측 박스를 표시하지 않는다. 기존 박스와 가까이 겹치는 LiDAR 검출이 다시 들어온 시점에 기존 ID를 연결한다.
+
+`scene-0916` 30번 프레임에서는 옆 차량이 마지막 실측 위치에서 가로로 2.25 m 떨어져 있었다. 원래 위치의 표면 반사 11개를 확인해 ID를 남겨뒀고, 31번에서 다시 들어온 실측 박스를 `track-76`으로 연결했다. 이 장면의 정상 재생에서 ID 변경은 20 → 19건, 미검출 609건과 오검출 29건은 전후가 같았다. 보존 후 복귀를 확인한 건수는 재생 결과의 `single_hit_vehicle_links`에 남긴다.
+
+공식 `mini_val` 81프레임의 정상 재생에서 ID 변경 29 → 27건, 단절 23 → 22건이었다. AMOTA는 32.548 → 32.553%, 검출 mAP는 15.94%였다. 20–27번 LiDAR 누락 조건에서는 ID 변경이 양쪽 모두 37건이었다. 같은 검출로 비교할 때는 현재 Mini 정책에서 `single_hit_vehicle_hold`만 끈 값을 기준선으로 쓴다.
+
+Mini의 정상 재생 10건과 누락 재생 50건에서 같은 차량의 수정 효과를 확인했다. `scene-0916`의 누락 조건 중 10–13번, 10–17번, 20–23번에서 각각 ID 변경 1건이 줄었다. 나머지 재생의 미검출·오검출·ID 변경 집계는 같았다.
 
 #### 약한 LiDAR 검출로 정차 ID 복구
 

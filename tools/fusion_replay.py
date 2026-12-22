@@ -295,10 +295,11 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         needs_visibility = memory is not None and bool(memory.parked or memory.partial_parked)
         if is_lidar and not dropped and "fusion" not in streams:
             needs_surface = policy.vehicle_surface_update and any(t.surface_candidate(stamp) for t in tracker.live)
+            needs_hold = policy.single_hit_vehicle_hold and any(t.can_hold_vehicle_id(stamp) for t in tracker.live)
             # The replay p95 measures fusion and tracking, excluding scan decoding.
             if policy.vehicle_surface_motion and mode != "lidar":
                 points, point_offsets = scan_points(frame, with_timing=True)
-            elif needs_visibility or needs_surface or (recovery and cameras and mode != "confirmed"):
+            elif needs_visibility or needs_surface or needs_hold or (recovery and cameras and mode != "confirmed"):
                 points = scan_points(frame)
         start = perf_counter_ns()
         world = np.asarray(frame["world_from_lidar"])
@@ -386,6 +387,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
     if policy.vehicle_surface_motion:
         refinement["moving_surface_updates"] = sum("point_age_ms" in box.get("vehicle_surface", {})
                                                     for row in output for box in row["tracks"])
+    if policy.single_hit_vehicle_hold:
+        refinement["single_hit_vehicle_links"] = tracker.single_hit_vehicle_links
     if policy.stationary_vehicle_weak_return:
         refinement["weak_stationary_links"] = sum("weak_support" in box.get("stationary_relink", {})
                                                    for row in output for box in row["tracks"])
@@ -564,7 +567,8 @@ def tracker_settings(args):
                                    stationary_vehicle_partial_support=stationary_recovery,
                                    stationary_vehicle_weak_return=stationary_recovery,
                                    stationary_vehicle_occlusion_confidence=stationary_recovery,
-                                   vehicle_surface_update=stationary_recovery, vehicle_surface_motion=stationary_recovery)
+                                   vehicle_surface_update=stationary_recovery, vehicle_surface_motion=stationary_recovery,
+                                   single_hit_vehicle_hold=stationary_recovery)
     if preset in ("motion", "appearance"):
         return preset, TrackerPolicy(temporal_evidence=True, global_assignment=True, axial_velocity_prior=True,
                                      appearance_recovery=preset == "appearance")
@@ -667,6 +671,8 @@ def run(args):
         provenance.update(fusion_vehicle_surface.provenance())
     if policy.vehicle_surface_motion:
         provenance["vehicle_surface_motion"] = True
+    if policy.single_hit_vehicle_hold:
+        provenance["single_hit_vehicle_hold"] = True
     if two_sweeps:
         streams["sweeps"] = sweeps
         provenance["scan_pairs"] = scan_pairs
@@ -731,7 +737,8 @@ def run(args):
                         "stationary_vehicle_recovery", "stationary_vehicle_consensus", "stationary_vehicle_occluded_return",
                         "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard",
                         "stationary_vehicle_partial_support", "stationary_vehicle_weak_return",
-                        "stationary_vehicle_occlusion_confidence", "vehicle_surface_update", "vehicle_surface_motion"):
+                        "stationary_vehicle_occlusion_confidence", "vehicle_surface_update", "vehicle_surface_motion",
+                        "single_hit_vehicle_hold"):
             if not reported_policy[feature]:
                 del reported_policy[feature]
         summary = dict(type="NuScenesSensorFaultAB", version=1, manifest=str(manifest),

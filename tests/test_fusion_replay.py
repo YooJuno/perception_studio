@@ -32,6 +32,31 @@ def camera(stamp, channel="CAM_FRONT"):
 
 
 class FusionReplayTests(unittest.TestCase):
+    def test_visible_single_hit_vehicle_keeps_its_id_when_a_parallel_neighbor_returns(self):
+        pose = np.eye(4)
+        surface = np.column_stack((np.full(8, 8.2), np.linspace(-.20, .20, 8), np.full(8, .7)))
+        blocked = np.column_stack((np.full(8, 5.), np.linspace(-.12, .12, 8), np.full(8, .4)))
+        through = np.column_stack((np.full(8, 16.), np.linspace(-.30, .30, 8), np.full(8, 1.3)))
+        partial = np.vstack((surface, blocked))
+        neighbor = dict(car(), id="neighbor", center=[10.2, 2.25, .7])
+        original = car(10.18)
+        for mode, points, stamp in (("partial", partial, 2_000_000_000), ("missing", None, 2_000_000_000),
+                                    ("foreground", blocked, 2_000_000_000),
+                                    ("through", np.vstack((partial, through)), 2_000_000_000),
+                                    ("expiry", partial, 2_250_000_001), ("disabled", partial, 2_000_000_000)):
+            with self.subTest(mode=mode):
+                tracker = FusionTracker(replay.TrackerPolicy(single_hit_vehicle_hold=mode != "disabled"))
+                (initial,), _ = tracker.scan(0, [car()], pose)
+                (adjacent,), _ = tracker.scan(1_500_000_000, [neighbor], pose, points=points)
+                held = mode in ("partial", "expiry")
+                self.assertEqual(adjacent["id"] != initial["id"], held)
+                if held:
+                    self.assertEqual(tracker.live[0].last_lidar, 0)
+                restored, _ = tracker.scan(stamp, [original, neighbor], pose)
+                car_id = next(row["id"] for row in restored if row["center"][1] < 1.)
+                self.assertEqual(car_id == initial["id"], mode == "partial")
+                self.assertEqual(tracker.single_hit_vehicle_links, int(mode == "partial"))
+
     def test_id_switch_links_previous_id_only_when_measured_on_another_reference(self):
         targets = [dict(id="subject", kind="car", xy=[10., 0.]),
                    dict(id="nearby", kind="car", xy=[14., 0.])]
@@ -117,6 +142,7 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.stationary_vehicle_weak_return)
         self.assertTrue(tuned.stationary_vehicle_occlusion_confidence)
         self.assertTrue(tuned.vehicle_surface_motion)
+        self.assertTrue(tuned.single_hit_vehicle_hold)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)

@@ -64,6 +64,7 @@ class TrackerPolicy:
     stationary_vehicle_occlusion_confidence: bool = False
     vehicle_surface_update: bool = False
     vehicle_surface_motion: bool = False
+    single_hit_vehicle_hold: bool = False
 
     def __post_init__(self):
         bounds = ((.35, self.birth_score, 1.), (.0, self.coast_s, 1.6), (1.6, self.retention_s, 6.),
@@ -76,7 +77,8 @@ class TrackerPolicy:
                 self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                 self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
                 self.stationary_vehicle_partial_support, self.stationary_vehicle_weak_return,
-                self.stationary_vehicle_occlusion_confidence, self.vehicle_surface_update, self.vehicle_surface_motion)):
+                self.stationary_vehicle_occlusion_confidence, self.vehicle_surface_update, self.vehicle_surface_motion,
+                self.single_hit_vehicle_hold)):
             raise ValueError("Tracker feature flags must be boolean")
         stationary_options = (self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                               self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
@@ -97,7 +99,7 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                 stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False,
                 stationary_vehicle_ownership_guard=False, stationary_vehicle_partial_support=False,
                 stationary_vehicle_weak_return=False, stationary_vehicle_occlusion_confidence=False,
-                vehicle_surface_update=False, vehicle_surface_motion=False):
+                vehicle_surface_update=False, vehicle_surface_motion=False, single_hit_vehicle_hold=False):
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, clip_pedestrian_bearings=clip_pedestrian_bearings,
@@ -109,7 +111,8 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, clip_pedes
                          stationary_vehicle_partial_support=stationary_vehicle_partial_support,
                          stationary_vehicle_weak_return=stationary_vehicle_weak_return,
                          stationary_vehicle_occlusion_confidence=stationary_vehicle_occlusion_confidence,
-                         vehicle_surface_update=vehicle_surface_update, vehicle_surface_motion=vehicle_surface_motion)
+                         vehicle_surface_update=vehicle_surface_update, vehicle_surface_motion=vehicle_surface_motion,
+                         single_hit_vehicle_hold=single_hit_vehicle_hold)
 
 
 def transform_box(box, transform):
@@ -211,6 +214,7 @@ class CuboidTrack:
         self.surface_view = None
         self.surface_observation = None
         self.surface_reference = None
+        self.held_until = None
         self.evidence = TrackEvidence(box["confidence"]) if policy.temporal_evidence else None
         self.elevation_samples = (deque(maxlen=5) if policy.vehicle_elevation and
                                   category(box) in ("car", "truck", "bus") else None)
@@ -324,6 +328,7 @@ class CuboidTrack:
                 self.update(residual, h, np.array([[sigma ** 2]]))
         self.box = box
         self.last_lidar = self.stamp
+        self.held_until = None
         if self.evidence:
             self.evidence.lidar(box["confidence"])
         self.hits += 1
@@ -368,6 +373,23 @@ class CuboidTrack:
                  (timed and self.moving_surface_ready(speed) and self.surface_reference is not None and
                   self.surface_reference.stamp == self.last_lidar)))
 
+    def can_hold_vehicle_id(self, stamp):
+        return (self.policy.single_hit_vehicle_hold and self.confirmed and self.hits == 1 and
+                850_000_000 <= stamp - self.last_lidar <= 1_600_000_000 and self.box["class_name"] == "car" and
+                self.box["confidence"] >= .70 and direct_vehicle(self.box) and np.linalg.norm(self.state[3:]) <= 1.25)
+
+    def can_end_vehicle_hold(self, box):
+        return (direct_vehicle(box) and math.dist(box["center"][:2], self.box["center"][:2]) <= 1.25 and
+                bev_iou(self.box, box) >= .15)
+
+    def neighboring_vehicle(self, heading, new_heading, box):
+        if new_heading is None or not direct_vehicle(box) or abs(heading @ new_heading) < .94:
+            return False
+        delta = np.subtract(box["center"][:2], self.box["center"][:2])
+        width = max(self.box["size"][1], box["size"][1])
+        transverse = np.array([-heading[1], heading[0]])
+        return abs(delta @ transverse) >= .95 * width and abs(delta @ heading) <= width and bev_iou(self.box, box) <= .025
+
     def observe_surface(self, observation):
         axis = observation.axis
         timed = observation.point_age_ms is not None
@@ -408,6 +430,7 @@ class FusionTracker:
         self.next_id = 1
         self.camera_updates = 0
         self.young_vehicle_reconnections = 0
+        self.single_hit_vehicle_links = 0
         self.previous_scan_pose = None
         self.memory = PedestrianMemory() if policy.appearance_recovery else None
         self.vehicle_memory = VehicleMemory() if policy.vehicle_appearance else None
@@ -428,7 +451,8 @@ class FusionTracker:
                 return 800_000_000
             return self.policy.retention_s * 1.e9 if track.hits >= 3 else 1_600_000_000
 
-        self.live = [t for t in self.live if stamp - t.last_lidar <= lifetime(t)]
+        self.live = [t for t in self.live if stamp - t.last_lidar <= lifetime(t) or
+                     (t.held_until is not None and stamp <= t.held_until)]
         for track in self.live:
             track.predict(stamp)
 
@@ -465,7 +489,8 @@ class FusionTracker:
         costs = np.full((len(indices), len(boxes)), 1.e6)
         centers = np.asarray([box["center"] for box in boxes], dtype=float).reshape(-1, 3)
         categories = np.asarray([category(box) for box in boxes], dtype=object)
-        axes = [vehicle_axis(box) for box in boxes] if self.policy.heading_cost else None
+        axes = ([vehicle_axis(box) for box in boxes] if self.policy.heading_cost or
+                self.policy.single_hit_vehicle_hold else None)
         memory = self.stationary_memory if visibility is not None and not weak and not dormant else None
         for row, i in enumerate(indices):
             track = self.live[i]
@@ -489,6 +514,10 @@ class FusionTracker:
             log_det = np.linalg.slogdet(innovation)[1]
             envelope = memory.motion_envelope(track) if memory is not None else None
             blocked = None
+            can_hold = (visibility is not None and not weak and heading is not None and
+                        track.held_until is None and track.can_hold_vehicle_id(track.stamp))
+            hold = False
+            returns = None
             for j in nearby:
                 box, delta = boxes[j], offsets[j]
                 # Prevent a foreground observation from claiming a recently restored stationary ID.
@@ -507,6 +536,8 @@ class FusionTracker:
                 size_error = np.log(np.divide(box["size"], track.box["size"]))
                 if dormant and np.max(np.abs(size_error)) > .35:
                     continue
+                if track.held_until is not None and not track.can_end_vehicle_hold(box):
+                    continue
                 if envelope is not None:
                     footprint, radius = envelope
                     if math.dist(box["center"][:2], footprint["center"][:2]) > radius:
@@ -514,14 +545,30 @@ class FusionTracker:
                             blocked = footprint_blocked(visibility(), footprint)
                         if blocked:
                             continue
+                if can_hold and track.neighboring_vehicle(heading, axes[j], box):
+                    if returns is None:
+                        returns = visibility().check(track.box)
+                    if returns.surface >= 8 and returns.blocked >= 3 and returns.through <= returns.surface // 2:
+                        hold = True
+                        continue
                 costs[row, j] = d2 + 2. * (size_error @ size_error) + log_det
                 if heading is not None and axes[j] is not None:
                     costs[row, j] += self.policy.heading_cost * (1. - (heading @ axes[j]) ** 2)
+            if hold:
+                track.held_until = track.last_lidar + 2_250_000_000
+                # This scan supports the old footprint while a nearby detection
+                # competes for its ID. Only a measurement at that footprint can close the gap.
+                for j in np.flatnonzero(costs[row] < 1.e6):
+                    if not track.can_end_vehicle_hold(boxes[j]):
+                        costs[row, j] = 1.e6
         matched, used = set(), set()
         for row, j in zip(*linear_sum_assignment(costs)):
             if costs[row, j] < 1.e6:
                 index = indices[row]
-                self.live[index].observe_lidar(boxes[j])
+                track = self.live[index]
+                if track.held_until is not None and track.stamp - track.last_lidar > 1_600_000_000:
+                    self.single_hit_vehicle_links += 1
+                track.observe_lidar(boxes[j])
                 matched.add(index)
                 used.add(j)
         remaining = [i for i in indices if i not in matched]
@@ -587,7 +634,8 @@ class FusionTracker:
 
         if self.policy.vehicle_surface_motion:
             self.previous_scan_pose = stamp, world_from_lidar.copy()
-        needs_visibility = self.stationary_memory is not None or self.policy.vehicle_surface_update
+        needs_visibility = (self.stationary_memory is not None or self.policy.vehicle_surface_update or
+                            self.policy.single_hit_vehicle_hold)
         tracks = self.lidar(stamp, strong, weak, features=features, vehicle_views=vehicle_views,
                             visibility=visibility if points is not None and needs_visibility else None,
                             timed_sweep=timed_sweep if self.policy.vehicle_surface_motion and point_offsets is not None
