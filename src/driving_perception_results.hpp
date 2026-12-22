@@ -120,6 +120,12 @@ struct DrivingStationaryRelink {
   std::optional<DrivingRelinkHeight> height_support;
 };
 
+struct DrivingVehicleSurface {
+  std::string channel;
+  std::size_t returns{};
+  double residual{}, span{}, camera_age_ms{};
+};
+
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
   std::string gap_support, joined_from;
@@ -131,6 +137,7 @@ struct DrivingObject {
   std::optional<DrivingVehicleMotion> vehicle_motion;
   std::optional<DrivingVehicleRelink> vehicle_relink;
   std::optional<DrivingStationaryRelink> stationary_relink;
+  std::optional<DrivingVehicleSurface> vehicle_surface;
   bool heading_uncertain{};
   std::optional<DrivingTemporalSupport> temporal_support;
   std::optional<PedestrianLink> detail_link;

@@ -15,6 +15,7 @@ import cv2
 if __package__:
     from . import fusion_identity, fusion_replay as replay, fusion_routing, fusion_stationary, fusion_tracker, fusion_vehicle_links
     from . import fusion_occlusion
+    from . import fusion_vehicle_surface
     from .fusion_occlusion import CLASSES, OUTCOMES
     from .fusion_tuning import IdentityScore, measures
     from .processing_queue import digest, stable_hash, write_json
@@ -26,6 +27,7 @@ else:
     import fusion_stationary
     import fusion_tracker
     import fusion_vehicle_links
+    import fusion_vehicle_surface
     from fusion_occlusion import CLASSES, OUTCOMES
     from fusion_tuning import IdentityScore, measures
     from processing_queue import digest, stable_hash, write_json
@@ -171,6 +173,8 @@ def study(args):
         provenance["stationary_vehicle_sha256"] = fusion_stationary.fingerprint()
     if any(policy.vehicle_appearance for policy in policies.values()):
         provenance.update(fusion_vehicle_links.provenance())
+    if any(policy.vehicle_surface_update for policy in policies.values()):
+        provenance.update(fusion_vehicle_surface.provenance())
     scenes = {}
     weights = replay.load_weights()
     routing = None

@@ -657,6 +657,17 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       track.stationary_relink = DrivingStationaryRelink{Number(link, "gap_s", 1.5, occluded ? 2.500001 : 6.000001),
                                                        Number(link, "residual_m", 0., max_residual), occluded, height};
     }
+    if (const auto surface = row.find("vehicle_surface"); surface != row.end()) {
+      const auto channel = surface->at("camera").get<std::string>();
+      const auto& returns = surface->at("returns");
+      if (track.coasting || track.frustum || track.recovered || filtered || track.box.label != "car" ||
+          !returns.is_number_unsigned() || returns < 5 || returns > result.lidar_points ||
+          std::none_of(track.evidence.begin(), track.evidence.end(), [&](const auto& hit) { return hit.channel == channel; }))
+        throw std::runtime_error("Invalid vehicle range evidence.");
+      track.vehicle_surface = DrivingVehicleSurface{channel, returns.get<std::size_t>(),
+          Number(*surface, "residual_m", -.40, .62), Number(*surface, "span_m", .65, 71.),
+          Number(*surface, "camera_age_ms", 0., 75.)};
+    }
     if (row.contains("detail_returns")) {
       if (filtered || track.box.label != "pedestrian" || track.evidence.empty())
         throw std::runtime_error("Invalid pedestrian detail evidence.");

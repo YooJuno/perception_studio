@@ -57,6 +57,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
+  if (object.vehicle_surface) return "Range update";
   if (object.detail_link) return "Rejoined";
   if (object.detail_extension) return "Extended";
   if (object.pair_separation) return "Pair";
@@ -1189,6 +1190,14 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::TextDisabled("ID recovered  ·  %.1f s gap  ·  %.2f appearance", link.gap, link.similarity);
       ImGui::SetItemTooltip("%s · new LiDAR box %.2f m from the predicted position", link.channel.c_str(), link.residual);
     }
+    if (object.vehicle_surface) {
+      const auto& surface = *object.vehicle_surface;
+      ImGui::TextDisabled("LiDAR range  ·  %zu returns", surface.returns);
+      ImGui::SetItemTooltip("%s · %.0f ms before LiDAR\n"
+                            "Median range residual %+.2f m across %.2f m of the vehicle surface.\n"
+                            "The tracker updates range using the previous box shape.",
+                            surface.channel.c_str(), surface.camera_age_ms, surface.residual, surface.span);
+    }
     if (object.stationary_relink) {
       const auto& link = *object.stationary_relink;
       const char* reason = link.occlusion_supported ? "LiDAR occlusion" : "Stationary vehicle";
@@ -1381,6 +1390,8 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                             100. * object.pair_separation, object.detail_returns);
     else if (object.detail_returns)
       ImGui::SetItemTooltip("Native camera crop and %zu current LiDAR returns.", object.detail_returns);
+    else if (object.vehicle_surface)
+      ImGui::SetItemTooltip("Range measured with the camera and %zu LiDAR returns.", object.vehicle_surface->returns);
     else if (object.previous_sweep && !object.coasting)
       ImGui::SetItemTooltip("Updated using the current and previous scans. Ray counts use only the current scan.");
     else if (object.sparse_probability)

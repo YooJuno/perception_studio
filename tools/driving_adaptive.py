@@ -16,7 +16,7 @@ if __package__:
     from .fusion_scores import load_weights, rescore, WEIGHTS
     from .fusion_tracker import FusionTracker, mini_policy, transform_box
     from .fusion_visibility import SweepVisibility
-    from . import fusion_stationary, fusion_vehicle_links
+    from . import fusion_stationary, fusion_vehicle_links, fusion_vehicle_surface
     from .perception_data import rotation_xyzw
 else:
     import fusion_gaps
@@ -36,6 +36,7 @@ else:
     from fusion_visibility import SweepVisibility
     import fusion_stationary
     import fusion_vehicle_links
+    import fusion_vehicle_surface
     from perception_data import rotation_xyzw
 
 
@@ -59,7 +60,8 @@ class AdaptiveSceneTracker:
                                                 stationary_vehicle_occluded_return=stationary_recovery,
                                                 stationary_vehicle_time_history=stationary_recovery,
                                                 stationary_vehicle_ownership_guard=stationary_recovery,
-                                                stationary_vehicle_partial_support=stationary_recovery))
+                                                stationary_vehicle_partial_support=stationary_recovery,
+                                                vehicle_surface_update=stationary_recovery))
         if not offline:
             self.provenance.update(clip_pedestrian_bearings=True, vehicle_elevation=True)
         if self.tracker.stationary_memory is not None:
@@ -69,6 +71,8 @@ class AdaptiveSceneTracker:
                                    stationary_vehicle_partial_support=True)
         if vehicle_appearance:
             self.provenance.update(fusion_vehicle_links.provenance())
+        if self.tracker.policy.vehicle_surface_update:
+            self.provenance.update(fusion_vehicle_surface.provenance())
         self.offline = offline
         self.guard = fusion_static.StaticPedestrianGuard(self.tracker.policy.weak_score) if offline and two_sweeps else None
         self.detail = None
