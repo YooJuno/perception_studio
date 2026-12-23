@@ -215,9 +215,22 @@ struct DrivingPedestrianLabelGap {
   double score{};
 };
 
+struct DrivingPedestrianProposal {
+  ReviewBox box;
+  std::string mode;
+  std::size_t returns{}, sweeps{};
+  double reprojection_iou{}, score{};
+  std::optional<double> speed;
+};
+
 std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const std::filesystem::path& run,
                                                                      const DrivingSceneData& scene);
-std::filesystem::path PrepareDrivingLabelCandidates(const std::filesystem::path& run, const DrivingSceneData& scene);
+std::optional<DrivingPedestrianProposal> ReadDrivingPedestrianProposal(const std::filesystem::path& file,
+    const DrivingSceneData& scene, DrivingCameraModel model, std::size_t index, const DrivingPedestrianLabelGap& gap);
+std::filesystem::path PrepareDrivingPedestrianDraft(const std::filesystem::path& tracklets, const SessionFrame& frame,
+    DrivingCameraModel model, const DrivingPedestrianLabelGap& gap, const DrivingPedestrianProposal& proposal);
+std::filesystem::path PrepareDrivingLabelCandidates(const std::filesystem::path& run, const DrivingSceneData& scene,
+                                                   bool allow_empty = false);
 
 class DrivingTrackReader {
 public:

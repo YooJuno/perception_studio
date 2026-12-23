@@ -834,7 +834,78 @@ std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const fs::
   return result;
 }
 
-fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneData& scene)
+std::optional<DrivingPedestrianProposal> ReadDrivingPedestrianProposal(const fs::path& file, const DrivingSceneData& scene,
+    DrivingCameraModel model, std::size_t index, const DrivingPedestrianLabelGap& gap)
+{
+  const auto result = ReadFile(file, 64 * 1024);
+  const auto& frame = scene.recording->frames.at(scene.frames.at(gap.position));
+  if (result.at("type") != "DrivingPedestrianProposal" || result.at("schema_version") != 1 ||
+      result.at("scene") != frame.scene || result.at("frame") != frame.token || !frame.timestamp_ns ||
+      result.at("timestamp_ns") != *frame.timestamp_ns || result.at("camera_model") != DrivingCameraModelID(model) ||
+      result.at("candidate_index") != index || result.at("camera") != gap.camera || result.at("bounds") != gap.bounds ||
+      result.at("manifest_sha256") != Fingerprint(scene.recording->manifest))
+    throw std::runtime_error("The 3D proposal belongs to a different camera candidate.");
+  const auto& row = result.at("proposal");
+  if (row.is_null()) return {};
+  ReviewBox box;
+  box.id = "pedestrian-draft-" + std::to_string(index);
+  box.label = row.at("class_name").get<std::string>();
+  box.center = row.at("center").get<std::array<double, 3>>();
+  box.size = row.at("size").get<std::array<double, 3>>();
+  box.source_rotation = row.at("orientation_xyzw").get<std::array<double, 4>>();
+  const auto& q = box.source_rotation;
+  const Eigen::Quaterniond orientation(q[3], q[0], q[1], q[2]);
+  const auto heading = orientation * Eigen::Vector3d::UnitX();
+  box.yaw_deg = std::atan2(heading.y(), heading.x()) * 57.29577951308232;
+  if (box.label != "pedestrian" || !ValidReviewBox(box) || !std::isfinite(orientation.norm()) ||
+      std::abs(orientation.norm() - 1.) > 1.e-5) throw std::runtime_error("Invalid 3D pedestrian geometry.");
+  const auto mode = row.at("mode").get<std::string>();
+  const auto& support = row.at("support");
+  const bool temporal = mode == "subject_aligned" || mode == "ego_aligned_multi_sweep";
+  if (!support.is_array() || support.empty() || support.size() > (temporal ? 4 : (mode == "single_scan" ? 1 : 2)) ||
+      (temporal && support.size() < 3) || (!temporal && mode != "single_scan" && mode != "ego_aligned_pair"))
+    throw std::runtime_error("Invalid pedestrian sweep support.");
+  std::size_t returns{};
+  double previous_age = -1.;
+  for (const auto& sweep : support) {
+    const auto age = Number(sweep, "age_ms", 0., temporal ? 220. : (mode == "single_scan" ? 0. : 100.));
+    const auto& count = sweep.at("returns");
+    if (age <= previous_age || !count.is_number_unsigned() || count < 1 || count > 4'000'000)
+      throw std::runtime_error("Invalid pedestrian return count or sweep timestamp.");
+    returns += count.get<std::size_t>();
+    previous_age = age;
+  }
+  const auto score = Number(row, "confidence", .50, 1.);
+  const auto iou = Number(row, "reprojection_iou", .35, 1.);
+  if (returns < 4 || returns != row.at("lidar_returns") || score != gap.score || score * iou < .349999)
+    throw std::runtime_error("Insufficient measured pedestrian proposal evidence.");
+  std::optional<double> speed;
+  if (temporal) speed = Number(row, "speed_mps", 0., 3.500001);
+  return DrivingPedestrianProposal{box, mode, returns, support.size(), iou, score, speed};
+}
+
+fs::path PrepareDrivingPedestrianDraft(const fs::path& tracklets, const SessionFrame& frame, DrivingCameraModel model,
+    const DrivingPedestrianLabelGap& gap, const DrivingPedestrianProposal& proposal)
+{
+  const auto& box = proposal.box;
+  const auto draft = tracklets.parent_path() / (box.id + ".jsonl");
+  if (IsFile(draft)) return draft;
+  Json recovery{{"method", proposal.mode}, {"sweeps", proposal.sweeps}, {"reprojection_iou", proposal.reprojection_iou}};
+  if (proposal.speed) recovery["speed_mps"] = *proposal.speed;
+  const Json observation{{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns},
+      {"timestamp_domain", frame.timestamp_domain}, {"class_name", "pedestrian"}, {"evidence", "camera_assisted"},
+      {"confidence", proposal.score}, {"camera_support", {gap.camera}}, {"lidar_support", proposal.returns},
+      {"recovery", std::move(recovery)}, {"box_lidar", {{"center_m", box.center}, {"size_m", box.size},
+                                {"orientation_xyzw", ReviewBoxOrientation(box)}}}};
+  const Json track{{"scene", frame.scene}, {"profile", DrivingCameraModelID(model)}, {"track_id", box.id},
+                   {"source", "driving_perception"}, {"observations", Json::array({observation})}};
+  const auto content = track.dump() + '\n';
+  if (fs::file_size(tracklets) == 0) lidar_viewer::settings::AtomicWriteText(tracklets, content);
+  lidar_viewer::settings::AtomicWriteText(draft, content);
+  return draft;
+}
+
+fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneData& scene, bool allow_empty)
 {
   if (!scene.recording || scene.frames.empty()) throw std::runtime_error("Choose a driving recording.");
   const auto report_file = run / "report.json";
@@ -874,7 +945,8 @@ fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneDa
       (direct ? tracks : assisted)[box.id].push_back(std::move(row));
     }
   }
-  if (tracks.empty() && assisted.empty()) throw std::runtime_error("No LiDAR-backed label candidates were found.");
+  if (tracks.empty() && assisted.empty() && !allow_empty)
+    throw std::runtime_error("No LiDAR-backed label candidates were found.");
   if (Fingerprint(session.manifest) != manifest_hash || ReadFile(report_file, 1024 * 1024) != report)
     throw std::runtime_error("The recording or analysis changed while preparing labels.");
   const auto serialize = [&](const std::map<std::string, Json>& observations_by_id) {

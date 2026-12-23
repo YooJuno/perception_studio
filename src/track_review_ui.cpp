@@ -29,6 +29,7 @@ std::size_t point_index{};
 std::optional<std::size_t> fragment;
 std::optional<std::size_t> requested_frame;
 std::optional<std::string> requested_dataset_track;
+std::optional<TrackDraftFocus> requested_draft;
 std::optional<std::size_t> displayed_scan;
 std::optional<WorldTrackPath> world_path;
 std::vector<ImVec2> scan_points;
@@ -398,6 +399,10 @@ void DrawDecision(ReviewTrack& track)
     }
   }
   if (sample.lidar_support) ImGui::TextDisabled("%zu supporting LiDAR returns", sample.lidar_support);
+  if (!sample.recovery.is_null()) {
+    ImGui::TextDisabled("%zu supporting scans  ·  Reprojection IoU %.2f",
+                        sample.recovery.at("sweeps").get<std::size_t>(), sample.recovery.at("reprojection_iou").get<double>());
+  }
   const double minimum = .01, maximum = 1e6;
   ImGui::SetNextItemWidth(-68.f);
   bool edited = ImGui::DragScalarN("Center", ImGuiDataType_Double, box.center.data(), 3, .025f, nullptr, nullptr, "%.2f");
@@ -449,6 +454,7 @@ void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::
   show_world_path = false;
   requested_frame = initial_frame;
   requested_dataset_track.reset();
+  requested_draft.reset();
   switch_focus.reset();
   run_revisions.clear();
   return_to_report = nullptr;
@@ -470,7 +476,7 @@ void OpenDatasetTrackObservation(std::shared_ptr<const PreparedSession> session,
 
 void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                         const std::filesystem::path& revisions, std::optional<std::size_t> initial_frame,
-                        void (*back)(), const char* back_label)
+                        void (*back)(), const char* back_label, std::optional<TrackDraftFocus> draft_focus)
 {
   if (loading.valid()) throw std::runtime_error("Track review is still opening");
   const auto latest = LatestTrackReviewFile(revisions);
@@ -478,6 +484,7 @@ void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const st
   run_revisions = revisions;
   return_to_report = back;
   return_label = back_label;
+  requested_draft = std::move(draft_focus);
 }
 
 void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
@@ -492,6 +499,7 @@ void ShowTrackReviewError(std::string message)
   review.reset();
   switch_focus.reset();
   requested_dataset_track.reset();
+  requested_draft.reset();
   run_revisions.clear();
   return_to_report = nullptr;
   exported.clear();
@@ -512,7 +520,15 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
       review = loading.get();
       SelectTrack(0);
       if (!run_revisions.empty()) review->revision_root = run_revisions;
-      if (switch_focus) {
+      if (requested_draft && requested_frame) {
+        draft = AddCameraAssistedTracks(*review, requested_draft->tracklets) > 0;
+        const auto track = std::find_if(review->tracks.begin(), review->tracks.end(), [&](const auto& row) {
+          return row.id == requested_draft->id || std::find(row.source_ids.begin(), row.source_ids.end(),
+                                                          requested_draft->id) != row.source_ids.end();
+        });
+        if (track == review->tracks.end()) throw std::runtime_error("The 3D proposal is unavailable in this review.");
+        SelectFrameInTrack(static_cast<std::size_t>(track - review->tracks.begin()), *requested_frame);
+      } else if (switch_focus) {
         SelectObservation(LocateTrackSwitch(*review, *switch_focus)[0]);
       } else if (requested_dataset_track && requested_frame) {
         SelectObservation(LocateDatasetTrackObservation(*review,*requested_dataset_track,*requested_frame));

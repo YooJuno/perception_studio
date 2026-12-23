@@ -258,6 +258,7 @@ void DrivingSensorView::Reset()
   follow_id_.clear();
   detail_index_.reset();
   pedestrian_label_gap_.reset();
+  pedestrian_proposal_.reset();
   zoom_to_pedestrian_gap_ = false;
   preferred_.clear();
   shown_channel_.clear();
@@ -694,12 +695,18 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     const auto& [l, t, r, b] = gap->bounds;
     const auto first = screen(l, t);
     draw->AddRect(first, screen(r, b), DetailColor, 1.f, 0, 2.5f);
-    const char* caption = "Pedestrian · 2D only";
+    const char* caption = pedestrian_proposal_ ? "Pedestrian · 3D proposal" : "Pedestrian · 2D only";
     const auto margin = ImGui::CalcTextSize(caption);
     const ImVec2 caption_origin{std::max(low.x + 4.f, first.x), std::max(low.y + 3.f, first.y - margin.y - 4.f)};
     draw->AddRectFilled({caption_origin.x - 3.f, caption_origin.y - 2.f},
                         {caption_origin.x + margin.x + 3.f, caption_origin.y + margin.y + 2.f}, IM_COL32(13, 22, 31, 240));
     draw->AddText(caption_origin, DetailColor, caption);
+    if (pedestrian_proposal_) {
+      if (const auto projected = ProjectReviewBox(*pedestrian_proposal_, calibrated)) {
+        for (const auto& edge : projected->edges)
+          draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), Fused, 2.f);
+      }
+    }
   }
   const auto draw_comparison = [&] {
     if (!comparison || !image_boxes_) return;
@@ -1081,6 +1088,15 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
                                      std::max(.5, object.box.size[1] * .5));
       for (std::size_t i = 0; i < corners.size(); ++i)
         ComparisonEdge(*draw, corners[i], corners[(i + 1) % corners.size()]);
+    }
+  }
+  if (pedestrian_proposal_ && pedestrian_label_gap_ && pedestrian_label_gap_->camera == shown_channel_) {
+    const auto& [x, y, z] = pedestrian_proposal_->center;
+    const Eigen::Vector4d point = ego * Eigen::Vector4d(x, y, z, 1.);
+    if (visible(point.x(), point.y())) {
+      const auto marker = screen(point.x(), point.y());
+      draw->AddCircle(marker, 6.f, Fused, 12, 1.8f);
+      draw->AddCircleFilled(marker, 1.5f, Fused);
     }
   }
   draw->PopClipRect();
@@ -1501,6 +1517,7 @@ void DrivingSensorView::FocusReference(std::string_view id)
 void DrivingSensorView::FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap)
 {
   if (pedestrian_label_gap_ || gap) viewport_.Reset();
+  pedestrian_proposal_.reset();
   if (!gap) {
     pedestrian_label_gap_.reset();
     zoom_to_pedestrian_gap_ = false;
@@ -1511,6 +1528,11 @@ void DrivingSensorView::FocusPedestrianLabelGap(const DrivingPedestrianLabelGap*
   layout_ = 0;
   follow_id_.clear();
   detail_index_.reset();
+}
+
+void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
+{
+  pedestrian_proposal_ = box;
 }
 
 void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,

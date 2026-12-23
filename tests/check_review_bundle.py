@@ -317,7 +317,8 @@ def check_track_bundle(executable, *, driving=False):
                   {**track, "track_id": "8", "observations": [observation(1, "unreviewed")]}]
         if driving:
             assisted = {**observation(1, "accepted", "camera_assisted"), "class_name": "pedestrian",
-                        "camera_support": ["CAM_FRONT"], "lidar_support": 8}
+                        "camera_support": ["CAM_FRONT"], "lidar_support": 8,
+                        "recovery": {"method": "subject_aligned", "sweeps": 3, "reprojection_iou": .71, "speed_mps": 1.1}}
             tracks.append({**track, "track_id": "9", "observations": [assisted]})
         write_json(revision, {"type": "ReviewedTracklets", "schema_version": 1, "version": 1,
                               "recording": str(recording / "frames.jsonl"), "source_tracklets": str(source),
@@ -341,6 +342,7 @@ def check_track_bundle(executable, *, driving=False):
             assert dataset[0]["track_targets"]["7"]["camera_support"] == ["CAM_FRONT"]
             assert dataset[1]["track_targets"]["9"]["evidence"] == "camera_assisted"
             assert dataset[1]["track_targets"]["9"]["lidar_support"] == 8
+            assert dataset[1]["track_targets"]["9"]["recovery"] == assisted["recovery"]
             write_json(report, dict(provenance, manifest_sha256="0" * 64))
             mismatch = root / "different source"
             args = [str(mismatch) if arg == str(output) else arg for arg in cmd]

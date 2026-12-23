@@ -130,7 +130,7 @@ class SweepTests(unittest.TestCase):
                 path = root / f"{i}.bin"
                 path.touch()
                 rows.append(("scene", dict(token=token, filename=path.name, timestamp=stamp, is_key_frame=i%2==0,
-                                           calibrated_sensor_token="lidar", ego_pose_token=token)))
+                                           prev=str(i - 1) if i else "", calibrated_sensor_token="lidar", ego_pose_token=token)))
                 poses.append(dict(token=token, timestamp=stamp, translation=[i, 0., 0.], rotation=[1, 0, 0, 0]))
                 if i % 2 == 0:
                     pose = np.eye(4)
@@ -146,6 +146,9 @@ class SweepTests(unittest.TestCase):
                 self.assertIsNone(stale)
                 self.assertEqual(previous.age_ns, 50_000_000)
                 np.testing.assert_allclose(previous.align(np.array([[3., 1., 0.]])), [[2., 1., 0.]])
+                extended = sweeps.preceding_sweeps(manifest, frames, count=3, max_age_ns=220_000_000)
+                self.assertEqual([[scan.age_ns for scan in group] for group in extended],
+                                 [[], [50_000_000], [200_000_000]])
                 poses[1]["timestamp"] += 1
                 with self.assertRaisesRegex(ValueError, "timestamps"):
                     sweeps.previous_sweeps(manifest, frames)

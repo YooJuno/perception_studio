@@ -18,6 +18,7 @@ struct TrackObservation {
   std::optional<double> model_score;
   std::vector<std::string> camera_support;
   std::size_t lidar_support{};
+  nlohmann::json recovery;
 };
 
 struct ReviewTrack {
@@ -46,6 +47,11 @@ struct TrackReviewLocation {
   std::size_t track{}, observation{};
 };
 
+struct TrackDraftFocus {
+  std::filesystem::path tracklets;
+  std::string id;
+};
+
 TrackReview ReadTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path);
 std::filesystem::path LatestTrackReviewFile(const std::filesystem::path& revisions);
 std::filesystem::path DefaultTrackReviewFile(const PreparedSession& session);
@@ -68,7 +74,8 @@ void OpenDatasetTrackObservation(std::shared_ptr<const PreparedSession> session,
                                  std::string id, std::size_t frame, void (*back)());
 void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                         const std::filesystem::path& revisions, std::optional<std::size_t> initial_frame,
-                        void (*back)(), const char* back_label = "Return to evaluation");
+                        void (*back)(), const char* back_label = "Return to evaluation",
+                        std::optional<TrackDraftFocus> draft_focus = {});
 void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                            const std::filesystem::path& revisions, TrackSwitchFocus focus, void (*back)());
 void ShowTrackReviewError(std::string message);

@@ -168,6 +168,22 @@ ReviewTrack ReadTrack(TrackReview& review, const FrameLookup& lookup, const Json
       if (sample.camera_support.empty() || count == value.end() || !count->is_number_unsigned() || *count < 3)
         throw std::runtime_error("A camera-assisted label needs camera evidence and at least three LiDAR returns.");
       sample.lidar_support = count->get<std::size_t>();
+      if (const auto recovery = value.find("recovery"); recovery != value.end()) {
+        const auto method = recovery->at("method").get<std::string>();
+        const auto& sweeps = recovery->at("sweeps");
+        const auto iou = recovery->at("reprojection_iou").get<double>();
+        if ((method != "single_scan" && method != "ego_aligned_pair" &&
+             method != "ego_aligned_multi_sweep" && method != "subject_aligned") ||
+            !sweeps.is_number_unsigned() || sweeps < 1 || sweeps > 4 || !std::isfinite(iou) || iou < .35 || iou > 1.) {
+          throw std::runtime_error("Invalid recorded-sweep proposal evidence.");
+        }
+        if (const auto speed = recovery->find("speed_mps"); speed != recovery->end()) {
+          const double meters_per_second = speed->get<double>();
+          if (!std::isfinite(meters_per_second) || meters_per_second < 0. || meters_per_second > 3.500001)
+            throw std::runtime_error("Invalid recorded-sweep pedestrian speed.");
+        }
+        sample.recovery = *recovery;
+      }
     }
     sample.box.id = track.id;
     sample.box.label = value.at("class_name").get<std::string>();
@@ -236,6 +252,7 @@ Json ObservationJson(const TrackObservation& observation, const PreparedSession&
   if (observation.model_score) row["confidence"] = *observation.model_score;
   if (!observation.camera_support.empty()) row["camera_support"] = observation.camera_support;
   if (observation.lidar_support) row["lidar_support"] = observation.lidar_support;
+  if (!observation.recovery.is_null()) row["recovery"] = observation.recovery;
   if (observation.anchors) {
     row["anchors"] = Json::array({Capture(session.frames[(*observation.anchors)[0]]),
                                  Capture(session.frames[(*observation.anchors)[1]])});
@@ -538,7 +555,12 @@ std::size_t ProposeTrackGaps(const TrackReview& review, ReviewTrack& track, doub
 
 std::size_t AddCameraAssistedTracks(TrackReview& review, const std::filesystem::path& source)
 {
-  if (source.filename() != kCameraAssistedTracklets ||
+  constexpr std::string_view draft_prefix = "pedestrian-draft-";
+  const auto stem = source.stem().u8string();
+  const bool draft = source.extension() == ".jsonl" && stem.size() > draft_prefix.size() &&
+      stem.compare(0, draft_prefix.size(), draft_prefix) == 0 &&
+      stem.find_first_not_of("0123456789", draft_prefix.size()) == std::string::npos;
+  if ((source.filename() != kCameraAssistedTracklets && !draft) ||
       !std::filesystem::equivalent(source.parent_path(), review.source.parent_path()))
     throw std::runtime_error("Choose the camera-assisted proposals from this driving analysis.");
   auto proposals = ReadTrackReview(review.session, source);

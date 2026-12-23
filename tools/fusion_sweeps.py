@@ -1,4 +1,5 @@
 """Time-aligned secondary LiDAR proposals for recorded nuScenes scenes."""
+from collections import deque
 from dataclasses import dataclass
 from hashlib import file_digest
 from math import dist
@@ -36,8 +37,8 @@ class PreviousSweep:
         return points @ transform[:3, :3].T + transform[:3, 3]
 
 
-def previous_sweeps(manifest, frames):
-    """Resolve a physically linked past scan, never an earlier keyframe or a future sample."""
+def preceding_sweeps(manifest, frames, *, count, max_age_ns):
+    """Resolve nearby linked non-keyframe scans, newest first, in each keyframe's LiDAR coordinates."""
     if not frames or manifest.name != "frames.jsonl" or frames[0]["dataset"] != "nuscenes":
         raise ValueError("Previous scans need the original imported nuScenes recording.")
     scene = frames[0]["scene"]
@@ -58,7 +59,7 @@ def previous_sweeps(manifest, frames):
         return rigid_transform((nusc_transform(pose) @ nusc_transform(mounts[row["calibrated_sensor_token"]])).tolist())
 
     history = []
-    previous = None
+    recent = deque(maxlen=count)
     for _, row in rows:
         if row["is_key_frame"]:
             frame = frames[len(history)]
@@ -68,16 +69,27 @@ def previous_sweeps(manifest, frames):
                     Path(frame["cloud"]).resolve() != nusc._blob(root, row["filename"]).resolve() or
                     not np.allclose(frame["world_from_lidar"], pose, atol=1.e-5, rtol=0.)):
                 raise ValueError("The recorded keyframe does not match the source LiDAR pose or file.")
-            sweep = None
-            if previous is not None and not previous["is_key_frame"]:
+            group = []
+            successor = row
+            for previous in reversed(recent):
                 age = frame["timestamp_ns"] - previous["timestamp"] * 1000
-                if 0 < age <= 100_000_000:
-                    sweep = PreviousSweep(nusc._blob(root, previous["filename"]), age,
-                                          np.linalg.solve(pose, world(previous)))
-            history.append(sweep)
-        previous = row
+                if successor.get("prev") != previous["token"] or not 0 < age <= max_age_ns:
+                    break
+                group.append(PreviousSweep(nusc._blob(root, previous["filename"]), age,
+                                           np.linalg.solve(pose, world(previous))))
+                successor = previous
+            history.append(group)
+            recent.clear()
+        else:
+            recent.append(row)
     if len(history) != len(frames):
         raise ValueError("Missing nuScenes LiDAR keyframes.")
+    return history
+
+
+def previous_sweeps(manifest, frames):
+    """Resolve the preceding scan used by existing two-sweep inference."""
+    history = [group[0] if group else None for group in preceding_sweeps(manifest, frames, count=1, max_age_ns=100_000_000)]
     if len(frames) > 1 and not any(history):
         raise ValueError("This recording has no linked LiDAR sweeps within 100 ms. Use single-scan fusion.")
     return history

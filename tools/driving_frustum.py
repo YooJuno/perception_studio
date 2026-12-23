@@ -127,10 +127,11 @@ def review_points(projection, cluster, bounds, method):
 
 
 def proposal(detection, camera, projection, aligned, floors, detector_from_lidar, *,
-             sparse=False, segment=None, inspect=False):
+             sparse=False, segment=None, inspect=False, minimum_score=None):
     kind = "pedestrian" if detection["class_name"] == "person" else detection["class_name"]
     shape = (SPARSE_SHAPES if sparse else SHAPES).get(kind)
-    if shape is None or detection["confidence"] < (SPARSE_IMAGE_SCORE if sparse else MIN_IMAGE_SCORE):
+    cutoff = (SPARSE_IMAGE_SCORE if sparse else MIN_IMAGE_SCORE) if minimum_score is None else minimum_score
+    if shape is None or detection["confidence"] < cutoff:
         return None
     left, top, right, bottom = detection["bbox_xyxy"]
     width_px, height_px = camera["image_size"]
