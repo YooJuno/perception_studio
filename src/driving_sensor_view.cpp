@@ -1215,10 +1215,18 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
     if (object.vehicle_shape_relink) {
       const auto& link = *object.vehicle_shape_relink;
       ImGui::TextDisabled("ID recovered  ·  LiDAR shape  ·  %.1f s gap", link.gap);
-      ImGui::SetItemTooltip("%zu matched returns across %.2f m. Roof profile differs by %.0f cm.\n"
-                            "New LiDAR box %.2f m from the predicted position.\n%s",
-                            link.pairs, link.span, link.roof_error * 100., link.residual,
-                            link.camera_history ? "Earlier camera observation available" : "LiDAR history");
+      if (ImGui::BeginItemTooltip()) {
+        ImGui::Text("%zu matched returns across %.2f m. Roof profile differs by %.0f cm.",
+                    link.pairs, link.span, link.roof_error * 100.);
+        ImGui::Text("New LiDAR box %.2f m from the predicted position.", link.residual);
+        ImGui::TextUnformatted(link.camera_history ? "Earlier camera observation available" : "LiDAR history");
+        if (const auto& velocity = link.velocity) {
+          ImGui::Text("Speed after re-link %.2f to %.2f m/s. Center moved %.2f m across the gap.",
+                      velocity->before, velocity->after, velocity->displacement);
+          ImGui::Text("Pre-gap speed %.2f m/s", velocity->prior_speed);
+        }
+        ImGui::EndTooltip();
+      }
     }
     if (object.vehicle_surface) {
       const auto& surface = *object.vehicle_surface;

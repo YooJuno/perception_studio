@@ -115,10 +115,15 @@ struct DrivingVehicleRelink {
   std::optional<DrivingProjectedVehicleCrop> projected_crop;
 };
 
+struct DrivingShapeVelocity {
+  double displacement{}, prior_speed{}, before{}, after{};
+};
+
 struct DrivingVehicleShapeRelink {
   double gap{}, residual{}, span{}, roof_error{};
   std::size_t pairs{};
   bool camera_history{};
+  std::optional<DrivingShapeVelocity> velocity;
 };
 
 struct DrivingRelinkHeight {

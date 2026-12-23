@@ -689,9 +689,17 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
           track.vehicle_relink || track.stationary_relink ||
           !pairs.is_number_unsigned() || pairs < 14 || pairs > 640 || pairs > result.lidar_points)
         throw std::runtime_error("Invalid LiDAR body evidence for a recovered vehicle identity.");
+      std::optional<DrivingShapeVelocity> velocity;
+      if (const auto update = relink->find("velocity_update"); update != relink->end()) {
+        const double before = Number(*update, "before_mps", 0., 100.);
+        if (gap > 2.800001) throw std::runtime_error("Invalid LiDAR shape velocity update gap.");
+        velocity = DrivingShapeVelocity{Number(*update, "displacement_m", 0., .520001),
+            Number(*update, "prior_speed_mps", 0., .700001), before,
+            Number(*update, "after_mps", 0., before + .000001)};
+      }
       track.vehicle_shape_relink = DrivingVehicleShapeRelink{gap, Number(*relink, "residual_m", 0., 1.500001 + .8 * gap),
           Number(*relink, "span_m", .1, 20.), Number(*relink, "roof_error_m", 0., camera_history ? .190001 : .140001),
-          pairs.get<std::size_t>(), camera_history};
+          pairs.get<std::size_t>(), camera_history, velocity};
     }
     if (const auto surface = row.find("vehicle_surface"); surface != row.end()) {
       const auto channel = surface->at("camera").get<std::string>();

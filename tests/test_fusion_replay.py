@@ -145,10 +145,11 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.single_hit_vehicle_hold)
         self.assertFalse(tuned.vehicle_projected_appearance)
         self.assertFalse(tuned.vehicle_shape_recovery)
+        self.assertFalse(tuned.vehicle_shape_velocity)
         args.tracker_preset = "mini-vehicle"
         self.assertTrue(replay.tracker_settings(args)[1].vehicle_projected_appearance)
         self.assertTrue(replay.tracker_settings(args)[1].vehicle_shape_recovery)
-        self.assertTrue(replay.tracker_settings(args)[1].vehicle_shape_recovery)
+        self.assertTrue(replay.tracker_settings(args)[1].vehicle_shape_velocity)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -738,7 +739,7 @@ class FusionReplayTests(unittest.TestCase):
         old = car(12.)
         rotated = dict(car(12.16), orientation_xyzw=[0., 0., 1., 0.])
         opposite = body * [1., -1., 1.]
-        policy = replay.mini_policy(vehicle_appearance=True, vehicle_shape_recovery=True)
+        policy = replay.mini_policy(vehicle_appearance=True, vehicle_shape_recovery=True, vehicle_shape_velocity=True)
         for case in ("opposite side", "lower roof", "ambiguous", "long gap without camera", "long gap with camera"):
             with self.subTest(case=case):
                 tracker = FusionTracker(policy)
@@ -764,6 +765,29 @@ class FusionReplayTests(unittest.TestCase):
                     self.assertEqual(link["camera_history"], case == "long gap with camera")
                     self.assertGreaterEqual(link["pairs"], 14)
                     self.assertLess(link["roof_error_m"], .01)
+                    if case == "opposite side":
+                        velocity = link["velocity_update"]
+                        self.assertLess(velocity["after_mps"], velocity["before_mps"])
+                        self.assertAlmostEqual(velocity["displacement_m"], .16)
+                    else:
+                        self.assertNotIn("velocity_update", link)
+
+    def test_shape_velocity_preserves_filter_update_with_motion_or_stale_history(self):
+        for name, center, motion in (("moving return", 13., (0, .25)),
+                                     ("moving before gap", 12.2, (0, 2.5)),
+                                     ("stale speed", 12.2, (-1, .10))):
+            with self.subTest(name=name):
+                original = car(12.)
+                observed = car(center)
+                direct = CuboidTrack("track-1", original, 0)
+                shape = CuboidTrack("track-1", original, 0)
+                for track in (direct, shape):
+                    track.state[3] = 1.
+                    track.predict(2_000_000_000)
+                direct.observe_lidar(observed)
+                self.assertIsNone(shape.observe_shape_return(observed, motion))
+                np.testing.assert_array_equal(shape.state, direct.state)
+                np.testing.assert_array_equal(shape.cov, direct.cov)
 
     def test_camera_score_requires_visibility(self):
         weights = np.zeros(len(FEATURES))

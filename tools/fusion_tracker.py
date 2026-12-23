@@ -56,6 +56,7 @@ class TrackerPolicy:
     vehicle_appearance: bool = False
     vehicle_projected_appearance: bool = False
     vehicle_shape_recovery: bool = False
+    vehicle_shape_velocity: bool = False
     clip_pedestrian_bearings: bool = False
     vehicle_elevation: bool = False
     stationary_vehicle_recovery: bool = False
@@ -77,7 +78,7 @@ class TrackerPolicy:
         if any(type(flag) is not bool for flag in
                (self.temporal_evidence, self.global_assignment, self.axial_velocity_prior,
                 self.appearance_recovery, self.pedestrian_motion, self.young_vehicle_recovery, self.vehicle_appearance,
-                self.vehicle_projected_appearance, self.vehicle_shape_recovery,
+                self.vehicle_projected_appearance, self.vehicle_shape_recovery, self.vehicle_shape_velocity,
                 self.clip_pedestrian_bearings, self.vehicle_elevation, self.stationary_vehicle_recovery,
                 self.stationary_vehicle_consensus, self.stationary_vehicle_occluded_return,
                 self.stationary_vehicle_time_history, self.stationary_vehicle_ownership_guard,
@@ -97,12 +98,14 @@ class TrackerPolicy:
             raise ValueError("Moving surface updates need vehicle surface updates")
         if self.vehicle_projected_appearance and not self.vehicle_appearance:
             raise ValueError("Projected vehicle appearance needs vehicle appearance recovery")
+        if self.vehicle_shape_velocity and not self.vehicle_shape_recovery:
+            raise ValueError("Shape return velocity needs LiDAR body re-identification")
         if any(type(value) not in (int, float) or not low <= value <= high for low, value, high in bounds):
             raise ValueError("Invalid 3D tracker policy")
 
 
 def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, vehicle_projected_appearance=False,
-                vehicle_shape_recovery=False,
+                vehicle_shape_recovery=False, vehicle_shape_velocity=False,
                 clip_pedestrian_bearings=False,
                 vehicle_elevation=False, stationary_vehicle_recovery=False, stationary_vehicle_consensus=False,
                 stationary_vehicle_occluded_return=False, stationary_vehicle_time_history=False,
@@ -112,7 +115,7 @@ def mini_policy(*, pedestrian_motion=False, vehicle_appearance=False, vehicle_pr
     path = Path(__file__).with_name("fusion_motion_mini.json")
     return TrackerPolicy(**json.loads(path.read_text()), pedestrian_motion=pedestrian_motion,
                          vehicle_appearance=vehicle_appearance, vehicle_projected_appearance=vehicle_projected_appearance,
-                         vehicle_shape_recovery=vehicle_shape_recovery,
+                         vehicle_shape_recovery=vehicle_shape_recovery, vehicle_shape_velocity=vehicle_shape_velocity,
                          clip_pedestrian_bearings=clip_pedestrian_bearings,
                          vehicle_elevation=vehicle_elevation, stationary_vehicle_recovery=stationary_vehicle_recovery,
                          stationary_vehicle_consensus=stationary_vehicle_consensus,
@@ -361,6 +364,25 @@ class CuboidTrack:
         self.observe_lidar(box)
         self.reanchored_at = self.stamp
 
+    def observe_shape_return(self, box, measured_speed):
+        last = self.last_lidar
+        elapsed = (self.stamp - last) * 1.e-9
+        sigma = None
+        if measured_speed is not None and measured_speed[0] == last and 0. < elapsed <= 2.8:
+            displacement = math.dist(self.box["center"][:2], box["center"][:2])
+            center_noise = math.hypot(lidar_sigma(self.box), lidar_sigma(box))
+            if displacement <= min(.52, 1.5 * center_noise) and measured_speed[1] <= .70:
+                # A small center change is weak evidence for rest. A finite variance
+                # lets the next direct observation change the velocity again.
+                sigma = .19 + displacement / elapsed
+        self.observe_lidar(box)
+        if sigma is None:
+            return None
+        before = self.state[3:].copy()
+        self.update(-before, np.eye(2, 5, k=3), np.eye(2) * sigma**2)
+        return dict(displacement_m=displacement, prior_speed_mps=measured_speed[1],
+                    before_mps=float(np.linalg.norm(before)), after_mps=float(np.linalg.norm(self.state[3:])))
+
     def awaits_direct_after_weak_return(self):
         return (self.stationary_relink is not None and self.stationary_relink[0] == self.last_lidar and
                 "weak_support" in self.stationary_relink[1])
@@ -448,7 +470,8 @@ class FusionTracker:
         self.previous_scan_pose = None
         self.memory = PedestrianMemory() if policy.appearance_recovery else None
         self.vehicle_memory = VehicleMemory() if policy.vehicle_appearance else None
-        self.vehicle_shapes = VehicleShapeMemory() if policy.vehicle_shape_recovery else None
+        self.vehicle_shapes = (VehicleShapeMemory(stabilize_velocity=policy.vehicle_shape_velocity)
+                               if policy.vehicle_shape_recovery else None)
         self.stationary_memory = (StationaryVehicleMemory(consensus=policy.stationary_vehicle_consensus,
                                                          occluded_return=policy.stationary_vehicle_occluded_return,
                                                          time_history=policy.stationary_vehicle_time_history,

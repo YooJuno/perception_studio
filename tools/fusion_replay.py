@@ -400,6 +400,9 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         refinement["vehicle_projected_links"] = tracker.vehicle_memory.projected_recovered
     if policy.vehicle_shape_recovery:
         refinement["vehicle_shape_links"] = tracker.vehicle_shapes.recovered
+    if policy.vehicle_shape_velocity:
+        refinement["vehicle_shape_velocity_updates"] = sum(
+            "velocity_update" in box.get("vehicle_shape_relink", {}) for row in output for box in row["tracks"])
     if policy.stationary_vehicle_weak_return:
         refinement["weak_stationary_links"] = sum("weak_support" in box.get("stationary_relink", {})
                                                    for row in output for box in row["tracks"])
@@ -571,6 +574,7 @@ def tracker_settings(args):
         return preset, mini_policy(pedestrian_motion=motion, vehicle_appearance=preset == "mini-vehicle",
                                    vehicle_projected_appearance=preset == "mini-vehicle" and stationary_recovery,
                                    vehicle_shape_recovery=preset == "mini-vehicle" and stationary_recovery,
+                                   vehicle_shape_velocity=preset == "mini-vehicle" and stationary_recovery,
                                    clip_pedestrian_bearings=native_causal, vehicle_elevation=native_causal,
                                    stationary_vehicle_recovery=stationary_recovery,
                                    stationary_vehicle_consensus=stationary_recovery,
@@ -750,7 +754,7 @@ def run(args):
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
         reported_policy = asdict(policy)
-        for feature in ("vehicle_appearance", "vehicle_projected_appearance", "vehicle_shape_recovery",
+        for feature in ("vehicle_appearance", "vehicle_projected_appearance", "vehicle_shape_recovery", "vehicle_shape_velocity",
                         "clip_pedestrian_bearings", "vehicle_elevation",
                         "stationary_vehicle_recovery", "stationary_vehicle_consensus", "stationary_vehicle_occluded_return",
                         "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard",

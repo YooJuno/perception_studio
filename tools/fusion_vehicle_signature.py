@@ -1,7 +1,7 @@
 """Causal vehicle re-identification from overlapping LiDAR body profiles."""
 
 from collections import deque
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import cached_property
 from hashlib import sha256
 from pathlib import Path
@@ -36,6 +36,14 @@ class BodySignature:
     @cached_property
     def neighbors(self):
         return cKDTree(self.points)
+
+
+@dataclass
+class VehicleProfiles:
+    track: object
+    profiles: deque = field(default_factory=lambda: deque(maxlen=4))
+    # Capture motion at the measured scan, before later camera observations and prediction.
+    measured_speed: tuple[int, float] | None = None
 
 
 def signature(sweep, box):
@@ -99,22 +107,29 @@ def match_profile(previous, current):
 class VehicleShapeMemory:
     """Retain measured profiles during a short gap in a confirmed track."""
 
-    def __init__(self):
+    def __init__(self, *, stabilize_velocity=False):
         self.tracks = {}
         self.recovered = 0
+        self.stabilize_velocity = stabilize_velocity
 
     def remember(self, live, stamp, visibility):
-        self.tracks = {identity: (track, profiles) for identity, (track, profiles) in self.tracks.items()
-                       if stamp - track.last_lidar <= MEMORY_NS}
+        self.tracks = {identity: history for identity, history in self.tracks.items()
+                       if stamp - history.track.last_lidar <= MEMORY_NS}
         for track in live:
-            if (track.last_lidar == stamp and track.hits >= 2 and track.confirmed and eligible(track.box) and
-                    (observed := signature(visibility(), track.box)) is not None):
-                _, profiles = self.tracks.setdefault(track.identity, (track, deque(maxlen=4)))
-                profiles.append((stamp, observed))
+            if not (track.last_lidar == stamp and track.hits >= 2 and track.confirmed and eligible(track.box)):
+                continue
+            history = self.tracks.get(track.identity)
+            observed = signature(visibility(), track.box)
+            if observed is not None:
+                if history is None:
+                    history = self.tracks[track.identity] = VehicleProfiles(track)
+                history.profiles.append((stamp, observed))
+            if self.stabilize_velocity and history is not None:
+                history.measured_speed = stamp, float(np.linalg.norm(track.state[3:]))
 
     def reconnect(self, live, stamp, births, visibility, *, gallery=None, crops=None):
-        missing = [(track, profiles) for track, profiles in self.tracks.values()
-                   if MIN_GAP_NS <= stamp - track.last_lidar <= MEMORY_NS and eligible(track.box)]
+        missing = [history for history in self.tracks.values()
+                   if MIN_GAP_NS <= stamp - history.track.last_lidar <= MEMORY_NS and eligible(history.track.box)]
         candidates = [(j, box) for j, box in enumerate(births) if eligible(box)]
         if not missing or not candidates:
             return births
@@ -124,7 +139,8 @@ class VehicleShapeMemory:
         costs = np.full((len(missing), len(candidates)), np.inf)
         evidence = {}
         samples = {}
-        for i, (track, profiles) in enumerate(missing):
+        for i, history in enumerate(missing):
+            track = history.track
             elapsed = (stamp - track.last_lidar) * 1.e-9
             limit = 1.50 + .8 * elapsed
             track.predict(stamp)
@@ -147,7 +163,7 @@ class VehicleShapeMemory:
                 current = samples[j]
                 if current is None:
                     continue
-                for when, old in profiles:
+                for when, old in history.profiles:
                     if stamp - when > MEMORY_NS or (match := match_profile(old, current)) is None:
                         continue
                     cost, proof = match
@@ -163,10 +179,14 @@ class VehicleShapeMemory:
             alternative = min(np.delete(costs[i], j).min(initial=np.inf), np.delete(costs[:, j], i).min(initial=np.inf))
             if alternative - costs[i, j] < .13:
                 continue
-            track = missing[i][0]
+            history = missing[i]
+            track = history.track
             k, box = candidates[j]
-            track.observe_lidar(box)
-            track.vehicle_shape_relink = stamp, evidence[i, j]
+            motion = track.observe_shape_return(box, history.measured_speed)
+            proof = evidence[i, j]
+            if motion is not None:
+                proof["velocity_update"] = motion
+            track.vehicle_shape_relink = stamp, proof
             if track not in live:
                 live.append(track)
             used.add(k)

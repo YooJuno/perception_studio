@@ -56,6 +56,7 @@ class AdaptiveSceneTracker:
                                                 vehicle_appearance=vehicle_appearance,
                                                 vehicle_projected_appearance=vehicle_appearance and stationary_recovery,
                                                 vehicle_shape_recovery=vehicle_appearance and stationary_recovery,
+                                                vehicle_shape_velocity=vehicle_appearance and stationary_recovery,
                                                 clip_pedestrian_bearings=not offline,
                                                 vehicle_elevation=not offline,
                                                 stationary_vehicle_recovery=stationary_recovery,
@@ -83,6 +84,8 @@ class AdaptiveSceneTracker:
             self.provenance["vehicle_projected_appearance"] = True
         if self.tracker.policy.vehicle_shape_recovery:
             self.provenance.update(fusion_vehicle_signature.provenance())
+        if self.tracker.policy.vehicle_shape_velocity:
+            self.provenance["vehicle_shape_velocity"] = True
         if self.tracker.policy.vehicle_surface_update:
             self.provenance.update(fusion_vehicle_surface.provenance())
         if self.tracker.policy.vehicle_surface_motion:

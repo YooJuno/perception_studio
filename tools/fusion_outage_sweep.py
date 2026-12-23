@@ -15,7 +15,7 @@ import cv2
 if __package__:
     from . import fusion_identity, fusion_replay as replay, fusion_routing, fusion_stationary, fusion_tracker, fusion_vehicle_links
     from . import fusion_occlusion
-    from . import fusion_vehicle_signature, fusion_vehicle_surface
+    from . import fusion_vehicle_signature, fusion_vehicle_surface, fusion_velocity
     from .fusion_occlusion import CLASSES, OUTCOMES
     from .fusion_tuning import IdentityScore, measures
     from .processing_queue import digest, stable_hash, write_json
@@ -29,6 +29,7 @@ else:
     import fusion_vehicle_links
     import fusion_vehicle_signature
     import fusion_vehicle_surface
+    import fusion_velocity
     from fusion_occlusion import CLASSES, OUTCOMES
     from fusion_tuning import IdentityScore, measures
     from processing_queue import digest, stable_hash, write_json
@@ -98,29 +99,38 @@ def coast_counts(frames, truth, rows, first, count):
 
 
 def compare_scene(frames, truth, streams, weights, routing, windows, policies, visibility=None):
-    nominal, normal_totals = {}, {}
-    for name, policy in policies.items():
-        rows, totals = replay.replay(frames, truth, streams, weights, ("all", 1, 1, .8, 180), "normal",
-                                     policy, recovery=True, routing=routing)
-        nominal[name] = rows
-        normal_totals[name] = dict(totals, tracking_by_class=score_tracks(frames, truth, rows))
+    reference = fusion_velocity.reference_velocities(frames, truth)
+
+    def run(mode, first, count):
+        rows, totals, motion = {}, {}, {}
+        for name, policy in policies.items():
+            motion[name] = fusion_velocity.VelocityReview(reference)
+            rows[name], totals[name] = replay.replay(frames, truth, streams, weights, ("all", first, count, .8, 180),
+                                                     mode, policy, recovery=True, routing=routing,
+                                                     velocity_review=motion[name])
+        baseline, candidate = motion.values()
+        return rows, totals, candidate.compare(baseline)
+
+    nominal, normal_totals, normal_velocity = run("normal", 1, 1)
+    for name, rows in nominal.items():
+        normal_totals[name]["tracking_by_class"] = score_tracks(frames, truth, rows)
     results = []
     for first, count in windows:
-        trials = {}
         print(f"{frames[0]['scene']} · LiDAR missing on frames {first}–{first + count - 1}", flush=True)
-        for name, policy in policies.items():
-            fault, totals = replay.replay(frames, truth, streams, weights, ("all", first, count, .8, 180),
-                                          "lidar_dropout", policy, recovery=True, routing=routing)
-            recovered = replay.track_reacquisition(frames, truth, nominal[name], fault, first, count)
-            coasts = coast_counts(frames, truth, fault, first, count)
-            trials[name] = dict(totals=totals, reacquisition=recovered, coasts=coasts,
-                                tracking_by_class=score_tracks(frames, truth, fault))
-        results.append(dict(first_frame=first, frame_count=count,
+        fault, fault_totals, fault_velocity = run("lidar_dropout", first, count)
+        trials = {}
+        for name, rows in fault.items():
+            recovered = replay.track_reacquisition(frames, truth, nominal[name], rows, first, count)
+            coasts = coast_counts(frames, truth, rows, first, count)
+            trials[name] = dict(totals=fault_totals[name], reacquisition=recovered, coasts=coasts,
+                                tracking_by_class=score_tracks(frames, truth, rows))
+        results.append(dict(first_frame=first, frame_count=count, velocity_error_mps=fault_velocity,
                             recovery=common_recovery({name: trial["reacquisition"] for name, trial in trials.items()}),
                             trackers=trials))
     natural = ({"status":"missing_tracklets"} if visibility is None
                else fusion_occlusion.recovery(frames, truth, nominal, visibility))
-    return dict(frames=len(frames), normal=normal_totals, natural_occlusion=natural, windows=results)
+    return dict(frames=len(frames), normal=normal_totals, normal_velocity_error_mps=normal_velocity,
+                natural_occlusion=natural, windows=results)
 
 
 def policy_input(role, preset, config):
@@ -167,6 +177,7 @@ def study(args):
     coast_totals = {name: Counter(matched=0, unmatched=0) for name in policies}
     provenance = dict(tracker_sha256=digest(Path(fusion_tracker.__file__)), replay_sha256=digest(Path(replay.__file__)),
                       tuning_sha256=digest(Path(__file__).with_name("fusion_tuning.py")),
+                      velocity_sha256=digest(Path(fusion_velocity.__file__)),
                       occlusion_sha256=digest(Path(fusion_occlusion.__file__)),
                       matching_sha256=digest(Path(__file__).with_name("surround_metrics.py")),
                       score_model_sha256=digest(replay.WEIGHTS), routing_sha256=digest(fusion_routing.WEIGHTS))
