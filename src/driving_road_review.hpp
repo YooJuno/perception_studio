@@ -47,6 +47,14 @@ struct GroundSign {
   double score{}, spread{}, coverage{}, road_share{};
 };
 
+struct RoadCone {
+  std::array<double, 4> bounds{};
+  std::array<double, 3> base{};
+  double score{}, range{};
+  std::size_t returns{}, support{};
+  bool ground{};
+};
+
 struct RoadPaint {
   std::vector<std::array<double, 2>> outline;
   // Observed u, v, forward, left in the original camera and LiDAR-time ego frames.
@@ -75,7 +83,8 @@ struct RoadObservation {
   std::optional<RoadPair> pair;
   std::vector<RoadObject> objects;
   std::vector<GroundSign> ground_signs;
-  bool available{}, forward{}, show_paint{}, show_signals{}, show_signs{};
+  std::vector<RoadCone> cones;
+  bool available{}, forward{}, show_paint{}, show_signals{}, show_signs{}, show_cones{};
 };
 
 class DrivingRoadReview {
@@ -99,11 +108,12 @@ private:
   std::filesystem::path folder_;
   std::string channel_, status_;
   std::vector<std::size_t> signal_frames_, sign_frames_, trace_frames_, pair_frames_, text_frames_, ground_frames_;
+  std::vector<std::size_t> cone_frames_;
   std::optional<std::size_t> loaded_;
   RoadObservation layer_;
   std::vector<RoadHistory> histories_;
   std::size_t selected_{};
   bool korean_{}, analyzed_korean_{};
-  bool enabled_{}, signs_ = true, signals_ = true, paint_ = true;
+  bool enabled_{}, signs_ = true, signals_ = true, paint_ = true, cones_ = true;
 };
 }

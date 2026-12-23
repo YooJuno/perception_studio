@@ -581,6 +581,20 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   }
   if (!controls) DrawCalibrationMarkers(frame, camera, source_camera, *placement);
   if (road && road->channel == shown_channel_ && follow_id_.empty()) {
+    if (road->show_cones) for (const auto& cone : road->cones) {
+      const auto& [x, y, right, bottom] = cone.bounds;
+      const auto a = screen(x, y), b = screen(right, bottom);
+      if (b.x < low.x || b.y < low.y || a.x > high.x || a.y > high.y) continue;
+      draw->AddRect(a, b, IM_COL32(255, 152, 78, 255), 2.f, 0, 1.8f);
+      if (ImGui::IsItemHovered() && ImGui::IsMouseHoveringRect(a, b) && ImGui::BeginTooltip()) {
+        ImGui::Text("Traffic cone  ·  %.0f%% camera score", 100.*cone.score);
+        if (cone.support && !mount_only_)
+          ImGui::TextDisabled(cone.ground ? "%.1f m estimated  ·  %zu ground returns" : "%.1f m  ·  %zu cone returns",
+                              cone.range, cone.support);
+        else ImGui::TextDisabled("Camera observation");
+        ImGui::EndTooltip();
+      }
+    }
     if (road->show_paint) {
       std::vector<ImVec2> poly;
       for (const auto& mark : road->paint) {
@@ -964,6 +978,13 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
     }
   }
   if (road && road->channel == shown_channel_ && !mount_only_ && follow_id_.empty()) {
+    if (road->show_cones) for (const auto& cone : road->cones) {
+      const auto& [x, y, z] = cone.base;
+      if (!cone.support || !visible(x,y)) continue;
+      const auto p = screen(x,y);
+      draw->AddTriangleFilled({p.x, p.y-5.f}, {p.x-4.f, p.y+4.f}, {p.x+4.f, p.y+4.f},
+                              IM_COL32(255, 152, 78, 255));
+    }
     if (road->show_paint) {
       for (const auto& mark : road->paint) for (const auto& p : mark.matches)
         if (visible(p[2], p[3])) draw->AddCircleFilled(screen(p[2], p[3]), 2.2f, Paint, 7);

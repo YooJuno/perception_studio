@@ -9,6 +9,8 @@ class ProjectedScan:
     pixels: np.ndarray
     xyz: np.ndarray
     size: tuple
+    camera_origin: np.ndarray | None = None
+    pixel_to_ego: np.ndarray | None = None
 
 
 def project(points, frame, camera):
@@ -22,7 +24,9 @@ def project(points, frame, camera):
     uv = q[:, :2] / q[:, 2:]
     inside = (uv >= 0.).all(axis=1) & (uv < (w, h)).all(axis=1)
     xyz = points[indexes[inside], :3] @ ego[:3, :3].T + ego[:3, 3]
-    return ProjectedScan(uv[inside], xyz, (w, h))
+    ego_from_camera = ego @ np.linalg.inv(transform)
+    directions = ego_from_camera[:3, :3] @ np.linalg.inv(camera["K"])
+    return ProjectedScan(uv[inside], xyz, (w, h), ego_from_camera[:3, 3], directions)
 
 
 def region_support(hit, scan):
@@ -50,6 +54,96 @@ def region_support(hit, scan):
     if extent[2] < .06 or np.linalg.norm(extent) > 3.:
         return result
     result.update(cluster=int(near.sum()), ego_xyz=center.tolist(), range_m=float(np.linalg.norm(center[:2])))
+    return result
+
+
+def cone_floor(scan, center):
+    near = np.max(np.abs(scan.xyz[:, :2]-center), axis=1) <= .85
+    ground = scan.xyz[near, 2]
+    ground = ground[np.abs(ground) <= 2.]
+    if len(ground) < 6:
+        return None
+    floor = float(np.quantile(ground, .20))
+    return floor if np.count_nonzero(np.abs(ground-floor) < .11) >= 4 else None
+
+
+def cone_ground_range(hit, scan):
+    """Intersect the camera ray through the cone base with locally observed LiDAR ground."""
+    if scan.pixel_to_ego is None or scan.camera_origin is None:
+        return None
+    x, y, r, b = hit["bounds"]
+    # Clipped feet provide no base pixel.
+    if b >= scan.size[1]-1.:
+        return None
+    u, v = scan.pixels.T
+    width, height, middle = r-x, b-y, .5*(x+r)
+    ray = scan.pixel_to_ego @ [middle, b, 1.]
+    if ray[2] >= -.025:
+        return None
+    inside = (abs(u-middle) <= .68*width) & (v >= b-max(2., .13*height)) & (v <= b+max(3., .18*height))
+    ground = scan.xyz[inside]
+    if len(ground) < 3:
+        return None
+    depth = np.linalg.norm(ground[:, :2], axis=1)
+    order = np.argsort(depth)
+    groups = np.split(order, np.flatnonzero(np.diff(depth[order]) > .35)+1)
+    estimates = []
+    for group in groups:
+        if len(group) < 3:
+            continue
+        local = ground[group]
+        center = np.median(local[:, :2], axis=0)
+        floor = cone_floor(scan, center)
+        if floor is None:
+            continue
+        on_floor = local[np.abs(local[:, 2]-floor) < .12]
+        if len(on_floor) < 3:
+            continue
+        t = (floor-scan.camera_origin[2])/ray[2]
+        if t <= 0.:
+            continue
+        base = scan.camera_origin + ray*t
+        distance = float(np.linalg.norm(base[:2]))
+        if 1.5 <= distance <= 45. and np.min(np.linalg.norm(on_floor[:, :2]-base[:2], axis=1)) <= .45:
+            estimates.append(dict(ground=int(len(on_floor)), ego_xyz=base.tolist(), range_m=distance,
+                                  position_source="ground"))
+    return estimates[0] if len(estimates) == 1 else None
+
+
+def cone_support(hit, scan):
+    """Prefer cone returns, then use a localized camera ray and independently observed ground."""
+    x, y, r, b = hit["bounds"]
+    u, v = scan.pixels.T
+    proportion = (v-y)/(b-y)
+    taper = np.clip(.12 + .38*proportion, .12, .50)*(r-x)
+    inside = (np.abs(u-.5*(x+r)) <= taper) & (proportion >= .08) & (proportion <= .99)
+    returns = scan.xyz[inside]
+    result = dict(hit, returns=len(returns))
+    ranges = np.linalg.norm(returns[:, :2], axis=1)
+    order = np.argsort(ranges)
+    neighbors = np.split(order, np.flatnonzero(np.diff(ranges[order]) > .32)+1)
+    candidates = []
+    for part in neighbors:
+        if len(part) < 2 or ranges[part[0]] < 1.5 or ranges[part[-1]] > 45.:
+            continue
+        local = returns[part]
+        xy = np.median(local[:, :2], axis=0)
+        floor = cone_floor(scan, xy)
+        if floor is None:
+            continue
+        support = local[(local[:, 2] >= floor+.09) & (local[:, 2] <= floor+1.05)]
+        if len(support) < 2 or np.ptp(support[:, 2]) < .035 or np.ptp(support[:, :2], axis=0).max() > .65:
+            continue
+        center = np.median(support[:, :2], axis=0)
+        candidates.append((len(support), center, floor))
+    # Competing compact clusters in a single image crop can be an occluder or a second cone.
+    if len(candidates) == 1:
+        count, center, floor = candidates[0]
+        distance = float(np.linalg.norm(center))
+        if 1.5 <= distance <= 45.:
+            result.update(cluster=count, ego_xyz=[*center.tolist(), floor], range_m=distance, position_source="returns")
+    elif not candidates and (ground := cone_ground_range(hit, scan)) is not None:
+        result.update(ground)
     return result
 
 
@@ -188,7 +282,7 @@ def ground_evidence(hit, scan, road, surface):
 
 
 def fuse(scan, hits, masks):
-    marks, objects, excluded = [], [], []
+    marks, objects, cones, excluded = [], [], [], []
     if masks is not None:
         road, lane = masks
         h, w = lane.shape
@@ -197,9 +291,12 @@ def fuse(scan, hits, masks):
         surface = road_surface(scan.xyz, drivable[v, u])
         marks = markings(lane, scan, surface, u, v)
     for hit in hits:
+        if hit["kind"] == "cone":
+            cones.append(cone_support(hit, scan))
+            continue
         evidence = ground_evidence(hit, scan, drivable, surface) if masks is not None else None
         if evidence is None:
             objects.append(region_support(hit, scan))
         else:
             excluded.append(evidence)
-    return dict(objects=objects, ground_signs=excluded, markings=marks, traces=lane_traces(marks))
+    return dict(objects=objects, cones=cones, ground_signs=excluded, markings=marks, traces=lane_traces(marks))

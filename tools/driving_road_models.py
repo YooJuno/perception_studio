@@ -35,6 +35,12 @@ MODELS = {
                   8_926_508, "455b71b3b20d3a96aa0e49f32714ba50421f668a2f9b9907c30b1346ac8a3703"),
 }
 
+CONE_MODEL = Model("https://raw.githubusercontent.com/mkrupczak3/Coneslayer/"
+                   "ce7400b9bebb634227b09f88a53e37a54fac2479/coneslayer-simplified.onnx", 24_080_902,
+                   "67c8dd8922fa793a0577297c8936de1fc5decaebfb7c79c1f9a7aa1542f93faf")
+CONE_SCORE = .65
+CONE_NMS = .42
+
 _OCR = "https://huggingface.co/PaddlePaddle/en_PP-OCRv5_mobile_rec_onnx/resolve/3fafbc3b5dcf93dd72add9f48368be8a3a2cd33b/"
 TEXT_MODELS = {
     "text": Model("https://huggingface.co/PaddlePaddle/PP-OCRv5_mobile_det_onnx/resolve/"
@@ -63,7 +69,7 @@ STD = np.array([58.395, 57.12, 57.375], np.float32)
 
 
 def model_path(folder, name, *, download=False):
-    model = (MODELS | TEXT_MODELS | KOREAN_MODELS)[name]
+    model = (MODELS | TEXT_MODELS | KOREAN_MODELS | {"cone": CONE_MODEL})[name]
     path = Path(folder) / (name + (".yml" if name.endswith("alphabet") else ".onnx"))
     if path.is_file() and path.stat().st_size == model.size and sha256(path.read_bytes()).hexdigest() == model.digest:
         return path
@@ -229,8 +235,51 @@ def lamp_decision(probabilities, rgb, classify=None):
     return "unknown", score, reason
 
 
+def cone_boxes(rgb, network):
+    """Coneslayer probabilities and decoded center/size at the model's 416 pixel input."""
+    h, w = rgb.shape[:2]
+    regions = [(0, 0, w, h)]
+    if min(w, h) >= 416:
+        tile_w, tile_h = round(.68*w), round(.68*h)
+        regions += [(x, y, tile_w, tile_h) for y in (0, h-tile_h) for x in (0, w-tile_w)]
+    boxes, scores = [], []
+    for x, y, width, height in regions:
+        ratio = 416. / max(width, height)
+        rw, rh = round(width*ratio), round(height*ratio)
+        left, top = (416-rw)//2, (416-rh)//2
+        canvas = np.full((416, 416, 3), 114, np.uint8)
+        canvas[top:top+rh, left:left+rw] = cv2.resize(rgb[y:y+height, x:x+width], (rw, rh))
+        raw, = network.run(["output"], {"images": nchw(canvas / np.float32(255.))})
+        if (raw.shape != (1, 10647, 6) or not np.isfinite(raw).all() or
+                raw[0, :, 4:].min() < 0 or raw[0, :, 4:].max() > 1):
+            raise ValueError("Unexpected Coneslayer detector output")
+        for cx, cy, dx, dy, obj, cls in raw[0, raw[0, :, 4]*raw[0, :, 5] >= CONE_SCORE]:
+            a, b = (cx-.5*dx-left)/ratio, (cy-.5*dy-top)/ratio
+            c, d = (cx+.5*dx-left)/ratio, (cy+.5*dy-top)/ratio
+            # The full image can show a clipped cone. Interior tile edges cannot.
+            if (x and a < 2 or y and b < 2 or x+width < w and c > width-2 or
+                    y+height < h and d > height-2):
+                continue
+            a, b, c, d = max(0., a)+x, max(0., b)+y, min(width, c)+x, min(height, d)+y
+            if min(c-a, d-b) >= 5.:
+                boxes.append([float(a), float(b), float(c-a), float(d-b)])
+                scores.append(float(obj*cls))
+    keep = cv2.dnn.NMSBoxes(boxes, scores, CONE_SCORE, CONE_NMS)
+    hits = []
+    for k in keep[:64]:
+        x, y, w, h = boxes[k]
+        a, b, c, d = map(round, (x, y+.50*h, x+w, y+h))
+        hue, saturation, value = cv2.split(cv2.cvtColor(rgb[b:d, a:c], cv2.COLOR_RGB2HSV))
+        orange = (hue >= 5) & (hue <= 27) & (saturation >= 62) & (value >= 63)
+        # A red lamp can resemble the cone tip. Look for orange across the lower body.
+        if np.mean(orange) < .12:
+            continue
+        hits.append(dict(kind="cone", score=scores[k], bounds=[x, y, x+w, y+h]))
+    return hits
+
+
 class RoadNetworks:
-    def __init__(self, folder, *, download=False, threads=2, read_text=False, korean=False):
+    def __init__(self, folder, *, download=False, threads=2, read_text=False, korean=False, cones=False):
         try:
             import onnxruntime as ort
         except ImportError as e:
@@ -241,6 +290,8 @@ class RoadNetworks:
         opts.inter_op_num_threads = 1
         opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
         self.specs = dict(MODELS)
+        if cones:
+            self.specs["cone"] = CONE_MODEL
         self.korean = korean
         if read_text:
             self.specs.update(KOREAN_MODELS if korean else TEXT_MODELS)
@@ -284,6 +335,8 @@ class RoadNetworks:
                 reading = sign_text.read(rgb, hit["bounds"], self.models["text"], self.models["ocr"], self.alphabet)
                 if reading:
                     hit["reading"] = reading
+        if "cone" in self.models:
+            hits.extend(cone_boxes(rgb, self.models["cone"]))
         if not lanes:
             return hits, None
         tensor, (x, y, nw, nh) = lane_tensor(rgb)

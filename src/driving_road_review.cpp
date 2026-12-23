@@ -68,6 +68,30 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
             sign.ground <= sign.returns && sign.returns <= points && sign.ground >= .55 * sign.returns);
     layer.ground_signs.push_back(sign);
   }
+  if (const auto cones = data.find("cones"); cones != data.end()) {
+    Require(cones->is_array() && cones->size() <= 64);
+    for (const auto& raw : *cones) {
+      RoadCone cone;
+      cone.bounds = raw.at("bounds").get<std::array<double, 4>>();
+      const auto& [x, y, right, bottom] = cone.bounds;
+      cone.score = raw.at("score").get<double>();
+      cone.returns = raw.at("returns").get<std::size_t>();
+      Require(raw.at("kind") == "cone" && inside(x,y) && inside(right,bottom) &&
+              right > x && bottom > y && cone.score >= 0. && cone.score <= 1. && cone.returns <= points);
+      if (raw.contains("range_m")) {
+        cone.base = raw.at("ego_xyz").get<std::array<double, 3>>();
+        cone.range = raw.at("range_m").get<double>();
+        const auto source = raw.at("position_source").get<std::string>();
+        Require(source == "returns" || source == "ground");
+        cone.ground = source == "ground";
+        cone.support = raw.at(cone.ground ? "ground" : "cluster").get<std::size_t>();
+        Require(cone.support >= (cone.ground ? 3u : 2u) && cone.support <= (cone.ground ? points : cone.returns) &&
+                cone.range >= 1.5 && cone.range <= 45. && std::abs(cone.base[2]) <= 2.001 &&
+                std::abs(std::hypot(cone.base[0], cone.base[1])-cone.range) < .001);
+      }
+      layer.cones.push_back(cone);
+    }
+  }
   for (const auto& raw : data.at("objects")) {
     RoadObject object;
     object.bounds = raw.at("bounds").get<std::array<double, 4>>();
@@ -331,6 +355,7 @@ void DrivingRoadReview::Reset()
   pair_frames_.clear();
   text_frames_.clear();
   ground_frames_.clear();
+  cone_frames_.clear();
   selected_ = 0;
   status_.clear();
   enabled_ = false;
@@ -362,6 +387,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
   pair_frames_.clear();
   text_frames_.clear();
   ground_frames_.clear();
+  cone_frames_.clear();
   selected_ = 0;
 }
 
@@ -388,6 +414,7 @@ void DrivingRoadReview::Poll()
         if (kind == "pair") pair_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "trace") trace_frames_.push_back(row.at("index").get<std::size_t>());
         if (kind == "sign") sign_frames_.push_back(row.at("index").get<std::size_t>());
+        if (kind == "cone") cone_frames_.push_back(row.at("index").get<std::size_t>());
       }
     }
     loaded_.reset(); // Previously opened frames now have their across-frame links.
@@ -433,6 +460,7 @@ void DrivingRoadReview::UpdateFrame(const DrivingSceneData& scene, std::size_t c
   layer_.show_paint = paint_;
   layer_.show_signals = signals_;
   layer_.show_signs = signs_;
+  layer_.show_cones = cones_;
 }
 
 void DrivingRoadReview::DrawAnalysis(const DrivingSceneData& scene, const fs::path& root, std::size_t cursor,
@@ -443,7 +471,8 @@ void DrivingRoadReview::DrawAnalysis(const DrivingSceneData& scene, const fs::pa
   ImGui::SetItemTooltip("가로형 신호등과 한글 표지판을 분석합니다. 변경 후 다시 분석하세요.");
   ImGui::EndDisabled();
   const auto models = root / "road-models";
-  const bool setup = !fs::is_regular_file(models / "lane.onnx") || !fs::is_regular_file(models / "road.onnx") ||
+  const bool setup = !fs::is_regular_file(models / "cone.onnx") ||
+                     !fs::is_regular_file(models / "lane.onnx") || !fs::is_regular_file(models / "road.onnx") ||
                      !fs::is_regular_file(models / "lamp.onnx") || !fs::is_regular_file(models / "text.onnx") ||
                      !fs::is_regular_file(models / (korean_ ? "ko.onnx" : "ocr.onnx")) ||
                      !fs::is_regular_file(models / (korean_ ? "ko_alphabet.yml" : "alphabet.yml"));
@@ -456,7 +485,7 @@ void DrivingRoadReview::DrawAnalysis(const DrivingSceneData& scene, const fs::pa
     if (ImGui::Button(action)) Start(scene, root, scene.frames.at(cursor), channel);
     ImGui::SetItemTooltip("Analyze this camera across the recording, starting here. Paint is available on forward views.\n"
                           "Missing model weights are downloaded on first use (up to %d MB). No sensor files leave this computer.",
-                          korean_ ? 82 : 76);
+                          korean_ ? 106 : 100);
     ImGui::EndDisabled();
     if (channel.empty()) {
       SameLineIfFits("Choose a calibrated camera");
@@ -471,7 +500,7 @@ void DrivingRoadReview::DrawOverlays(std::string_view channel)
 {
   if (!MatchesCamera(channel)) return;
   if (ImGui::Checkbox("Road layers", &enabled_) && !enabled_) selected_ = 0;
-  ImGui::SetItemTooltip("Show lane markings, signals and signs from road analysis for this camera.");
+  ImGui::SetItemTooltip("Show lane markings, signals, signs and cones from road analysis for this camera.");
   if (!enabled_) return;
   ImGui::Checkbox("Lane paint", &paint_);
   ImGui::SetItemTooltip("Camera markings and the LiDAR returns near road height.");
@@ -484,6 +513,9 @@ void DrivingRoadReview::DrawOverlays(std::string_view channel)
   ImGui::SetItemTooltip(korean_ ? "같은 표지판에서 한글 문구가 3회 이상 일치할 때 표시합니다." :
                         "English text appears after the full reading agrees in at least three views.\n"
                         "Open View options to show sensor details and inspect excluded candidates.");
+  SameLineIfFits("Cones");
+  ImGui::Checkbox("Cones", &cones_);
+  ImGui::SetItemTooltip("Orange cone detections. The top and 3D views use LiDAR-supported positions.");
 }
 
 std::optional<std::size_t> DrivingRoadReview::DrawReview(const DrivingSceneData& scene, std::size_t cursor,
@@ -523,6 +555,7 @@ std::optional<std::size_t> DrivingRoadReview::DrawReview(const DrivingSceneData&
   next("Next pair", pair_frames_, paint_);
   next("Next signal", signal_frames_, signals_);
   next("Next sign", sign_frames_, signs_);
+  next("Next cone", cone_frames_, cones_);
   next("Next text", text_frames_, signs_);
   if (details) next("Excluded signs", ground_frames_, signs_);
   if (jump) selected_ = 0;

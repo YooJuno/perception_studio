@@ -69,6 +69,20 @@ class RoadNetworkTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             networks.decode_objects(scores, queries, (1600, 900))
 
+    def test_cone_box_unletterboxes_and_deduplicates(self):
+        image = np.zeros((208, 416, 3), np.uint8)
+        image[100:133, 191:225] = [230, 110, 33]
+        raw = np.zeros((1, 10647, 6), np.float32)
+        raw[0, :3] = [[208, 210, 40, 60, .9, .9], [209, 210, 40, 60, .8, .9],
+                      [300, 210, 20, 40, .5, .5]]
+        net = unittest.mock.Mock()
+        net.run.return_value = [raw]
+        hits = networks.cone_boxes(image, net)
+        self.assertEqual([hit["kind"] for hit in hits], ["cone"])
+        self.assertEqual(hits[0]["bounds"], [188., 76., 228., 136.])
+        image[100:133, 191:225] = [246, 18, 13]
+        self.assertEqual(networks.cone_boxes(image, net), [])
+
     def test_simple_lamps_require_agreement_with_visible_color(self):
         for label, rgb in (("red", [255, 5, 0]), ("yellow", [255, 190, 0]), ("green", [0, 220, 110])):
             color = np.full((28, 12, 3), rgb, dtype=np.uint8)
@@ -125,6 +139,21 @@ class RoadNetworkTest(unittest.TestCase):
 
 
 class RoadGeometryTest(unittest.TestCase):
+    def test_cone_distinguishes_returns_ground_and_camera_only(self):
+        frame, camera = setup_camera()
+        ground = np.array([[x, y, 0.] for x in (9.8, 10., 10.2) for y in (-.10, 0., .10)])
+        points = np.vstack((ground, [[9.96, 0., .25], [10.05, -.02, .49]]))
+        hit = dict(kind="cone", bounds=[74., 53., 86., 60.], score=.82)
+        direct = fuse(project(points, frame, camera), [hit], None)["cones"][0]
+        self.assertEqual(direct["position_source"], "returns")
+        self.assertEqual(direct["cluster"], 2)
+        measured = fuse(project(ground, frame, camera), [hit], None)["cones"][0]
+        self.assertEqual(measured["position_source"], "ground")
+        self.assertGreaterEqual(measured["ground"], 3)
+        self.assertAlmostEqual(measured["range_m"], 10.)
+        camera_only = fuse(project(points[-1:], frame, camera), [hit], None)["cones"][0]
+        self.assertNotIn("range_m", camera_only)
+
     def test_projection_and_axis(self):
         frame, camera = setup_camera()
         camera["T_camera_source"][0, 3] = .1

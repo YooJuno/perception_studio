@@ -57,7 +57,7 @@ def forward(frame, camera):
 def analyze(frame, channel, cache, predict, signature):
     result = dict(type="RoadFrame", schema_version=1, scene=frame["scene"], camera=channel,
                   frame=frame["frame"], index=frame["index"], timestamp_ns=frame["timestamp_ns"],
-                  available=False, objects=[], ground_signs=[], markings=[], traces=[], cached=False)
+                  available=False, objects=[], cones=[], ground_signs=[], markings=[], traces=[], cached=False)
     camera = next((view for view in frame["cameras"] if view["camera_id"] == channel), None)
     if camera is None:
         return result
@@ -127,7 +127,8 @@ def run(args):
         raise ValueError("No synchronized frames for the selected camera")
     first = next((i for i, f in enumerate(frames) if f["index"] == args.first), 0)
     korean = getattr(args, "korean", False)
-    networks = models.RoadNetworks(args.models, download=args.download_models, read_text=args.read_text, korean=korean)
+    networks = models.RoadNetworks(args.models, download=args.download_models, read_text=args.read_text,
+                                  korean=korean, cones=True)
     weights = {name: model.digest for name, model in networks.specs.items()}
     signature = dict(weights=weights, implementation=sha256(Path(models.__file__).read_bytes()).hexdigest(),
                      opencv=cv2.__version__)
@@ -152,6 +153,8 @@ def run(args):
             counts["stereo_signs"] += sum(bool(hit.get("paired_text")) for hit in result["objects"])
         atomic_json(output / "frames" / f"{frame['index']}.json", result)
         counts["ground_signs"] += len(result["ground_signs"])
+        counts["cones"] += len(result["cones"])
+        counts["ranged_cones"] += sum("range_m" in cone for cone in result["cones"])
         counts["available"] += int(result["available"])
         counts["cached"] += int(result["cached"])
         counts["paint_returns"] += sum(b["returns"] for b in result["markings"])
@@ -167,6 +170,8 @@ def run(args):
             camera = next(c for c in frame["cameras"] if c["camera_id"] == args.camera)
             sights.extend(observations(frame, camera, result["objects"]))
         kinds = {b["kind"] for b in result["objects"]}
+        if result["cones"]:
+            kinds.add("cone")
         if result["ground_signs"]:
             kinds.add("ground_sign")
         if result["markings"]:

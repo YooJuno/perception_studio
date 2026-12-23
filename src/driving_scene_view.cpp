@@ -73,7 +73,7 @@ ImU32 Shaded(ImU32 color, float light)
   return ImGui::ColorConvertFloat4ToU32(value);
 }
 
-enum class Form { Car, Van, Truck, Bus, Trailer, Construction, Person, Cycle, Other };
+enum class Form { Car, Van, Truck, Bus, Trailer, Construction, Person, Cycle, Cone, Other };
 
 Form Shape(std::string label)
 {
@@ -85,6 +85,8 @@ Form Shape(std::string label)
   if (label == "van" || label == "ambulance" || label == "emergency.ambulance") return Form::Van;
   if (label == "trailer" || label == "vehicular_trailer") return Form::Trailer;
   if (label == "construction" || label == "construction_vehicle") return Form::Construction;
+  if (label == "construction_cone" || label == "traffic_cone" || label == "movable_object.trafficcone")
+    return Form::Cone;
   if (label == "bus" || label.rfind("bus.", 0) == 0 || label == "articulated_bus" || label == "school_bus")
     return Form::Bus;
   if (label == "truck" || label == "box_truck" || label == "truck_cab" || label == "pickup_truck")
@@ -102,6 +104,7 @@ ImU32 ActorColor(Form form)
     case Form::Bus: return IM_COL32(137, 181, 216, 255);
     case Form::Trailer: return IM_COL32(159, 172, 187, 255);
     case Form::Construction: return IM_COL32(226, 166, 84, 255);
+    case Form::Cone: return IM_COL32(255, 144, 61, 255);
     default: return IM_COL32(173, 188, 201, 255);
   }
 }
@@ -113,6 +116,7 @@ struct Actor {
   ImU32 color;
   const ReviewBox* box{};
   const DrivingObject* prediction{};
+  const RoadCone* cone{};
 };
 
 std::optional<Actor> ToActor(const ReviewBox& box, const Matrix& ego, const DrivingObject* prediction)
@@ -232,6 +236,13 @@ void Mesh(std::vector<Face>& faces, const Perspective& view, const Actor& actor,
     return Ring(actor, length * back, length * front, width * half_width, height);
   };
   const ImU32 glass = IM_COL32(69, 95, 111, 255);
+  if (actor.shape == Form::Cone) {
+    Prism(faces, view, ring(-1., 1., 1., -.50), ring(-1., 1., 1., -.41), IM_COL32(68, 76, 83, 255), index);
+    Prism(faces, view, ring(-.76, .76, .76, -.41), ring(-.51, .51, .51, -.04), actor.color, index);
+    Prism(faces, view, ring(-.51, .51, .51, -.04), ring(-.39, .39, .39, .14), IM_COL32(248, 238, 215, 255), index);
+    Prism(faces, view, ring(-.39, .39, .39, .14), ring(-.12, .12, .12, .50), actor.color, index);
+    return;
+  }
   if (actor.shape == Form::Car) {
     Wheels(faces, view, actor, index, {-.30, .29});
     Prism(faces, view, ring(-.89, .91, .94, -.29), ring(-1., .99, 1., -.01), actor.color, index);
@@ -412,14 +423,20 @@ void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservatio
     if (hit.Signal()) SignalIcon(draw, screen, LampIndex(hit.state));
     else SignIcon(draw, screen, hit, road.image_size, camera_image);
   }
-  if (!camera_signs && std::none_of(camera_signals.begin(), camera_signals.end(), [](int n) { return n > 0; })) return;
+  const auto camera_cones = road.show_cones ? std::count_if(road.cones.begin(), road.cones.end(),
+      [](const RoadCone& cone) { return !cone.support; }) : 0;
+  if (!camera_signs && !camera_cones &&
+      std::none_of(camera_signals.begin(), camera_signals.end(), [](int n) { return n > 0; })) return;
   const ImVec2 label{low.x+14.f, low.y+13.f};
   const char* title = "Camera only";
   const float width = ImGui::CalcTextSize(title).x;
   float end = label.x+width+12.f;
   for (const int count : camera_signals) if (count) end += 34.f;
-  const auto signs = std::to_string(camera_signs) + (camera_signs == 1 ? " sign" : " signs");
-  if (camera_signs) end += ImGui::CalcTextSize(signs.c_str()).x+6.f;
+  std::string objects;
+  if (camera_signs) objects = std::to_string(camera_signs) + (camera_signs == 1 ? " sign" : " signs");
+  if (camera_signs && camera_cones) objects += "  ·  ";
+  if (camera_cones) objects += std::to_string(camera_cones) + (camera_cones == 1 ? " cone" : " cones");
+  if (!objects.empty()) end += ImGui::CalcTextSize(objects.c_str()).x+6.f;
   draw.AddRectFilled({label.x-7.f, label.y-5.f}, {end+4.f, label.y+ImGui::GetFontSize()+5.f},
                      IM_COL32(11, 20, 30, 239), 5.f);
   draw.AddText(label, Caption, title);
@@ -431,7 +448,7 @@ void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservatio
     draw.AddText({x+12.f, label.y}, Caption, count.c_str());
     x += 34.f;
   }
-  if (camera_signs) draw.AddText({x, label.y}, Caption, signs.c_str());
+  if (!objects.empty()) draw.AddText({x, label.y}, Caption, objects.c_str());
 }
 
 const char* Evidence(const Actor& actor)
@@ -512,11 +529,12 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   draw.PushClipRect(low, high, true);
   draw.AddRectFilledMultiColor(low, high, IM_COL32(15, 26, 39, 255), IM_COL32(15, 26, 39, 255),
                                IM_COL32(33, 51, 69, 255), IM_COL32(33, 51, 69, 255));
-  for (int x = -10; x <= 80; x += 5)
-    view.Line(draw, Vec(x, -60., 0.), Vec(x, 60., 0.), IM_COL32(117, 146, 172, 27));
-  for (int y = -60; y <= 60; y += 5)
-    view.Line(draw, Vec(-10., y, 0.), Vec(80., y, 0.), IM_COL32(117, 146, 172, 27));
   if (mapped) MapLines(draw, view, *map, *frame.world_from_ego);
+  else {
+    constexpr auto grid = IM_COL32(117, 146, 172, 26);
+    for (int x = -10; x <= 80; x += 10) view.Line(draw, Vec(x, -60., 0.), Vec(x, 60., 0.), grid);
+    for (int y = -60; y <= 60; y += 10) view.Line(draw, Vec(-10., y, 0.), Vec(80., y, 0.), grid);
+  }
   if (show_path_) for (std::size_t i = 1; i < path_.size(); ++i) {
     const auto& a = path_[i-1];
     const auto& b = path_[i];
@@ -539,6 +557,14 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   } else if (reference) {
     for (const auto& box : *reference)
       if (auto actor = ToActor(box, transform, nullptr)) actors.push_back(*actor);
+  }
+  if (road && road->show_cones) for (const auto& cone : road->cones) {
+    if (!cone.support) continue;
+    const auto& [x, y, z] = cone.base;
+    const auto color = ActorColor(Form::Cone);
+    actors.push_back({Vec(x, y, z+.34), Vec(.49, .49, .68), 0., Form::Cone,
+                      cone.ground ? Shaded(color, .80f) : color,
+                      nullptr, nullptr, &cone});
   }
   std::vector<Face> faces;
   faces.reserve(actors.size() * 8);
@@ -578,6 +604,13 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     ImGui::TextUnformatted(under_cursor->box->label.c_str());
     if (under_cursor->prediction) ImGui::TextDisabled("#%s", under_cursor->box->id.c_str());
     ImGui::TextDisabled("%s · %.1f m", Evidence(*under_cursor), under_cursor->center.head<2>().norm());
+    ImGui::EndTooltip();
+  }
+  if (under_cursor && under_cursor->cone && ImGui::BeginTooltip()) {
+    const auto& cone = *under_cursor->cone;
+    ImGui::Text("Traffic cone  ·  %.1f m", cone.range);
+    ImGui::TextDisabled(cone.ground ? "Ground estimate  ·  %zu LiDAR returns" : "Cone cluster  ·  %zu LiDAR returns",
+                        cone.support);
     ImGui::EndTooltip();
   }
   draw.PopClipRect();
