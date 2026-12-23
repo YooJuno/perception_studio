@@ -37,6 +37,7 @@ ReviewCamera LoadReviewCamera(const SessionFrame& frame, const SessionCamera& ca
       camera.channel == "." || camera.channel == "..") {
     throw std::runtime_error("Invalid camera channel in label review");
   }
+  if (directory.empty()) return result;
   std::ifstream source(directory / (camera.channel + ".json"));
   if (!source) return result;
   const auto saved = Json::parse(source);
@@ -184,6 +185,21 @@ std::array<double, 4> ReviewBoxOrientation(const ReviewBox& box)
   return {q.x(), q.y(), q.z(), q.w()};
 }
 
+static void AddReviewCameras(LabelReview& review)
+{
+  const auto& frame = review.frame;
+  if (!frame.timestamp_ns || frame.timestamp_domain.empty()) return;
+  for (const auto& camera : frame.cameras) {
+    if (!camera.geometry || camera.channel.empty() || !camera.timestamp_ns ||
+        camera.timestamp_domain != frame.timestamp_domain ||
+        std::abs(*camera.timestamp_ns - *frame.timestamp_ns) > max_camera_skew_ns) continue;
+    std::error_code error;
+    if (std::filesystem::is_regular_file(camera.image, error)) {
+      review.cameras.push_back(LoadReviewCamera(frame, camera, review.directory));
+    }
+  }
+}
+
 LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::path& root, bool restore_saved)
 {
   LabelReview review;
@@ -206,16 +222,20 @@ LabelReview LoadLabelReview(const SessionFrame& frame, const std::filesystem::pa
     for (auto& box : review.boxes) box.state = ReviewBox::State::Accepted;
   }
 
-  if (!frame.timestamp_ns || frame.timestamp_domain.empty()) return review;
-  for (const auto& camera : frame.cameras) {
-    if (!camera.geometry || camera.channel.empty() || !camera.timestamp_ns ||
-        camera.timestamp_domain != frame.timestamp_domain ||
-        std::abs(*camera.timestamp_ns - *frame.timestamp_ns) > max_camera_skew_ns) continue;
-    std::error_code error;
-    if (std::filesystem::is_regular_file(camera.image, error)) {
-      review.cameras.push_back(LoadReviewCamera(frame, camera, review.directory));
-    }
-  }
+  AddReviewCameras(review);
+  return review;
+}
+
+LabelReview NewTrackLabelReview(const SessionFrame& frame, std::string_view model)
+{
+  if (!frame.timestamp_ns || frame.timestamp_domain.empty()) throw std::runtime_error("The capture clock is missing.");
+  LabelReview review;
+  review.frame = frame;
+  review.original = {{"type", "SceneSnapshot"}, {"schema_version", 1}, {"frame_id", "lidar_flu"},
+      {"units", "meters"}, {"scene_id", frame.token}, {"timestamp_ns", *frame.timestamp_ns},
+      {"timestamp_domain", frame.timestamp_domain}, {"source", "prediction"},
+      {"provenance", {{"model_id", model}}}, {"boxes", Json::array()}};
+  AddReviewCameras(review);
   return review;
 }
 

@@ -1,4 +1,5 @@
 #include "session_review_bundle.hpp"
+#include "content_digest.hpp"
 #include "road_label_results.hpp"
 #include "session_labels.hpp"
 #include "track_review.hpp"
@@ -8,6 +9,7 @@
 #include <cmath>
 #include <fstream>
 #include <iostream>
+#include <iterator>
 #include <map>
 #include <set>
 #include <stdexcept>
@@ -17,8 +19,27 @@ namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
 
-Json ReadDetectorRun(const PreparedSession& session, const fs::path& labels, std::string_view scene)
+Json ReadDetectorRun(const PreparedSession& session, const fs::path& labels, std::string_view scene,
+                     const fs::path& track_revision)
 {
+  if (labels.filename() == "auto-labels") {
+    if (track_revision.empty()) throw std::runtime_error("Save a track revision before exporting auto labels.");
+    std::ifstream input(labels.parent_path() / "report.json", std::ios::binary);
+    std::ifstream recording(session.manifest, std::ios::binary);
+    if (!input || !recording) throw std::runtime_error("The driving analysis or its recording is missing.");
+    auto run = Json::parse(input);
+    const std::string contents{std::istreambuf_iterator<char>(recording), std::istreambuf_iterator<char>()};
+    const auto frames = std::count_if(session.frames.begin(), session.frames.end(), [&](const auto& frame) {
+      return frame.scene == scene && frame.dataset == "nuscenes";
+    });
+    if (recording.bad() || run.at("type") != "DrivingPerception" || run.at("schema_version") != 1 ||
+        run.at("scene") != scene || run.at("dataset") != "nuscenes" || frames == 0 || run.at("frames") != frames ||
+        run.at("manifest_sha256") != ContentSha256(contents) || run.at("camera_model").get<std::string>().empty()) {
+      throw std::runtime_error("The driving analysis belongs to a different scene or recording.");
+    }
+    run["model"] = run.at("camera_model");
+    return run;
+  }
   const auto summary = labels.parent_path() / "summary.json";
   std::ifstream input(summary);
   if (labels.filename() != "labels" || !input) throw std::runtime_error("Choose the labels folder of a completed nuScenes detector run.");
@@ -61,9 +82,11 @@ struct TrackBundleSource {
 TrackBundleSource ReadTrackBundle(const PreparedSession& session, const fs::path& labels, std::string_view scene,
                                   const fs::path& revision, const Json& run)
 {
-  const auto root = fs::canonical(labels.parent_path() / "track-review");
+  const bool driving = run.at("type") == "DrivingPerception";
+  const auto root = fs::canonical(driving ? labels : labels.parent_path() / "track-review");
   const auto file = fs::canonical(revision);
-  if (!run.value("sweeps", false) || file.filename() != "tracks.json" || file.parent_path().parent_path() != root / "reviews") {
+  if ((!driving && !run.value("sweeps", false)) || file.filename() != "tracks.json" ||
+      file.parent_path().parent_path() != root / "reviews") {
     throw std::runtime_error("Choose a track revision saved in this detector run.");
   }
   std::ifstream input(file);
@@ -76,13 +99,16 @@ TrackBundleSource ReadTrackBundle(const PreparedSession& session, const fs::path
   auto source = std::shared_ptr<const PreparedSession>(&session, [](const PreparedSession*) {});
   const auto track_review = ReadTrackReview(std::move(source), file);
   TrackBundleSource tracks{version, std::move(document), {}};
+  const auto profile = driving ? run.at("camera_model").get<std::string>() : "studio";
   for (const auto& track : track_review.tracks) {
-    if (track.scene != scene || track.profile != "studio" || track.dataset_annotations) {
+    if (track.scene != scene || track.profile != profile || track.dataset_annotations) {
       throw std::runtime_error("The track revision does not match the detector scene and profile.");
     }
     for (const auto& row : track.observations) {
       Json provenance{{"track_id", track.id}, {"profile", track.profile}, {"source_track_id", row.source_id},
                       {"evidence", TrackEvidenceName(row.evidence)}};
+      if (row.model_score) provenance["source_score"] = *row.model_score;
+      if (!row.camera_support.empty()) provenance["camera_support"] = row.camera_support;
       if (row.anchors) provenance["anchor_frames"] = {session.frames.at((*row.anchors)[0]).token,
                                                      session.frames.at((*row.anchors)[1]).token};
       tracks.frames[row.frame].push_back({row.box, std::move(provenance)});
@@ -92,9 +118,10 @@ TrackBundleSource ReadTrackBundle(const PreparedSession& session, const fs::path
 }
 
 LabelReview TrackFrameReview(const SessionFrame& frame, const fs::path& labels, const TrackBundleSource& source,
-                             std::size_t index)
+                             std::size_t index, const Json& run)
 {
-  auto review = LoadLabelReview(frame, labels, false);
+  auto review = run.at("type") == "DrivingPerception" ? NewTrackLabelReview(frame, run.at("model").get<std::string>()) :
+                                                       LoadLabelReview(frame, labels, false);
   review.boxes.clear();
   review.original["boxes"] = Json::array();
   Json track_boxes = Json::object();
@@ -289,7 +316,7 @@ Json ExportFrame(const PreparedSession& session, const fs::path& root, Json reco
 std::vector<ReviewedFrameSelection> FindReviewedFrames(const PreparedSession& session,
     const fs::path& labels, std::string_view scene, const fs::path& track_revision)
 {
-  const auto run = ReadDetectorRun(session, labels, scene);
+  const auto run = ReadDetectorRun(session, labels, scene, track_revision);
   std::vector<ReviewedFrameSelection> result;
   if (!track_revision.empty()) {
     const auto tracks = ReadTrackBundle(session, labels, scene, track_revision, run);
@@ -319,7 +346,7 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
     const fs::path& track_revision, const fs::path& road_labels)
 {
   if (selection.empty()) throw std::runtime_error("Save and select at least one frame with approved boxes.");
-  const auto run = ReadDetectorRun(session, labels, scene);
+  const auto run = ReadDetectorRun(session, labels, scene, track_revision);
   const auto tracks = track_revision.empty() ? std::optional<TrackBundleSource>{} :
       std::optional<TrackBundleSource>{ReadTrackBundle(session, labels, scene, track_revision, run)};
   const auto roads = road_labels.empty() ? nullptr : ReadRoadLabelReport(road_labels, session);
@@ -346,7 +373,7 @@ void ExportReviewedScene(const PreparedSession& session, const fs::path& labels,
     const auto found = selected.find(index++);
     if (found == selected.end()) continue;
     const auto& frame = session.frames.at(found->first);
-    const auto review = tracks ? TrackFrameReview(frame, labels, *tracks, found->first) : LoadLabelReview(frame, labels);
+    const auto review = tracks ? TrackFrameReview(frame, labels, *tracks, found->first, run) : LoadLabelReview(frame, labels);
     if (!review.revision || review.revision->version != found->second.version || AcceptedCount(review) != found->second.accepted) {
       throw std::runtime_error("A selected review changed. Reopen the frame selection and export again.");
     }

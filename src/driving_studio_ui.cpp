@@ -8,6 +8,7 @@
 #include "driving_sensor_view.hpp"
 #include "driving_road_review.hpp"
 #include "driving_dashcam.hpp"
+#include "track_review.hpp"
 #include "perception/runtime_paths.hpp"
 
 #include <imgui.h>
@@ -53,6 +54,12 @@ constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraM
 
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
+struct DrivingLabelReview {
+  fs::path run, tracklets;
+  std::shared_ptr<const PreparedSession> session;
+  std::size_t frame{};
+};
+
 struct DrivingAlignmentReview {
   std::filesystem::path file;
   std::vector<DrivingAlignmentLandmark> landmarks;
@@ -72,6 +79,7 @@ struct State {
   DrivingCalibrationEditor calibration;
   DrivingAlignmentReview alignment;
   DrivingPerceptionRun replay, comparison_replay;
+  std::future<DrivingLabelReview> labels;
   DrivingTrackReader history;
   DrivingRoadReview road;
   DrivingSensorView sensors, calibration_preview;
@@ -723,6 +731,30 @@ void DrawControls(const fs::path& datasets)
   ImGui::EndDisabled();
   const auto index = state.base_scene->frames.at(state.cursor);
   const auto& recording = state.base_scene->recording;
+  if (state.labels.valid() && state.labels.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    try {
+      const auto ready = state.labels.get();
+      if (ready.run == state.replay.Directory()) {
+        OpenRunTrackReview(ready.session, ready.tracklets, ready.tracklets.parent_path() / "reviews", ready.frame,
+                           [] { OpenDrivingStudio(false); }, "Return to Driving");
+      }
+    } catch (const std::exception& problem) { state.error = problem.what(); }
+  }
+  if (state.replay.Complete() || state.labels.valid()) {
+    const char* action = state.labels.valid() ? "Preparing labels…" : "Auto labels";
+    SameLineIfFits(action);
+    ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy());
+    if (ImGui::Button(action)) {
+      state.playing = false;
+      state.error.clear();
+      state.labels = std::async(std::launch::async,
+          [run = state.replay.Directory(), source = *state.base_scene, index] {
+            return DrivingLabelReview{run, PrepareDrivingLabelCandidates(run, source), source.recording, index};
+          });
+    }
+    ImGui::SetItemTooltip("Review LiDAR-backed boxes from this analysis and save label revisions.");
+    ImGui::EndDisabled();
+  }
   if (CanRunSensorFaultAB(*recording, index)) {
     SameLineIfFits("Sensor fault A/B");
     ImGui::BeginDisabled(running || setting_up);

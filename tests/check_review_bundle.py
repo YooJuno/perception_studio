@@ -279,11 +279,21 @@ def check_added_boxes_bundle(executable):
         assert saved["failure_case_id"] == "missed-case" and saved["added_boxes"][0]["reference_id"] == "dataset-car"
 
 
-def check_track_bundle(executable):
+def check_track_bundle(executable, *, driving=False):
     with TemporaryDirectory() as temp:
         root = Path(temp)
         scene, recording, labels, frames = fixture(root)
-        track_root = labels.parent / "track-review"
+        if driving:
+            labels = track_root = root / "driving" / "auto-labels"
+            profile = "adaptive_vehicle_mini"
+            report = track_root.parent / "report.json"
+            provenance = {"type": "DrivingPerception", "schema_version": 1, "dataset": "nuscenes",
+                          "scene": scene, "frames": len(frames), "camera_model": profile,
+                          "manifest_sha256": sha256((recording / "frames.jsonl").read_bytes()).hexdigest()}
+            write_json(report, provenance)
+        else:
+            track_root = labels.parent / "track-review"
+            profile = "studio"
         track_root.mkdir()
         source = track_root / "tracklets.jsonl"
 
@@ -296,9 +306,11 @@ def check_track_bundle(executable):
                     "orientation_xyzw": [0., 0., 0., 1.]}}
 
         first = observation(0, "accepted")
+        if driving:
+            first.update(confidence=.84, camera_support=["CAM_FRONT"])
         middle = {**observation(1, "accepted", "interpolated"), "anchors": [capture(0), capture(2)]}
         last = observation(2, "rejected")
-        track = {"track_id": "7", "profile": "studio", "scene": scene}
+        track = {"track_id": "7", "profile": profile, "scene": scene}
         source.write_text(json.dumps({**track, "observations": [first, last]}) + "\n", encoding="utf-8")
         revision = track_root / "reviews/v1/tracks.json"
         write_json(revision, {"type": "ReviewedTracklets", "schema_version": 1, "version": 1,
@@ -316,10 +328,19 @@ def check_track_bundle(executable):
         assert (output / dataset.info["track_revision"]).is_file()
         assert dataset[0]["track_targets"]["7"]["evidence"] == "observed"
         assert dataset[1]["track_targets"]["7"] == {
-            "profile": "studio", "track_id": "7", "source_track_id": "7", "evidence": "interpolated",
+            "profile": profile, "track_id": "7", "source_track_id": "7", "evidence": "interpolated",
             "anchor_frames": [frames[0]["frame"], frames[2]["frame"]],
         }
         assert [box["id"] for box in dataset[1]["boxes_3d"]] == ["7"]
+        if driving:
+            assert dataset.detector["model"] == profile
+            assert dataset[0]["track_targets"]["7"]["source_score"] == .84
+            assert dataset[0]["track_targets"]["7"]["camera_support"] == ["CAM_FRONT"]
+            write_json(report, dict(provenance, manifest_sha256="0" * 64))
+            mismatch = root / "different source"
+            args = [str(mismatch) if arg == str(output) else arg for arg in cmd]
+            failed = subprocess.run(args, capture_output=True, text=True)
+            assert failed.returncode and "different scene or recording" in failed.stderr and not mismatch.exists(), failed
 
 
 if __name__ == "__main__":
@@ -327,3 +348,4 @@ if __name__ == "__main__":
     check_added_boxes_bundle(sys.argv[1])
     check_road_bundle(sys.argv[1])
     check_track_bundle(sys.argv[1])
+    check_track_bundle(sys.argv[1], driving=True)

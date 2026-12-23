@@ -147,6 +147,21 @@ ReviewTrack ReadTrack(TrackReview& review, const FrameLookup& lookup, const Json
     }
     sample.source_id = value.value("source_track_id", track.id);
     sample.evidence = Evidence(value.at("evidence").get<std::string>());
+    if (const auto score = value.find("confidence"); score != value.end() && score->is_number()) {
+      const auto number = score->get<double>();
+      if (std::isfinite(number) && number >= 0. && number <= 1.) sample.model_score = number;
+    }
+    if (const auto cameras = value.find("camera_support"); cameras != value.end()) {
+      if (!cameras->is_array()) throw std::runtime_error("Invalid supporting camera list.");
+      for (const auto& row : *cameras) {
+        const auto channel = row.get<std::string>();
+        const auto& views = session.frames[sample.frame].cameras;
+        if (std::none_of(views.begin(), views.end(), [&](const auto& camera) { return camera.channel == channel; }))
+          throw std::runtime_error("A track observation names an unavailable supporting camera.");
+        if (std::find(sample.camera_support.begin(), sample.camera_support.end(), channel) == sample.camera_support.end())
+          sample.camera_support.push_back(channel);
+      }
+    }
     sample.box.id = track.id;
     sample.box.label = value.at("class_name").get<std::string>();
     sample.box.center = geometry->at("center_m").get<std::array<double, 3>>();
@@ -211,6 +226,8 @@ Json ObservationJson(const TrackObservation& observation, const PreparedSession&
   row["evidence"] = TrackEvidenceName(observation.evidence);
   row["state"] = box.state == ReviewBox::State::Accepted ? "accepted" :
                  box.state == ReviewBox::State::Rejected ? "rejected" : "unreviewed";
+  if (observation.model_score) row["confidence"] = *observation.model_score;
+  if (!observation.camera_support.empty()) row["camera_support"] = observation.camera_support;
   if (observation.anchors) {
     row["anchors"] = Json::array({Capture(session.frames[(*observation.anchors)[0]]),
                                  Capture(session.frames[(*observation.anchors)[1]])});

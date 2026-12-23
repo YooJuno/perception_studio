@@ -5,6 +5,7 @@
 #include <Eigen/Geometry>
 #include <lidar_viewer/config.hpp>
 #include <lidar_viewer/platform.hpp>
+#include <lidar_viewer/settings_io.hpp>
 #include <openssl/evp.h>
 
 #include <algorithm>
@@ -782,6 +783,58 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
 {
   if (!HasFrame(index)) return {};
   return ReadResult(output_, scene_, frame, index);
+}
+
+fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneData& scene)
+{
+  if (!scene.recording || scene.frames.empty()) throw std::runtime_error("Choose a driving recording.");
+  const auto report_file = run / "report.json";
+  const auto report = ReadFile(report_file, 1024 * 1024);
+  const auto& session = *scene.recording;
+  const auto manifest_hash = Fingerprint(session.manifest);
+  const auto profile = report.at("camera_model").get<std::string>();
+  if (report.at("type") != "DrivingPerception" || report.at("schema_version") != 1 ||
+      report.at("scene") != scene.scene || report.at("manifest_sha256") != manifest_hash ||
+      report.at("frames") != scene.frames.size() || profile.empty()) {
+    throw std::runtime_error("Choose a completed analysis for this recording.");
+  }
+  const auto destination = run / "auto-labels" / "tracklets.jsonl";
+  if (IsFile(destination)) return destination;
+  std::map<std::string, Json> tracks;
+  for (const auto index : scene.frames) {
+    const auto& frame = session.frames.at(index);
+    if (frame.timestamp_domain.empty()) throw std::runtime_error("The capture clock is missing.");
+    const auto result = ReadResult(run, scene.scene, frame, index);
+    for (const auto& object : result.objects) {
+      if (object.coasting || object.interpolated || object.frustum || object.recovered || object.backfilled ||
+          object.previous_sweep || object.vehicle_surface || object.sparse_probability || object.temporal_support ||
+          (object.stationary_relink && object.stationary_relink->weak_support)) continue;
+      const auto& box = object.box;
+      auto cameras = Json::array();
+      for (const auto& hit : object.evidence) cameras.push_back(hit.channel);
+      tracks[box.id].push_back({{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns},
+          {"timestamp_domain", frame.timestamp_domain}, {"class_name", box.label}, {"evidence", "observed"},
+          {"source_track_id", object.joined_from.empty() ? box.id : object.joined_from},
+          {"confidence", object.confidence}, {"camera_support", std::move(cameras)},
+          {"box_lidar", {{"center_m", box.center}, {"size_m", box.size},
+                         {"orientation_xyzw", ReviewBoxOrientation(box)}}}});
+    }
+  }
+  if (tracks.empty()) throw std::runtime_error("No direct LiDAR tracks are available to review in this analysis.");
+  if (Fingerprint(session.manifest) != manifest_hash || ReadFile(report_file, 1024 * 1024) != report)
+    throw std::runtime_error("The recording or analysis changed while preparing labels.");
+  std::string contents;
+  for (auto& [id, observations] : tracks) {
+    std::set<std::string> source_ids;
+    for (const auto& row : observations) source_ids.insert(row.at("source_track_id").get<std::string>());
+    contents += Json{{"scene", scene.scene}, {"profile", profile}, {"track_id", id},
+                     {"source", "driving_perception"}, {"source_track_ids", source_ids},
+                     {"observations", std::move(observations)}}.dump();
+    contents += '\n';
+  }
+  fs::create_directories(destination.parent_path());
+  lidar_viewer::settings::AtomicWriteText(destination, contents);
+  return destination;
 }
 
 void DrivingTrackReader::Clear()

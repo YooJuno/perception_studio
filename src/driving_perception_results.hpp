@@ -206,6 +206,8 @@ struct DrivingFrameResult {
   double previous_scan_ms{};
 };
 
+std::filesystem::path PrepareDrivingLabelCandidates(const std::filesystem::path& run, const DrivingSceneData& scene);
+
 class DrivingTrackReader {
 public:
   const DrivingTrackHistory* Find(const std::filesystem::path& run, const DrivingSceneData& scene,

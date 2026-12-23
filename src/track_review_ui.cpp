@@ -1,6 +1,7 @@
 #include "perception/workspace.hpp"
 
 #include "track_review.hpp"
+#include "session_review_bundle_ui.hpp"
 #include "track_world_path_ui.hpp"
 #include "perception/lidar_session.hpp"
 
@@ -386,6 +387,13 @@ void DrawDecision(ReviewTrack& track)
   auto& box = sample.box;
   if (sample.anchors) ImGui::TextDisabled("Between frames %zu and %zu", (*sample.anchors)[0]+1, (*sample.anchors)[1]+1);
   else ImGui::TextDisabled("Source ID #%s", sample.source_id.c_str());
+  if (sample.model_score) {
+    ImGui::TextDisabled("Source score %.2f  ·  %zu supporting cameras", *sample.model_score, sample.camera_support.size());
+    if (!sample.camera_support.empty() && ImGui::BeginItemTooltip()) {
+      for (const auto& channel : sample.camera_support) ImGui::TextUnformatted(channel.c_str());
+      ImGui::EndTooltip();
+    }
+  }
   const double minimum = .01, maximum = 1e6;
   ImGui::SetNextItemWidth(-68.f);
   bool edited = ImGui::DragScalarN("Center", ImGuiDataType_Double, box.center.data(), 3, .025f, nullptr, nullptr, "%.2f");
@@ -458,13 +466,14 @@ void OpenDatasetTrackObservation(std::shared_ptr<const PreparedSession> session,
 
 void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                         const std::filesystem::path& revisions, std::optional<std::size_t> initial_frame,
-                        void (*back)())
+                        void (*back)(), const char* back_label)
 {
   if (loading.valid()) throw std::runtime_error("Track review is still opening");
   const auto latest = LatestTrackReviewFile(revisions);
   OpenTrackReview(std::move(session), latest.empty() ? tracklets : latest, initial_frame);
   run_revisions = revisions;
   return_to_report = back;
+  return_label = back_label;
 }
 
 void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
@@ -581,6 +590,21 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
     }
     ImGui::EndDisabled();
     ImGui::SameLine();
+    const auto frame = track.observations[point_index].frame;
+    if (review->source.parent_path().filename() == "auto-labels" && review->session->frames[frame].dataset == "nuscenes") {
+      ImGui::BeginDisabled(draft);
+      if (ImGui::Button("Export training bundle")) {
+        try {
+          const auto revision = exported.empty() ? LatestTrackReviewFile(review->revision_root) : exported;
+          if (revision.empty()) throw std::runtime_error("Save a revision with approved boxes before exporting.");
+          OpenReviewedSceneExport(review->session, review->source.parent_path(), track.scene, revision,
+                                  frame, [] { show = true; });
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      ImGui::EndDisabled();
+      ImGui::SameLine();
+    }
   }
   const auto close = return_to_report ? (draft ? "Discard and return" : return_label) :
                                       (draft ? "Discard draft" : "Close");

@@ -14,6 +14,8 @@ struct TrackObservation {
   TrackEvidence evidence = TrackEvidence::Observed;
   std::string source_id;
   std::optional<std::array<std::size_t, 2>> anchors;
+  std::optional<double> model_score;
+  std::vector<std::string> camera_support;
 };
 
 struct ReviewTrack {
@@ -63,7 +65,7 @@ void OpenDatasetTrackObservation(std::shared_ptr<const PreparedSession> session,
                                  std::string id, std::size_t frame, void (*back)());
 void OpenRunTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                         const std::filesystem::path& revisions, std::optional<std::size_t> initial_frame,
-                        void (*back)());
+                        void (*back)(), const char* back_label = "Return to evaluation");
 void OpenTrackSwitchReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& tracklets,
                            const std::filesystem::path& revisions, TrackSwitchFocus focus, void (*back)());
 void ShowTrackReviewError(std::string message);

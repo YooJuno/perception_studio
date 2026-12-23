@@ -18,7 +18,12 @@ class ReviewedSceneDataset:
                 self.info.get("coverage")) != ("ReviewedSceneBundle", 1, "nuscenes", "reviewed_candidates"):
             raise ValueError("Expected a nuScenes reviewed scene bundle")
         self.detector = self._json(self.info["detector"])
-        if (self.detector["type"] != "NuScenesSceneDetection" or self.detector["scene"] != self.info["scene"]):
+        driving = self.detector["type"] == "DrivingPerception"
+        if (self.detector["type"] not in ("NuScenesSceneDetection", "DrivingPerception")
+                or self.detector["scene"] != self.info["scene"]
+                or (driving and (self.detector.get("schema_version") != 1 or self.detector.get("dataset") != "nuscenes"
+                                 or self.detector.get("camera_model") != self.detector.get("model")
+                                 or not self.info.get("track_revision")))):
             raise ValueError("Detector run does not match the exported scene")
         with self._file("frames.jsonl").open(encoding="utf-8") as stream:
             self.frames = [json.loads(line) for line in stream if line.strip()]
