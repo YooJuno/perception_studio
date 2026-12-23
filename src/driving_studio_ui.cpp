@@ -264,12 +264,9 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
     error = std::string("Opened with source calibration. ") + problem.what();
   }
   state.playing = false;
-  const bool mini = scene.split == "Mini train" || scene.split == "Mini validation";
-  state.model = state.preferred_model.value_or(mini ? DrivingCameraModel::AdaptiveMini : DrivingCameraModel::YoloX);
-  if (!SupportsDrivingModel(scene, state.model)) state.model = DrivingCameraModel::YoloX;
+  state.model = state.preferred_model.value_or(DrivingCameraModel::YoloX);
   state.replay.Select(calibrated, datasets.empty() ? fs::path{} : datasets.parent_path() / "driving-perception", state.model);
   state.road.Reset();
-  state.road.KoreanExample(scene.recording->frames.at(scene.frames.front()).dataset == "k-radar-frame");
   state.scene = std::move(calibrated);
   state.base_scene = scene;
   state.calibration.Reset(profile);
@@ -587,9 +584,16 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   ImGui::EndTable();
 }
 
+bool CanAnalyzePerception(const DrivingSceneData& scene)
+{
+  return scene.detector_ready == scene.frames.size() && scene.synchronized_frames > 0 &&
+         SupportsDrivingModel(scene, state.model);
+}
+
 void StartPerception()
 {
-  if (state.replay.Running() || state.evaluator.Running() || SettingUpModel()) return;
+  if (!state.scene || state.replay.Running() || state.evaluator.Running() || SettingUpModel() ||
+      !CanAnalyzePerception(*state.scene)) return;
   if (!ModelInstalled(state.model)) { SetUpModel(state.model, ModelSetupGoal::Analyze); return; }
   state.replay.Start(*state.scene);
   state.result.reset();
@@ -896,12 +900,6 @@ void DrawPedestrianLabelGaps(const fs::path& datasets)
   DrawPedestrianProposalActions(review, datasets);
 }
 
-bool CanAnalyzePerception(const DrivingSceneData& scene)
-{
-  return scene.detector_ready == scene.frames.size() && scene.synchronized_frames > 0 &&
-         SupportsDrivingModel(scene, state.model);
-}
-
 void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
 {
   ImGui::SetNextItemWidth(-FLT_MIN);
@@ -965,7 +963,9 @@ void DrawAnalysisPanel(const fs::path& datasets)
   ImGui::Checkbox("Analyze on play", &state.analyze_on_play);
   ImGui::SetItemTooltip("Start perception in the background when playback begins.");
   ImGui::EndDisabled();
-  if (!available)
+  if (!SupportsDrivingModel(scene, state.model))
+    ImGui::TextWrapped("This model cannot run on the current recording. Choose a compatible model to analyze it.");
+  else if (!available)
     ImGui::TextWrapped("Object analysis needs synchronized sensor captures and detector calibration.");
   if (state.replay.Count())
     ImGui::TextDisabled("%zu / %zu frames analyzed", state.replay.Count(), scene.frames.size());

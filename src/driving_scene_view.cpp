@@ -12,6 +12,7 @@
 #include <cctype>
 #include <cmath>
 #include <cstdio>
+#include <initializer_list>
 #include <string>
 
 namespace perception {
@@ -72,16 +73,37 @@ ImU32 Shaded(ImU32 color, float light)
   return ImGui::ColorConvertFloat4ToU32(value);
 }
 
-enum class Form { Car, Vehicle, Person, Cycle, Other };
+enum class Form { Car, Van, Truck, Bus, Trailer, Construction, Person, Cycle, Other };
 
-Form Shape(std::string label, double length)
+Form Shape(std::string label)
 {
   std::transform(label.begin(), label.end(), label.begin(), [](unsigned char c) { return char(std::tolower(c)); });
   if (label == "person" || label.find("pedestrian") != std::string::npos) return Form::Person;
   if (label.find("cycl") != std::string::npos || label.find("rider") != std::string::npos) return Form::Cycle;
-  if (label == "car" || label.find("regular_vehicle") != std::string::npos || label == "vehicle.car") return Form::Car;
-  if (length > 3. || label.find("vehicle") != std::string::npos || label.find("bus") != std::string::npos) return Form::Vehicle;
+  if (label.rfind("vehicle.", 0) == 0) label.erase(0, 8);
+  if (label == "car" || label == "regular_vehicle") return Form::Car;
+  if (label == "van" || label == "ambulance" || label == "emergency.ambulance") return Form::Van;
+  if (label == "trailer" || label == "vehicular_trailer") return Form::Trailer;
+  if (label == "construction" || label == "construction_vehicle") return Form::Construction;
+  if (label == "bus" || label.rfind("bus.", 0) == 0 || label == "articulated_bus" || label == "school_bus")
+    return Form::Bus;
+  if (label == "truck" || label == "box_truck" || label == "truck_cab" || label == "pickup_truck")
+    return Form::Truck;
   return Form::Other;
+}
+
+ImU32 ActorColor(Form form)
+{
+  switch (form) {
+    case Form::Person: return IM_COL32(238, 178, 117, 255);
+    case Form::Cycle: return IM_COL32(130, 208, 187, 255);
+    case Form::Van: return IM_COL32(176, 201, 219, 255);
+    case Form::Truck: return IM_COL32(187, 177, 165, 255);
+    case Form::Bus: return IM_COL32(137, 181, 216, 255);
+    case Form::Trailer: return IM_COL32(159, 172, 187, 255);
+    case Form::Construction: return IM_COL32(226, 166, 84, 255);
+    default: return IM_COL32(173, 188, 201, 255);
+  }
 }
 
 struct Actor {
@@ -102,12 +124,10 @@ std::optional<Actor> ToActor(const ReviewBox& box, const Matrix& ego, const Driv
       center.x() < -25. || center.x() > 80. || std::abs(center.y()) > 55. || std::abs(center.z()) > 18.) return {};
   const auto q = ReviewBoxOrientation(box);
   const Vec heading = ego.topLeftCorner<3, 3>() * (Eigen::Quaterniond(q[3], q[0], q[1], q[2]) * Vec::UnitX());
-  const auto form = Shape(box.label, size.x());
-  const auto color = form == Form::Person ? IM_COL32(238, 178, 117, 255) :
-      form == Form::Cycle ? IM_COL32(130, 208, 187, 255) : IM_COL32(173, 188, 201, 255);
+  const auto form = Shape(box.label);
   return Actor{center, size, std::atan2(heading.y(), heading.x()), form,
                prediction && (prediction->coasting || prediction->interpolated || prediction->backfilled)
-                  ? IM_COL32(104, 125, 147, 255) : color, &box, prediction};
+                  ? IM_COL32(104, 125, 147, 255) : ActorColor(form), &box, prediction};
 }
 
 std::array<Vec, 4> Ring(const Actor& actor, double rear, double front, double half_width, double height)
@@ -179,14 +199,15 @@ void Prism(std::vector<Face>& faces, const Perspective& view, const std::array<V
   }
 }
 
-void CarWheels(std::vector<Face>& faces, const Perspective& view, const Actor& actor, std::size_t index)
+void Wheels(std::vector<Face>& faces, const Perspective& view, const Actor& actor, std::size_t index,
+            std::initializer_list<double> axles)
 {
   const double c = std::cos(actor.yaw), s = std::sin(actor.yaw);
   const Vec forward(c, s, 0.), left(-s, c, 0.);
-  const double radius = std::min(.38, actor.size.z() * .21);
+  const double radius = std::min(actor.shape == Form::Car ? .38 : .46, actor.size.z() * .21);
   const double tire_width = std::min(.25, actor.size.y() * .16);
   constexpr int sides = 10;
-  for (double x : {-.30, .29}) for (double side : {-1., 1.}) {
+  for (double x : axles) for (double side : {-1., 1.}) {
     const Vec center = actor.center + x * actor.size.x() * forward +
                        side * (.47 * actor.size.y()) * left + Vec(0., 0., -.48 * actor.size.z() + radius);
     const Vec beam = side * tire_width * left;
@@ -210,13 +231,47 @@ void Mesh(std::vector<Face>& faces, const Perspective& view, const Actor& actor,
   const auto ring = [&](double back, double front, double half_width, double height) {
     return Ring(actor, length * back, length * front, width * half_width, height);
   };
+  const ImU32 glass = IM_COL32(69, 95, 111, 255);
   if (actor.shape == Form::Car) {
-    CarWheels(faces, view, actor, index);
+    Wheels(faces, view, actor, index, {-.30, .29});
     Prism(faces, view, ring(-.89, .91, .94, -.29), ring(-1., .99, 1., -.01), actor.color, index);
     Prism(faces, view, ring(-1., .99, 1., -.01), ring(-.94, .88, .94, .085), Shaded(actor.color, 1.05f), index);
     Prism(faces, view, ring(-.69, .57, .79, .085), ring(-.52, .23, .71, .48),
-          actor.box ? Shaded(actor.color, .96f) : IM_COL32(113, 245, 225, 255), index,
-          IM_COL32(69, 95, 111, 255));
+          actor.box ? Shaded(actor.color, .96f) : IM_COL32(113, 245, 225, 255), index, glass);
+    return;
+  }
+  if (actor.shape == Form::Van) {
+    Wheels(faces, view, actor, index, {-.31, .31});
+    Prism(faces, view, ring(-.98, .98, .95, -.28), ring(-1., 1., 1., .00), actor.color, index);
+    Prism(faces, view, ring(-.97, .77, .94, .00), ring(-.93, .49, .90, .43), actor.color, index);
+    const auto sill = ring(.742, .742, .85, .055), header = ring(.521, .521, .77, .392);
+    FaceAt(faces, view, {sill[3], sill[0], header[0], header[3]}, glass, index);
+    return;
+  }
+  if (actor.shape == Form::Truck || actor.shape == Form::Trailer) {
+    const bool truck = actor.shape == Form::Truck;
+    if (truck) Wheels(faces, view, actor, index, {-.34, .34});
+    else Wheels(faces, view, actor, index, {-.34, -.23});
+    Prism(faces, view, ring(-.98, .96, .88, -.36), ring(-1., 1., .93, -.22), Shaded(actor.color, .63f), index);
+    const double cargo_front = truck ? .34 : .96;
+    Prism(faces, view, ring(-1., cargo_front, 1., -.22), ring(-.98, cargo_front, .98, .50), actor.color, index);
+    if (truck) {
+      Prism(faces, view, ring(.40, 1., .96, -.26), ring(.42, .98, .96, .08), actor.color, index);
+      Prism(faces, view, ring(.43, .97, .91, .08), ring(.47, .84, .86, .37), actor.color, index, glass);
+    }
+    return;
+  }
+  if (actor.shape == Form::Bus) {
+    Wheels(faces, view, actor, index, {-.35, .34});
+    Prism(faces, view, ring(-.94, .94, .94, -.33), ring(-1., 1., 1., .05), actor.color, index);
+    Prism(faces, view, ring(-1., 1., 1., .05), ring(-.98, .96, .98, .40), actor.color, index, glass);
+    Prism(faces, view, ring(-.98, .96, .98, .40), ring(-.95, .92, .91, .50), actor.color, index);
+    return;
+  }
+  if (actor.shape == Form::Construction) {
+    Prism(faces, view, ring(-.95, .95, .96, -.48), ring(-1., .99, 1., -.19), Shaded(actor.color, .48f), index);
+    Prism(faces, view, ring(-.92, .85, .88, -.19), ring(-.90, .81, .87, .12), actor.color, index);
+    Prism(faces, view, ring(.13, .72, .66, .12), ring(.18, .66, .62, .50), actor.color, index, glass);
     return;
   }
   if (actor.shape == Form::Person) {

@@ -82,7 +82,6 @@ class DrivingRoadReview {
 public:
   void Reset();
   void Poll();
-  void KoreanExample(bool on) { korean_ = enabled_ = on; }
   void Pick(std::size_t id) { selected_ = id; }
   void UpdateFrame(const DrivingSceneData& scene, std::size_t cursor, std::string_view channel);
   void DrawAnalysis(const DrivingSceneData& scene, const std::filesystem::path& root,
