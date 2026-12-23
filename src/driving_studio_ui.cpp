@@ -67,6 +67,7 @@ struct PedestrianLabelGapReview {
   std::vector<DrivingPedestrianLabelGap> candidates;
   std::optional<std::size_t> selected;
   std::optional<DrivingPedestrianProposal> proposal;
+  std::optional<DrivingPedestrianClip> clip;
   std::string proposal_status;
   std::string error;
   bool scroll_to_selection{};
@@ -75,6 +76,7 @@ struct PedestrianLabelGapReview {
 struct PedestrianProposalJob {
   fs::path run, result;
   std::size_t index{};
+  bool clip{};
 };
 
 struct DrivingAlignmentReview {
@@ -217,6 +219,7 @@ void SetPosition(std::size_t cursor, std::string_view camera = {})
   state.sensors.FocusReference();
   state.pedestrian_labels.selected.reset();
   state.pedestrian_labels.proposal.reset();
+  state.pedestrian_labels.clip.reset();
   state.pedestrian_labels.proposal_status.clear();
   state.sensors.FocusPedestrianLabelGap();
   state.sensors.Select(FrameAt(cursor), camera);
@@ -705,50 +708,73 @@ void PollPedestrianProposal()
   try {
     review.proposal = ReadDrivingPedestrianProposal(job->result, *state.scene, state.model, job->index,
                                                    review.candidates.at(job->index));
-    if (review.proposal) state.sensors.ShowPedestrianProposal(review.proposal->box);
-    else review.proposal_status = "Insufficient LiDAR support for a 3D proposal.";
+    if (review.proposal) {
+      state.sensors.ShowPedestrianProposal(review.proposal->box);
+      if (job->clip) review.clip = ReadDrivingPedestrianClip(job->result, job->run, *state.scene, state.model,
+                                                           job->index, review.candidates);
+    } else review.proposal_status = "Insufficient LiDAR support for a 3D proposal.";
   } catch (const std::exception& problem) { review.proposal_status = problem.what(); }
 }
 
-void DrawPedestrianProposalActions(PedestrianLabelGapReview& review)
+void StartPedestrianProposal(PedestrianLabelGapReview& review, const DrivingPedestrianLabelGap& candidate,
+                             const fs::path& datasets, bool clip)
+{
+  const auto index = *review.selected;
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto output = review.run / "pedestrian-proposals" /
+      (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+  try {
+    fs::create_directories(output);
+    review.proposal_status.clear();
+    review.clip.reset();
+    if (!clip) {
+      state.sensors.FocusPedestrianLabelGap(&candidate);
+      review.proposal.reset();
+    }
+    std::vector<std::string> command{PythonExecutable().u8string(), "-u",
+        (ToolsDirectory() / "pedestrian_label_recovery.py").u8string(), state.scene->recording->manifest.u8string(),
+        "--run", review.run.u8string(), "--candidate", std::to_string(index), "--output", output.u8string(),
+        "--sweep-manifest", state.base_scene->recording->manifest.u8string()};
+    if (clip) command.insert(command.end(), {"--clip", "--appearance-model",
+        (datasets.parent_path() / "surround-tracking" / "osnet_x0_25_msmt17.onnx").u8string()});
+    state.pedestrian_proposer.StartCommand(command, output / "run.log");
+    state.proposal_job = PedestrianProposalJob{review.run, output / "proposal.json", index, clip};
+  } catch (const std::exception& problem) { review.proposal_status = problem.what(); }
+}
+
+void DrawPedestrianProposalActions(PedestrianLabelGapReview& review, const fs::path& datasets)
 {
   if (!review.selected || !state.base_scene || FrameAt(state.cursor).dataset != "nuscenes") return;
   const auto& candidate = review.candidates.at(*review.selected);
   if (state.cursor != candidate.position || state.sensors.Channel() != candidate.camera) return;
   ImGui::BeginDisabled(state.pedestrian_proposer.Running());
-  if (ImGui::SmallButton(state.pedestrian_proposer.Running() ? "Fitting 3D proposal…" : "Create 3D proposal")) {
-    const auto index = *review.selected;
-    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-    const auto output = review.run / "pedestrian-proposals" /
-        (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
-    try {
-      fs::create_directories(output);
-      state.sensors.FocusPedestrianLabelGap(&candidate);
-      review.proposal.reset();
-      review.proposal_status.clear();
-      state.pedestrian_proposer.StartCommand({PythonExecutable().u8string(), "-u",
-          (ToolsDirectory() / "pedestrian_label_recovery.py").u8string(), state.scene->recording->manifest.u8string(),
-          "--run", review.run.u8string(), "--candidate", std::to_string(index), "--output", output.u8string(),
-          "--sweep-manifest", state.base_scene->recording->manifest.u8string()}, output / "run.log");
-      state.proposal_job = PedestrianProposalJob{review.run, output / "proposal.json", index};
-    } catch (const std::exception& problem) { review.proposal_status = problem.what(); }
-  }
+  const bool fitting = state.pedestrian_proposer.Running() && state.proposal_job && !state.proposal_job->clip;
+  if (ImGui::SmallButton(fitting ? "Fitting 3D proposal…" : "Create 3D proposal"))
+    StartPedestrianProposal(review, candidate, datasets, false);
   ImGui::SetItemTooltip("Fit a draft box using this camera region and up to three preceding LiDAR sweeps.");
   ImGui::EndDisabled();
   if (!review.proposal_status.empty()) ImGui::TextWrapped("%s", review.proposal_status.c_str());
   if (!review.proposal) return;
   const auto& proposal = *review.proposal;
-  SameLineIfFits("Review proposal");
-  ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy());
-  if (ImGui::SmallButton("Review proposal")) {
+  SameLineIfFits("Build track clip");
+  ImGui::BeginDisabled(state.pedestrian_proposer.Running());
+  if (ImGui::SmallButton(state.pedestrian_proposer.Running() && !fitting ? "Linking captures…" : "Build track clip"))
+    StartPedestrianProposal(review, candidate, datasets, true);
+  ImGui::SetItemTooltip("Follow the selected pedestrian through calibrated captures about one second in each direction.");
+  ImGui::EndDisabled();
+  const auto* review_button = review.clip ? "Review clip" : "Review proposal";
+  SameLineIfFits(review_button);
+  ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy() || state.pedestrian_proposer.Running());
+  if (ImGui::SmallButton(review_button)) {
     state.playing = false;
     state.labels = std::async(std::launch::async, [run = review.run, source = *state.scene, model = state.model,
-                                                  candidate, proposal] {
+                                                  candidate, proposal, clip = review.clip] {
       const auto frame = source.frames.at(candidate.position);
       const auto tracklets = PrepareDrivingLabelCandidates(run, source, true);
-      const auto draft = PrepareDrivingPedestrianDraft(tracklets, source.recording->frames.at(frame), model,
-                                                       candidate, proposal);
-      return DrivingLabelReview{run, tracklets, source.recording, frame, TrackDraftFocus{draft, proposal.box.id}};
+      const auto draft = clip ? PrepareDrivingPedestrianClip(tracklets, *source.recording, model, proposal.box.id, *clip) :
+          PrepareDrivingPedestrianDraft(tracklets, source.recording->frames.at(frame), model, candidate, proposal);
+      return DrivingLabelReview{run, tracklets, source.recording, frame,
+                               TrackDraftFocus{draft, proposal.box.id, clip ? std::optional{clip->focus} : std::nullopt}};
     });
   }
   ImGui::EndDisabled();
@@ -760,9 +786,14 @@ void DrawPedestrianProposalActions(PedestrianLabelGapReview& review)
     SameLineIfFits("Motion 0.00 m/s");
     ImGui::TextDisabled("Motion %.2f m/s", *proposal.speed);
   }
+  if (review.clip) {
+    const auto& clip = review.clip->focus;
+    ImGui::TextDisabled("Clip · %zu proposed · %zu detected · %zu flagged", clip.proposed_frames.size(),
+                        clip.measured_frames.size(), clip.flags.size());
+  }
 }
 
-void DrawPedestrianLabelGaps()
+void DrawPedestrianLabelGaps(const fs::path& datasets)
 {
   auto& review = state.pedestrian_labels;
   const auto& run = state.replay.Directory();
@@ -850,7 +881,7 @@ void DrawPedestrianLabelGaps()
     }
   }
   ImGui::EndTable();
-  DrawPedestrianProposalActions(review);
+  DrawPedestrianProposalActions(review, datasets);
 }
 
 void DrawControls(const fs::path& datasets)
@@ -1955,7 +1986,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
               EndChild end;
               if (visible) {
                 DrawControls(datasets);
-                DrawPedestrianLabelGaps();
+                DrawPedestrianLabelGaps(datasets);
                 const auto& frame = FrameAt(state.cursor);
                 state.sensors.Draw(frame, state.result ? &*state.result : nullptr, state.selected,
                                    state.show_reference && state.reference ? &*state.reference : nullptr,

@@ -834,10 +834,10 @@ std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const fs::
   return result;
 }
 
-std::optional<DrivingPedestrianProposal> ReadDrivingPedestrianProposal(const fs::path& file, const DrivingSceneData& scene,
-    DrivingCameraModel model, std::size_t index, const DrivingPedestrianLabelGap& gap)
+namespace {
+void VerifyPedestrianProposal(const Json& result, const DrivingSceneData& scene, DrivingCameraModel model,
+                              std::size_t index, const DrivingPedestrianLabelGap& gap)
 {
-  const auto result = ReadFile(file, 64 * 1024);
   const auto& frame = scene.recording->frames.at(scene.frames.at(gap.position));
   if (result.at("type") != "DrivingPedestrianProposal" || result.at("schema_version") != 1 ||
       result.at("scene") != frame.scene || result.at("frame") != frame.token || !frame.timestamp_ns ||
@@ -845,7 +845,11 @@ std::optional<DrivingPedestrianProposal> ReadDrivingPedestrianProposal(const fs:
       result.at("candidate_index") != index || result.at("camera") != gap.camera || result.at("bounds") != gap.bounds ||
       result.at("manifest_sha256") != Fingerprint(scene.recording->manifest))
     throw std::runtime_error("The 3D proposal belongs to a different camera candidate.");
-  const auto& row = result.at("proposal");
+}
+
+std::optional<DrivingPedestrianProposal> DecodePedestrianProposal(const Json& row, std::size_t index,
+                                                                  const DrivingPedestrianLabelGap& gap)
+{
   if (row.is_null()) return {};
   ReviewBox box;
   box.id = "pedestrian-draft-" + std::to_string(index);
@@ -884,24 +888,152 @@ std::optional<DrivingPedestrianProposal> ReadDrivingPedestrianProposal(const fs:
   return DrivingPedestrianProposal{box, mode, returns, support.size(), iou, score, speed};
 }
 
+bool DirectLabelEvidence(const DrivingObject& object)
+{
+  return !(object.frustum || object.recovered || object.previous_sweep || object.vehicle_surface ||
+      object.sparse_probability || object.temporal_support || (object.stationary_relink && object.stationary_relink->weak_support));
+}
+
+std::size_t LabelReturnCount(const DrivingObject& object)
+{
+  return std::max({object.frustum_returns, object.detail_returns, object.rays ? object.rays->surface : 0});
+}
+
+Json MeasuredLabelObservation(const SessionFrame& frame, const DrivingObject& object, bool direct)
+{
+  const auto& box = object.box;
+  auto cameras = Json::array();
+  for (const auto& hit : object.evidence) cameras.push_back(hit.channel);
+  Json row{{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns}, {"timestamp_domain", frame.timestamp_domain},
+      {"class_name", box.label}, {"evidence", direct ? "observed" : "camera_assisted"},
+      {"source_track_id", object.joined_from.empty() ? box.id : object.joined_from},
+      {"confidence", object.confidence}, {"camera_support", std::move(cameras)},
+      {"box_lidar", {{"center_m", box.center}, {"size_m", box.size}, {"orientation_xyzw", ReviewBoxOrientation(box)}}}};
+  if (!direct) row["lidar_support"] = LabelReturnCount(object);
+  return row;
+}
+
+Json PedestrianObservation(const SessionFrame& frame, const DrivingPedestrianProposal& proposal,
+                           const std::vector<std::string>& cameras)
+{
+  const auto& box = proposal.box;
+  Json recovery{{"method", proposal.mode}, {"sweeps", proposal.sweeps}, {"reprojection_iou", proposal.reprojection_iou}};
+  if (proposal.speed) recovery["speed_mps"] = *proposal.speed;
+  return Json{{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns},
+      {"timestamp_domain", frame.timestamp_domain}, {"class_name", "pedestrian"}, {"evidence", "camera_assisted"},
+      {"confidence", proposal.score}, {"camera_support", cameras}, {"lidar_support", proposal.returns},
+      {"recovery", std::move(recovery)}, {"box_lidar", {{"center_m", box.center}, {"size_m", box.size},
+                                {"orientation_xyzw", ReviewBoxOrientation(box)}}}};
+}
+
+void WritePedestrianDraft(const fs::path& path, const fs::path& tracklets, std::string_view id, std::string_view scene,
+                          DrivingCameraModel model, Json observations)
+{
+  const Json track{{"scene", scene}, {"profile", DrivingCameraModelID(model)}, {"track_id", id},
+                   {"source", "driving_perception"}, {"observations", std::move(observations)}};
+  const auto content = track.dump() + '\n';
+  if (fs::file_size(tracklets) == 0) lidar_viewer::settings::AtomicWriteText(tracklets, content);
+  lidar_viewer::settings::AtomicWriteText(path, content);
+}
+}
+
+std::optional<DrivingPedestrianProposal> ReadDrivingPedestrianProposal(const fs::path& file, const DrivingSceneData& scene,
+    DrivingCameraModel model, std::size_t index, const DrivingPedestrianLabelGap& gap)
+{
+  const auto result = ReadFile(file, 64 * 1024);
+  VerifyPedestrianProposal(result, scene, model, index, gap);
+  return DecodePedestrianProposal(result.at("proposal"), index, gap);
+}
+
 fs::path PrepareDrivingPedestrianDraft(const fs::path& tracklets, const SessionFrame& frame, DrivingCameraModel model,
     const DrivingPedestrianLabelGap& gap, const DrivingPedestrianProposal& proposal)
 {
-  const auto& box = proposal.box;
-  const auto draft = tracklets.parent_path() / (box.id + ".jsonl");
-  if (IsFile(draft)) return draft;
-  Json recovery{{"method", proposal.mode}, {"sweeps", proposal.sweeps}, {"reprojection_iou", proposal.reprojection_iou}};
-  if (proposal.speed) recovery["speed_mps"] = *proposal.speed;
-  const Json observation{{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns},
-      {"timestamp_domain", frame.timestamp_domain}, {"class_name", "pedestrian"}, {"evidence", "camera_assisted"},
-      {"confidence", proposal.score}, {"camera_support", {gap.camera}}, {"lidar_support", proposal.returns},
-      {"recovery", std::move(recovery)}, {"box_lidar", {{"center_m", box.center}, {"size_m", box.size},
-                                {"orientation_xyzw", ReviewBoxOrientation(box)}}}};
-  const Json track{{"scene", frame.scene}, {"profile", DrivingCameraModelID(model)}, {"track_id", box.id},
-                   {"source", "driving_perception"}, {"observations", Json::array({observation})}};
-  const auto content = track.dump() + '\n';
-  if (fs::file_size(tracklets) == 0) lidar_viewer::settings::AtomicWriteText(tracklets, content);
-  lidar_viewer::settings::AtomicWriteText(draft, content);
+  const auto draft = tracklets.parent_path() / (proposal.box.id + ".jsonl");
+  if (!IsFile(draft)) WritePedestrianDraft(draft, tracklets, proposal.box.id, frame.scene, model,
+      Json::array({PedestrianObservation(frame, proposal, {gap.camera})}));
+  return draft;
+}
+
+DrivingPedestrianClip ReadDrivingPedestrianClip(const fs::path& file, const fs::path& run,
+    const DrivingSceneData& scene, DrivingCameraModel model, std::size_t index,
+    const std::vector<DrivingPedestrianLabelGap>& gaps)
+{
+  const auto result = ReadFile(file, 256 * 1024);
+  const auto& anchor_gap = gaps.at(index);
+  VerifyPedestrianProposal(result, scene, model, index, anchor_gap);
+  const auto& session = *scene.recording;
+  const auto anchor_time = *session.frames.at(scene.frames.at(anchor_gap.position)).timestamp_ns;
+  const auto& clip = result.at("clip");
+  const auto& rows = clip.at("frames");
+  if (!rows.is_array()) throw std::runtime_error("Invalid pedestrian clip.");
+  DrivingPedestrianClip decoded;
+  auto& focus = decoded.focus;
+  focus.appearance = clip.at("appearance").get<bool>();
+  focus.linked_id = clip.at("linked_track_id").get<std::string>();
+  std::size_t cursor{};
+  for (std::size_t position = 0; position < scene.frames.size(); ++position) {
+    const auto frame_index = scene.frames[position];
+    const auto& frame = session.frames.at(frame_index);
+    if (!frame.timestamp_ns || std::abs(*frame.timestamp_ns - anchor_time) > 1'050'000'000) continue;
+    const auto& row = rows.at(cursor++);
+    if (row.at("timestamp_ns") != *frame.timestamp_ns || row.at("frame") != frame.token)
+      throw std::runtime_error("The pedestrian clip references a different capture.");
+    if (position == anchor_gap.position &&
+        (row.at("candidate_index") != index || row.at("proposal") != result.at("proposal")))
+      throw std::runtime_error("The pedestrian clip lost its selected proposal.");
+    if (row.contains("proposal")) {
+      const auto observation_index = row.at("candidate_index").get<std::size_t>();
+      const auto& gap = gaps.at(observation_index);
+      const auto box = DecodePedestrianProposal(row.at("proposal"), observation_index, gap);
+      const auto cameras = row.at("cameras").get<std::vector<std::string>>();
+      const std::set unique(cameras.begin(), cameras.end());
+      if (gap.position != position || !box || !unique.count(gap.camera) || unique.size() != cameras.size() ||
+          std::any_of(cameras.begin(), cameras.end(), [&](const auto& channel) {
+            return std::none_of(gaps.begin(), gaps.end(), [&](const auto& candidate) {
+              return candidate.position == position && candidate.camera == channel;
+            });
+          })) throw std::runtime_error("A clip proposal has inconsistent camera evidence.");
+      focus.proposed_frames.push_back(frame_index);
+      decoded.boxes.push_back({frame_index, *box, cameras});
+    } else if (row.contains("track_id")) {
+      const auto observed = ReadResult(run, scene.scene, frame, frame_index);
+      const auto hit = std::find_if(observed.objects.begin(), observed.objects.end(), [&](const auto& object) {
+        return object.box.id == focus.linked_id && object.box.label == "pedestrian" && !object.coasting &&
+               !object.interpolated && !object.backfilled;
+      });
+      if (focus.linked_id.empty() || row.at("track_id") != focus.linked_id ||
+          hit == observed.objects.end()) throw std::runtime_error("The linked pedestrian observation is unavailable.");
+      if (!DirectLabelEvidence(*hit)) {
+        if (hit->evidence.empty() || LabelReturnCount(*hit) < 3)
+          throw std::runtime_error("The linked observation has insufficient camera and LiDAR evidence.");
+        decoded.existing_assisted.push_back(MeasuredLabelObservation(frame, *hit, false));
+      }
+      focus.measured_frames.push_back(frame_index);
+    } else {
+      const auto reason = row.at("reason").get<std::string>();
+      if (reason != "no_observation" && reason != "ambiguous_identity" &&
+          reason != "existing_weak_box" && reason != "conflicting_track_ids")
+        throw std::runtime_error("Invalid pedestrian clip review reason.");
+      focus.flags.push_back({frame_index, reason});
+    }
+  }
+  if (cursor != rows.size() || decoded.boxes.empty() || focus.linked_id.empty() != focus.measured_frames.empty())
+    throw std::runtime_error("The pedestrian clip does not cover the selected scans.");
+  return decoded;
+}
+
+fs::path PrepareDrivingPedestrianClip(const fs::path& tracklets, const PreparedSession& session, DrivingCameraModel model,
+                                     const std::string& id, const DrivingPedestrianClip& clip)
+{
+  const auto draft = tracklets.parent_path() / (id + "-clip.jsonl");
+  auto observations = Json::array();
+  for (const auto& box : clip.boxes) {
+    auto row = PedestrianObservation(session.frames.at(box.frame), box.proposal, box.cameras);
+    row["recovery"]["association"] = clip.focus.appearance ? "motion_and_appearance" : "motion";
+    observations.push_back(std::move(row));
+  }
+  for (const auto& row : clip.existing_assisted) observations.push_back(row);
+  WritePedestrianDraft(draft, tracklets, id, session.frames.at(clip.boxes.front().frame).scene, model, std::move(observations));
   return draft;
 }
 
@@ -928,21 +1060,9 @@ fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneDa
     const auto result = ReadResult(run, scene.scene, frame, index);
     for (const auto& object : result.objects) {
       if (object.coasting || object.interpolated || object.backfilled) continue;
-      const bool direct = !(object.frustum || object.recovered || object.previous_sweep || object.vehicle_surface ||
-          object.sparse_probability || object.temporal_support || (object.stationary_relink && object.stationary_relink->weak_support));
-      const auto support = std::max({object.frustum_returns, object.detail_returns, object.rays ? object.rays->surface : 0});
-      if (!direct && (object.box.label != "pedestrian" || object.evidence.empty() || support < 3)) continue;
-      const auto& box = object.box;
-      auto cameras = Json::array();
-      for (const auto& hit : object.evidence) cameras.push_back(hit.channel);
-      Json row{{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns}, {"timestamp_domain", frame.timestamp_domain},
-          {"class_name", box.label}, {"evidence", direct ? "observed" : "camera_assisted"},
-          {"source_track_id", object.joined_from.empty() ? box.id : object.joined_from},
-          {"confidence", object.confidence}, {"camera_support", std::move(cameras)},
-          {"box_lidar", {{"center_m", box.center}, {"size_m", box.size},
-                         {"orientation_xyzw", ReviewBoxOrientation(box)}}}};
-      if (!direct) row["lidar_support"] = support;
-      (direct ? tracks : assisted)[box.id].push_back(std::move(row));
+      const bool direct = DirectLabelEvidence(object);
+      if (!direct && (object.box.label != "pedestrian" || object.evidence.empty() || LabelReturnCount(object) < 3)) continue;
+      (direct ? tracks : assisted)[object.box.id].push_back(MeasuredLabelObservation(frame, object, direct));
     }
   }
   if (tracks.empty() && assisted.empty() && !allow_empty)

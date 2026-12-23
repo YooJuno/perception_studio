@@ -182,6 +182,9 @@ ReviewTrack ReadTrack(TrackReview& review, const FrameLookup& lookup, const Json
           if (!std::isfinite(meters_per_second) || meters_per_second < 0. || meters_per_second > 3.500001)
             throw std::runtime_error("Invalid recorded-sweep pedestrian speed.");
         }
+        if (const auto association = recovery->find("association"); association != recovery->end() &&
+            *association != "motion" && *association != "motion_and_appearance")
+          throw std::runtime_error("Invalid recorded pedestrian association.");
         sample.recovery = *recovery;
       }
     }
@@ -556,7 +559,11 @@ std::size_t ProposeTrackGaps(const TrackReview& review, ReviewTrack& track, doub
 std::size_t AddCameraAssistedTracks(TrackReview& review, const std::filesystem::path& source)
 {
   constexpr std::string_view draft_prefix = "pedestrian-draft-";
-  const auto stem = source.stem().u8string();
+  auto stem = source.stem().u8string();
+  constexpr std::string_view clip_suffix = "-clip";
+  if (stem.size() >= clip_suffix.size() &&
+      stem.compare(stem.size() - clip_suffix.size(), clip_suffix.size(), clip_suffix) == 0)
+    stem.resize(stem.size() - clip_suffix.size());
   const bool draft = source.extension() == ".jsonl" && stem.size() > draft_prefix.size() &&
       stem.compare(0, draft_prefix.size(), draft_prefix) == 0 &&
       stem.find_first_not_of("0123456789", draft_prefix.size()) == std::string::npos;
@@ -591,6 +598,67 @@ std::size_t AddCameraAssistedTracks(TrackReview& review, const std::filesystem::
     }
   }
   return added;
+}
+
+TrackClipAttachment AttachPedestrianClip(TrackReview& review, std::string_view source_id, const TrackClipFocus& clip)
+{
+  const auto& linked_id = clip.linked_id;
+  if (linked_id.empty()) return TrackClipAttachment::Unlinked;
+  const auto matches = [](const ReviewTrack& track, std::string_view id) {
+    return track.id == id || std::find(track.source_ids.begin(), track.source_ids.end(), id) != track.source_ids.end();
+  };
+  const auto source = std::find_if(review.tracks.begin(), review.tracks.end(),
+                                   [&](const auto& track) { return matches(track, source_id); });
+  if (source == review.tracks.end() || source->label != "pedestrian") return TrackClipAttachment::Unlinked;
+  if (matches(*source, linked_id)) return TrackClipAttachment::AlreadyLinked;
+  if (source->id != source_id) return TrackClipAttachment::Unlinked;
+  const auto same_recording = [&](const auto& track) {
+    return track.scene == source->scene && track.profile == source->profile && matches(track, linked_id);
+  };
+  const auto target = std::find_if(review.tracks.begin(), review.tracks.end(), same_recording);
+  if (target == review.tracks.end()) {
+    if (!std::all_of(clip.measured_frames.begin(), clip.measured_frames.end(), [&](auto frame) {
+          return std::any_of(source->observations.begin(), source->observations.end(),
+                             [&](const auto& row) { return row.frame == frame; });
+        })) return TrackClipAttachment::Unlinked;
+    source->id = linked_id;
+    for (auto& row : source->observations) row.box.id = linked_id;
+    return TrackClipAttachment::Attached;
+  }
+  if (std::any_of(std::next(target), review.tracks.end(), same_recording) || !CanJoinTracks(*target, *source))
+    return TrackClipAttachment::Unlinked;
+  std::set<std::size_t> duplicates;
+  for (const auto& row : source->observations) {
+    const auto at = std::lower_bound(target->observations.begin(), target->observations.end(), row.frame,
+                                     [](const auto& point, auto frame) { return point.frame < frame; });
+    if (at == target->observations.end() || at->frame != row.frame) continue;
+    if (row.box.state != ReviewBox::State::Pending || row.source_id != at->source_id ||
+        !std::binary_search(clip.measured_frames.begin(), clip.measured_frames.end(), row.frame))
+      return TrackClipAttachment::Unlinked;
+    duplicates.insert(row.frame);
+  }
+  source->observations.erase(std::remove_if(source->observations.begin(), source->observations.end(),
+      [&](const auto& row) { return duplicates.count(row.frame); }), source->observations.end());
+  JoinTracks(review, std::size_t(target - review.tracks.begin()), std::size_t(source - review.tracks.begin()));
+  return TrackClipAttachment::Attached;
+}
+
+std::size_t AcceptPedestrianClip(ReviewTrack& track, std::string_view source_id, const TrackClipFocus& clip)
+{
+  const bool linked = !clip.linked_id.empty() &&
+      (track.id == clip.linked_id || std::find(track.source_ids.begin(), track.source_ids.end(), clip.linked_id) != track.source_ids.end());
+  std::size_t count{};
+  for (auto& row : track.observations) {
+    if (row.box.state != ReviewBox::State::Pending || !ValidReviewBox(row.box)) continue;
+    const bool proposed = row.source_id == source_id && row.evidence == TrackEvidence::CameraAssisted &&
+        std::binary_search(clip.proposed_frames.begin(), clip.proposed_frames.end(), row.frame);
+    const bool measured = linked && (row.evidence == TrackEvidence::Observed || row.evidence == TrackEvidence::CameraAssisted) &&
+        std::binary_search(clip.measured_frames.begin(), clip.measured_frames.end(), row.frame);
+    if (!proposed && !measured) continue;
+    row.box.state = ReviewBox::State::Accepted;
+    ++count;
+  }
+  return count;
 }
 
 std::filesystem::path ExportTrackReview(const TrackReview& review)

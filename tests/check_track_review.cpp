@@ -186,6 +186,41 @@ int main(int argc, char** argv)
         "Processing must preserve predictions without approving or publishing a review");
   auto review = ReadTrackReview(session, source);
   Check(review.tracks.size() == 3, "Both fragments and the overlapping track are required");
+  {
+    TrackReview clips;
+    auto detected = review.tracks.front();
+    detected.id = "walker";
+    detected.source_ids = {detected.id};
+    detected.label = "pedestrian";
+    auto proposed = detected;
+    proposed.id = "pedestrian-draft-4";
+    proposed.source_ids = {proposed.id};
+    detected.observations[1].box.state = ReviewBox::State::Rejected;
+    proposed.observations.erase(proposed.observations.begin());
+    proposed.observations[0].source_id = detected.observations[1].source_id;
+    proposed.observations[0].evidence = TrackEvidence::CameraAssisted;
+    proposed.observations[0].box.state = ReviewBox::State::Pending;
+    proposed.observations[1].frame = 3;
+    proposed.observations[1].source_id = proposed.id;
+    proposed.observations[1].evidence = TrackEvidence::CameraAssisted;
+    clips.tracks = {detected, proposed};
+    const TrackClipFocus focus{"walker", {3}, {1}, {{2, "no_observation"}}, true};
+    Check(AttachPedestrianClip(clips, proposed.id, focus) == TrackClipAttachment::Attached &&
+          clips.tracks.size() == 1, "A clip should keep the existing pedestrian ID");
+    Check(AttachPedestrianClip(clips, proposed.id, focus) == TrackClipAttachment::AlreadyLinked,
+          "Reopening a clip should keep the selected ID");
+    auto& joined = clips.tracks.front();
+    Check(AcceptPedestrianClip(joined, proposed.id, focus) == 1 &&
+          ByFrame(joined, 0).box.state == ReviewBox::State::Pending &&
+          ByFrame(joined, 1).box.state == ReviewBox::State::Rejected &&
+          ByFrame(joined, 2).box.state == ReviewBox::State::Pending &&
+          ByFrame(joined, 3).box.state == ReviewBox::State::Accepted,
+          "Accept pending clip boxes while keeping existing decisions and other frames");
+    proposed.observations[0].source_id = "different";
+    clips.tracks = {detected, proposed};
+    Check(AttachPedestrianClip(clips, proposed.id, focus) == TrackClipAttachment::Unlinked &&
+          clips.tracks.size() == 2, "A conflict with a different source needs review");
+  }
   const auto observed_path = BuildWorldTrackPath(review,review.tracks[0]);
   const auto local_speed = WorldTrackSpeedAt(observed_path,1);
   Check(observed_path.points.size() == 2 && std::abs(observed_path.traveled_m - 2.) < 1e-9 &&

@@ -318,7 +318,8 @@ def check_track_bundle(executable, *, driving=False):
         if driving:
             assisted = {**observation(1, "accepted", "camera_assisted"), "class_name": "pedestrian",
                         "camera_support": ["CAM_FRONT"], "lidar_support": 8,
-                        "recovery": {"method": "subject_aligned", "sweeps": 3, "reprojection_iou": .71, "speed_mps": 1.1}}
+                        "recovery": {"method": "subject_aligned", "sweeps": 3, "reprojection_iou": .71,
+                                     "speed_mps": 1.1, "association": "motion_and_appearance"}}
             tracks.append({**track, "track_id": "9", "observations": [assisted]})
         write_json(revision, {"type": "ReviewedTracklets", "schema_version": 1, "version": 1,
                               "recording": str(recording / "frames.jsonl"), "source_tracklets": str(source),

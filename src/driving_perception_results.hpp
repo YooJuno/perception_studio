@@ -3,6 +3,7 @@
 #include "driving_data_catalog.hpp"
 #include "driving_track_history.hpp"
 #include "fusion_results.hpp"
+#include "track_review.hpp"
 
 #include <lidar_viewer/training_job.hpp>
 
@@ -223,12 +224,29 @@ struct DrivingPedestrianProposal {
   std::optional<double> speed;
 };
 
+struct DrivingPedestrianClipBox {
+  std::size_t frame{};
+  DrivingPedestrianProposal proposal;
+  std::vector<std::string> cameras;
+};
+
+struct DrivingPedestrianClip {
+  TrackClipFocus focus;
+  std::vector<DrivingPedestrianClipBox> boxes;
+  std::vector<nlohmann::json> existing_assisted;
+};
+
 std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const std::filesystem::path& run,
                                                                      const DrivingSceneData& scene);
 std::optional<DrivingPedestrianProposal> ReadDrivingPedestrianProposal(const std::filesystem::path& file,
     const DrivingSceneData& scene, DrivingCameraModel model, std::size_t index, const DrivingPedestrianLabelGap& gap);
 std::filesystem::path PrepareDrivingPedestrianDraft(const std::filesystem::path& tracklets, const SessionFrame& frame,
     DrivingCameraModel model, const DrivingPedestrianLabelGap& gap, const DrivingPedestrianProposal& proposal);
+DrivingPedestrianClip ReadDrivingPedestrianClip(const std::filesystem::path& file, const std::filesystem::path& run,
+    const DrivingSceneData& scene, DrivingCameraModel model, std::size_t index,
+    const std::vector<DrivingPedestrianLabelGap>& gaps);
+std::filesystem::path PrepareDrivingPedestrianClip(const std::filesystem::path& tracklets, const PreparedSession& session,
+    DrivingCameraModel model, const std::string& id, const DrivingPedestrianClip& clip);
 std::filesystem::path PrepareDrivingLabelCandidates(const std::filesystem::path& run, const DrivingSceneData& scene,
                                                    bool allow_empty = false);
 

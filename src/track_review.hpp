@@ -47,9 +47,23 @@ struct TrackReviewLocation {
   std::size_t track{}, observation{};
 };
 
+struct TrackClipFlag {
+  std::size_t frame{};
+  std::string reason;
+};
+
+struct TrackClipFocus {
+  std::string linked_id;
+  std::vector<std::size_t> proposed_frames, measured_frames;
+  std::vector<TrackClipFlag> flags;
+  bool appearance{};
+};
+enum class TrackClipAttachment { Unlinked, AlreadyLinked, Attached };
+
 struct TrackDraftFocus {
   std::filesystem::path tracklets;
   std::string id;
+  std::optional<TrackClipFocus> clip;
 };
 
 TrackReview ReadTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path);
@@ -64,6 +78,8 @@ bool CanJoinTracks(const ReviewTrack& first, const ReviewTrack& second);
 void JoinTracks(TrackReview& review, std::size_t target, std::size_t fragment);
 std::size_t ProposeTrackGaps(const TrackReview& review, ReviewTrack& track, double max_gap_s);
 std::size_t AddCameraAssistedTracks(TrackReview& review, const std::filesystem::path& source);
+TrackClipAttachment AttachPedestrianClip(TrackReview& review, std::string_view source_id, const TrackClipFocus& clip);
+std::size_t AcceptPedestrianClip(ReviewTrack& track, std::string_view source_id, const TrackClipFocus& clip);
 std::filesystem::path ExportTrackReview(const TrackReview& review);
 std::filesystem::path SnapshotUnreviewedTracks(std::shared_ptr<const PreparedSession> session,
     const std::filesystem::path& source, const std::filesystem::path& runs);

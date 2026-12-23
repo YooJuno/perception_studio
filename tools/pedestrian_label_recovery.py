@@ -150,7 +150,17 @@ def scene_inputs(manifest, run):
     return report, index, frames
 
 
-def proposal_inputs(run, frame, capture, candidate):
+def measured_pedestrians(run, frame):
+    saved = json.loads((run / "frames" / f'{frame["index"]}.json').read_text(encoding="utf-8"))
+    if (saved.get("type") != "DrivingPerceptionFrame" or saved.get("schema_version") != 1 or
+            saved["scene"] != frame["scene"] or saved["frame"] != frame["frame"] or
+            saved["timestamp_ns"] != frame["timestamp_ns"] or saved["frame_index"] != frame["index"]):
+        raise ValueError("The 3D analysis does not match the selected capture.")
+    return [b for b in saved["objects"] if b["class_name"] == "pedestrian" and not
+            (b.get("coasting") or b.get("interpolated") or b.get("backfilled"))]
+
+
+def proposal_inputs(run, frame, capture, candidate, measured=None):
     camera = next((c for c in frame["cameras"] if c["camera_id"] == candidate["camera"]), None)
     if (capture["frame"] != frame["frame"] or capture["timestamp_ns"] != frame["timestamp_ns"] or
             camera is None or camera["timestamp_ns"] != candidate["camera_timestamp_ns"]):
@@ -160,17 +170,12 @@ def proposal_inputs(run, frame, capture, candidate):
             np.any(bounds[2:] > camera["image_size"]) or np.any(bounds[2:] <= bounds[:2]) or
             not CAMERA_SCORE <= candidate["score"] <= 1.):
         raise ValueError("The candidate does not fit the calibrated camera image.")
-    saved = json.loads((run / "frames" / f'{frame["index"]}.json').read_text(encoding="utf-8"))
-    if (saved.get("type") != "DrivingPerceptionFrame" or saved.get("schema_version") != 1 or
-            saved["scene"] != frame["scene"] or saved["frame"] != frame["frame"] or
-            saved["timestamp_ns"] != frame["timestamp_ns"] or saved["frame_index"] != frame["index"]):
-        raise ValueError("The 3D analysis does not match the selected capture.")
-    measured = [b for b in saved["objects"] if b["class_name"] == "pedestrian" and not
-                (b.get("coasting") or b.get("interpolated") or b.get("backfilled"))]
+    if measured is None:
+        measured = measured_pedestrians(run, frame)
     return camera, dict(class_name="pedestrian", bbox_xyxy=bounds.tolist(), confidence=candidate["score"]), measured
 
 
-def draft(manifest, run, selected, output, sweep_manifest=None):
+def draft(manifest, run, selected, output, sweep_manifest=None, *, clip=False, appearance_model=None):
     report, index, frames = scene_inputs(manifest, run)
     cases = [(row, case) for row in index["rows"] for case in row["detections"]]
     if not 0 <= selected < len(cases):
@@ -181,13 +186,20 @@ def draft(manifest, run, selected, output, sweep_manifest=None):
         raise ValueError("The candidate frame is outside the recording scene.")
     frame = frames[position]
     camera, detection, measured = proposal_inputs(run, frame, capture, candidate)
-    history = preceding_sweeps(sweep_manifest or manifest, frames, count=3, max_age_ns=220_000_000)[position]
-    _, _, box = proposals(frame, prepare_sweeps(frame, history), camera, detection, measured)
+    histories = preceding_sweeps(sweep_manifest or manifest, frames, count=3, max_age_ns=220_000_000)
+    _, _, box = proposals(frame, prepare_sweeps(frame, histories[position]), camera, detection, measured)
+    result = dict(type="DrivingPedestrianProposal", schema_version=1, scene=frame["scene"], frame=frame["frame"],
+                  timestamp_ns=frame["timestamp_ns"], manifest_sha256=report["manifest_sha256"],
+                  camera_model=report["camera_model"], candidate_index=selected, camera=candidate["camera"],
+                  bounds=candidate["bounds"], proposal=box)
+    if clip and box is not None:
+        if __package__:
+            from .pedestrian_track_clip import build_clip
+        else:
+            from pedestrian_track_clip import build_clip
+        result["clip"] = build_clip(run, frames, histories, cases, position, selected, box, appearance_model)
     output.mkdir(parents=True, exist_ok=True)
-    atomic_json(output / "proposal.json", dict(type="DrivingPedestrianProposal", schema_version=1,
-                scene=frame["scene"], frame=frame["frame"], timestamp_ns=frame["timestamp_ns"],
-                manifest_sha256=report["manifest_sha256"], camera_model=report["camera_model"],
-                candidate_index=selected, camera=candidate["camera"], bounds=candidate["bounds"], proposal=box))
+    atomic_json(output / "proposal.json", result)
 
 
 def main():
@@ -197,9 +209,12 @@ def main():
     parser.add_argument("--candidate", type=int, required=True)
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--sweep-manifest", type=Path)
+    parser.add_argument("--clip", action="store_true")
+    parser.add_argument("--appearance-model", type=Path)
     args = parser.parse_args()
     try:
-        draft(args.manifest, args.run, args.candidate, args.output, args.sweep_manifest)
+        draft(args.manifest, args.run, args.candidate, args.output, args.sweep_manifest,
+              clip=args.clip, appearance_model=args.appearance_model)
     except (OSError, ValueError, KeyError, TypeError) as error:
         parser.exit(1, f"3D pedestrian proposal: {error}\n")
 

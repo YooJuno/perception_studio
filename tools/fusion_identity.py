@@ -27,6 +27,15 @@ BATCH = 16
 MEMORY_NS = 5_000_000_000
 
 
+def installed_model(path):
+    if path is None or not path.is_file() or path.stat().st_size != MODEL_SIZE:
+        return None
+    data = path.read_bytes()
+    if sha256(data).hexdigest() != SHA256:
+        return None
+    return cv2.dnn.readNetFromONNX(np.frombuffer(data, np.uint8))
+
+
 def load_model(cache):
     """Called under the same installation lock as the detector weights."""
     path = cache / MODEL

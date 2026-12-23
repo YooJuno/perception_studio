@@ -30,6 +30,7 @@ std::optional<std::size_t> fragment;
 std::optional<std::size_t> requested_frame;
 std::optional<std::string> requested_dataset_track;
 std::optional<TrackDraftFocus> requested_draft;
+std::optional<std::size_t> clip_preview;
 std::optional<std::size_t> displayed_scan;
 std::optional<WorldTrackPath> world_path;
 std::vector<ImVec2> scan_points;
@@ -71,6 +72,7 @@ ImU32 EvidenceColor(TrackEvidence evidence)
 
 void SelectTrack(std::size_t index)
 {
+  clip_preview.reset();
   track_index = index;
   point_index = 0;
   frame_slider = 1;
@@ -256,11 +258,12 @@ void LoadSelectedScan(std::size_t index)
   }
 }
 
-void DrawScan(const TrackObservation& point)
+void DrawScan(const TrackObservation& point, std::optional<std::size_t> preview = {})
 {
-  if (displayed_scan != point.frame) {
+  const auto frame = preview.value_or(point.frame);
+  if (displayed_scan != frame) {
     try {
-      LoadSelectedScan(point.frame);
+      LoadSelectedScan(frame);
     } catch (const std::exception& problem) {
       error = problem.what();
     }
@@ -274,10 +277,13 @@ void DrawScan(const TrackObservation& point)
   }
   const ImVec2 end{origin.x + size.x, origin.y + size.y};
   const auto& box = point.box;
+  Eigen::Vector3d center = Eigen::Map<const Eigen::Vector3d>(box.center.data());
+  if (preview && review->scan_poses.at(frame) && review->scan_poses.at(point.frame))
+    center = review->scan_poses[frame]->inverse() * (*review->scan_poses[point.frame] * center);
   const float scale = std::min(size.x, size.y) * zoom / 26.f;
   const auto screen = [&](double x, double y) {
-    return ImVec2{origin.x + size.x / 2.f - float(y - box.center[1]) * scale,
-                  origin.y + size.y / 2.f - float(x - box.center[0]) * scale};
+    return ImVec2{origin.x + size.x / 2.f - float(y - center.y()) * scale,
+                  origin.y + size.y / 2.f - float(x - center.x()) * scale};
   };
   auto* draw = ImGui::GetWindowDrawList();
   draw->AddRectFilled(origin, end, IM_COL32(12, 19, 27, 255), 6);
@@ -287,18 +293,19 @@ void DrawScan(const TrackObservation& point)
     if (pixel.x < origin.x || pixel.x >= end.x || pixel.y < origin.y || pixel.y >= end.y) continue;
     draw->AddRectFilled(pixel, {pixel.x + 1.4f, pixel.y + 1.4f}, IM_COL32(158, 174, 190, 140));
   }
-  const auto q = ReviewBoxOrientation(box);
-  const Eigen::Quaterniond orientation(q[3], q[0], q[1], q[2]);
-  const Eigen::Map<const Eigen::Vector3d> center(box.center.data());
-  const auto to_screen = [&](double x, double y) {
-    const Eigen::Vector3d p = center + orientation * Eigen::Vector3d(x, y, 0.);
-    return screen(p.x(), p.y());
-  };
-  const double x = box.size[0] / 2., y = box.size[1] / 2.;
-  const ImVec2 corners[]{to_screen(-x,-y), to_screen(-x,y), to_screen(x,y), to_screen(x,-y)};
-  const auto color = EvidenceColor(point.evidence);
-  draw->AddPolyline(corners, 4, color, ImDrawFlags_Closed, 2.0f);
-  draw->AddLine(to_screen(0., 0.), to_screen(x, 0.), color, 2.0f);
+  const auto color = preview ? kInterpolated : EvidenceColor(point.evidence);
+  if (!preview) {
+    const auto q = ReviewBoxOrientation(box);
+    const Eigen::Quaterniond orientation(q[3], q[0], q[1], q[2]);
+    const auto to_screen = [&](double x, double y) {
+      const Eigen::Vector3d p = center + orientation * Eigen::Vector3d(x, y, 0.);
+      return screen(p.x(), p.y());
+    };
+    const double x = box.size[0] / 2., y = box.size[1] / 2.;
+    const ImVec2 corners[]{to_screen(-x,-y), to_screen(-x,y), to_screen(x,y), to_screen(x,-y)};
+    draw->AddPolyline(corners, 4, color, ImDrawFlags_Closed, 2.0f);
+    draw->AddLine(to_screen(0., 0.), to_screen(x, 0.), color, 2.0f);
+  }
   draw->AddText({origin.x + 9, origin.y + 7}, color, "LiDAR top view");
   draw->PopClipRect();
 }
@@ -309,6 +316,7 @@ void DrawObservationTable(const ReviewTrack& track)
   ImGui::SetNextItemWidth(-58.f);
   ImGui::SliderInt("Scan", &frame_slider, 1, static_cast<int>(points.size()), "%d", ImGuiSliderFlags_AlwaysClamp);
   if (ImGui::IsItemDeactivatedAfterEdit()) {
+    clip_preview.reset();
     point_index = static_cast<std::size_t>(frame_slider - 1);
     scroll_to_observation = true;
   }
@@ -329,6 +337,7 @@ void DrawObservationTable(const ReviewTrack& track)
       const auto frame = std::to_string(row.frame + 1);
       if (ImGui::Selectable(frame.c_str(), point_index == static_cast<std::size_t>(index),
                             ImGuiSelectableFlags_SpanAllColumns)) {
+        clip_preview.reset();
         point_index = static_cast<std::size_t>(index);
         frame_slider = index + 1;
       }
@@ -438,6 +447,46 @@ void DrawDecision(ReviewTrack& track)
     draft = true;
   }
 }
+
+const char* ClipFlagLabel(const TrackClipFlag& flag)
+{
+  if (flag.reason == "ambiguous_identity") return "Competing pedestrian matches";
+  if (flag.reason == "conflicting_track_ids") return "Different existing track IDs";
+  if (flag.reason == "existing_weak_box") return "Limited LiDAR support";
+  return "No linked observation";
+}
+
+void DrawClipControls(ReviewTrack& track, const TrackDraftFocus& focus)
+{
+  const auto& clip = *focus.clip;
+  ImGui::TextDisabled("Clip · %zu proposed · %zu detected · %s", clip.proposed_frames.size(),
+                      clip.measured_frames.size(), clip.appearance ? "Motion + appearance" : "Motion");
+  if (!clip.flags.empty()) {
+    ImGui::SameLine();
+    const auto label = clip_preview ? "Frame " + std::to_string(clip.flags[*clip_preview].frame + 1) :
+        std::to_string(clip.flags.size()) + (clip.flags.size() == 1 ? " flagged frame" : " flagged frames");
+    ImGui::SetNextItemWidth(172.f);
+    if (ImGui::BeginCombo("##ClipFlags", label.c_str())) {
+      if (ImGui::Selectable("Show selected box", !clip_preview)) clip_preview.reset();
+      for (std::size_t index = 0; index < clip.flags.size(); ++index) {
+        const auto& flag = clip.flags[index];
+        const auto text = std::to_string(flag.frame + 1) + " · " + ClipFlagLabel(flag);
+        if (ImGui::Selectable(text.c_str(), index == clip_preview)) clip_preview = index;
+      }
+      ImGui::EndCombo();
+    }
+  }
+  ImGui::SameLine();
+  if (ImGui::SmallButton("Accept clip boxes")) {
+    const auto accepted = AcceptPedestrianClip(track, focus.id, clip);
+    if (accepted) {
+      draft = true;
+      world_path.reset();
+    }
+    status = accepted ? std::to_string(accepted) + " clip boxes accepted." : "No pending clip boxes.";
+  }
+  ImGui::SetItemTooltip("Accept pending boxes in this clip. Flagged captures have no editable clip box.");
+}
 }
 
 void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::filesystem::path& path,
@@ -455,6 +504,7 @@ void OpenTrackReview(std::shared_ptr<const PreparedSession> session, const std::
   requested_frame = initial_frame;
   requested_dataset_track.reset();
   requested_draft.reset();
+  clip_preview.reset();
   switch_focus.reset();
   run_revisions.clear();
   return_to_report = nullptr;
@@ -500,6 +550,7 @@ void ShowTrackReviewError(std::string message)
   switch_focus.reset();
   requested_dataset_track.reset();
   requested_draft.reset();
+  clip_preview.reset();
   run_revisions.clear();
   return_to_report = nullptr;
   exported.clear();
@@ -522,6 +573,11 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
       if (!run_revisions.empty()) review->revision_root = run_revisions;
       if (requested_draft && requested_frame) {
         draft = AddCameraAssistedTracks(*review, requested_draft->tracklets) > 0;
+        if (const auto& clip = requested_draft->clip; clip && !clip->linked_id.empty()) {
+          const auto attached = AttachPedestrianClip(*review, requested_draft->id, *clip);
+          draft |= attached == TrackClipAttachment::Attached;
+          if (attached == TrackClipAttachment::Unlinked) status = "Check the existing track before joining this clip.";
+        }
         const auto track = std::find_if(review->tracks.begin(), review->tracks.end(), [&](const auto& row) {
           return row.id == requested_draft->id || std::find(row.source_ids.begin(), row.source_ids.end(),
                                                           requested_draft->id) != row.source_ids.end();
@@ -580,6 +636,10 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
       DrawJoin();
     }
     auto& track = review->tracks[track_index];
+    const auto* clip = requested_draft && requested_draft->clip &&
+        (track.id == requested_draft->id || std::find(track.source_ids.begin(), track.source_ids.end(),
+                                                    requested_draft->id) != track.source_ids.end()) ? &*requested_draft : nullptr;
+    if (clip) DrawClipControls(track, *clip);
     ImGui::SetNextItemWidth(108.f);
     ImGui::InputDouble("Max gap (s)", &max_gap_s, .1, 0., "%.2f");
     ImGui::SameLine();
@@ -606,13 +666,20 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
       ImGui::TableSetupColumn("Scan", ImGuiTableColumnFlags_WidthStretch, 2.f);
       ImGui::TableSetupColumn("Observations", ImGuiTableColumnFlags_WidthStretch, 1.2f);
       ImGui::TableNextColumn();
-      DrawTrackView(track,trajectory_exports);
       const auto& point = track.observations[point_index];
-      ImGui::Text("Session frame %zu · %s · %s", point.frame + 1,
-                  EvidenceLabel(point.evidence, track), DecisionLabel(point.box.state));
+      if (clip && clip_preview) {
+        const auto& flag = clip->clip->flags.at(*clip_preview);
+        DrawScan(point, flag.frame);
+        ImGui::Text("Session frame %zu · %s", flag.frame + 1, ClipFlagLabel(flag));
+      } else {
+        DrawTrackView(track,trajectory_exports);
+        const auto& current = track.observations[point_index];
+        ImGui::Text("Session frame %zu · %s · %s", current.frame + 1,
+                    EvidenceLabel(current.evidence, track), DecisionLabel(current.box.state));
+      }
       ImGui::TableNextColumn();
       DrawObservationTable(track);
-      DrawDecision(track);
+      if (!clip || !clip_preview) DrawDecision(track);
       ImGui::EndTable();
     }
     if (review->missing_boxes) ImGui::TextDisabled("%zu source rows have no 3D box geometry.", review->missing_boxes);
