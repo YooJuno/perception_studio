@@ -16,7 +16,7 @@ if __package__:
     from .fusion_scores import load_weights, rescore, WEIGHTS
     from .fusion_tracker import FusionTracker, mini_policy, transform_box
     from .fusion_visibility import SweepVisibility
-    from . import fusion_stationary, fusion_vehicle_links, fusion_vehicle_surface
+    from . import fusion_stationary, fusion_vehicle_links, fusion_vehicle_signature, fusion_vehicle_surface
     from .perception_data import rotation_xyzw
 else:
     import fusion_gaps
@@ -36,6 +36,7 @@ else:
     from fusion_visibility import SweepVisibility
     import fusion_stationary
     import fusion_vehicle_links
+    import fusion_vehicle_signature
     import fusion_vehicle_surface
     from perception_data import rotation_xyzw
 
@@ -54,6 +55,7 @@ class AdaptiveSceneTracker:
         self.tracker = FusionTracker(mini_policy(pedestrian_motion=offline and two_sweeps,
                                                 vehicle_appearance=vehicle_appearance,
                                                 vehicle_projected_appearance=vehicle_appearance and stationary_recovery,
+                                                vehicle_shape_recovery=vehicle_appearance and stationary_recovery,
                                                 clip_pedestrian_bearings=not offline,
                                                 vehicle_elevation=not offline,
                                                 stationary_vehicle_recovery=stationary_recovery,
@@ -79,6 +81,8 @@ class AdaptiveSceneTracker:
             self.provenance.update(fusion_vehicle_links.provenance())
         if self.tracker.policy.vehicle_projected_appearance:
             self.provenance["vehicle_projected_appearance"] = True
+        if self.tracker.policy.vehicle_shape_recovery:
+            self.provenance.update(fusion_vehicle_signature.provenance())
         if self.tracker.policy.vehicle_surface_update:
             self.provenance.update(fusion_vehicle_surface.provenance())
         if self.tracker.policy.vehicle_surface_motion:

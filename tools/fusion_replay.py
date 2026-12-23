@@ -25,7 +25,7 @@ if __package__:
     from .sensor_fault_ab import fault_frame, read_scene, regression_case, validate_fault
     from .surround_observations import detect_frames
     from .fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
-    from . import fusion_vehicle_links, fusion_vehicle_surface
+    from . import fusion_vehicle_links, fusion_vehicle_signature, fusion_vehicle_surface
     from .perception_data import validate_scene
     from .processing_queue import write_json
     from .research_results import scene_payload
@@ -54,6 +54,7 @@ else:
     from surround_observations import detect_frames
     from fusion_tracker import FusionTracker, TrackerPolicy, mini_policy, transform_box
     import fusion_vehicle_links
+    import fusion_vehicle_signature
     import fusion_vehicle_surface
     from perception_data import validate_scene
     from processing_queue import write_json
@@ -300,7 +301,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
             # The replay p95 measures fusion and tracking, excluding scan decoding.
             if policy.vehicle_surface_motion and mode != "lidar":
                 points, point_offsets = scan_points(frame, with_timing=True)
-            elif (needs_visibility or needs_surface or needs_hold or (projects and tracker.vehicle_memory.tracks) or
+            elif (needs_visibility or needs_surface or needs_hold or policy.vehicle_shape_recovery or
+                  (projects and tracker.vehicle_memory.tracks) or
                   (recovery and cameras and mode != "confirmed")):
                 points = scan_points(frame)
         start = perf_counter_ns()
@@ -396,6 +398,8 @@ def replay(frames, truth, streams, weights, settings, mode, policy=TrackerPolicy
         refinement["single_hit_vehicle_links"] = tracker.single_hit_vehicle_links
     if policy.vehicle_projected_appearance:
         refinement["vehicle_projected_links"] = tracker.vehicle_memory.projected_recovered
+    if policy.vehicle_shape_recovery:
+        refinement["vehicle_shape_links"] = tracker.vehicle_shapes.recovered
     if policy.stationary_vehicle_weak_return:
         refinement["weak_stationary_links"] = sum("weak_support" in box.get("stationary_relink", {})
                                                    for row in output for box in row["tracks"])
@@ -566,6 +570,7 @@ def tracker_settings(args):
         stationary_recovery = native_causal and not getattr(args, "previous_sweep", False)
         return preset, mini_policy(pedestrian_motion=motion, vehicle_appearance=preset == "mini-vehicle",
                                    vehicle_projected_appearance=preset == "mini-vehicle" and stationary_recovery,
+                                   vehicle_shape_recovery=preset == "mini-vehicle" and stationary_recovery,
                                    clip_pedestrian_bearings=native_causal, vehicle_elevation=native_causal,
                                    stationary_vehicle_recovery=stationary_recovery,
                                    stationary_vehicle_consensus=stationary_recovery,
@@ -675,6 +680,8 @@ def run(args):
         provenance.update(fusion_vehicle_links.provenance())
     if policy.vehicle_projected_appearance:
         provenance["vehicle_projected_appearance"] = True
+    if policy.vehicle_shape_recovery:
+        provenance.update(fusion_vehicle_signature.provenance())
     if policy.stationary_vehicle_recovery:
         provenance["stationary_vehicle_sha256"] = fusion_stationary.fingerprint()
     if policy.vehicle_surface_update:
@@ -743,7 +750,8 @@ def run(args):
         if manifest.read_bytes() != content:
             raise ValueError("Recording changed during replay")
         reported_policy = asdict(policy)
-        for feature in ("vehicle_appearance", "vehicle_projected_appearance", "clip_pedestrian_bearings", "vehicle_elevation",
+        for feature in ("vehicle_appearance", "vehicle_projected_appearance", "vehicle_shape_recovery",
+                        "clip_pedestrian_bearings", "vehicle_elevation",
                         "stationary_vehicle_recovery", "stationary_vehicle_consensus", "stationary_vehicle_occluded_return",
                         "stationary_vehicle_time_history", "stationary_vehicle_ownership_guard",
                         "stationary_vehicle_partial_support", "stationary_vehicle_weak_return",

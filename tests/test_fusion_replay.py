@@ -144,8 +144,11 @@ class FusionReplayTests(unittest.TestCase):
         self.assertTrue(tuned.vehicle_surface_motion)
         self.assertTrue(tuned.single_hit_vehicle_hold)
         self.assertFalse(tuned.vehicle_projected_appearance)
+        self.assertFalse(tuned.vehicle_shape_recovery)
         args.tracker_preset = "mini-vehicle"
         self.assertTrue(replay.tracker_settings(args)[1].vehicle_projected_appearance)
+        self.assertTrue(replay.tracker_settings(args)[1].vehicle_shape_recovery)
+        self.assertTrue(replay.tracker_settings(args)[1].vehicle_shape_recovery)
         args.tracker_preset = "mini-offline"
         self.assertFalse(replay.tracker_settings(args)[1].clip_pedestrian_bearings)
         self.assertFalse(replay.tracker_settings(args)[1].vehicle_elevation)
@@ -728,6 +731,39 @@ class FusionReplayTests(unittest.TestCase):
                         self.assertEqual(link["projected_crop"]["returns"], 12)
                         self.assertFalse(current.get("camera_evidence"))
                     self.assertEqual(tracker.vehicle_memory.projected_recovered, int(case == "visible"))
+
+    def test_lidar_body_reidentification_checks_shape_age_and_competing_cars(self):
+        length, height = np.meshgrid(np.linspace(-1.85, 1.85, 22), [.12, .27, .43])
+        body = np.column_stack((length.ravel(), np.full(length.size, .76), height.ravel()))
+        old = car(12.)
+        rotated = dict(car(12.16), orientation_xyzw=[0., 0., 1., 0.])
+        opposite = body * [1., -1., 1.]
+        policy = replay.mini_policy(vehicle_appearance=True, vehicle_shape_recovery=True)
+        for case in ("opposite side", "lower roof", "ambiguous", "long gap without camera", "long gap with camera"):
+            with self.subTest(case=case):
+                tracker = FusionTracker(policy)
+                prior = {"car": {"CAM_FRONT": Crop(Path("reference.png"), (20., 20., 80., 60.), (100, 80))}}
+                for stamp in (0, 500_000_000):
+                    previous, = tracker.scan(stamp, [old], np.eye(4), points=body + old["center"],
+                                              vehicle_views=prior if case == "long gap with camera" else None)[0]
+                points = opposite + rotated["center"]
+                boxes = [rotated]
+                if case == "lower roof":
+                    points = points - [0., 0., .36]
+                if case == "ambiguous":
+                    boxes = [dict(rotated, id="left", center=[12.16, -1.65, .7]),
+                             dict(rotated, id="right", center=[12.16, 1.65, .7])]
+                    points = np.vstack([opposite + box["center"] for box in boxes])
+                stamp = 4_600_000_000 if case.startswith("long gap") else 2_650_000_000
+                restored, _ = tracker.scan(stamp, boxes, np.eye(4), points=points)
+                kept = case in ("opposite side", "long gap with camera")
+                self.assertEqual(any(row["id"] == previous["id"] for row in restored), kept)
+                self.assertEqual(tracker.vehicle_shapes.recovered, int(kept))
+                if kept:
+                    link = restored[0]["vehicle_shape_relink"]
+                    self.assertEqual(link["camera_history"], case == "long gap with camera")
+                    self.assertGreaterEqual(link["pairs"], 14)
+                    self.assertLess(link["roof_error_m"], .01)
 
     def test_camera_score_requires_visibility(self):
         weights = np.zeros(len(FEATURES))

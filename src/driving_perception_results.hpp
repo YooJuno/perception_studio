@@ -115,6 +115,12 @@ struct DrivingVehicleRelink {
   std::optional<DrivingProjectedVehicleCrop> projected_crop;
 };
 
+struct DrivingVehicleShapeRelink {
+  double gap{}, residual{}, span{}, roof_error{};
+  std::size_t pairs{};
+  bool camera_history{};
+};
+
 struct DrivingRelinkHeight {
   double shift{};
   std::size_t shared_returns{};
@@ -153,6 +159,7 @@ struct DrivingObject {
   std::optional<DrivingVehicleShape> vehicle_shape;
   std::optional<DrivingVehicleMotion> vehicle_motion;
   std::optional<DrivingVehicleRelink> vehicle_relink;
+  std::optional<DrivingVehicleShapeRelink> vehicle_shape_relink;
   std::optional<DrivingStationaryRelink> stationary_relink;
   std::optional<DrivingVehicleSurface> vehicle_surface;
   std::optional<DrivingOcclusionConfidence> occlusion_confidence;

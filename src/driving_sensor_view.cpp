@@ -57,7 +57,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
-  if (object.vehicle_relink) return "ID recovered";
+  if (object.vehicle_relink || object.vehicle_shape_relink) return "ID recovered";
   if (object.vehicle_surface) return "Range update";
   if (object.detail_link) return "Rejoined";
   if (object.detail_extension) return "Extended";
@@ -1211,6 +1211,14 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       } else {
         ImGui::SetItemTooltip("%s · new LiDAR box %.2f m from the predicted position", link.channel.c_str(), link.residual);
       }
+    }
+    if (object.vehicle_shape_relink) {
+      const auto& link = *object.vehicle_shape_relink;
+      ImGui::TextDisabled("ID recovered  ·  LiDAR shape  ·  %.1f s gap", link.gap);
+      ImGui::SetItemTooltip("%zu matched returns across %.2f m. Roof profile differs by %.0f cm.\n"
+                            "New LiDAR box %.2f m from the predicted position.\n%s",
+                            link.pairs, link.span, link.roof_error * 100., link.residual,
+                            link.camera_history ? "Earlier camera observation available" : "LiDAR history");
     }
     if (object.vehicle_surface) {
       const auto& surface = *object.vehicle_surface;
