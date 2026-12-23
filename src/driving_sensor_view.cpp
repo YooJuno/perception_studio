@@ -1502,9 +1502,16 @@ void DrivingSensorView::DrawLayoutControls()
   ImGui::SetNextItemWidth(145.f);
   ImGui::Combo("##PanelLayout", &layout_, "Split view\0Camera only\0Top view only\0Scene 3D\0");
   ImGui::SetItemTooltip("Change the view without moving the playback cursor. Scene 3D shows objects and road geometry around the ego vehicle.");
-  SameLineIfFits("Details");
-  ImGui::Checkbox("Details", &details_);
-  ImGui::SetItemTooltip("Show reference labels, filtered tracks, timing and projection controls");
+}
+
+void DrivingSensorView::DrawDetailControls()
+{
+  ImGui::Checkbox("Sensor details", &details_);
+  ImGui::SetItemTooltip("Show projection controls, timing and filtered-track evidence in the sensor views.");
+  if (layout_ == 0) {
+    ImGui::Checkbox("Keep object list open", &keep_object_list_);
+    ImGui::SetItemTooltip("In split view the object list also opens when you select an object.");
+  }
 }
 
 void DrivingSensorView::FocusReference(std::string_view id)
@@ -1589,7 +1596,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     ImGui::EndChild();
     ImGui::SameLine();
     ImGui::BeginGroup();
-    const bool objects = prediction && area.y > 260.f;
+    const bool objects = prediction && area.y > 260.f && (keep_object_list_ || !selected.empty() || detail_index_);
     // Keep room for the selection and several rows without resizing on every click.
     const float map_height = area.y * (details_ ? .48f : .58f);
     ImGui::BeginChild("##DrivingTop", {0.f, objects ? map_height : 0.f}, ImGuiChildFlags_Borders);

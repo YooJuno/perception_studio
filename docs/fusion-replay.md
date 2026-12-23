@@ -180,7 +180,7 @@ jq '.stationary_vehicle_recovery = true' "$work/baseline.json" > "$work/candidat
 
 #### LiDAR 가림 근거를 반영한 재연결
 
-LiDAR 실측 공백이 1.5–2.5초이고 새 검출이 마지막 실측과 잘 맞으면, 정차 구간의 대표 박스에서 벗어난 검출도 비교한다. 현재 스캔에서 대표 박스 앞에 반사점이 있고 뒤쪽으로 통과한 빔이 거의 없어야 한다. 복귀 박스 자체에도 LiDAR 반사점이 필요하다. 주변의 다른 실측 트랙이나 둘 이상의 후보와 충돌하면 새 연결을 만들지 않는다. 해당 차량을 **Driving → Perception**에서 선택하면 **Details**에 `LiDAR occlusion`과 공백 길이가 표시된다.
+LiDAR 실측 공백이 1.5–2.5초이고 새 검출이 마지막 실측과 잘 맞으면, 정차 구간의 대표 박스에서 벗어난 검출도 비교한다. 현재 스캔에서 대표 박스 앞에 반사점이 있고 뒤쪽으로 통과한 빔이 거의 없어야 한다. 복귀 박스 자체에도 LiDAR 반사점이 필요하다. 주변의 다른 실측 트랙이나 둘 이상의 후보와 충돌하면 새 연결을 만들지 않는다. **Driving → Perception → View options → Sensor details**를 켜고 차량을 선택하면 `LiDAR occlusion`과 공백 길이를 확인할 수 있다.
 
 `scene-0103`의 차량 `#53`은 22번 이후 2.0초 동안 실측이 끊겼고 26번에서 기존 ID를 회복했다. 같은 카메라·LiDAR 검출로 평가한 두 Mini 검증 장면의 실제 가림 구간 19개에서 승용차 ID 유지는 14 → 15건, 새 ID는 3 → 2건이었다. 미복구는 2건이었다. 공식 `mini_val` 정상 재생의 전체 ID 변경은 30 → 29건이었고 mAP는 15.94%였다. 20~27번 LiDAR 누락의 공식 ID 변경은 37건으로 같았다.
 
@@ -246,7 +246,7 @@ jq '.vehicle_surface_update = false' "$work/candidate.json" > "$work/baseline.js
 
 - nuScenes 단일 스캔의 발사 열 순서와 20 Hz 회전 주기로 반사 시각을 추정한다. 녹화의 점에는 센서 차량의 운동이 이미 보정되어 있다. 추적 차량의 운동만 적용해 반사점이 카메라 노출 시점과 LiDAR 스캔 종료 시점에 각각 어디에 있었는지 계산한다. [nuScenes 스캔 형식](https://nvidia.github.io/ncore/conversions/nuscenes/nuscenes.html)
 - 추정 속도가 6–26 m/s인 승용차에서 직전 직접 LiDAR 관측의 표면을 기준으로 쓴다. 현재 카메라 검출 내부로 투영되는 반사점 중 두 방향 최근접 대응이 일치하는 점을 고른다. 가림·통과 반사, 관측 방향 변화, 좁은 대응 범위를 검사한 뒤 거리 잔차의 중앙값으로 수평 위치를 갱신한다. 해당 관측에서 속도와 높이는 유지한다.
-- **Driving → Perception**에서 `Details`를 열고 차량을 선택한다. `LiDAR range`에 마우스를 올리면 대응점 수, 거리 잔차와 추정 반사 시각을 볼 수 있다. 스캔 종료 시점 기준 시차는 재생 결과에 `camera_age_ms`, `point_age_ms`로 저장된다.
+- **Driving → Perception → View options → Sensor details**를 켜고 차량을 선택한다. `LiDAR range`에 마우스를 올리면 대응점 수, 거리 잔차와 추정 반사 시각을 볼 수 있다. 스캔 종료 시점 기준 시차는 재생 결과에 `camera_age_ms`, `point_age_ms`로 저장된다.
 
 | `scene-1077` · 차량 `track-4` | 추정 속도 | 대응점 | 수평 위치 오차 |
 | --- | ---: | ---: | ---: |
@@ -352,7 +352,7 @@ LiDAR 연관은 클래스와 거리 게이트를 둘러싼 범위로 후보를 �
 
 카메라 가장자리에서 보행자 박스가 잘리면 잘린 축의 영상 중심을 위치 갱신에서 제외한다. 현재 프레임까지 쓰는 Mini 추적은 예측 박스와 검출 박스가 모두 영상 안에 들어온 축의 관측을 사용한다. 다섯 씬의 같은 검출로 비교했을 때 `scene-0916`의 정상 재생과 LiDAR 누락 재생에서 보행자 ID 변경이 각각 11건에서 9건으로 줄었다. 나머지 네 씬의 ID 변경은 같았다. `scene-0916` 보행자 IDF1은 정상 재생에서 64.21% → 64.64%, LiDAR 누락 재생에서 64.52% → 64.19%였다.
 
-**Vehicle re-ID (Mini)**는 가림 뒤 나타난 차량의 ID를 다시 찾는 실험 옵션이다. **Driving → Perception**의 **Vehicle re-ID (Mini)** 또는 **Sensor fault A/B**의 **Mini + vehicle re-ID**에서 켠다. CLI에서는 장애 평가 시 `--tracker-preset mini-vehicle`, 일반 주행 비교 시 `--model adaptive_mini --model adaptive_vehicle_mini`를 쓴다.
+**Vehicle re-ID (Mini)**는 가림 뒤 나타난 차량의 ID를 다시 찾는 실험 옵션이다. **Perception → Analysis**의 모델 목록에서 **Vehicle re-ID (Mini)**를 고른다. 센서 장애 분석에서는 **Review tools → Sensor fault A/B → Mini + vehicle re-ID**를 고른다. CLI에서는 장애 평가 시 `--tracker-preset mini-vehicle`, 일반 주행 비교 시 `--model adaptive_mini --model adaptive_vehicle_mini`를 쓴다.
 
 - 기존 운동 기반 연결 뒤 남은 실측 차량 박스에만 적용한다. 1.1–4.8초 동안 LiDAR 관측이 끊긴 트랙 중 위치·높이·크기·방향이 맞는 후보를 확인한다.
 - 같은 카메라의 영상 관측에서 차량 중앙부 HSV 히스토그램을 비교한다. 가려지거나 잘린 박스는 특징을 모으지 않는다. 유사도가 0.85 이상이고 양쪽 차순위보다 0.07 이상 높아야 연결한다. 장애로 제외된 카메라의 영상은 사용하지 않는다. 이미지 조각과 특징은 결과 파일에 저장하지 않는다.

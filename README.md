@@ -7,8 +7,7 @@
 | 작업 | 앱에서 열기 |
 | --- | --- |
 | 카메라·LiDAR 3D 검출과 모델 비교 | **Driving → Perception / Evaluation** |
-| 센서 누락·지연·보정 오차 A/B와 실패 프레임 | **Driving → Perception → Sensor fault A/B** |
-| 누락된 보행자 3D 박스 생성·트랙 승인·학습 데이터 내보내기 | **Driving → Perception → Missing 3D pedestrians** |
+| 센서 장애 A/B, 누락된 보행자, 자동 라벨 검수 | **Driving → Perception → Review tools** |
 | 점군 재생, LiDAR·IMU 매핑, 궤적 비교 | **Sensors / Mapping** |
 
 nuScenes Mini 10개 씬의 404프레임에서 YOLOX-s 카메라 검출로 CenterPoint의 약한 3D 후보를 확인했습니다. 정답과 대응한 검출은 **2,882 → 3,574건**, 오검출은 **441 → 485건**이었습니다. 같은 클래스의 수평 중심 거리 2 m 기준으로 비교했습니다. [장면별 결과](docs/experiments/nuscenes-camera-lidar-recovery.json)

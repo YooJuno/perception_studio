@@ -83,11 +83,16 @@ public:
   void Poll();
   void KoreanExample(bool on) { korean_ = enabled_ = on; }
   void Pick(std::size_t id) { selected_ = id; }
-  std::optional<std::size_t> Controls(const DrivingSceneData& scene, const std::filesystem::path& root,
-                                      std::size_t cursor, std::string_view channel, bool details);
+  void UpdateFrame(const DrivingSceneData& scene, std::size_t cursor, std::string_view channel);
+  void DrawAnalysis(const DrivingSceneData& scene, const std::filesystem::path& root,
+                    std::size_t cursor, std::string_view channel);
+  void DrawOverlays(std::string_view channel);
+  std::optional<std::size_t> DrawReview(const DrivingSceneData& scene, std::size_t cursor,
+                                        std::string_view channel, bool details);
   const RoadObservation* Layer() const;
 
 private:
+  bool MatchesCamera(std::string_view channel) const;
   void Start(const DrivingSceneData& scene, const std::filesystem::path& root, std::size_t index, std::string_view channel);
   void Load(const SessionFrame& frame, std::size_t index);
   lidar_viewer::TrainingJob worker_;

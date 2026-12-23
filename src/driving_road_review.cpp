@@ -346,6 +346,7 @@ void DrivingRoadReview::Start(const DrivingSceneData& scene, const fs::path& roo
       "--read-text", "--cache", (root / "driving-inference").u8string(), "--download-models"};
   if (korean_) args.emplace_back("--korean");
   worker_.StartCommand(args, folder / "run.log");
+  enabled_ = true;
   analyzed_korean_ = korean_;
   folder_ = folder;
   channel_ = channel;
@@ -408,21 +409,37 @@ const RoadObservation* DrivingRoadReview::Layer() const
   return enabled_ && loaded_ && layer_.available ? &layer_ : nullptr;
 }
 
-std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& scene, const fs::path& root,
-                                                        std::size_t cursor, std::string_view channel, bool details)
+bool DrivingRoadReview::MatchesCamera(std::string_view channel) const
 {
-  SameLineIfFits("Road layers");
-  ImGui::Checkbox("Road layers", &enabled_);
-  ImGui::SetItemTooltip("Show lane markings, traffic light colors and sign candidates for the selected camera.");
-  if (!enabled_) { selected_ = 0; return {}; }
+  return !folder_.empty() && channel_ == channel && korean_ == analyzed_korean_;
+}
+
+void DrivingRoadReview::UpdateFrame(const DrivingSceneData& scene, std::size_t cursor, std::string_view channel)
+{
+  if (!enabled_ || !MatchesCamera(channel)) {
+    selected_ = 0;
+    loaded_.reset();
+    layer_ = {};
+    return;
+  }
   const auto index = scene.frames.at(cursor);
-  const auto& frame = scene.recording->frames.at(index);
-  SameLineIfFits("한국 도로");
+  Load(scene.recording->frames.at(index), index);
+  if (selected_ && std::none_of(layer_.objects.begin(), layer_.objects.end(), [&](const RoadObject& object) {
+        return object.track.id == selected_ && (object.Signal() ? signals_ : signs_);
+      })) selected_ = 0;
+  layer_.selected = selected_;
+  layer_.show_paint = paint_;
+  layer_.show_signals = signals_;
+  layer_.show_signs = signs_;
+}
+
+void DrivingRoadReview::DrawAnalysis(const DrivingSceneData& scene, const fs::path& root, std::size_t cursor,
+                                     std::string_view channel)
+{
   ImGui::BeginDisabled(worker_.Running());
   ImGui::Checkbox("한국 도로", &korean_);
   ImGui::SetItemTooltip("가로형 신호등과 한글 표지판을 분석합니다. 변경 후 다시 분석하세요.");
   ImGui::EndDisabled();
-  const bool same = !folder_.empty() && channel_ == channel && korean_ == analyzed_korean_;
   const auto models = root / "road-models";
   const bool setup = !fs::is_regular_file(models / "lane.onnx") || !fs::is_regular_file(models / "road.onnx") ||
                      !fs::is_regular_file(models / "lamp.onnx") || !fs::is_regular_file(models / "text.onnx") ||
@@ -430,36 +447,32 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
                      !fs::is_regular_file(models / (korean_ ? "ko_alphabet.yml" : "alphabet.yml"));
   if (worker_.Running()) {
     if (ImGui::Button("Stop road review")) worker_.Cancel();
-    ImGui::SameLine();
-    ImGui::TextDisabled("%s · %s", channel_.c_str(), status_.c_str());
   } else {
     ImGui::BeginDisabled(channel.empty() || !scene.synchronized_frames);
-    if (ImGui::Button(setup ? (korean_ ? "모델 설치 및 분석 (최대 82 MB)" : "Get models & analyze (up to 76 MB)") : same ? "Rerun road review" : "Analyze road"))
-      Start(scene, root, index, channel);
+    const char* action = setup ? (korean_ ? "모델 설치 및 분석" : "Get models & analyze") :
+                         MatchesCamera(channel) ? "Rerun road analysis" : "Analyze road";
+    if (ImGui::Button(action)) Start(scene, root, scene.frames.at(cursor), channel);
     ImGui::SetItemTooltip("Analyze this camera across the recording, starting here. Paint is available on forward views.\n"
-                          "Missing model weights are downloaded on first use. No sensor files leave this computer.");
+                          "Missing model weights are downloaded on first use (up to %d MB). No sensor files leave this computer.",
+                          korean_ ? 82 : 76);
     ImGui::EndDisabled();
     if (channel.empty()) {
       SameLineIfFits("Choose a calibrated camera");
       ImGui::TextDisabled("Choose a calibrated camera");
     }
   }
-  if (!same) {
-    selected_ = 0;
-    loaded_.reset();
-    layer_ = {};
-    return {};
-  }
-  Load(frame, index);
-  if (!worker_.Running() && status_ != "Road review complete" && !status_.empty())
+  if ((worker_.Running() || MatchesCamera(channel)) && !status_.empty())
     ImGui::TextWrapped("%s", status_.c_str());
-  if (loaded_ && !layer_.available)
-    ImGui::TextDisabled("No synchronized camera for this LiDAR scan.");
-  if (layer_.forward) {
-    SameLineIfFits("Lane paint");
-    ImGui::Checkbox("Lane paint", &paint_);
-    ImGui::SetItemTooltip("Blue outlines are camera predictions. Bright points are near road height.\nLines join observed groups on either side. The offset is measured 10 m ahead.");
-  }
+}
+
+void DrivingRoadReview::DrawOverlays(std::string_view channel)
+{
+  if (!MatchesCamera(channel)) return;
+  if (ImGui::Checkbox("Road layers", &enabled_) && !enabled_) selected_ = 0;
+  ImGui::SetItemTooltip("Show lane markings, signals and signs from road analysis for this camera.");
+  if (!enabled_) return;
+  ImGui::Checkbox("Lane paint", &paint_);
+  ImGui::SetItemTooltip("Camera markings and the LiDAR returns near road height.");
   SameLineIfFits("Signals");
   ImGui::Checkbox("Signals", &signals_);
   ImGui::SetItemTooltip(korean_ ? "가로형은 빛의 위치와 색만 표시합니다. 화살표 방향은 판정하지 않습니다." :
@@ -468,7 +481,19 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
   ImGui::Checkbox("Signs", &signs_);
   ImGui::SetItemTooltip(korean_ ? "같은 표지판에서 한글 문구가 3회 이상 일치할 때 표시합니다." :
                         "English text appears after the full reading agrees in at least three views.\n"
-                        "Open Details to inspect candidates excluded by ground returns.");
+                        "Open View options to show sensor details and inspect excluded candidates.");
+}
+
+std::optional<std::size_t> DrivingRoadReview::DrawReview(const DrivingSceneData& scene, std::size_t cursor,
+                                                         std::string_view channel, bool details)
+{
+  if (!MatchesCamera(channel)) {
+    ImGui::TextDisabled("Analyze this camera to find road observations.");
+    return {};
+  }
+  const auto index = scene.frames.at(cursor);
+  if (loaded_ && !layer_.available)
+    ImGui::TextDisabled("No synchronized camera for this LiDAR scan.");
   if (signs_) for (const auto& item : layer_.objects) {
     if (item.paired_text.empty()) continue;
     std::string label = "좌우 일치";
@@ -477,9 +502,6 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
     ImGui::TextUnformatted(label.c_str());
     ImGui::SetItemTooltip("같은 장면을 두 카메라에서 판독한 결과입니다. 시간에 따른 추적과 구분됩니다.");
   }
-  layer_.show_paint = paint_;
-  layer_.show_signals = signals_;
-  layer_.show_signs = signs_;
   std::optional<std::size_t> jump;
   const auto next = [&](const char* label, const std::vector<std::size_t>& rows, bool& show) {
     if (rows.empty()) return;
@@ -565,8 +587,7 @@ std::optional<std::size_t> DrivingRoadReview::Controls(const DrivingSceneData& s
       }
     }
   }
-  layer_.selected = selected_;
-  if (jump) { loaded_.reset(); layer_ = {}; }
+  if (jump) enabled_ = true;
   if (loaded_ && layer_.available && !selected_) {
     std::size_t returns = 0, lights = 0, ranged = 0;
     for (const auto& marking : layer_.paint) returns += marking.returns;

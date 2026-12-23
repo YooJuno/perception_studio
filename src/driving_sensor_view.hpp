@@ -27,6 +27,7 @@ public:
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
   void DrawLayoutControls();
+  void DrawDetailControls();
   bool IsScene3D() const { return layout_ == SceneLayout; }
   std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
   bool Details() const { return details_; }
@@ -39,7 +40,7 @@ private:
   std::size_t road_pick_{};
   int layout_{};
   DrivingSceneView scene_view_;
-  bool details_{};
+  bool details_{}, keep_object_list_{};
   struct PrefetchedFrame {
     const SessionFrame* frame;
     const SessionCamera* camera;
