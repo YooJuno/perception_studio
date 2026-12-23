@@ -406,10 +406,10 @@ void DrawVelocityReview(const Json& totals)
   if (!totals.contains("normal") || !totals.at("normal").contains("velocity_error_mps")) return;
   if (!ImGui::TreeNode("Velocity error (m/s)")) return;
   ImGui::TextWrapped("Only objects matched in both runs at the same time. Reference velocity comes from "
-                     "the surrounding ground-truth positions. Select a frame to review the largest increase.");
+                     "the surrounding ground-truth positions.");
   if (ImGui::BeginTable("##VelocityReview", 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
     ImGui::TableSetupColumn("Input");
-    ImGui::TableSetupColumn("Class");
+    ImGui::TableSetupColumn("Tracks", ImGuiTableColumnFlags_WidthStretch, 1.4f);
     ImGui::TableSetupColumn("Pairs");
     ImGui::TableSetupColumn("Mean A / B", ImGuiTableColumnFlags_WidthStretch, 1.45f);
     ImGui::TableSetupColumn("P95 A / B", ImGuiTableColumnFlags_WidthStretch, 1.45f);
@@ -425,7 +425,12 @@ void DrawVelocityReview(const Json& totals)
         ImGui::TableNextColumn();
         ImGui::TextUnformatted(label);
         ImGui::TableNextColumn();
-        ImGui::TextUnformatted(kind == "car" ? "Car" : "Pedestrian");
+        if (kind == "lidar_shape_relink") {
+          ImGui::TextUnformatted("LiDAR shape re-links");
+          ImGui::SetItemTooltip("Cars linked to a previous track by LiDAR body shape in run B, on the scan they returned.");
+        } else {
+          ImGui::TextUnformatted(kind == "car" ? "Car" : "Pedestrian");
+        }
         ImGui::TableNextColumn();
         ImGui::Text("%zu", row.at("pairs").get<std::size_t>());
         ImGui::TableNextColumn();

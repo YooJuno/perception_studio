@@ -20,6 +20,7 @@ class VelocityReview:
     def __init__(self, reference):
         self.reference = reference
         self.errors = {}
+        self.shape_relinks = set()
 
     def record(self, index, matches, tracks):
         """Reuse the frame's ID evaluation assignment, including its continuity preference."""
@@ -29,13 +30,20 @@ class VelocityReview:
             if track is None:
                 continue
             error = float(np.linalg.norm(np.subtract(track["velocity"], expected)))
-            self.errors[kind, index, identity] = error, track["id"]
+            key = kind, index, identity
+            self.errors[key] = error, track["id"]
+            if kind == "car" and "vehicle_shape_relink" in track and not track.get("coasting", False):
+                self.shape_relinks.add(key)
 
     def compare(self, baseline):
         """Pair by ground-truth ID and time, never by the assigned tracker number."""
         result = {}
-        for kind, name in (("car", "car"), ("person", "pedestrian")):
-            keys = sorted(k for k in self.errors.keys() & baseline.errors.keys() if k[0] == kind)
+        shared = self.errors.keys() & baseline.errors.keys()
+        groups = {"car": (key for key in shared if key[0] == "car"),
+                  "pedestrian": (key for key in shared if key[0] == "person"),
+                  "lidar_shape_relink": shared & self.shape_relinks}
+        for name, group in groups.items():
+            keys = sorted(group)
             if not keys:
                 continue
             a = np.array([baseline.errors[key][0] for key in keys])

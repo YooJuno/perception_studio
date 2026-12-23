@@ -32,6 +32,27 @@ class VelocityTests(unittest.TestCase):
         self.assertNotIn("largest_increase", ped)
         self.assertEqual(b.compare(VelocityReview(reference)), {})
 
+    def test_shape_relinks_only_score_paired_measured_returns_in_candidate(self):
+        reference = [{("car", target): [2., 0.] for target in ("same", "baseline", "coasting", "only_b")}]
+        a, b = VelocityReview(reference), VelocityReview(reference)
+        a.record(0, {"same": "old", "baseline": "first", "coasting": "coast"}, [
+            dict(id="old", velocity=[2., 0.]),
+            dict(id="first", velocity=[2., 0.], vehicle_shape_relink={}),
+            dict(id="coast", velocity=[2., 0.]),
+        ])
+        b.record(0, {"same": "restored", "baseline": "new", "coasting": "guess", "only_b": "extra"}, [
+            dict(id="restored", velocity=[2., 1.5], vehicle_shape_relink={}, coasting=False),
+            dict(id="new", velocity=[2., 4.]),
+            dict(id="guess", velocity=[2., 3.], vehicle_shape_relink={}, coasting=True),
+            dict(id="extra", velocity=[2., 7.], vehicle_shape_relink={}),
+        ])
+        result = b.compare(a)
+        self.assertEqual(result["car"]["pairs"], 3)
+        returns = result["lidar_shape_relink"]
+        self.assertEqual((returns["pairs"], returns["mean_a"], returns["mean_b"]), (1, 0., 1.5))
+        self.assertEqual(returns["largest_increase"], dict(frame=1, track_a="old", track_b="restored",
+                                                          error_a=0., error_b=1.5))
+
 
 if __name__ == "__main__":
     unittest.main()
