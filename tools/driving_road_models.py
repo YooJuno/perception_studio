@@ -167,6 +167,35 @@ def visible_lamp(rgb, color, high_score):
     return np.count_nonzero(active & center) >= needed
 
 
+def visible_cyan_lamp(rgb):
+    """Find a single circular, cyan-green emitter in the bottom of a vertical head."""
+    h, w = rgb.shape[:2]
+    if w < 16 or not 1.8 <= h/w <= 4.3:
+        return False
+    hue, sat, val = cv2.split(cv2.cvtColor(rgb, cv2.COLOR_RGB2HSV))
+    upper = np.s_[:int(.65*h), int(.17*w):int(.83*w)]
+    if np.median(val[upper]) >= 115:
+        return False
+    bright = (sat >= 90) & (val >= 150)
+    competing = bright & ((hue <= 37) | (hue >= 165))
+    if np.count_nonzero(competing[upper]) >= .035*w*w:
+        return False
+    cyan = bright & (hue >= 73) & (hue <= 101)
+    components = cv2.morphologyEx(cyan.astype(np.uint8), cv2.MORPH_CLOSE, np.ones((3, 3), np.uint8))
+    _, labels, stats, centers = cv2.connectedComponentsWithStats(components)
+    emitters = [i for i in range(1, len(stats)) if stats[i, cv2.CC_STAT_AREA] >= .12*w*w]
+    if len(emitters) != 1:
+        return False
+    i = emitters[0]
+    x, y, dx, dy, _ = stats[i]
+    cx, cy = centers[i]
+    if not (x > 0 and y+dy < h and x+dx < w and .30*w <= cx <= .70*w and .72*h <= cy <= .91*h
+            and .35*w <= dx <= .90*w and .70 <= dx/dy <= 1.35):
+        return False
+    actual = np.count_nonzero(cyan & (labels == i))
+    return actual >= .64*dx*dy
+
+
 def lamp_decision(probabilities, rgb, classify=None):
     """Read only a vertical, circular lamp. No previous state is carried into the current frame."""
     label, score = lamp_class(probabilities)
@@ -192,6 +221,10 @@ def lamp_decision(probabilities, rgb, classify=None):
             confidence.append(value)
         if len(confidence) == 2:
             return "red", min(confidence), "inset"
+    # Some LED heads appear cyan in the camera. Require emitter shape and position
+    # when the classifier abstains or agrees on green.
+    if label in ("green", "unknown") and visible_cyan_lamp(rgb):
+        return "green", 0., "cyan_pixels"
     reason = "uncertain" if score < .70 or label == "unknown" else "pixels"
     return "unknown", score, reason
 

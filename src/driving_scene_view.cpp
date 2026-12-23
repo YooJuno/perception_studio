@@ -4,6 +4,7 @@
 #include "driving_perception_results.hpp"
 #include "driving_road_map.hpp"
 #include "driving_road_review.hpp"
+#include "scene.hpp"
 
 #include <Eigen/Geometry>
 #include <imgui.h>
@@ -275,14 +276,17 @@ void MapLines(ImDrawList& draw, const Perspective& view, const DrivingRoadMap& m
         switch (segment.layer) {
           case RoadLayer::LaneDivider: view.Line(draw, a, b, IM_COL32(199, 211, 224, 200), 1.8f); break;
           case RoadLayer::RoadDivider: view.Line(draw, a, b, IM_COL32(239, 182, 102, 220), 2.f); break;
-          case RoadLayer::Crossing: view.Line(draw, a, b, IM_COL32(154, 189, 221, 235), 2.5f); break;
+          case RoadLayer::Crossing:
+            if (segment.crossing_stripe) view.Line(draw, a, b, IM_COL32(230, 238, 243, 226), 4.f);
+            else view.Line(draw, a, b, IM_COL32(162, 192, 218, 165), 1.6f);
+            break;
           case RoadLayer::DrivableBoundary: view.Line(draw, a, b, IM_COL32(101, 130, 157, 180), 1.7f); break;
         }
       }
     }
 }
 
-void RoadLabels(ImDrawList& draw, const Perspective& view, const RoadObservation& road)
+void RoadTraces(ImDrawList& draw, const Perspective& view, const RoadObservation& road)
 {
   if (road.show_paint) for (const auto& trace : road.traces)
     for (std::size_t i = 1; i < trace.samples.size(); ++i) {
@@ -290,17 +294,89 @@ void RoadLabels(ImDrawList& draw, const Perspective& view, const RoadObservation
       const auto& b = trace.samples[i];
       view.Line(draw, Vec(a[0], a[1], .035), Vec(b[0], b[1], .035), IM_COL32(128, 193, 251, 240), 2.3f);
     }
+}
+
+constexpr ImU32 LampColors[]{IM_COL32(255, 95, 102, 255), IM_COL32(255, 199, 81, 255),
+                            IM_COL32(90, 243, 154, 255), IM_COL32(188, 202, 214, 255)};
+
+int LampIndex(std::string_view state)
+{
+  if (state == "red") return 0;
+  if (state == "yellow") return 1;
+  return state == "green" ? 2 : 3;
+}
+
+void SignalIcon(ImDrawList& draw, ImVec2 center, int lit)
+{
+  const ImVec2 from{center.x-9.f, center.y-17.f}, to{center.x+9.f, center.y+17.f};
+  draw.AddRectFilled(from, to, IM_COL32(12, 20, 28, 255), 5.f);
+  draw.AddRect(from, to, IM_COL32(192, 214, 228, 205), 5.f);
+  for (int lamp = 0; lamp < 3; ++lamp) {
+    const ImVec2 point{center.x, center.y + (lamp-1)*9.f};
+    draw.AddCircleFilled(point, 3.15f, lit == lamp ? LampColors[lamp] : IM_COL32(69, 86, 100, 255));
+  }
+  if (lit == 3) draw.AddText({center.x-3.5f, center.y-6.5f}, LampColors[lit], "?");
+}
+
+void SignIcon(ImDrawList& draw, ImVec2 center, const RoadObject& hit, std::array<int, 2> image_size,
+              const studio::render::Texture* image)
+{
+  const auto [left, top, right, bottom] = hit.bounds;
+  const auto [w, h] = image_size;
+  const auto scale = 37. / std::max(right-left, bottom-top);
+  const ImVec2 half{std::max(8.f, float((right-left)*scale*.5)), std::max(8.f, float((bottom-top)*scale*.5))};
+  const ImVec2 from{center.x-half.x, center.y-half.y}, to{center.x+half.x, center.y+half.y};
+  draw.AddRectFilled({from.x-2.f, from.y-2.f}, {to.x+2.f, to.y+2.f}, IM_COL32(13, 24, 36, 255), 4.f);
+  if (image && image->handle && w > 0 && h > 0) {
+    draw.AddImageRounded(ImTextureID(image->handle), from, to, {float(left/w), float(top/h)},
+                         {float(right/w), float(bottom/h)}, IM_COL32_WHITE, 2.f);
+  } else {
+    draw.AddRectFilled(from, to, IM_COL32(219, 230, 237, 255), 2.f);
+    draw.AddText({center.x-3.5f, center.y-6.5f}, IM_COL32(36, 59, 76, 255), "?");
+  }
+  draw.AddRect(from, to, IM_COL32(224, 237, 249, 255), 2.f);
+}
+
+void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservation& road, ImVec2 low, ImVec2 high,
+                 const studio::render::Texture* camera_image)
+{
+  std::array<int, 4> camera_signals{};
+  int camera_signs = 0;
   for (const auto& hit : road.objects) {
-    if (!hit.cluster || (hit.Signal() ? !road.show_signals : !road.show_signs)) continue;
-    const auto p = view.Camera(Eigen::Map<const Vec>(hit.position.data()));
+    if (hit.Signal() ? !road.show_signals : !road.show_signs) continue;
+    if (!hit.cluster && hit.track.range <= 0.) {
+      if (hit.Signal()) ++camera_signals[LampIndex(hit.state)];
+      else ++camera_signs;
+      continue;
+    }
+    const auto& position = hit.cluster ? hit.position : hit.track.point;
+    const auto p = view.Camera(Eigen::Map<const Vec>(position.data()));
     if (p.z() < Near) continue;
     const auto screen = view.Screen(p);
-    const auto color = hit.state == "red" ? IM_COL32(251, 111, 112, 255) :
-                       hit.state == "green" ? IM_COL32(107, 226, 152, 255) :
-                       hit.state == "yellow" ? IM_COL32(248, 201, 100, 255) : IM_COL32(161, 182, 223, 255);
-    draw.AddRectFilled({screen.x-5, screen.y-7}, {screen.x+5, screen.y+7}, IM_COL32(12, 20, 31, 255), 3.f);
-    draw.AddCircleFilled(screen, 3.f, color);
+    if (screen.x < low.x || screen.x > high.x || screen.y < low.y || screen.y > high.y) continue;
+    if (hit.Signal()) SignalIcon(draw, screen, LampIndex(hit.state));
+    else SignIcon(draw, screen, hit, road.image_size, camera_image);
   }
+  if (!camera_signs && std::none_of(camera_signals.begin(), camera_signals.end(), [](int n) { return n > 0; })) return;
+  const ImVec2 label{low.x+14.f, low.y+13.f};
+  const char* title = "Camera only";
+  const float width = ImGui::CalcTextSize(title).x;
+  float end = label.x+width+12.f;
+  for (const int count : camera_signals) if (count) end += 34.f;
+  const auto signs = std::to_string(camera_signs) + (camera_signs == 1 ? " sign" : " signs");
+  if (camera_signs) end += ImGui::CalcTextSize(signs.c_str()).x+6.f;
+  draw.AddRectFilled({label.x-7.f, label.y-5.f}, {end+4.f, label.y+ImGui::GetFontSize()+5.f},
+                     IM_COL32(11, 20, 30, 239), 5.f);
+  draw.AddText(label, Caption, title);
+  float x = label.x+width+12.f;
+  for (int lamp = 0; lamp < 4; ++lamp) if (camera_signals[lamp]) {
+    const auto count = std::to_string(camera_signals[lamp]);
+    if (lamp == 3) draw.AddText({x, label.y}, LampColors[lamp], "?");
+    else draw.AddCircleFilled({x+4.f, label.y+ImGui::GetFontSize()*.5f}, 3.5f, LampColors[lamp]);
+    draw.AddText({x+12.f, label.y}, Caption, count.c_str());
+    x += 34.f;
+  }
+  if (camera_signs) draw.AddText({x, label.y}, Caption, signs.c_str());
 }
 
 const char* Evidence(const Actor& actor)
@@ -323,7 +399,8 @@ void DrivingSceneView::Reset()
 
 void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position, const DrivingFrameResult* prediction,
                             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-                            const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road)
+                            const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road,
+                            const studio::render::Texture* camera_image)
 {
   const auto& frame = session.frames.at(position);
   const bool has_ego = HasCaptureEgoPose(frame);
@@ -352,6 +429,7 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     const auto text = mapped ? std::string_view("HD map") : map_status;
     SameLineIfFits(text.data());
     ImGui::TextDisabled("%.*s", int(text.size()), text.data());
+    if (mapped) ImGui::SetItemTooltip("White bands mark mapped pedestrian crossings.");
   }
   if (road && road->show_paint && !road->traces.empty()) {
     SameLineIfFits("Lane observations");
@@ -396,7 +474,7 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
       draw.AddConvexPolyFilled(ribbon->points.data(), ribbon->count, ribbon->color);
     view.Line(draw, start, end, Cyan, 2.5f);
   }
-  if (road) RoadLabels(draw, view, *road);
+  if (road) RoadTraces(draw, view, *road);
 
   std::vector<Actor> actors;
   if (has_ego) actors.push_back({Vec(0., 0., .77), Vec(4.55, 1.86, 1.54), 0., Form::Car, IM_COL32(62, 202, 182, 255)});
@@ -420,6 +498,7 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     if (const auto actor = ToActor(box, transform, nullptr)) Outline(draw, view, *actor, IM_COL32(221, 229, 239, 115), 1.f);
   if (comparison) for (const auto& object : comparison->objects)
     if (!object.surface_review) if (const auto actor = ToActor(object.box, transform, &object)) Outline(draw, view, *actor, Violet, 1.2f);
+  if (road) RoadObjects(draw, view, *road, low, high, camera_image);
   if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
     if (under_cursor && under_cursor->box) {
       if (under_cursor->prediction) selected = under_cursor->box->id;

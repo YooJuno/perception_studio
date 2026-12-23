@@ -488,6 +488,7 @@ void Sidebar(Review& view, const Sample& frame)
       if (hit.Signal()) {
         if (hit.Ambiguous()) ImGui::TextWrapped("화살표 방향이나 진행 가능 여부는 판정하지 않습니다.");
         else if (hit.evidence == "horizontal") ImGui::TextDisabled("가로형  ·  점등 위치와 색상");
+        else if (hit.evidence == "cyan_pixels") ImGui::TextDisabled("세로형  ·  하단 원형 점등과 색상");
         else if (hit.Lit()) ImGui::TextDisabled("세로형  ·  모델과 색상 일치");
         else ImGui::TextDisabled("크기, 형태 또는 색상 불확실");
       } else if (!hit.symbol.empty()) {

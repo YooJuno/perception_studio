@@ -43,6 +43,7 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
   Require(camera != frame.cameras.end() && camera->geometry && camera->timestamp_ns &&
           data.at("camera_timestamp_ns") == *camera->timestamp_ns && data.at("image_size") == camera->geometry->image_size);
   const auto [w, h] = camera->geometry->image_size;
+  layer.image_size = camera->geometry->image_size;
   const auto inside = [&](double u, double v) { return u >= 0 && u <= w && v >= 0 && v <= h; };
   const auto points = data.at("point_count").get<std::size_t>();
   layer.forward = data.at("lanes").get<bool>();
@@ -82,7 +83,8 @@ RoadObservation Decode(const Json& data, const SessionFrame& frame, std::size_t 
       if (object.state == "unknown")
         Require(reason == "small" || reason == "shape" || reason == "arrows" || reason == "uncertain" ||
                 reason == "pixels" || reason == "third_green" || reason == "compound");
-      else Require(reason == "direct" || reason == "horizontal" || (object.state == "red" && reason == "inset"));
+      else Require(reason == "direct" || reason == "horizontal" || (object.state == "red" && reason == "inset") ||
+                   (object.state == "green" && reason == "cyan_pixels" && object.state_score == 0.));
       Require(object.state_score >= 0 && object.state_score <= 1 &&
               (object.state == "unknown" || object.state == "red" || object.state == "green" || object.state == "yellow"));
     } else {

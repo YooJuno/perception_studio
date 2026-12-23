@@ -9,6 +9,7 @@ namespace perception {
 struct DrivingMapSegment {
   std::array<double, 2> from, to;
   RoadLayer layer;
+  bool crossing_stripe{};
 };
 
 struct DrivingRoadMap {

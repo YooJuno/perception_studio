@@ -653,6 +653,9 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
           } else if (hit.evidence == "horizontal") {
             ImGui::Text("가로형 신호등 · %s", hit.state == "green" ? "녹색" : hit.state == "red" ? "적색" : "황색");
             ImGui::TextDisabled("점등 위치와 색상 기준");
+          } else if (hit.evidence == "cyan_pixels") {
+            ImGui::TextUnformatted("Lamp · green");
+            ImGui::TextDisabled("Single circular emitter in the bottom position.");
           } else {
             ImGui::Text("Lamp · %s · %.0f%%", hit.state.c_str(), hit.state_score*100.);
             if (hit.evidence == "inset") ImGui::TextDisabled("Upper red pixels and two tighter crops agree.");
@@ -935,7 +938,9 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
         for (int by = cell(y - extent); by <= cell(y + extent); ++by) {
           const auto found = road_map_->cells.find({bx, by});
           if (found == road_map_->cells.end()) continue;
-          for (const auto& edge : found->second) draw->AddLine(place(edge.from), place(edge.to), RoadColor(edge.layer), 1.2f);
+          for (const auto& edge : found->second)
+            draw->AddLine(place(edge.from), place(edge.to),
+                          edge.crossing_stripe ? IM_COL32(196, 223, 231, 188) : RoadColor(edge.layer), 1.2f);
         }
       }
     }
@@ -1584,8 +1589,10 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     if (IsScene3D()) {
       const char* map_status = map_file_.empty() ? "" : !map_error_.empty() ? "HD map unavailable" :
                                !road_map_ ? "Loading HD map…" : "";
+      const bool same_image = road && road->channel == shown_channel_ && frame.scene == scene_ && frame.token == token_ &&
+                              camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
       scene_view_.Draw(session, index, prediction, selected, reference, comparison,
-                       road_map_ ? &*road_map_ : nullptr, map_status, road);
+                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr);
     } else if (layout_ == 1) DrawCamera(frame, prediction, selected, reference, comparison, true, road);
     else DrawMap(frame, prediction, selected, reference, comparison, road);
     ImGui::EndChild();

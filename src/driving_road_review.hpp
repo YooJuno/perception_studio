@@ -68,6 +68,7 @@ struct RoadPair {
 
 struct RoadObservation {
   std::string channel;
+  std::array<int, 2> image_size{};
   std::size_t selected{};
   std::vector<RoadPaint> paint;
   std::vector<RoadTrace> traces;

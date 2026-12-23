@@ -25,7 +25,8 @@ double Distance(const Point& a, const Point& b)
   return std::hypot(a[0] - b[0], a[1] - b[1]);
 }
 
-void AddSegment(DrivingRoadMap& map, RoadLayer layer, const Point& from, const Point& to)
+void AddSegment(DrivingRoadMap& map, RoadLayer layer, const Point& from, const Point& to,
+                bool crossing_stripe = false)
 {
   const double length = Distance(from, to);
   if (length < .001) return;
@@ -38,7 +39,7 @@ void AddSegment(DrivingRoadMap& map, RoadLayer layer, const Point& from, const P
     const auto cell = [&](std::size_t axis) {
       return static_cast<int>(std::floor((begin[axis] + end[axis]) * .5 / DrivingRoadMap::CellMeters));
     };
-    map.cells[{cell(0), cell(1)}].push_back({begin, end, layer});
+    map.cells[{cell(0), cell(1)}].push_back({begin, end, layer, crossing_stripe});
     begin = end;
   }
 }
@@ -56,6 +57,57 @@ void AddPath(DrivingRoadMap& map, RoadLayer layer, const Json& path, Resolve res
   if (closed) AddSegment(map, layer, previous, resolve(path.front()));
 }
 
+void AddCrossing(DrivingRoadMap& map, const std::vector<std::vector<Point>>& rings, Point axis)
+{
+  if (rings.front().size() < 3) return;
+  for (const auto& ring : rings)
+    for (std::size_t i = 0; i < ring.size(); ++i)
+      AddSegment(map, RoadLayer::Crossing, ring[i], ring[(i+1)%ring.size()]);
+  const double length = std::hypot(axis[0], axis[1]);
+  if (length < .01) return;
+  axis = {axis[0]/length, axis[1]/length};
+  const auto& origin = rings.front().front();
+  const auto local = [&](const Point& p) -> Point {
+    const double x = p[0]-origin[0], y = p[1]-origin[1];
+    return {x*axis[0] + y*axis[1], y*axis[0] - x*axis[1]};
+  };
+  std::vector<std::vector<Point>> projected;
+  double start = 0., end = 0.;
+  for (const auto& ring : rings) {
+    auto& points = projected.emplace_back();
+    for (const auto& p : ring) {
+      const auto q = local(p);
+      if (projected.size() == 1) {
+        start = std::min(start, q[0]);
+        end = std::max(end, q[0]);
+      }
+      points.push_back(q);
+    }
+  }
+  // Use the map footprint for display. Even-odd intersections preserve concavities and holes.
+  const auto count = static_cast<int>(std::clamp(std::floor((end-start)/.85), 1., 64.));
+  const double step = (end-start)/count;
+  if (step < .10) return;
+  std::vector<double> cuts;
+  for (int i = 0; i < count; ++i) {
+    const double u = start + (i+.5)*step;
+    cuts.clear();
+    for (const auto& ring : projected) for (std::size_t j = 0; j < ring.size(); ++j) {
+      const auto& a = ring[j];
+      const auto& b = ring[(j+1)%ring.size()];
+      if ((a[0] <= u) == (b[0] <= u)) continue;
+      cuts.push_back(a[1] + (b[1]-a[1])*(u-a[0])/(b[0]-a[0]));
+    }
+    std::sort(cuts.begin(), cuts.end());
+    const auto world = [&](double v) -> Point {
+      return {origin[0] + axis[0]*u - axis[1]*v, origin[1] + axis[1]*u + axis[0]*v};
+    };
+    for (std::size_t j = 1; j < cuts.size(); j += 2)
+      if (cuts[j]-cuts[j-1] > .14)
+        AddSegment(map, RoadLayer::Crossing, world(cuts[j-1]+.06), world(cuts[j]-.06), true);
+  }
+}
+
 void ReadArgoverse(DrivingRoadMap& map, const Json& document)
 {
   for (const auto& lane : document.at("lane_segments")) {
@@ -65,15 +117,15 @@ void ReadArgoverse(DrivingRoadMap& map, const Json& document)
   for (const auto& area : document.at("drivable_areas"))
     AddPath(map, RoadLayer::DrivableBoundary, area.at("area_boundary"), ReadPoint, true);
   for (const auto& crossing : document.at("pedestrian_crossings")) {
-    const auto& side = crossing.at("edge1");
-    auto other = crossing.at("edge2");
+    std::vector<Point> side, other;
+    for (const auto& p : crossing.at("edge1")) side.push_back(ReadPoint(p));
+    for (const auto& p : crossing.at("edge2")) other.push_back(ReadPoint(p));
     if (side.size() < 2 || other.size() < 2) continue;
-    if (Distance(ReadPoint(side.back()), ReadPoint(other.back())) < Distance(ReadPoint(side.back()), ReadPoint(other.front())))
+    if (Distance(side.back(), other.back()) < Distance(side.back(), other.front()))
       std::reverse(other.begin(), other.end());
-    AddPath(map, RoadLayer::Crossing, side, ReadPoint);
-    AddPath(map, RoadLayer::Crossing, other, ReadPoint);
-    AddSegment(map, RoadLayer::Crossing, ReadPoint(side.back()), ReadPoint(other.front()));
-    AddSegment(map, RoadLayer::Crossing, ReadPoint(other.back()), ReadPoint(side.front()));
+    const Point axis{side.back()[0]-side.front()[0], side.back()[1]-side.front()[1]};
+    side.insert(side.end(), other.begin(), other.end());
+    AddCrossing(map, {std::move(side)}, axis);
   }
 }
 
@@ -96,7 +148,27 @@ void ReadNuScenes(DrivingRoadMap& map, const Json& document)
     if (polygon.contains("holes")) for (const auto& hole : polygon.at("holes"))
       AddPath(map, layer, hole.at("node_tokens"), resolve, true);
   };
-  for (const auto& row : document.at("ped_crossing")) add_polygon(row.at("polygon_token"), RoadLayer::Crossing);
+  for (const auto& row : document.at("ped_crossing")) {
+    const auto& polygon = *polygons.at(row.at("polygon_token").get_ref<const std::string&>());
+    std::vector<std::vector<Point>> rings(1);
+    for (const auto& token : polygon.at("exterior_node_tokens")) rings.front().push_back(resolve(token));
+    if (polygon.contains("holes")) for (const auto& hole : polygon.at("holes")) {
+      auto& ring = rings.emplace_back();
+      for (const auto& token : hole.at("node_tokens")) ring.push_back(resolve(token));
+    }
+    Point axis{};
+    double longest = 0.;
+    const auto& outer = rings.front();
+    for (std::size_t i = 0; i < outer.size(); ++i) {
+      const auto& a = outer[i];
+      const auto& b = outer[(i+1)%outer.size()];
+      if (const auto length = Distance(a, b); length > longest) {
+        axis = {b[0]-a[0], b[1]-a[1]};
+        longest = length;
+      }
+    }
+    AddCrossing(map, rings, axis);
+  }
   std::set<std::string> areas;
   for (const auto& area : document.at("drivable_area")) for (const auto& token : area.at("polygon_tokens"))
     if (areas.insert(token.get<std::string>()).second) add_polygon(token, RoadLayer::DrivableBoundary);

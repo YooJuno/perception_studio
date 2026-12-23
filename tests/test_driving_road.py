@@ -110,6 +110,19 @@ class RoadNetworkTest(unittest.TestCase):
         self.assertEqual(networks.lamp_decision(yellow, rgb, lambda _: next(conflict))[0], "unknown")
         self.assertEqual(networks.lamp_decision(yellow, rgb*0, lambda _: red)[0], "unknown")
 
+    def test_cyan_green_requires_one_round_light_in_the_bottom_position(self):
+        scores = np.zeros((1, len(networks.LAMP_CLASSES)))
+        scores[0, networks.LAMP_CLASSES.index("unknown")] = 1.
+        rgb = np.full((120, 40, 3), 35, np.uint8)
+        cv2.circle(rgb, (20, 101), 13, (5, 239, 245), -1)
+        self.assertEqual(networks.lamp_decision(scores, rgb), ("green", 0., "cyan_pixels"))
+        two_lamps = rgb.copy()
+        cv2.circle(two_lamps, (20, 24), 10, (245, 32, 10), -1)
+        self.assertEqual(networks.lamp_decision(scores, two_lamps)[0], "unknown")
+        self.assertEqual(networks.lamp_decision(scores, np.flipud(rgb))[0], "unknown")
+        rgb[:, 20:] = (5, 239, 245)
+        self.assertEqual(networks.lamp_decision(scores, rgb)[0], "unknown")
+
 
 class RoadGeometryTest(unittest.TestCase):
     def test_projection_and_axis(self):
