@@ -163,7 +163,7 @@ def accumulate(frames, poses, revision_path, output, *, manifest, source_revisio
             seen.add(key)
             previous_stamp = stamp
             evidence, decision = row["evidence"], row.get("state", "unreviewed")
-            if evidence not in {"observed", "predicted_gap", "interpolated"} or decision not in {
+            if evidence not in {"observed", "predicted_gap", "interpolated", "camera_assisted"} or decision not in {
                     "accepted", "unreviewed", "rejected"}:
                 raise ValueError("Invalid object evidence or review state")
             saved = {key: row[key] for key in ("frame", "timestamp_ns", "timestamp_domain", "class_name", "evidence")}

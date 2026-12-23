@@ -98,7 +98,7 @@ def moving_boxes(track_path, frames, poses, annotations, stats, stationary_speed
                 stats["rejected_observations"] += 1
                 continue
             evidence = row["evidence"]
-            if evidence not in {"observed", "predicted_gap", "interpolated"}:
+            if evidence not in {"observed", "predicted_gap", "interpolated", "camera_assisted"}:
                 raise ValueError("Invalid track observation evidence")
             if evidence != "observed":
                 stats[f"{evidence}_observations"] += 1

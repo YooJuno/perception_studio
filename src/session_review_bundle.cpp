@@ -109,6 +109,7 @@ TrackBundleSource ReadTrackBundle(const PreparedSession& session, const fs::path
                       {"evidence", TrackEvidenceName(row.evidence)}};
       if (row.model_score) provenance["source_score"] = *row.model_score;
       if (!row.camera_support.empty()) provenance["camera_support"] = row.camera_support;
+      if (row.lidar_support) provenance["lidar_support"] = row.lidar_support;
       if (row.anchors) provenance["anchor_frames"] = {session.frames.at((*row.anchors)[0]).token,
                                                      session.frames.at((*row.anchors)[1]).token};
       tracks.frames[row.frame].push_back({row.box, std::move(provenance)});

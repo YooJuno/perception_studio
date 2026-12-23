@@ -21,6 +21,7 @@ constexpr const char* kTitle = "Track review";
 constexpr ImU32 kDetected = IM_COL32(90, 218, 158, 255);
 constexpr ImU32 kPredicted = IM_COL32(128, 176, 238, 255);
 constexpr ImU32 kInterpolated = IM_COL32(251, 189, 90, 255);
+constexpr ImU32 kCameraAssisted = IM_COL32(100, 205, 230, 255);
 std::future<TrackReview> loading;
 std::optional<TrackReview> review;
 std::size_t track_index{};
@@ -50,7 +51,8 @@ const char* return_label = "Return to evaluation";
 const char* EvidenceLabel(TrackEvidence evidence, const ReviewTrack& track)
 {
   return evidence == TrackEvidence::Observed ? (track.dataset_annotations ? "Dataset annotation" : "Detection") :
-         evidence == TrackEvidence::Predicted ? "Tracker prediction" : "Interpolation";
+         evidence == TrackEvidence::Predicted ? "Tracker prediction" :
+         evidence == TrackEvidence::CameraAssisted ? "Camera + LiDAR proposal" : "Interpolation";
 }
 
 const char* DecisionLabel(ReviewBox::State state)
@@ -62,7 +64,8 @@ const char* DecisionLabel(ReviewBox::State state)
 ImU32 EvidenceColor(TrackEvidence evidence)
 {
   return evidence == TrackEvidence::Observed ? kDetected :
-         evidence == TrackEvidence::Predicted ? kPredicted : kInterpolated;
+         evidence == TrackEvidence::Predicted ? kPredicted :
+         evidence == TrackEvidence::CameraAssisted ? kCameraAssisted : kInterpolated;
 }
 
 void SelectTrack(std::size_t index)
@@ -394,6 +397,7 @@ void DrawDecision(ReviewTrack& track)
       ImGui::EndTooltip();
     }
   }
+  if (sample.lidar_support) ImGui::TextDisabled("%zu supporting LiDAR returns", sample.lidar_support);
   const double minimum = .01, maximum = 1e6;
   ImGui::SetNextItemWidth(-68.f);
   bool edited = ImGui::DragScalarN("Center", ImGuiDataType_Double, box.center.data(), 3, .025f, nullptr, nullptr, "%.2f");
@@ -535,6 +539,24 @@ void DrawTrackReview(const std::filesystem::path& trajectory_exports)
 
   if (loading.valid()) ImGui::TextUnformatted("Opening tracks…");
   if (review) {
+    const auto assisted = review->source.parent_path() / kCameraAssistedTracklets;
+    std::error_code assisted_error;
+    if (review->source.parent_path().filename() == "auto-labels" &&
+        std::filesystem::file_size(assisted, assisted_error) > 0 && !assisted_error) {
+      if (ImGui::SmallButton("Add camera-assisted pedestrians")) {
+        try {
+          const auto frame = review->tracks[track_index].observations[point_index].frame;
+          const auto count = AddCameraAssistedTracks(*review, assisted);
+          if (count) {
+            SelectFrameInTrack(track_index, frame);
+            draft = true;
+          }
+          status = count ? std::to_string(count) + " pedestrian proposals added for review." : "No new pedestrian proposals.";
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      ImGui::SetItemTooltip("Add pedestrian boxes supported by camera detections and LiDAR returns. Review them individually.");
+    }
     if (switch_focus) {
       DrawSwitchReview();
     } else {

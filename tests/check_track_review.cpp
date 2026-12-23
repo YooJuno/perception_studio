@@ -265,6 +265,40 @@ int main(int argc, char** argv)
   Check(LatestTrackReviewFile(scoped.revision_root) == scoped_revision && DefaultTrackReviewFile(*session) == second,
         "A tracking evaluation revision should stay under its run");
 
+  auto assisted_review = reopened;
+  auto cameras_session = std::make_shared<PreparedSession>(*session);
+  SessionCamera camera;
+  camera.channel = "front";
+  for (const auto index : {2, 5, 6}) cameras_session->frames[index].cameras.push_back(camera);
+  assisted_review.session = cameras_session;
+  assisted_review.revision_root = directory.path / "assisted-revisions";
+  const auto candidate_file = directory.path / kCameraAssistedTracklets;
+  const auto assisted_sample = [](std::size_t index) {
+    auto row = Sample(index, 0);
+    row["evidence"] = "camera_assisted";
+    row["camera_support"] = {"front"};
+    row["lidar_support"] = 8;
+    return row;
+  };
+  {
+    std::ofstream candidates(candidate_file);
+    candidates << Track("7", {assisted_sample(2), assisted_sample(6)}).dump() << '\n';
+    candidates << Track("9", {assisted_sample(5)}).dump() << '\n';
+  }
+  Check(AddCameraAssistedTracks(assisted_review, candidate_file) == 2 &&
+        AddCameraAssistedTracks(assisted_review, candidate_file) == 0,
+        "Camera-assisted proposals must use merged source IDs and avoid duplicate frames");
+  const auto& proposal = ByFrame(assisted_review.tracks[0], 6);
+  Check(proposal.box.id == "1" && proposal.lidar_support == 8 && proposal.box.state == ReviewBox::State::Pending &&
+        ByFrame(assisted_review.tracks[0], 2).box.state == ReviewBox::State::Accepted,
+        "Adding proposals must preserve approvals and keep new boxes unreviewed");
+  const auto assisted_revision = ExportTrackReview(assisted_review);
+  Check(Json::parse(std::ifstream(assisted_revision)).at("accepted_labels").size() == 1,
+        "Pending camera-assisted boxes must stay out of exported labels");
+  const auto restored = ReadTrackReview(cameras_session, assisted_revision);
+  Check(ByFrame(restored.tracks[0], 6).evidence == TrackEvidence::CameraAssisted &&
+        ByFrame(restored.tracks[0], 6).lidar_support == 8, "Camera-assisted evidence must survive reopening");
+
   const auto reference_path = directory.path / "labels" / "street" / "tracklets.jsonl";
   std::filesystem::create_directories(reference_path.parent_path());
   auto reference_track = Track("reference", {Sample(0, 0)});

@@ -6,7 +6,8 @@
 #include <map>
 
 namespace perception {
-enum class TrackEvidence { Observed, Predicted, Interpolated };
+enum class TrackEvidence { Observed, Predicted, Interpolated, CameraAssisted };
+inline constexpr char kCameraAssistedTracklets[] = "camera-assisted.jsonl";
 
 struct TrackObservation {
   std::size_t frame{};
@@ -16,6 +17,7 @@ struct TrackObservation {
   std::optional<std::array<std::size_t, 2>> anchors;
   std::optional<double> model_score;
   std::vector<std::string> camera_support;
+  std::size_t lidar_support{};
 };
 
 struct ReviewTrack {
@@ -55,6 +57,7 @@ std::optional<std::size_t> ConflictingTrackFrame(const ReviewTrack& first, const
 bool CanJoinTracks(const ReviewTrack& first, const ReviewTrack& second);
 void JoinTracks(TrackReview& review, std::size_t target, std::size_t fragment);
 std::size_t ProposeTrackGaps(const TrackReview& review, ReviewTrack& track, double max_gap_s);
+std::size_t AddCameraAssistedTracks(TrackReview& review, const std::filesystem::path& source);
 std::filesystem::path ExportTrackReview(const TrackReview& review);
 std::filesystem::path SnapshotUnreviewedTracks(std::shared_ptr<const PreparedSession> session,
     const std::filesystem::path& source, const std::filesystem::path& runs);

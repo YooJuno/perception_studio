@@ -115,6 +115,7 @@ TrackEvidence Evidence(const std::string& value)
   if (value == "observed") return TrackEvidence::Observed;
   if (value == "predicted_gap") return TrackEvidence::Predicted;
   if (value == "interpolated") return TrackEvidence::Interpolated;
+  if (value == "camera_assisted") return TrackEvidence::CameraAssisted;
   throw std::runtime_error("Unknown track evidence: " + value);
 }
 
@@ -162,6 +163,12 @@ ReviewTrack ReadTrack(TrackReview& review, const FrameLookup& lookup, const Json
           sample.camera_support.push_back(channel);
       }
     }
+    if (sample.evidence == TrackEvidence::CameraAssisted) {
+      const auto count = value.find("lidar_support");
+      if (sample.camera_support.empty() || count == value.end() || !count->is_number_unsigned() || *count < 3)
+        throw std::runtime_error("A camera-assisted label needs camera evidence and at least three LiDAR returns.");
+      sample.lidar_support = count->get<std::size_t>();
+    }
     sample.box.id = track.id;
     sample.box.label = value.at("class_name").get<std::string>();
     sample.box.center = geometry->at("center_m").get<std::array<double, 3>>();
@@ -207,7 +214,7 @@ int Priority(const TrackObservation& point)
 {
   if (point.box.state == ReviewBox::State::Rejected) return 0;
   if (Committed(point)) return 3;
-  return point.evidence == TrackEvidence::Interpolated ? 2 : 1;
+  return point.evidence == TrackEvidence::Predicted ? 1 : 2;
 }
 
 Json Capture(const SessionFrame& frame)
@@ -228,6 +235,7 @@ Json ObservationJson(const TrackObservation& observation, const PreparedSession&
                  box.state == ReviewBox::State::Rejected ? "rejected" : "unreviewed";
   if (observation.model_score) row["confidence"] = *observation.model_score;
   if (!observation.camera_support.empty()) row["camera_support"] = observation.camera_support;
+  if (observation.lidar_support) row["lidar_support"] = observation.lidar_support;
   if (observation.anchors) {
     row["anchors"] = Json::array({Capture(session.frames[(*observation.anchors)[0]]),
                                  Capture(session.frames[(*observation.anchors)[1]])});
@@ -259,7 +267,8 @@ std::vector<std::size_t> FramesBetween(const TrackReview& review, const ReviewTr
 const char* TrackEvidenceName(TrackEvidence evidence)
 {
   return evidence == TrackEvidence::Observed ? "observed" :
-         evidence == TrackEvidence::Predicted ? "predicted_gap" : "interpolated";
+         evidence == TrackEvidence::Predicted ? "predicted_gap" :
+         evidence == TrackEvidence::CameraAssisted ? "camera_assisted" : "interpolated";
 }
 
 std::filesystem::path LatestTrackReviewFile(const std::filesystem::path& revisions)
@@ -525,6 +534,41 @@ std::size_t ProposeTrackGaps(const TrackReview& review, ReviewTrack& track, doub
   for (auto& [index, point] : updated) replacement.push_back(std::move(point));
   track.observations = std::move(replacement);
   return count;
+}
+
+std::size_t AddCameraAssistedTracks(TrackReview& review, const std::filesystem::path& source)
+{
+  if (source.filename() != kCameraAssistedTracklets ||
+      !std::filesystem::equivalent(source.parent_path(), review.source.parent_path()))
+    throw std::runtime_error("Choose the camera-assisted proposals from this driving analysis.");
+  auto proposals = ReadTrackReview(review.session, source);
+  if (std::any_of(proposals.tracks.begin(), proposals.tracks.end(), [](const auto& track) {
+        return track.dataset_annotations || std::any_of(track.observations.begin(), track.observations.end(),
+            [](const auto& sample) { return sample.evidence != TrackEvidence::CameraAssisted; });
+      })) throw std::runtime_error("Choose the camera-assisted proposals from this driving analysis.");
+  std::size_t added{};
+  for (auto& candidate : proposals.tracks) {
+    const auto matches = [&](const auto& track) {
+      return track.scene == candidate.scene && track.profile == candidate.profile &&
+             (track.id == candidate.id || std::find(track.source_ids.begin(), track.source_ids.end(), candidate.id) != track.source_ids.end());
+    };
+    const auto first = std::find_if(review.tracks.begin(), review.tracks.end(), matches);
+    if (first == review.tracks.end()) {
+      added += candidate.observations.size();
+      review.tracks.push_back(std::move(candidate));
+      continue;
+    }
+    if (std::any_of(std::next(first), review.tracks.end(), matches)) continue;
+    for (auto& proposal : candidate.observations) {
+      const auto position = std::lower_bound(first->observations.begin(), first->observations.end(), proposal.frame,
+          [](const auto& existing, auto index) { return existing.frame < index; });
+      if (position != first->observations.end() && position->frame == proposal.frame) continue;
+      proposal.box.id = first->id;
+      first->observations.insert(position, std::move(proposal));
+      ++added;
+    }
+  }
+  return added;
 }
 
 std::filesystem::path ExportTrackReview(const TrackReview& review)

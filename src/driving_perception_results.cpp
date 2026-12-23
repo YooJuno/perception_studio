@@ -1,4 +1,5 @@
 #include "driving_perception_results.hpp"
+#include "track_review.hpp"
 
 #include "perception/runtime_paths.hpp"
 
@@ -799,41 +800,49 @@ fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneDa
     throw std::runtime_error("Choose a completed analysis for this recording.");
   }
   const auto destination = run / "auto-labels" / "tracklets.jsonl";
-  if (IsFile(destination)) return destination;
-  std::map<std::string, Json> tracks;
+  const auto supplemental = destination.parent_path() / kCameraAssistedTracklets;
+  if (IsFile(destination) && IsFile(supplemental)) return destination;
+  std::map<std::string, Json> tracks, assisted;
   for (const auto index : scene.frames) {
     const auto& frame = session.frames.at(index);
     if (frame.timestamp_domain.empty()) throw std::runtime_error("The capture clock is missing.");
     const auto result = ReadResult(run, scene.scene, frame, index);
     for (const auto& object : result.objects) {
-      if (object.coasting || object.interpolated || object.frustum || object.recovered || object.backfilled ||
-          object.previous_sweep || object.vehicle_surface || object.sparse_probability || object.temporal_support ||
-          (object.stationary_relink && object.stationary_relink->weak_support)) continue;
+      if (object.coasting || object.interpolated || object.backfilled) continue;
+      const bool direct = !(object.frustum || object.recovered || object.previous_sweep || object.vehicle_surface ||
+          object.sparse_probability || object.temporal_support || (object.stationary_relink && object.stationary_relink->weak_support));
+      const auto support = std::max({object.frustum_returns, object.detail_returns, object.rays ? object.rays->surface : 0});
+      if (!direct && (object.box.label != "pedestrian" || object.evidence.empty() || support < 3)) continue;
       const auto& box = object.box;
       auto cameras = Json::array();
       for (const auto& hit : object.evidence) cameras.push_back(hit.channel);
-      tracks[box.id].push_back({{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns},
-          {"timestamp_domain", frame.timestamp_domain}, {"class_name", box.label}, {"evidence", "observed"},
+      Json row{{"frame", frame.token}, {"timestamp_ns", *frame.timestamp_ns}, {"timestamp_domain", frame.timestamp_domain},
+          {"class_name", box.label}, {"evidence", direct ? "observed" : "camera_assisted"},
           {"source_track_id", object.joined_from.empty() ? box.id : object.joined_from},
           {"confidence", object.confidence}, {"camera_support", std::move(cameras)},
           {"box_lidar", {{"center_m", box.center}, {"size_m", box.size},
-                         {"orientation_xyzw", ReviewBoxOrientation(box)}}}});
+                         {"orientation_xyzw", ReviewBoxOrientation(box)}}}};
+      if (!direct) row["lidar_support"] = support;
+      (direct ? tracks : assisted)[box.id].push_back(std::move(row));
     }
   }
-  if (tracks.empty()) throw std::runtime_error("No direct LiDAR tracks are available to review in this analysis.");
+  if (tracks.empty() && assisted.empty()) throw std::runtime_error("No LiDAR-backed label candidates were found.");
   if (Fingerprint(session.manifest) != manifest_hash || ReadFile(report_file, 1024 * 1024) != report)
     throw std::runtime_error("The recording or analysis changed while preparing labels.");
-  std::string contents;
-  for (auto& [id, observations] : tracks) {
-    std::set<std::string> source_ids;
-    for (const auto& row : observations) source_ids.insert(row.at("source_track_id").get<std::string>());
-    contents += Json{{"scene", scene.scene}, {"profile", profile}, {"track_id", id},
-                     {"source", "driving_perception"}, {"source_track_ids", source_ids},
-                     {"observations", std::move(observations)}}.dump();
-    contents += '\n';
-  }
+  const auto serialize = [&](const std::map<std::string, Json>& observations_by_id) {
+    std::string contents;
+    for (const auto& [id, observations] : observations_by_id) {
+      std::set<std::string> source_ids;
+      for (const auto& row : observations) source_ids.insert(row.at("source_track_id").get<std::string>());
+      contents += Json{{"scene", scene.scene}, {"profile", profile}, {"track_id", id},
+                       {"source", "driving_perception"}, {"source_track_ids", source_ids},
+                       {"observations", observations}}.dump() + '\n';
+    }
+    return contents;
+  };
   fs::create_directories(destination.parent_path());
-  lidar_viewer::settings::AtomicWriteText(destination, contents);
+  if (!IsFile(destination)) lidar_viewer::settings::AtomicWriteText(destination, serialize(tracks.empty() ? assisted : tracks));
+  if (!IsFile(supplemental)) lidar_viewer::settings::AtomicWriteText(supplemental, tracks.empty() ? "" : serialize(assisted));
   return destination;
 }
 

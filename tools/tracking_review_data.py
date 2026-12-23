@@ -112,7 +112,7 @@ def reviewed_tracks(path, tracklets, frames, original_profiles):
                     or frame["timestamp_ns"] != row["timestamp_ns"] or frame["timestamp_domain"] != row["timestamp_domain"]):
                 raise ValueError("A revised track observation does not match the source frame and timestamp")
             if (row["state"] not in {"unreviewed", "accepted", "rejected"}
-                    or row["evidence"] not in {"observed", "predicted_gap", "interpolated"}):
+                    or row["evidence"] not in {"observed", "predicted_gap", "interpolated", "camera_assisted"}):
                 raise ValueError("Invalid revised track evidence or review state")
             frame_ids.add(row["frame"])
         result[profile].append(track)
@@ -131,7 +131,7 @@ def score_inputs(profiles, keys):
                 category = row["class_name"]
                 state = row.get("state", "unreviewed")
                 if (row["frame"] not in keys or category not in CLASSES or state == "rejected"
-                        or (row["evidence"] == "interpolated" and state != "accepted")):
+                        or (row["evidence"] in {"interpolated", "camera_assisted"} and state != "accepted")):
                     continue
                 source = row["box_lidar"]
                 x, y, z, w = source["orientation_xyzw"]
