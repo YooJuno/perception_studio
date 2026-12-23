@@ -71,3 +71,29 @@ output=./pedestrian-detection-results
 깊이 후보를 재현하려면 위 벤치마크 명령에 `--depth-hypotheses --depth-sweeps 3`을 추가한다. 먼저 Mini-train의 `scene-0061`만 실행하고, Mini-val을 실행할 때 `--depth-calibration /path/to/development/benchmark.json`을 지정한다. `.venv/bin/python modules/lidar/tools/setup_detector.py --model transfusion`으로 TransFusion을 설치한 뒤 Mini-val 명령에 `--include-transfusion`을 추가하면 두 LiDAR 모델도 함께 평가한다.
 
 출력의 `depth-review.json`과 `lidar-review.json`을 **Camera + LiDAR → Open results…**에서 열면 표와 같은 30 m 범위와 1 m 매칭 기준으로 프레임을 검수할 수 있다. `lidar-review.json`은 두 LiDAR 모델을 실행했을 때 생성된다.
+
+## 전경 가림과 희소점 검증
+
+앞선 실험에서 추가된 오검출 5건 모두 같은 사람 마스크 안에 더 가까운 LiDAR 표면이 있었다. 이전에 선택한 점은 앞 표면보다 1.2–2.3 m 뒤에 있었고, 수평 3D 중심은 가장 가까운 주석에서 1.11–1.93 m 떨어졌다.
+
+| 씬 / 키프레임 | 가까운 LiDAR 표면 | 이전에 선택한 깊이 |
+| --- | ---: | ---: |
+| 0103 / 2 | 6.01 m | 8.36 m |
+| 0103 / 4 | 10.02 m | 11.76 m |
+| 0916 / 11 | 6.68 m | 8.80 m |
+| 0916 / 14 | 8.12 m | 9.34 m |
+| 0916 / 16 | 6.49 m | 7.99 m |
+
+같은 마스크의 가운데를 가로지르는 가까운 표면이 확인되면 뒤쪽 후보를 보류한다. 다른 카메라가 현재 반사점으로 뒤쪽 후보를 확인하면 예외로 둔다. 희소 후보는 현재 마스크에서 얻은 원시 반사점 1–3개로 깊이를 정한다. 발 위치와 LiDAR 지면의 차이, 현재 반사·통과 광선, 직전 스캔 두 개 이상에서 확인한 몸체 반사점으로 검증한다.
+
+| 같은 Mini-val 81프레임 | 정검출 | 오검출 | 반사점 1–3개 정검출 |
+| --- | ---: | ---: | ---: |
+| 이전 깊이 후보 | 516 | 58 | 10 / 160 |
+| 전경 검사 추가 | 515 | 53 | 10 / 160 |
+| 전경 검사 + 희소점 검증 | 525 | 56 | 11 / 160 |
+
+전경 검사로 기존 오검출 5건과 정검출 1건이 제외됐다. 희소점 검증에서 정검출 10건과 오검출 3건이 추가됐다. `scene-0103`의 4번째 키프레임에서는 기존의 잘못된 깊이 후보를 제외했고, 이번에 찾은 희소점 보행자의 중심 오차는 0.21 m였다.
+
+`scene-0061`과 `scene-0757`에서 전경 검사 방식의 오검출 21건을 유지하면서 희소점 정검출이 가장 많은 임계값 `0.45`를 골랐다. 기존 81프레임은 오검출 진단에 사용한 녹화의 재검증이다. 별도로 `scene-0553`의 첫 16프레임에 같은 설정을 적용했을 때 정검출은 81→82건이었고 오검출은 11건이었다. 반사점 1–3개 구간은 1/12→2/12건이었다. [프레임별 근거와 비교 지표](experiments/pedestrian-sparse-mini.json)
+
+벤치마크 명령에 `--depth-hypotheses --depth-sweeps 3 --sparse-depth`를 지정한다. 개발 씬을 먼저 실행하고, 다른 씬을 평가할 때 `--sparse-calibration /path/to/development/benchmark.json`을 추가한다. 앱의 **Camera + LiDAR → Open results…**에서 출력의 `sparse-review.json`을 열면 기존 깊이 후보와 개선 결과를 비교할 수 있다.

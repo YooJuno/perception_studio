@@ -7,10 +7,11 @@ from unittest import TestCase
 
 import numpy as np
 
-from tools.benchmark_pedestrian_detection import depth_operating_point
+from tools.benchmark_pedestrian_detection import depth_operating_point, sparse_operating_point
 from tools.nuscenes_pedestrian_diagnostics import DetectionSlices
-from tools.pedestrian_depth_detection import aligned_depth_support, depth_modes, select_hypothesis
+from tools.pedestrian_depth_detection import aligned_depth_support, depth_modes, foreground_occludes, select_hypothesis
 from tools.pedestrian_label_recovery import ObstacleSweep
+from tools.pedestrian_sparse_depth import recent_surface
 from tools.surround_depth import project
 
 
@@ -20,6 +21,26 @@ class PedestrianDepthTests(TestCase):
         modes = depth_modes(rows)
         self.assertEqual([len(mode) for mode in modes], [3, 2])
         self.assertLess(modes[0][:, 2].max(), modes[1][:, 2].min())
+
+    def test_a_tall_nearer_surface_blocks_the_background_hypothesis(self):
+        bounds = [20., 0., 60., 100.]
+        points = np.array([[40., y, 7.5 + .04 * i, i] for i, y in enumerate([25., 30., 41., 55., 64.])])
+        self.assertTrue(foreground_occludes(points, bounds, 9.))
+        self.assertFalse(foreground_occludes(points, bounds, 8.))
+        self.assertFalse(foreground_occludes(points[:4], bounds, 9.))
+        self.assertFalse(foreground_occludes(points + [17., 0., 0., 0.], bounds, 9.))
+
+    def test_one_current_point_needs_two_distinct_sweeps_with_body_support(self):
+        current = np.array([[10., .1, .8]])
+        recent = np.array([[10.1, .1, .55], [10.08, .1, 1.01]])
+        older = np.array([[10., .13, 1.2], [11.2, .1, .8]])
+        history = [(55_000_000, recent), (110_000_000, older)]
+        counts, span = recent_surface(current, history, 0., 1.6)
+        self.assertEqual(counts, [1, 2, 1])
+        self.assertAlmostEqual(span, .65)
+        self.assertIsNone(recent_surface(current, history[:1], 0., 1.6))
+        ground = [(age, points * [1., 1., 0.]) for age, points in history]
+        self.assertIsNone(recent_surface(current, ground, 0., 1.6))
 
     def test_competing_depths_leave_uncertain_detection_unpublished(self):
         best = (dict(center=[10., 0., 0.], confidence=.78), {1, 2}, None)
@@ -78,3 +99,23 @@ class PedestrianDepthTests(TestCase):
         report = metrics.summary()
         self.assertEqual(report["range_m"]["15–30"], dict(targets=2, matched=1, missed=1))
         self.assertEqual(report["lidar_returns"]["1–3"]["missed"], 1)
+
+    def test_sparse_calibration_prefers_rare_recall_within_the_foreground_fp_budget(self):
+        sources = {"source.py": "digest"}
+        lidar = {"model": "centerpoint-tiny", "weights_sha256": "lidar", "python": "/local/python"}
+        camera = {"weights_sha256": "camera"}
+        report = dict(type="PedestrianDetectionBenchmark", source_sha256=sources, rfdetr_crop_limit=2,
+                      frame_limit=None, depth_sweeps=3, scenes={"development": {}}, lidar=lidar,
+                      camera_candidate=camera, metrics={"rfdetr_foreground_lidar": {"1.0": {"fp": 4}}},
+                      sparse_threshold_curve={"0.54": dict(tp=43, fp=5, tp_1_to_3_returns=9),
+                                              "0.56": dict(tp=39, fp=4, tp_1_to_3_returns=8),
+                                              "0.60": dict(tp=41, fp=4, tp_1_to_3_returns=7)})
+        with TemporaryDirectory() as folder:
+            path = Path(folder) / "benchmark.json"
+            path.write_text(json.dumps(report))
+            args = Namespace(sparse_calibration=path, crop_limit=2, depth_sweeps=3, scene=["validation"])
+            selected = sparse_operating_point(args, sources, lidar, camera)
+            self.assertEqual(selected["minimum_score"], .56)
+            self.assertEqual(selected["foreground_fp_budget"], 4)
+            with self.assertRaisesRegex(ValueError, "same models"):
+                sparse_operating_point(args, sources, lidar, {"weights_sha256": "different"})

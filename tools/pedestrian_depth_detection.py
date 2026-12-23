@@ -40,6 +40,16 @@ def depth_modes(foreground, minimum=2):
     return modes
 
 
+def foreground_occludes(foreground, bounds, depth):
+    """A coherent nearer surface owns the mask unless another view confirms the far box."""
+    left, top, right, bottom = bounds
+    width, height = right - left, bottom - top
+    u, v, ranges, _ = foreground.T
+    closer = ((ranges + .85 < depth) & (u >= left + .13 * width) & (u <= right - .13 * width) &
+              (v >= top + .12 * height) & (v <= bottom - .12 * height))
+    return any(np.ptp(mode[:, 1]) >= .22 * height for mode in depth_modes(foreground[closer], minimum=5))
+
+
 def other_view_support(box, points, source, views):
     hits = []
     for camera in views:
@@ -213,13 +223,15 @@ def recover_missed_depths(frame, points, baseline, raw_boxes, views, *, sweeps=(
             if any(nearby(box["center"], existing) for existing in fixed + native):
                 continue
             hit = box["camera_evidence"][0]
+            cluster = foreground[np.isin(foreground[:, 3], tuple(support))]
+            box["occluded_depth"] = bool(len(cluster) and len(box["camera_evidence"]) == 1 and
+                                         foreground_occludes(foreground, bounds, float(np.median(cluster[:, 2]))))
             if inspect:
-                cluster = foreground[np.isin(foreground[:, 3], tuple(support))]
                 hit["frustum_points"] = review_points(roi, cluster, bounds, "mask")
                 box["depth_review"] = dict(modes=len(modes), geometrically_valid=len(fits),
                                            surface_rays=rays.surface, through_rays=rays.through,
                                            sweeps=box["depth_sweeps"], current_returns=box["current_returns"],
-                                           aligned_returns=box["lidar_returns"])
+                                           aligned_returns=box["lidar_returns"], occluded_depth=box["occluded_depth"])
             candidates.append((box, support))
     accepted = []
     for box, support in sorted(candidates, key=lambda candidate: -candidate[0]["confidence"]):

@@ -30,6 +30,7 @@ if __package__:
     from .pedestrian_depth_detection import recover_missed_depths
     from .pedestrian_label_recovery import prepare_sweeps
     from .pedestrian_mask_detection import crop_requests, new_pedestrians
+    from .pedestrian_sparse_depth import recover_sparse_depths
     from .sensor_fault_ab import read_scene
 else:
     import driving_perception as driving
@@ -46,6 +47,7 @@ else:
     from pedestrian_depth_detection import recover_missed_depths
     from pedestrian_label_recovery import prepare_sweeps
     from pedestrian_mask_detection import crop_requests, new_pedestrians
+    from pedestrian_sparse_depth import recover_sparse_depths
     from sensor_fault_ab import read_scene
 
 
@@ -55,13 +57,20 @@ TRANSFUSION_SCORE = .25
 METHODS = ("yolox_fusion", "rfdetr_box_fusion", "rfdetr_mask_lidar")
 LIDAR_BASELINES = ("centerpoint_lidar", "transfusion_lidar")
 DEPTH_METHOD = "rfdetr_depth_lidar"
+FOREGROUND_METHOD = "rfdetr_foreground_lidar"
+SPARSE_METHOD = "rfdetr_sparse_lidar"
+LEGACY_DEPTH_SCORE = .66
 DEPTH_REVIEW = {"fusion": (METHODS[2], "RF-DETR masks + LiDAR"),
                 "candidate": (DEPTH_METHOD, "RF-DETR masks + LiDAR depth hypotheses")}
+SPARSE_REVIEW = {"fusion": (DEPTH_METHOD, "Previous depth hypotheses"),
+                 "candidate": (SPARSE_METHOD, "Foreground check + sparse LiDAR")}
 LIDAR_REVIEW = {"lidar": (LIDAR_BASELINES[0], "CenterPoint Tiny"),
                 "candidate": (LIDAR_BASELINES[1], "Autoware TransFusion LiDAR")}
 DEPTH_THRESHOLDS = (.35, .55, .60, .62, .64, .66, .68, .70, .72, .74, .76, .78, .80, .84, .88, .92, 1.)
+SPARSE_THRESHOLDS = (.35, .45, .50, .52, .54, .56, .58, .60, .62, .64, .66, .68, .70, .72, .74, .78, .84, .90, 1.)
 SOURCES = ("benchmark_pedestrian_detection.py", "driving_rfdetr.py", "pedestrian_mask_detection.py",
-           "pedestrian_depth_detection.py", "nuscenes_pedestrian_diagnostics.py", "fusion_recovery.py",
+           "pedestrian_depth_detection.py", "pedestrian_sparse_depth.py", "nuscenes_pedestrian_diagnostics.py",
+           "fusion_recovery.py",
            "fusion_scores.py", "fusion_routing.py", "fusion_routing.json", "fusion_scores.json",
            "fusion_sweeps.py", "pedestrian_label_recovery.py", "driving_frustum.py", "fusion_visibility.py")
 
@@ -142,6 +151,27 @@ def depth_operating_point(args, sources):
                 calibration_sha256=sha256(args.depth_calibration.read_bytes()).hexdigest())
 
 
+def sparse_operating_point(args, sources, lidar, camera):
+    if args.sparse_calibration is None:
+        return None
+    payload = args.sparse_calibration.read_bytes()
+    report = json.loads(payload)
+    model = {key: value for key, value in lidar.items() if key != "python"}
+    if (report["type"] != "PedestrianDetectionBenchmark" or report["source_sha256"] != sources or
+            report["rfdetr_crop_limit"] != args.crop_limit or report.get("depth_sweeps") != args.depth_sweeps or
+            report.get("frame_limit") is not None or set(args.scene) & report["scenes"].keys() or
+            report.get("camera_candidate") != camera or
+            {key: value for key, value in report["lidar"].items() if key != "python"} != model):
+        raise ValueError("Sparse calibration needs the same models and settings on disjoint complete scenes.")
+    budget = report["metrics"][FOREGROUND_METHOD]["1.0"]["fp"]
+    eligible = [(float(score), row) for score, row in report["sparse_threshold_curve"].items()
+                if row["fp"] <= budget]
+    threshold, counts = max(eligible, key=lambda item: (item[1]["tp_1_to_3_returns"], item[1]["tp"],
+                                                        -item[1]["fp"], item[0]))
+    return dict(minimum_score=threshold, scenes=list(report["scenes"]), foreground_fp_budget=budget,
+                development_counts=counts, calibration_sha256=sha256(payload).hexdigest())
+
+
 def submission_boxes(boxes, token):
     return [dict(sample_token=token, translation=box["center"], size=[box["size"][1], box["size"][0], box["size"][2]],
                  rotation=[box["orientation_xyzw"][3], *box["orientation_xyzw"][:3]], velocity=[0., 0.],
@@ -197,13 +227,20 @@ def benchmark(args):
     methods = METHODS + (LIDAR_BASELINES if args.include_transfusion else ()) + ((DEPTH_METHOD,) if args.depth_hypotheses else ())
     calibration = depth_operating_point(args, sources)
     depth_minimum = calibration["minimum_score"] if calibration else driving.LIDAR_SCORE
+    sparse_calibration = sparse_operating_point(args, sources, lidar.key, model.identity)
+    if args.sparse_depth:
+        methods += (FOREGROUND_METHOD, SPARSE_METHOD)
+        depth_minimum = LEGACY_DEPTH_SCORE
+    sparse_minimum = sparse_calibration["minimum_score"] if sparse_calibration else driving.LIDAR_SCORE
     transfusion = driving.RecordingLidar(args.detector_config, args.python_root, args.native_dir, 1, "transfusion",
                                          driving.ADAPTIVE_SCORE, cache) if args.include_transfusion else None
     metrics = {method: Metrics() for method in methods}
     slices = {method: DetectionSlices() for method in methods}
     depth_curve = {threshold: Metrics() for threshold in DEPTH_THRESHOLDS} if args.depth_hypotheses else {}
+    sparse_curve = {threshold: defaultdict(int) for threshold in SPARSE_THRESHOLDS} if args.sparse_depth else {}
     scene_results, examples, false_additions = {}, [], []
-    depth_review, lidar_review = {}, {}
+    slices_by_scene = {}
+    depth_review, lidar_review, sparse_review = {}, {}, {}
     submissions = {method: {} for method in methods}
     cold, crop_cold, hits = [], [], defaultdict(int)
     fusion_ms = {method: [] for method in methods}
@@ -220,6 +257,7 @@ def benchmark(args):
                                              max_age_ns=220_000_000) if args.depth_sweeps else None
                 routers = [SparseRouter(load_router()), SparseRouter(load_router())]
                 scene_metrics = {method: Metrics() for method in methods}
+                scene_slices = {method: DetectionSlices() for method in methods} if args.sparse_depth else {}
                 for i, (frame, target) in enumerate(zip(frames[:args.limit], truth[:args.limit], strict=True), 1):
                     target = [label for label in target if label["kind"] == "person"]
                     base_views, alt_views, mask_views = [], [], []
@@ -283,6 +321,27 @@ def benchmark(args):
                         depth_world = scored_boxes(recovered, frame)
                         for threshold, measure in depth_curve.items():
                             measure.add(target, mask_people + [box for box in depth_world if box["confidence"] >= threshold])
+                        if args.sparse_depth:
+                            foreground = [box for box in recovered if box["confidence"] >= depth_minimum and
+                                          not box["occluded_depth"]]
+                            start = perf_counter()
+                            fixed = [box for box in a + added if box["confidence"] >= driving.LIDAR_SCORE] + foreground
+                            sparse = recover_sparse_depths(frame, points, fixed, mask_views, sweeps, inspect=True)
+                            foreground_world = scored_boxes(foreground, frame, depth_minimum)
+                            sparse_world = scored_boxes(sparse, frame)
+                            variants[FOREGROUND_METHOD] = mask_boxes + foreground_world
+                            variants[SPARSE_METHOD] = variants[FOREGROUND_METHOD] + [
+                                box for box in sparse_world if box["confidence"] >= sparse_minimum]
+                            fusion_ms[FOREGROUND_METHOD].append(fusion_ms[DEPTH_METHOD][-1])
+                            fusion_ms[SPARSE_METHOD].append(fusion_ms[DEPTH_METHOD][-1] + 1000 * (perf_counter() - start))
+                            protected = mask_people + foreground_world
+                            for threshold, counts in sparse_curve.items():
+                                selected = protected + [box for box in sparse_world if box["confidence"] >= threshold]
+                                pairs = pairs_for_distance(target, selected, 1.)
+                                counts["tp"] += len(pairs)
+                                counts["fp"] += len(selected) - len(pairs)
+                                counts["tp_1_to_3_returns"] += sum(
+                                    attributes[target[index]["id"]]["lidar_returns"] == "1–3" for index, _, _ in pairs)
                     if transfusion is not None:
                         fusion_ms["centerpoint_lidar"].append(payload["model_ms"])
                         variants["centerpoint_lidar"] = scored_boxes(boxes, frame)
@@ -298,6 +357,8 @@ def benchmark(args):
                         metrics[method].add(target, accepted)
                         if attributes is not None:
                             slices[method].add(attributes, states[method][0])
+                            if args.sparse_depth:
+                                scene_slices[method].add(attributes, states[method][0])
                         token = frame["sample_token"]
                         submissions[method][token] = submission_boxes(
                             proposals if method in LIDAR_BASELINES else other_classes + accepted, token)
@@ -341,8 +402,27 @@ def benchmark(args):
                                     method=DEPTH_METHOD, error_m=error, score=box["confidence"],
                                     depth_review=box["depth_review"],
                                     attributes=attributes[identity], camera_support=box["camera_evidence"]))
+                        if args.sparse_depth:
+                            sparse_review[frame["frame"]] = review_frame(frame, target, annotations_for_frame, states,
+                                                                          SPARSE_REVIEW)
+                            sparse_matches, sparse_boxes = states[SPARSE_METHOD]
+                            used = {index for index, _ in sparse_matches.values()}
+                            for index, box in enumerate(sparse_boxes):
+                                if index not in used and box.get("depth_route") == "sparse":
+                                    false_additions.append(dict(scene=scene, position=i, frame=frame["frame"],
+                                        method=SPARSE_METHOD, score=box["confidence"], depth_review=box["depth_review"],
+                                        camera_support=box["camera_evidence"]))
+                            for identity, (index, error) in sparse_matches.items():
+                                box = sparse_boxes[index]
+                                if box.get("depth_route") == "sparse" and identity not in matched_new:
+                                    examples.append(dict(scene=scene, position=i, frame=frame["frame"], target=identity,
+                                        method=SPARSE_METHOD, error_m=error, score=box["confidence"],
+                                        depth_review=box["depth_review"], attributes=attributes[identity],
+                                        camera_support=box["camera_evidence"]))
                     print(f"{scene} {i}/{len(frames[:args.limit])} · {len(added)} mask-supported additions", flush=True)
                 scene_results[scene] = {method: measure.summary() for method, measure in scene_metrics.items()}
+                if args.sparse_depth:
+                    slices_by_scene[scene] = {method: measure.summary() for method, measure in scene_slices.items()}
     finally:
         lidar.close()
         if transfusion is not None:
@@ -371,6 +451,9 @@ def benchmark(args):
     if transfusion is not None:
         report.update(transfusion=transfusion.key, transfusion_minimum_score=TRANSFUSION_SCORE,
                       lidar_providers={name: sorted(values) for name, values in providers.items()})
+    if args.sparse_depth:
+        report.update(sparse_minimum_score=sparse_minimum, sparse_calibration=sparse_calibration,
+                      sparse_threshold_curve=sparse_curve, target_slices_by_scene=slices_by_scene)
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with TemporaryDirectory(prefix=".pedestrian-detection-", dir=args.output.parent) as temporary:
         stage = Path(temporary) / "result"
@@ -385,6 +468,9 @@ def benchmark(args):
             if lidar_review:
                 driving.atomic_json(stage / "lidar-review.json", review_document(lidar_review, LIDAR_REVIEW, release,
                                                                                 TRANSFUSION_SCORE))
+            if sparse_review:
+                driving.atomic_json(stage / "sparse-review.json", review_document(sparse_review, SPARSE_REVIEW, release,
+                                                                                  driving.LIDAR_SCORE))
         driving.atomic_json(stage / "benchmark.json", report)
         stage.rename(args.output)
 
@@ -406,6 +492,9 @@ def main():
     parser.add_argument("--depth-sweeps", type=int, choices=range(4), default=0,
                         help="Number of recent LiDAR sweeps to consider for depth recovery.")
     parser.add_argument("--depth-calibration", type=Path, help="Benchmark on disjoint development scenes for the false-positive budget.")
+    parser.add_argument("--sparse-depth", action="store_true",
+                        help="Check foreground ownership and refine boxes with one to three measured returns.")
+    parser.add_argument("--sparse-calibration", type=Path, help="Sparse thresholds from disjoint complete scenes.")
     parser.add_argument("--include-transfusion", action="store_true", help="Compare CenterPoint and Autoware TransFusion LiDAR.")
     parser.add_argument("--limit", type=int, help="Score the first N frames per scene.")
     args = parser.parse_args()
@@ -413,6 +502,10 @@ def main():
         parser.error("Use a positive limit and distinct scenes.")
     if (args.depth_calibration or args.depth_sweeps) and not args.depth_hypotheses:
         parser.error("Enable depth hypotheses to use previous sweeps or a calibration report.")
+    if args.sparse_depth and (args.depth_sweeps < 2 or args.depth_calibration):
+        parser.error("Sparse depth compares to the fixed previous operating point and requires 2–3 previous sweeps.")
+    if args.sparse_calibration and not args.sparse_depth:
+        parser.error("Enable sparse depth to use a sparse calibration report.")
     try:
         benchmark(args)
     except (OSError, KeyError, ValueError) as error:
