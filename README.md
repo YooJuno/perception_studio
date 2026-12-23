@@ -13,7 +13,7 @@
 
 nuScenes Mini 10개 씬의 404프레임에서 YOLOX-s 카메라 검출로 CenterPoint의 약한 3D 후보를 확인했습니다. 정답과 대응한 검출은 **2,882 → 3,574건**, 오검출은 **441 → 485건**이었습니다. 같은 클래스의 수평 중심 거리 2 m 기준으로 비교했습니다. [장면별 결과](docs/experiments/nuscenes-camera-lidar-recovery.json)
 
-보행자 3D 검출은 같은 81프레임에서 YOLOX-s, RF-DETR 박스 교체, RF-DETR 마스크와 LiDAR 검증을 비교했습니다. 마스크 검증을 추가했을 때 기준선 대비 정검출은 **490 → 512건**, 오검출은 **50 → 53건**이었습니다. [비교 조건과 재현 방법](docs/pedestrian-detection.md)
+보행자 검출은 같은 81프레임에서 CenterPoint, Autoware TransFusion, 카메라·LiDAR 융합을 비교했습니다. 거리·반사점 수·가시성별 성능과 복원 및 오검출 프레임을 확인할 수 있습니다. [비교 결과와 재현 방법](docs/pedestrian-detection.md)
 
 ## 시작하기
 

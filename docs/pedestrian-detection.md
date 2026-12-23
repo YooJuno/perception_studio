@@ -24,6 +24,24 @@ RF-DETR의 COCO 사전학습 가중치를 사용했다. 모비우스는 마스�
 
 Intel N150에서 6개 카메라를 순서대로 읽고 RF-DETR CPU 추론을 실행해 캐시에 기록하는 데 키프레임당 중앙값 4.25초가 걸렸다. 같은 프레임의 센서 추론 결과를 재사용한 융합 비교 시간은 JSON에 별도로 기록했다.
 
+## LiDAR 후보가 없는 보행자
+
+1. 카메라 마스크에 들어오는 LiDAR 점을 깊이별로 나누고 각 후보에 지면 기준 3D 박스를 맞춘다. 깊이 후보를 따로 평가하는 방식은 [AutoExpert 3D §3](https://arxiv.org/abs/2506.02914)을 참고했다.
+2. 현재 스캔에서 반사점을 하나 이상 찾는다. 최대 220 ms 이내의 직전 스캔 3개에 자차 자세와 국소 표면 이동을 보정한다. 서로 다른 스캔 3개 이상에서 같은 표면을 확인할 때 누적점을 사용한다.
+3. 박스의 영상 재투영과 현재 스캔의 반사·통과 광선을 확인한다. 비슷한 점수의 후보가 서로 다른 깊이에 있거나 CenterPoint 원시 후보와 겹치면 보류한다.
+4. Mini-train의 `scene-0061` 39프레임에서 마스크 기준선의 오검출 예산 15건을 유지하는 임계값 `0.66`을 골랐다. 정검출은 169→172건이었다. 같은 임계값을 Mini-val 두 씬에 적용했다. 앞선 마스크 실험에서는 `scene-0103`을 개발에 사용했으며, 이번 깊이 후보의 임계값을 고를 때는 두 검증 씬을 모두 제외했다.
+
+| 같은 81프레임, 30 m 이내, 중심 거리 1 m | 정검출 | 오검출 | 재현율 |
+| --- | ---: | ---: | ---: |
+| CenterPoint Tiny · LiDAR | 172 | 7 | 18.38% |
+| Autoware TransFusion · LiDAR | 159 | 15 | 16.99% |
+| RF-DETR 마스크 + LiDAR | 512 | 53 | 54.70% |
+| RF-DETR 마스크 + LiDAR + 깊이 후보 | 516 | 58 | 55.13% |
+
+두 LiDAR 단독 모델의 출력 임계값은 각각 `0.35`와 `0.25`다. Autoware TransFusion은 TIER IV 학습 가중치를 사용하는 LiDAR 전용 배포판이다. 표는 고정 임계값의 녹화 재생 결과이며 학습 데이터 차이와 품질·속도 차이가 함께 반영된다. [Autoware 체크포인트](https://huggingface.co/AutowareFoundation/lidar_transfusion)
+
+깊이 후보가 추가로 검출한 4건은 모두 CenterPoint 원시 후보가 정답 위치에서 매칭되지 않은 경우였다. 동시에 오검출이 5건 늘어 깊이 후보는 실험 옵션으로 뒀다. LiDAR 반사점이 1–3개인 160건은 두 방식 모두 10건을 검출했다. `scene-0103`의 17번째 키프레임에서는 현재 반사점 3개와 이전 스캔의 반사점을 합친 16개로 보행자를 복원했다. 수평 중심 오차는 0.30 m였다. [개발·검증 지표와 실패 프레임](experiments/pedestrian-depth-mini.json)
+
 ## 결과 열기
 
 [고정한 ONNX 파일](https://huggingface.co/10sai-studio/rf-detr-seg-nano-onnx/blob/c1519ade55213bfb35c8d3bf265430d247e0e341/rfdetr-seg-nano.onnx)을 내려받는다. 스크립트에서 파일 크기와 SHA-256을 확인한다. 준비한 nuScenes Mini-val의 `frames.jsonl`을 지정한다.
@@ -49,3 +67,7 @@ output=./pedestrian-detection-results
 앱의 **Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열고 **Report summary → pedestrian**에서 미검출과 오검출을 확인한다. 뷰어의 중심 거리 기준은 2 m다. 위 표의 1 m 지표는 벤치마크의 `benchmark.json`에 저장된다.
 
 다른 오픈소스 검출기의 표준 nuScenes 결과 JSON도 같은 화면에서 두 개씩 비교할 수 있다. `--submission`에 해당 결과를 지정한다. 결과에는 같은 녹화의 샘플 토큰이 있어야 한다. [TransFusion·BEVFormer 등 외부 모델 연결](workbench-guide.md#외부-연구-모델과-비교)
+
+깊이 후보를 재현하려면 위 벤치마크 명령에 `--depth-hypotheses --depth-sweeps 3`을 추가한다. 먼저 Mini-train의 `scene-0061`만 실행하고, Mini-val을 실행할 때 `--depth-calibration /path/to/development/benchmark.json`을 지정한다. `.venv/bin/python modules/lidar/tools/setup_detector.py --model transfusion`으로 TransFusion을 설치한 뒤 Mini-val 명령에 `--include-transfusion`을 추가하면 두 LiDAR 모델도 함께 평가한다.
+
+출력의 `depth-review.json`과 `lidar-review.json`을 **Camera + LiDAR → Open results…**에서 열면 표와 같은 30 m 범위와 1 m 매칭 기준으로 프레임을 검수할 수 있다. `lidar-review.json`은 두 LiDAR 모델을 실행했을 때 생성된다.
