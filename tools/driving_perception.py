@@ -339,6 +339,43 @@ def fuse(boxes, cameras, image_detections):
             for i, box in enumerate(boxes) if i not in duplicates and (views[i] or box["confidence"] >= LIDAR_SCORE)]
 
 
+def camera_pedestrians(camera, detections):
+    """Keep valid person boxes in the original image pixel coordinates."""
+    limit = np.tile(camera["image_size"], 2)
+    by_bounds = {}
+    for obj in detections:
+        if obj["class_name"] not in ("person", "pedestrian") or not CAMERA_SCORE <= obj["confidence"] <= 1.:
+            continue
+        raw = np.asarray(obj["bbox_xyxy"], dtype=float)
+        if raw.shape != (4,) or not np.isfinite(raw).all():
+            continue
+        bounds = tuple(np.clip(raw, 0., limit))
+        if bounds[2] <= bounds[0] or bounds[3] <= bounds[1]:
+            continue
+        by_bounds[bounds] = max(by_bounds.get(bounds, 0.), float(obj["confidence"]))
+    return [dict(class_name="pedestrian", bbox_xyxy=bounds, confidence=score)
+            for bounds, score in sorted(by_bounds.items(), key=lambda item: (-item[1], item[0]))]
+
+
+def pedestrian_label_gaps(cameras, pedestrians, objects):
+    """Find image detections without a distinct measured 3D pedestrian projection."""
+    measured = [box for box in objects if box["class_name"] == "pedestrian" and not
+                (box.get("coasting") or box.get("interpolated") or box.get("backfilled"))]
+    groups = [[i] for i in range(len(measured))]
+    gaps = []
+    for camera, detections in zip(cameras, pedestrians, strict=True):
+        if not detections:
+            continue
+        projections = [image_box(box, camera) for box in measured]
+        # Count valid one-to-one pairs before optimizing overlap in crowded views.
+        matches = match_view(measured, dict(camera, detections=detections), projections, groups, prefer_above=0.)
+        assigned = {tuple(hit["bounds"]) for hit in matches.values()}
+        gaps.extend(dict(camera=camera["camera_id"], camera_timestamp_ns=camera["timestamp_ns"],
+                         bounds=obj["bbox_xyxy"], score=obj["confidence"])
+                    for obj in detections if tuple(obj["bbox_xyxy"]) not in assigned)
+    return gaps
+
+
 class SceneTracker:
     def __init__(self, first_timestamp):
         self.first_timestamp = first_timestamp
@@ -425,6 +462,7 @@ def run(args):
     frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
     segmenter = camera_silhouette if args.camera_model == "yolox_mask_frustum" else None
     buffered = []
+    pedestrian_gaps = []
     refinement = None
     if adaptive and frames[0]["dataset"] != "nuscenes":
         raise ValueError("Adaptive Mini uses nuScenes camera and LiDAR calibration")
@@ -448,6 +486,12 @@ def run(args):
 
     def infer_image(camera):
         return cache.get("camera", camera["image"], dict(camera_key, image_size=camera["image_size"]), lambda: infer_camera(camera))
+
+    def collect_gaps(frame, images, people, objects):
+        gaps = pedestrian_label_gaps(images, people, objects)
+        if gaps:
+            pedestrian_gaps.append(dict(frame=frame["frame"], frame_index=frame["index"],
+                                        timestamp_ns=frame["timestamp_ns"], detections=gaps))
 
     if adaptive:
         if __package__:
@@ -477,6 +521,8 @@ def run(args):
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
                 observations = [value for value, _ in detected]
+                people = [camera_pedestrians(camera, detections)
+                          for camera, detections in zip(cameras, observations, strict=True)]
                 previous = history[revision - 1]
                 paired = []
                 if previous:
@@ -510,8 +556,9 @@ def run(args):
                 if adaptive:
                     frame_data["alignment"] = tracker.alignment
                 if offline:
-                    buffered.append(frame_data)
+                    buffered.append((frame_data, people))
                 else:
+                    collect_gaps(frame, cameras, people, objects)
                     atomic_json(folder / f"{frame['index']}.json", frame_data)
                 print(f"Perception {revision}/{len(frames)}", flush=True)
         if offline:
@@ -521,7 +568,7 @@ def run(args):
             refinement["refinement_ms"] = (perf_counter() - started) * 1000.
             if detail is not None:
                 tracker.provenance["detail_inference"] = detail.stats()
-            for index, (frame, row, tracks) in enumerate(zip(frames, buffered, refined, strict=True)):
+            for index, (frame, (row, people), tracks) in enumerate(zip(frames, buffered, refined, strict=True)):
                 started = perf_counter()
                 objects = tracker.for_display(frame, tracks, read_points(frame))
                 row["objects"] = [b for b in objects if "surface_review" not in b]
@@ -529,6 +576,7 @@ def run(args):
                     row["untracked_pedestrians"] = tracker.untracked(index, frame)
                 if len(row["objects"]) != len(objects):
                     row["review_candidates"] = [b for b in objects if "surface_review" in b]
+                collect_gaps(frame, frame["cameras"], people, row["objects"])
                 row["processing_ms"] += (perf_counter() - started) * 1000. + refinement["refinement_ms"] / len(frames)
                 atomic_json(folder / f"{frame['index']}.json", row)
         with args.recording.open("rb") as stream:
@@ -536,6 +584,9 @@ def run(args):
                 raise ValueError("The recording manifest changed during analysis.")
         if two_sweeps and scan_sources(history) != pair_sources:
             raise ValueError("A previous LiDAR sweep changed during analysis.")
+        if infer_camera is not None:
+            atomic_json(args.output / "pedestrian-label-gaps.json", dict(type="DrivingPedestrianLabelGaps", schema_version=1,
+                scene=args.scene, manifest_sha256=manifest_hash, camera_model=args.camera_model, rows=pedestrian_gaps))
         atomic_json(args.output / "report.json", dict(type="DrivingPerception", schema_version=1, scene=args.scene,
                                                       dataset=frames[0]["dataset"], manifest_sha256=manifest_hash,
                                                       frames=len(frames), lidar="CenterPoint tiny" if lidar_model == "tiny" else "TransFusion LiDAR v2.1", provider=provider,

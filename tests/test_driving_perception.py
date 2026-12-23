@@ -15,7 +15,7 @@ from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
 from tools.driving_inference_cache import InferenceCache
-from tools.driving_perception import SceneTracker, decode_boxes, fuse
+from tools.driving_perception import SceneTracker, camera_pedestrians, decode_boxes, fuse, pedestrian_label_gaps
 from tools.perception_data import align_kitti_captures
 
 
@@ -24,6 +24,26 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_missing_pedestrian_review_uses_distinct_measured_boxes_per_camera(self):
+        front = dict(camera_id="CAM_FRONT", timestamp_ns=110, K=[[100, 0, 50], [0, 100, 50], [0, 0, 1]],
+                     image_size=(100, 100), T_camera_source=np.eye(4))
+        side = dict(front, camera_id="CAM_FRONT_RIGHT", timestamp_ns=120)
+        detection = dict(class_name="person", bbox_xyxy=[40, 40, 60, 60], confidence=.9)
+        neighbor = dict(detection, bbox_xyxy=[49, 40, 69, 60], confidence=.82)
+        prediction_only = dict(detection, bbox_xyxy=[74, 40, 94, 60], confidence=.88)
+        detections = [detection, neighbor, prediction_only, dict(detection, confidence=.7),
+                      dict(detection, bbox_xyxy=[10, 10, 20, 20], confidence=.49),
+                      dict(detection, bbox_xyxy=[10, 10, 20, 20], class_name="bicycle"),
+                      dict(detection, bbox_xyxy=[110, 10, 125, 20])]
+        people = [camera_pedestrians(front, detections), camera_pedestrians(side, [detection])]
+        measured = [box([0, 0, 11]), dict(box([3.6, 0, 11]), coasting=True),
+                    dict(box([3.6, 0, 11]), backfilled=True), dict(box([3.6, 0, 11]), class_name="car")]
+        rows = pedestrian_label_gaps([front, side], people, measured)
+        self.assertEqual(rows, [dict(camera="CAM_FRONT", camera_timestamp_ns=110,
+                                    bounds=(74., 40., 94., 60.), score=.88),
+                                dict(camera="CAM_FRONT", camera_timestamp_ns=110,
+                                    bounds=(49., 40., 69., 60.), score=.82)])
+
     def test_recovery_requires_both_modalities_and_two_observations(self):
         camera = dict(camera_id="CAM_FRONT", K=[[100, 0, 50], [0, 100, 50], [0, 0, 1]],
                       image_size=[100, 100], T_camera_source=np.eye(4))

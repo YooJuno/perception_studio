@@ -786,6 +786,54 @@ std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame
   return ReadResult(output_, scene_, frame, index);
 }
 
+std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const fs::path& run, const DrivingSceneData& scene)
+{
+  if (!scene.recording) throw std::runtime_error("Choose a driving recording.");
+  const auto report = ReadFile(run / "report.json", 1024 * 1024);
+  const auto list = ReadFile(run / kPedestrianLabelGaps, 64 * 1024 * 1024);
+  const auto& session = *scene.recording;
+  const auto& rows = list.at("rows");
+  if (list.at("type") != "DrivingPedestrianLabelGaps" || list.at("schema_version") != 1 ||
+      report.at("type") != "DrivingPerception" || report.at("schema_version") != 1 ||
+      report.at("frames") != scene.frames.size() || report.at("scene") != scene.scene ||
+      list.at("scene") != scene.scene || list.at("camera_model") != report.at("camera_model") ||
+      list.at("manifest_sha256") != report.at("manifest_sha256") ||
+      list.at("manifest_sha256") != Fingerprint(session.manifest) || !rows.is_array()) {
+    throw std::runtime_error("Pedestrian candidates do not match this completed analysis.");
+  }
+  std::vector<DrivingPedestrianLabelGap> result;
+  std::optional<std::size_t> previous;
+  for (const auto& row : rows) {
+    const auto index = row.at("frame_index").get<std::size_t>();
+    const auto at = std::lower_bound(scene.frames.begin(), scene.frames.end(), index);
+    if (at == scene.frames.end() || *at != index || (previous && index <= *previous))
+      throw std::runtime_error("A pedestrian candidate references an invalid or repeated frame.");
+    previous = index;
+    const auto& frame = session.frames.at(index);
+    const auto& detections = row.at("detections");
+    if (frame.scene != scene.scene || row.at("frame") != frame.token || !frame.timestamp_ns ||
+        row.at("timestamp_ns") != *frame.timestamp_ns || !detections.is_array()) {
+      throw std::runtime_error("A pedestrian candidate does not match its LiDAR capture.");
+    }
+    const auto position = static_cast<std::size_t>(at - scene.frames.begin());
+    std::set<std::pair<std::string, std::array<double, 4>>> seen;
+    for (const auto& detection : detections) {
+      const auto channel = detection.at("camera").get<std::string>();
+      const auto bounds = detection.at("bounds").get<std::array<double, 4>>();
+      const auto camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& view) {
+        return view.channel == channel;
+      });
+      if (camera == frame.cameras.end() || !camera->timestamp_ns || camera->timestamp_domain != frame.timestamp_domain ||
+          detection.at("camera_timestamp_ns") != *camera->timestamp_ns || !FittingRect(bounds, *camera) ||
+          !seen.emplace(channel, bounds).second) {
+        throw std::runtime_error("A pedestrian candidate does not match a unique calibrated camera box.");
+      }
+      result.push_back({position, channel, bounds, Number(detection, "score", .50, 1.)});
+    }
+  }
+  return result;
+}
+
 fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneData& scene)
 {
   if (!scene.recording || scene.frames.empty()) throw std::runtime_error("Choose a driving recording.");

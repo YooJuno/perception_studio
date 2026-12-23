@@ -181,6 +181,8 @@ void DrivingSensorView::Prefetch(const SessionFrame& frame)
 void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wanted)
 {
   if (!wanted.empty()) preferred_ = wanted;
+  if (pedestrian_label_gap_ && (frame.scene != scene_ || frame.token != token_ ||
+      (!wanted.empty() && wanted != pedestrian_label_gap_->camera))) FocusPedestrianLabelGap();
   if (!follow_id_.empty() && frame.scene != scene_) {
     follow_id_.clear();
     viewport_.Reset();
@@ -255,6 +257,8 @@ void DrivingSensorView::Reset()
   follow_context_ = false;
   follow_id_.clear();
   detail_index_.reset();
+  pedestrian_label_gap_.reset();
+  zoom_to_pedestrian_gap_ = false;
   preferred_.clear();
   shown_channel_.clear();
   token_.clear();
@@ -544,6 +548,11 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       viewport_.Focus(texture_, area, {float(l / width), float(t / height), float(r / width), float(b / height)}, source_size);
     }
   }
+  const auto* gap = pedestrian_label_gap_ && pedestrian_label_gap_->camera == camera.channel ? &*pedestrian_label_gap_ : nullptr;
+  if (gap && std::exchange(zoom_to_pedestrian_gap_, false)) {
+    const auto& [l, t, r, b] = gap->bounds;
+    viewport_.Focus(texture_, area, {float(l / width), float(t / height), float(r / width), float(b / height)}, source_size);
+  }
   const auto placement = viewport_.Draw(texture_, area, ImGuiButtonFlags_MouseButtonLeft, source_size);
   if (!placement) return;
   if ((ImGui::IsItemHovered() && (ImGui::GetIO().MouseWheel != 0.f || ImGui::IsMouseDoubleClicked(ImGuiMouseButton_Left))) ||
@@ -680,6 +689,17 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       for (const auto& edge : projected->edges)
         draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), focused ? Selected : Reference, focused ? 2.8f : 1.f);
     }
+  }
+  if (gap) {
+    const auto& [l, t, r, b] = gap->bounds;
+    const auto first = screen(l, t);
+    draw->AddRect(first, screen(r, b), DetailColor, 1.f, 0, 2.5f);
+    const char* caption = "Pedestrian · 2D only";
+    const auto margin = ImGui::CalcTextSize(caption);
+    const ImVec2 caption_origin{std::max(low.x + 4.f, first.x), std::max(low.y + 3.f, first.y - margin.y - 4.f)};
+    draw->AddRectFilled({caption_origin.x - 3.f, caption_origin.y - 2.f},
+                        {caption_origin.x + margin.x + 3.f, caption_origin.y + margin.y + 2.f}, IM_COL32(13, 22, 31, 240));
+    draw->AddText(caption_origin, DetailColor, caption);
   }
   const auto draw_comparison = [&] {
     if (!comparison || !image_boxes_) return;
@@ -1478,10 +1498,28 @@ void DrivingSensorView::FocusReference(std::string_view id)
   select_reference_view_ = !id.empty();
 }
 
+void DrivingSensorView::FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap)
+{
+  if (pedestrian_label_gap_ || gap) viewport_.Reset();
+  if (!gap) {
+    pedestrian_label_gap_.reset();
+    zoom_to_pedestrian_gap_ = false;
+    return;
+  }
+  pedestrian_label_gap_ = *gap;
+  zoom_to_pedestrian_gap_ = true;
+  layout_ = 0;
+  follow_id_.clear();
+  detail_index_.reset();
+}
+
 void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road)
 {
-  if (!selected.empty()) FocusReference();
+  if (!selected.empty()) {
+    FocusReference();
+    if (pedestrian_label_gap_) FocusPedestrianLabelGap();
+  }
   if (reference && select_reference_view_) {
     select_reference_view_ = false;
     const auto label = std::find_if(reference->begin(), reference->end(), [&](const auto& box) { return box.id == reference_focus_; });

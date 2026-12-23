@@ -206,6 +206,17 @@ struct DrivingFrameResult {
   double previous_scan_ms{};
 };
 
+inline constexpr char kPedestrianLabelGaps[] = "pedestrian-label-gaps.json";
+
+struct DrivingPedestrianLabelGap {
+  std::size_t position{};
+  std::string camera;
+  std::array<double, 4> bounds{};
+  double score{};
+};
+
+std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const std::filesystem::path& run,
+                                                                     const DrivingSceneData& scene);
 std::filesystem::path PrepareDrivingLabelCandidates(const std::filesystem::path& run, const DrivingSceneData& scene);
 
 class DrivingTrackReader {

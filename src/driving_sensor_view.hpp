@@ -18,6 +18,7 @@ public:
   void Poll();
   void SetRoadMap(const std::filesystem::path& file);
   void FocusReference(std::string_view id = {});
+  void FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap = nullptr);
   bool HasImage() const { return static_cast<bool>(texture_.handle); }
   bool Loading() const { return request_.has_value(); }
   std::string_view Channel() const { return shown_channel_; }
@@ -57,6 +58,8 @@ private:
   std::string reference_focus_;
   bool select_reference_view_{};
   std::optional<std::size_t> detail_index_;
+  std::optional<DrivingPedestrianLabelGap> pedestrian_label_gap_;
+  bool zoom_to_pedestrian_gap_{};
   std::size_t camera_{};
   float range_ = 50.f;
   bool points_ = true;

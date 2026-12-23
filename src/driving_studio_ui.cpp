@@ -60,6 +60,15 @@ struct DrivingLabelReview {
   std::size_t frame{};
 };
 
+struct PedestrianLabelGapReview {
+  fs::path run;
+  std::future<std::vector<DrivingPedestrianLabelGap>> reading;
+  std::vector<DrivingPedestrianLabelGap> candidates;
+  std::optional<std::size_t> selected;
+  std::string error;
+  bool scroll_to_selection{};
+};
+
 struct DrivingAlignmentReview {
   std::filesystem::path file;
   std::vector<DrivingAlignmentLandmark> landmarks;
@@ -80,6 +89,7 @@ struct State {
   DrivingAlignmentReview alignment;
   DrivingPerceptionRun replay, comparison_replay;
   std::future<DrivingLabelReview> labels;
+  PedestrianLabelGapReview pedestrian_labels;
   DrivingTrackReader history;
   DrivingRoadReview road;
   DrivingSensorView sensors, calibration_preview;
@@ -187,7 +197,7 @@ void Refresh(const fs::path& datasets, std::shared_ptr<const PreparedSession> ac
   });
 }
 
-void SetPosition(std::size_t cursor)
+void SetPosition(std::size_t cursor, std::string_view camera = {})
 {
   state.cursor = cursor;
   state.result.reset();
@@ -195,7 +205,9 @@ void SetPosition(std::size_t cursor)
   state.reference.reset();
   state.reference_checked = false;
   state.sensors.FocusReference();
-  state.sensors.Select(FrameAt(cursor));
+  state.pedestrian_labels.selected.reset();
+  state.sensors.FocusPedestrianLabelGap();
+  state.sensors.Select(FrameAt(cursor), camera);
 }
 
 DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::optional<DrivingCalibrationProfile>& profile)
@@ -663,6 +675,96 @@ void DrawComparisonControls(const fs::path& datasets)
     }
   }
   ImGui::EndDisabled();
+}
+
+void DrawPedestrianLabelGaps()
+{
+  auto& review = state.pedestrian_labels;
+  const auto& run = state.replay.Directory();
+  std::error_code status;
+  if (!state.replay.Complete() || !fs::is_regular_file(run / kPedestrianLabelGaps, status)) return;
+  if (!ImGui::CollapsingHeader("Missing 3D pedestrians")) {
+    if (review.selected) {
+      state.sensors.FocusPedestrianLabelGap();
+      review.selected.reset();
+    }
+    return;
+  }
+  const bool loading = review.reading.valid() && review.reading.wait_for(std::chrono::seconds(0)) != std::future_status::ready;
+  if (loading) {
+    ImGui::TextDisabled("Loading camera detections…");
+    return;
+  }
+  if (review.run != run) {
+    review = {};
+    review.run = run;
+    review.reading = std::async(std::launch::async, ReadDrivingPedestrianLabelGaps, run, *state.scene);
+    ImGui::TextDisabled("Loading camera detections…");
+    return;
+  }
+  if (review.reading.valid()) {
+    try { review.candidates = review.reading.get(); }
+    catch (const std::exception& problem) { review.error = problem.what(); }
+  }
+  if (!review.error.empty()) {
+    ImGui::TextWrapped("%s", review.error.c_str());
+    return;
+  }
+  if (review.candidates.empty()) {
+    ImGui::TextDisabled("All camera pedestrian detections matched a measured 3D box.");
+    return;
+  }
+  const auto open = [&](std::size_t index, bool scroll) {
+    const auto& candidate = review.candidates.at(index);
+    state.playing = false;
+    state.selected.clear();
+    SetPosition(candidate.position, candidate.camera);
+    state.sensors.FocusPedestrianLabelGap(&candidate);
+    review.selected = index;
+    review.scroll_to_selection = scroll;
+  };
+  ImGui::TextDisabled("%zu camera detections to review", review.candidates.size());
+  SameLineIfFits("Previous candidate");
+  ImGui::BeginDisabled(!review.selected || *review.selected == 0);
+  if (ImGui::SmallButton("Previous candidate")) open(*review.selected - 1, true);
+  ImGui::EndDisabled();
+  SameLineIfFits("Next candidate");
+  ImGui::BeginDisabled(review.selected && *review.selected + 1 == review.candidates.size());
+  if (ImGui::SmallButton("Next candidate")) open(review.selected ? *review.selected + 1 : 0, true);
+  ImGui::EndDisabled();
+  const auto visible = std::min<std::size_t>(review.candidates.size(), 5);
+  const float row_height = ImGui::GetTextLineHeight() + 2.f * ImGui::GetStyle().CellPadding.y;
+  if (!ImGui::BeginTable("##PedestrianLabelGaps", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
+                         {0.f, row_height * float(visible + 1) + 1.f})) return;
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableSetupColumn("Frame");
+  ImGui::TableSetupColumn("Camera");
+  ImGui::TableSetupColumn("2D score");
+  ImGui::TableHeadersRow();
+  ImGuiListClipper clipper;
+  clipper.Begin(static_cast<int>(review.candidates.size()));
+  if (review.scroll_to_selection && review.selected) clipper.IncludeItemByIndex(static_cast<int>(*review.selected));
+  while (clipper.Step()) {
+    for (int index = clipper.DisplayStart; index < clipper.DisplayEnd; ++index) {
+      const auto& row = review.candidates[index];
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::PushID(index);
+      const auto frame = std::to_string(row.position + 1);
+      if (ImGui::Selectable(frame.c_str(), review.selected == static_cast<std::size_t>(index),
+                            ImGuiSelectableFlags_SpanAllColumns)) open(index, false);
+      if (review.scroll_to_selection && review.selected == static_cast<std::size_t>(index)) {
+        ImGui::SetScrollHereY(.5f);
+        review.scroll_to_selection = false;
+      }
+      ImGui::PopID();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(row.camera.c_str());
+      ImGui::TableNextColumn();
+      ImGui::Text("%.2f", row.score);
+    }
+  }
+  ImGui::EndTable();
 }
 
 void DrawControls(const fs::path& datasets)
@@ -1766,6 +1868,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
               EndChild end;
               if (visible) {
                 DrawControls(datasets);
+                DrawPedestrianLabelGaps();
                 const auto& frame = FrameAt(state.cursor);
                 state.sensors.Draw(frame, state.result ? &*state.result : nullptr, state.selected,
                                    state.show_reference && state.reference ? &*state.reference : nullptr,
