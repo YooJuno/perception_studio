@@ -628,7 +628,7 @@ void UpdatePlayback()
   }
   state.sensors.Prefetch(FrameAt(next));
   const auto now = ImGui::GetTime();
-  if (state.sensors.Loading() || now < state.next_frame_time) return;
+  if ((!state.sensors.IsScene3D() && state.sensors.Loading()) || now < state.next_frame_time) return;
   SetPosition(next);
   if (next + 1 < state.scene->frames.size()) {
     state.next_frame_time = std::max(state.next_frame_time + PlaybackInterval(next), now);
@@ -939,14 +939,15 @@ void DrawControls(const fs::path& datasets)
     ImGui::EndCombo();
   }
   ImGui::EndDisabled();
-  SameLineIfFits("Open in 3D");
+  SameLineIfFits("Point cloud");
   ImGui::BeginDisabled(FrameAt(state.cursor).scan.empty());
-  if (ImGui::Button("Open in 3D")) {
+  if (ImGui::Button("Point cloud")) {
     try {
       OpenDrivingScan(state.base_scene->recording, state.base_scene->frames.at(state.cursor));
       state.playing = false;
     } catch (const std::exception& problem) { state.error = problem.what(); }
   }
+  ImGui::SetItemTooltip("Open this frame in the point cloud workspace.");
   ImGui::EndDisabled();
   const auto index = state.base_scene->frames.at(state.cursor);
   const auto& recording = state.base_scene->recording;
@@ -1033,19 +1034,20 @@ void DrawControls(const fs::path& datasets)
   }
   if (scene.official_labels && (state.sensors.Details() || state.show_reference)) {
     ImGui::Checkbox("Official 3D labels", &state.show_reference);
-    ImGui::SetItemTooltip("Show official reference boxes in white in the current camera and LiDAR top view.");
-    if (state.show_reference && !state.reference_checked) {
-      state.reference_checked = true;
-      const auto labels = LocalSessionLabels(*state.base_scene->recording);
-      const auto& frame = FrameAt(state.cursor);
-      if (!labels.empty() && fs::is_regular_file(SessionLabelDirectory(frame, labels) / "scene.json")) {
-        auto loaded = LoadLabelReview(frame, labels, false);
-        if (loaded.original.value("source", "") == "ground_truth" && loaded.original.contains("provenance") &&
-            loaded.original.at("provenance").value("annotation_origin", "") == "dataset") state.reference = std::move(loaded.boxes);
-      }
-    }
-    if (state.show_reference && !state.reference) { SameLineIfFits("Unlabeled frame"); ImGui::TextDisabled("Unlabeled frame"); }
+    ImGui::SetItemTooltip("Overlay official reference boxes in the current view.");
   }
+  const bool use_reference = state.show_reference || (state.sensors.IsScene3D() && !state.result);
+  if (scene.official_labels && use_reference && !state.reference_checked) {
+    state.reference_checked = true;
+    const auto labels = LocalSessionLabels(*state.base_scene->recording);
+    const auto& frame = FrameAt(state.cursor);
+    if (!labels.empty() && fs::is_regular_file(SessionLabelDirectory(frame, labels) / "scene.json")) {
+      auto loaded = LoadLabelReview(frame, labels, false);
+      if (loaded.original.value("source", "") == "ground_truth" && loaded.original.contains("provenance") &&
+          loaded.original.at("provenance").value("annotation_origin", "") == "dataset") state.reference = std::move(loaded.boxes);
+    }
+  }
+  if (state.show_reference && !state.reference) { SameLineIfFits("Unlabeled frame"); ImGui::TextDisabled("Unlabeled frame"); }
   if (state.sensors.Details() || state.comparison_model) DrawComparisonControls(datasets);
 }
 
@@ -1987,9 +1989,10 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
               if (visible) {
                 DrawControls(datasets);
                 DrawPedestrianLabelGaps(datasets);
-                const auto& frame = FrameAt(state.cursor);
-                state.sensors.Draw(frame, state.result ? &*state.result : nullptr, state.selected,
-                                   state.show_reference && state.reference ? &*state.reference : nullptr,
+                const bool use_reference = state.show_reference || (state.sensors.IsScene3D() && !state.result);
+                state.sensors.Draw(*state.scene->recording, state.scene->frames.at(state.cursor),
+                                   state.result ? &*state.result : nullptr, state.selected,
+                                   use_reference && state.reference ? &*state.reference : nullptr,
                                    state.comparison_result ? &*state.comparison_result : nullptr, state.road.Layer());
                 if (const auto road_pick = state.sensors.TakeRoadPick()) {
                   state.playing = false;

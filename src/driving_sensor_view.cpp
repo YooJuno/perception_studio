@@ -236,6 +236,7 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
 
 void DrivingSensorView::Reset()
 {
+  scene_view_.Reset();
   if (loader_) loader_->Cancel();
   if (prefetch_loader_) prefetch_loader_->Cancel();
   prefetch_.reset();
@@ -277,7 +278,7 @@ void DrivingSensorView::Poll()
       if (loading_map_ == map_file_) map_error_ = error.what();
     }
   }
-  if (show_road_map_ && !map_file_.empty() && !road_map_ && map_error_.empty() && !map_load_.valid()) {
+  if ((show_road_map_ || IsScene3D()) && !map_file_.empty() && !road_map_ && map_error_.empty() && !map_load_.valid()) {
     loading_map_ = map_file_;
     map_load_ = std::async(std::launch::async, [file = loading_map_] { return ReadDrivingRoadMap(file); });
   }
@@ -1497,12 +1498,10 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
 
 void DrivingSensorView::DrawLayoutControls()
 {
-  if (ImGui::GetWindowWidth() >= 800.f) {
-    SameLineIfFits("Camera only    ");
-    ImGui::SetNextItemWidth(148.f);
-    ImGui::Combo("##PanelLayout", &layout_, "Split view\0Camera only\0Top view only\0");
-    ImGui::SetItemTooltip("Change the view without moving the playback cursor");
-  }
+  SameLineIfFits("Split view       ");
+  ImGui::SetNextItemWidth(145.f);
+  ImGui::Combo("##PanelLayout", &layout_, "Split view\0Camera only\0Top view only\0Scene 3D\0");
+  ImGui::SetItemTooltip("Change the view without moving the playback cursor. Scene 3D shows objects and road geometry around the ego vehicle.");
   SameLineIfFits("Details");
   ImGui::Checkbox("Details", &details_);
   ImGui::SetItemTooltip("Show reference labels, filtered tracks, timing and projection controls");
@@ -1535,9 +1534,10 @@ void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
   pedestrian_proposal_ = box;
 }
 
-void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road)
 {
+  const auto& frame = session.frames.at(index);
   if (!selected.empty()) {
     FocusReference();
     if (pedestrian_label_gap_) FocusPedestrianLabelGap();
@@ -1572,9 +1572,14 @@ void DrivingSensorView::Draw(const SessionFrame& frame, const DrivingFrameResult
     }
   }
   const auto area = ImGui::GetContentRegionAvail();
-  if (area.x >= 800.f && layout_ != 0) {
+  if (layout_ != 0) {
     ImGui::BeginChild("##FocusedSensor", {0.f, 0.f}, ImGuiChildFlags_Borders);
-    if (layout_ == 1) DrawCamera(frame, prediction, selected, reference, comparison, true, road);
+    if (IsScene3D()) {
+      const char* map_status = map_file_.empty() ? "" : !map_error_.empty() ? "HD map unavailable" :
+                               !road_map_ ? "Loading HD map…" : "";
+      scene_view_.Draw(session, index, prediction, selected, reference, comparison,
+                       road_map_ ? &*road_map_ : nullptr, map_status, road);
+    } else if (layout_ == 1) DrawCamera(frame, prediction, selected, reference, comparison, true, road);
     else DrawMap(frame, prediction, selected, reference, comparison, road);
     ImGui::EndChild();
   } else if (area.x >= 800.f) {

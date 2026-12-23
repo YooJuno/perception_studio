@@ -67,9 +67,11 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 | Boreas Objects | Toronto 주행 120프레임, 공식 주석 95프레임, 검출기 장착 높이 1.9m |
 
 1. **Calibration**에서 카메라별 원본 TF와 촬영 시각을 확인한다. 장착 회전·이동, 촬영 시각 오프셋, `fx·fy·cx·cy`를 조정할 수 있다. 원본 렌즈 영상은 **Intrinsics and lens distortion**에서 Brown–Conrady 핀홀 또는 등거리 어안 모델을 선택해 보정한다. 이미 보정된 공개 영상에는 **Already rectified**를 사용한다. 저장한 프로필을 선택하면 오른쪽 점 투영과 객체 융합이 같은 보정값을 사용한다. **Show source calibration**으로 같은 프레임의 원본 투영을 확인하고, 필요할 때 프로필을 해당 녹화의 기본값으로 지정한다.
-2. **Perception → Play**로 카메라와 LiDAR를 시간순으로 재생한다. **LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 지도, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다. **Open in 3D**는 같은 녹화와 현재 프레임을 점군 화면으로 가져온다.
+2. **Perception → Play**로 카메라와 LiDAR를 시간순으로 재생한다. **LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 지도, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다. **Point cloud**는 같은 녹화와 현재 프레임을 점군 화면으로 가져온다.
 3. **Evaluation → Run model comparison**으로 CenterPoint 단독, YOLOX-s·NanoDet 카메라 융합, 카메라 프러스텀 보완을 비교한다. AV2와 nuScenes에서는 **Include TransFusion**을 선택할 수 있다. 15m·30m·50m 범위에서 같은 클래스와 수평 중심 거리 2m 이내로 공식 박스와 연결한다. 오류 타임라인을 눌러 두 모델의 박스를 한 영상과 탑뷰에 겹치고, 추적 ID 변화와 위치 불확실성을 확인한다.
 4. **Evaluation → Driving events**에서 완료한 분석의 보행자·자전거 접근과 횡단, 전방 차량과의 거리 감소 후보를 찾아 검수 프레임으로 이동한다.
+
+**Perception**의 보기 목록에서 **Scene 3D**를 고르면 같은 타임라인으로 자차, 차량·보행자·자전거, 도로 구조를 함께 재생한다. 객체를 눌러 선택하고 마우스 휠로 확대한다. **Model detections**는 현재 분석 결과이며, 분석이 아직 없는 프레임은 제공되는 공식 주석을 **Dataset labels**로 표시한다. 청록색 선은 자차가 녹화에서 실제로 이동한 다음 3초 경로다. 지도 벡터는 공식 HD 지도에서 가져오고, **Road layers** 분석이 있는 경우 추정 차선과 위치를 확보한 신호등·표지판도 표시한다. nuScenes의 벡터 지도는 원본 데이터셋의 `maps/expansion`에 있는 Map Expansion v1.3을 사용한다.
 
 한 프레임의 카메라 추론과 LiDAR 추론은 각 센서 입력과 가중치별로 캐시한다. 모델 조합이나 카메라 TF를 바꿔도 해당 센서 원본이 같으면 재사용한다. **Cold runs**를 선택하면 두 센서를 다시 추론한다. 재생 처리 시간은 각 모델 실행의 캐시 사용 여부와 함께 확인한다.
 

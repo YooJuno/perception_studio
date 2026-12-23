@@ -4,6 +4,7 @@
 #include "driving_alignment_landmarks.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_road_map.hpp"
+#include "driving_scene_view.hpp"
 #include "image_viewport.hpp"
 
 #include <future>
@@ -23,9 +24,10 @@ public:
   bool HasImage() const { return static_cast<bool>(texture_.handle); }
   bool Loading() const { return request_.has_value(); }
   std::string_view Channel() const { return shown_channel_; }
-  void Draw(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+  void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
   void DrawLayoutControls();
+  bool IsScene3D() const { return layout_ == SceneLayout; }
   std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
   bool Details() const { return details_; }
   std::optional<DrivingAlignmentLandmark> DrawCalibrationPreview(const SessionFrame& frame,
@@ -33,8 +35,10 @@ public:
   void RestoreCalibrationLandmark(const DrivingAlignmentLandmark& mark);
 
 private:
+  static constexpr int SceneLayout = 3;
   std::size_t road_pick_{};
   int layout_{};
+  DrivingSceneView scene_view_;
   bool details_{};
   struct PrefetchedFrame {
     const SessionFrame* frame;
