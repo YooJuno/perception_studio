@@ -612,13 +612,17 @@ void TogglePlayback(bool can_analyze)
   if (can_analyze && state.analyze_on_play && !state.replay.Complete()) StartPerception();
 }
 
-void UpdatePlayback()
+void ReadPlaybackResults()
 {
-  if (!state.scene) return;
   const auto index = state.scene->frames[state.cursor];
   if (!state.result && state.replay.Count() && state.replay.HasFrame(index)) state.result = state.replay.Frame(FrameAt(state.cursor), index);
   if (state.comparison_model && !state.comparison_result)
     state.comparison_result = state.comparison_replay.Frame(FrameAt(state.cursor), index);
+}
+
+void UpdatePlayback()
+{
+  if (!state.scene) return;
   state.sensors.Poll();
   if (!state.playing) return;
   const auto next = state.cursor + 1;
@@ -1979,6 +1983,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
         try {
           if (state.scene) {
             UpdatePlayback();
+            ReadPlaybackResults();
             const auto& style = ImGui::GetStyle();
             const float transport_rows = ImGui::GetContentRegionAvail().x < 430.f ? 3.f : 2.f;
             const float transport_height = transport_rows * ImGui::GetFrameHeightWithSpacing() + style.WindowPadding.y * 2.f;
