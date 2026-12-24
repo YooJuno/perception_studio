@@ -1,3 +1,4 @@
+#include "perception/alpamayo_plan.hpp"
 #include "perception/driving_ground.hpp"
 #include "perception/ego_path.hpp"
 
@@ -10,6 +11,63 @@
 #include <stdexcept>
 
 namespace {
+void CheckAlpamayoPrefix()
+{
+  namespace fs = std::filesystem;
+  using nlohmann::json;
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto folder = fs::temp_directory_path() / ("studio-alpamayo-" + std::to_string(stamp));
+  if (!fs::create_directory(folder)) throw std::runtime_error("Could not create the Alpamayo test folder.");
+  struct Cleanup {
+    fs::path folder;
+    ~Cleanup() { std::error_code ignored; fs::remove_all(folder, ignored); }
+  } cleanup{folder};
+  const auto manifest = folder / "frames.jsonl";
+  constexpr auto step = 100'000'000LL;
+  {
+    std::ofstream file(manifest);
+    for (int i = 0; i < 19; ++i) {
+      const auto time = (20 + i) * step;
+      const auto image = std::to_string(i) + ".jpg";
+      std::ofstream(folder / image).put('0');
+      const json camera{{"camera_id", "front"}, {"image", image}, {"timestamp_ns", time}, {"timestamp_domain", "clock"},
+                        {"source_timestamp_ns", i == 17 ? time + 1 : time},
+                        {"K", {{400, 0, 320}, {0, 400, 180}, {0, 0, 1}}}, {"image_size", {640, 360}},
+                        {"T_camera_source", {{0,-1,0,0}, {0,0,-1,0}, {1,0,0,0}, {0,0,0,1}}},
+                        {"T_camera_lidar_same_time", {{0,-1,0,0}, {0,0,-1,0}, {1,0,0,0}, {0,0,0,1}}}};
+      const json pose{{1.,0.,0.,i * .5}, {0.,1.,0.,0.}, {0.,0.,1.,0.}, {0.,0.,0.,1.}};
+      const json row{{"scene", "test"}, {"frame", std::to_string(i)}, {"cameras", json::array({camera})},
+                     {"timestamp_ns", time}, {"ego_timestamp_ns", time}, {"timestamp_domain", "clock"},
+                     {"world_from_lidar", pose}, {"world_from_ego", pose}};
+      file << row.dump() << '\n';
+    }
+  }
+  auto session = perception::ReadPreparedSession(manifest);
+  const auto input = perception::PrepareAlpamayoInput(session, 17);
+  if (input["ego_history"][0]["xyz"] != json::array({-7.5, 0., 0.}) ||
+      input["ego_history"].back()["xyz"] != json::array({0., 0., 0.}) ||
+      input["cameras"][0]["images"].back()["source_timestamp_ns"] != 36 * step)
+    throw std::runtime_error("Invalid Alpamayo past camera or ego history.");
+  session.frames.resize(18);
+  if (perception::PrepareAlpamayoInput(session, 17) != input)
+    throw std::runtime_error("Future recording frames affected Alpamayo input.");
+  const auto output = folder / "result.json";
+  json waypoints = json::array();
+  for (int i = 1; i <= 64; ++i) waypoints.push_back(json::array({i * .5, 0., 0.}));
+  const json result{{"type", "AlpamayoPlan"}, {"schema_version", 1}, {"scene", "test"}, {"frame", "17"},
+                    {"model", "nvidia/Alpamayo-1.5-10B"}, {"timestamp_ns", 37 * step}, {"step_ns", step},
+                    {"coordinate_frame", "ego_flu"}, {"waypoints", waypoints}, {"explanation", ""}};
+  std::ofstream(output) << result.dump();
+  if (perception::ReadAlpamayoPlan(output, session.frames[17]).waypoints.back()[0] != 32.)
+    throw std::runtime_error("Alpamayo result was not read with its metric coordinates.");
+  try {
+    perception::ReadAlpamayoPlan(output, session.frames[16]);
+  } catch (const std::runtime_error&) {
+    return;
+  }
+  throw std::runtime_error("An Alpamayo result from a different frame was accepted.");
+}
+
 void CheckLegacyBoreasPose()
 {
   namespace fs = std::filesystem;
@@ -65,6 +123,7 @@ void CheckMeasuredGround()
 
 int main()
 {
+  CheckAlpamayoPrefix();
   CheckLegacyBoreasPose();
   CheckMeasuredGround();
 }

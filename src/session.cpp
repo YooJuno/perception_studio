@@ -140,6 +140,8 @@ SessionFrame ReadFrame(const Json& object, const std::filesystem::path& director
     stream.channel = camera.at("camera_id").get<std::string>();
     stream.image = SensorPath(camera.at("image"), directory);
     stream.timestamp_ns = Timestamp(camera, "timestamp_ns");
+    stream.source_timestamp_ns = camera.contains("source_timestamp_ns")
+        ? Timestamp(camera, "source_timestamp_ns", false) : stream.timestamp_ns;
     stream.timestamp_domain = camera.value("timestamp_domain", "");
     stream.calibration = CalibrationMetadata(camera, stream.geometry);
     if (const auto identity = camera.find("calibration_id"); identity != camera.end() && identity->is_string())

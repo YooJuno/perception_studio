@@ -28,6 +28,7 @@ struct SessionCamera {
   MetadataState calibration = MetadataState::Missing;
   std::optional<SessionCameraGeometry> geometry;
   std::string calibration_id;
+  std::optional<std::int64_t> source_timestamp_ns;
 };
 
 struct SessionFrame {

@@ -1,5 +1,6 @@
 #include "driving_studio_ui.hpp"
 
+#include "perception/alpamayo_plan.hpp"
 #include "camera_lidar_preview.hpp"
 #include "sensor_fault_ab_ui.hpp"
 #include "driving_calibration_ui.hpp"
@@ -26,6 +27,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <fstream>
 #include <future>
 #include <initializer_list>
@@ -129,6 +131,10 @@ struct State {
   lidar_viewer::TrainingJob acquisition;
   lidar_viewer::TrainingJob evaluator;
   lidar_viewer::TrainingJob event_finder;
+  lidar_viewer::TrainingJob alpamayo;
+  fs::path alpamayo_output;
+  std::optional<AlpamayoPlan> alpamayo_plan;
+  std::string alpamayo_status;
   std::map<DrivingCameraModel, fs::path> completed_models;
   std::vector<DrivingCameraModel> comparison_queue;
   std::optional<DrivingCameraModel> model_before_comparison;
@@ -252,8 +258,17 @@ void StopLiveInference()
   state.live_result.reset();
 }
 
+void ClearAlpamayo()
+{
+  state.alpamayo.Cancel();
+  state.alpamayo_output.clear();
+  state.alpamayo_plan.reset();
+  state.alpamayo_status.clear();
+}
+
 void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancing = false)
 {
+  if (cursor != state.cursor) ClearAlpamayo();
   if (!advancing && cursor != state.cursor) StopLiveInference();
   state.cursor = cursor;
   state.result.reset();
@@ -295,6 +310,7 @@ DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::o
 void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size_t position = 0)
 {
   StopLiveInference();
+  ClearAlpamayo();
   auto calibrated = scene;
   std::optional<DrivingCalibrationProfile> profile;
   std::string error;
@@ -1407,7 +1423,9 @@ const char* ActiveSceneToolLabel()
   return nullptr;
 }
 
-void DrawPerceptionToolbar()
+void DrawAlpamayo(const fs::path& datasets);
+
+void DrawPerceptionToolbar(const fs::path& datasets)
 {
   const auto& scene = *state.scene;
   ImGui::AlignTextToFramePadding();
@@ -1456,6 +1474,7 @@ void DrawPerceptionToolbar()
       ImGui::EndPopup();
     }
   }
+  DrawAlpamayo(datasets);
   if (InspectingSavedAnalysis() && state.replay.Count()) {
     SameLineIfFits("Saved analysis");
     ImGui::TextDisabled("Saved analysis");
@@ -1475,10 +1494,70 @@ void DrawPerceptionToolbar()
   }
 }
 
+void DrawAlpamayo(const fs::path& datasets)
+{
+  if (!state.sensors.IsScene3D() || !state.scene->images) return;
+  auto& job = state.alpamayo;
+  job.Poll();
+  if (!state.alpamayo_output.empty() && !job.Running()) {
+    try {
+      if (job.ExitCode() != 0) {
+        const auto log = job.LogTail();
+        const auto marker = log.rfind("Alpamayo: ");
+        throw std::runtime_error(marker == std::string::npos ? "Alpamayo did not complete. See the run log." :
+                                 log.substr(marker + 10, log.find_first_of("\r\n", marker) - marker - 10));
+      }
+      state.alpamayo_plan = ReadAlpamayoPlan(state.alpamayo_output, FrameAt(state.cursor));
+      state.alpamayo_status.clear();
+    } catch (const std::exception& error) {
+      state.alpamayo_status = error.what();
+    }
+    state.alpamayo_output.clear();
+  }
+  const bool pose = HasCaptureEgoPose(FrameAt(state.cursor));
+  const char* button = job.Running() ? "Planning with Alpamayo…" : "Plan with Alpamayo";
+  SameLineIfFits(button);
+  ImGui::BeginDisabled(job.Running() || !pose);
+  const bool start = ImGui::Button(button);
+  ImGui::EndDisabled();
+  if (pose) ImGui::SetItemTooltip("Plan from the cameras and ego poses through the current frame.");
+  else if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+    ImGui::SetTooltip("Alpamayo needs a synchronized ego pose at this frame.");
+  if (start) {
+    state.playing = false;
+    state.alpamayo_plan.reset();
+    state.alpamayo_status.clear();
+    try {
+      const auto index = state.scene->frames.at(state.cursor);
+      const auto input = PrepareAlpamayoInput(*state.base_scene->recording, index);
+      const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+      const auto directory = datasets.parent_path() / "alpamayo" /
+                             (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+      fs::create_directories(directory);
+      const auto request = directory / "request.json";
+      const auto output = directory / "result.json";
+      lidar_viewer::settings::AtomicWriteText(request, input.dump() + "\n");
+#ifdef _WIN32
+      const auto* configured = _wgetenv(L"PERCEPTION_ALPAMAYO_PYTHON");
+#else
+      const auto* configured = std::getenv("PERCEPTION_ALPAMAYO_PYTHON");
+#endif
+      const auto python = configured && *configured ? fs::path(configured) : PythonExecutable();
+      job.StartCommand({python.u8string(), "-u", (ToolsDirectory() / "alpamayo_plan.py").u8string(),
+                        request.u8string(), output.u8string()}, directory / "run.log");
+      state.alpamayo_output = output;
+    } catch (const std::exception& error) {
+      state.alpamayo_status = error.what();
+    }
+  }
+}
+
 void DrawPerceptionCanvas(const fs::path& datasets)
 {
   const auto& scene = *state.scene;
   const auto index = scene.frames.at(state.cursor);
+  if (state.sensors.IsScene3D() && !state.alpamayo_status.empty())
+    ImGui::TextWrapped("%s", state.alpamayo_status.c_str());
   const bool reviewing = state.playback_panel == PlaybackPanel::Review;
   const bool saved = InspectingSavedAnalysis();
   if (saved) ReadSavedAnalysisResults();
@@ -1506,7 +1585,8 @@ void DrawPerceptionCanvas(const fs::path& datasets)
                      saved && state.comparison_result ? &*state.comparison_result : nullptr,
                      datasets.empty() ? fs::path{} : datasets.parent_path() / "point-cloud-crops",
                      road_review ? state.road.Layer() : nullptr,
-                     state.cursor ? &FrameAt(state.cursor - 1) : nullptr);
+                     state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
+                     state.alpamayo_plan ? &*state.alpamayo_plan : nullptr);
   if (const auto pick = state.sensors.TakeRoadPick()) {
     state.playing = false;
     state.road.Pick(pick);
@@ -2519,7 +2599,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
           if (!state.scene) OpenInitialScene(datasets);
           if (state.scene) {
             UpdatePlayback(datasets);
-            DrawPerceptionToolbar();
+            DrawPerceptionToolbar(datasets);
             const auto& style = ImGui::GetStyle();
             const float transport_rows = state.scene->frames.size() == 1 ? 1.f :
                                          ImGui::GetContentRegionAvail().x < 300.f ? 3.f : 2.f;
@@ -2565,6 +2645,7 @@ void ReleaseDrivingStudio()
   state.picker.Cancel();
   state.replay.Cancel();
   StopLiveInference();
+  ClearAlpamayo();
   state.history.Clear();
   state.acquisition.Cancel();
   state.evaluator.Cancel();

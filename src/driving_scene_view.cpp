@@ -1,5 +1,6 @@
 #include "driving_scene_view.hpp"
 
+#include "perception/alpamayo_plan.hpp"
 #include "driving_calibration.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_road_map.hpp"
@@ -23,6 +24,7 @@ using Matrix = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
 constexpr ImU32 Caption = IM_COL32(171, 193, 207, 255);
 constexpr ImU32 Cyan = IM_COL32(86, 223, 207, 255);
 constexpr ImU32 Violet = IM_COL32(219, 155, 245, 245);
+constexpr ImU32 Amber = IM_COL32(255, 185, 85, 255);
 using Perspective = DrivingPerspective;
 constexpr double Near = Perspective::Near;
 
@@ -442,7 +444,7 @@ void DrivingSceneView::Reset()
 void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position, const DrivingFrameResult* prediction,
                             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                             const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road,
-                            const studio::render::Texture* camera_image, double ground)
+                            const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan)
 {
   const auto& frame = session.frames.at(position);
   const bool has_ego = HasCaptureEgoPose(frame);
@@ -483,6 +485,19 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   if (ImGui::Checkbox("Ego history", &show_ego_history_)) path_frame_.reset();
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("Recorded ego positions in the three seconds through this frame.");
+  if (plan && has_ego) {
+    SameLineIfFits("Alpamayo path");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Amber), "Alpamayo path");
+    if (ImGui::IsItemHovered() && ImGui::BeginTooltip()) {
+      ImGui::TextUnformatted("6.4 s plan computed from this frame");
+      if (!plan->explanation.empty()) {
+        ImGui::PushTextWrapPos(ImGui::GetCursorPosX() + ImGui::GetFontSize() * 32.f);
+        ImGui::TextUnformatted(plan->explanation.c_str());
+        ImGui::PopTextWrapPos();
+      }
+      ImGui::EndTooltip();
+    }
+  }
   if (path_frame_ != position) {
     path_frame_ = position;
     path_.clear();
@@ -527,6 +542,15 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     if (const auto ribbon = ProjectFace(view, strip, IM_COL32(49, 197, 176, 68), 0))
       draw.AddConvexPolyFilled(ribbon->points.data(), ribbon->count, ribbon->color);
     view.Line(draw, start, end, Cyan, 2.5f);
+  }
+  if (plan && has_ego) {
+    const double height = ground + .10;
+    Vec start(0., 0., height);
+    for (const auto& point : plan->waypoints) {
+      const Vec end(point[0], point[1], height + point[2]);
+      view.Line(draw, start, end, Amber, 3.f);
+      start = end;
+    }
   }
   if (road) RoadTraces(draw, view, *road, ground);
 

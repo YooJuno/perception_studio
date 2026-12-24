@@ -29,7 +29,7 @@ public:
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const std::filesystem::path& export_root, const RoadObservation* road = nullptr,
-            const SessionFrame* previous = nullptr);
+            const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr);
   void SetSensors(bool camera, bool lidar);
   void DrawLayoutControls(const SessionFrame& frame);
   void DrawDetailControls();

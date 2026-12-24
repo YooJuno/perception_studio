@@ -1246,7 +1246,14 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 기존 모델은 저속 보정을 추가하지 않은 재투영 융합이다. 두 데이터셋 모두 기존 모델의 오차가 더 작았다. [저장 모델 입력별 검증](experiments/fusion-network.json)에서 KITTI의 영상만 학습 구간의 평균 영상으로 바꾸면 ADE가 1.398 m로 줄었고, LiDAR만 평균 격자로 바꾸면 1.623 m로 늘었다. 입력을 바꾼 실험은 해당 센서 없이 다시 학습한 모델의 성능을 뜻하지 않는다. CUDA 실행은 미검증이다.
 
-#### Alpamayo 궤적 검수
+#### Scene 3D에서 Alpamayo 경로 계산
+
+카메라와 자차 자세가 들어 있는 녹화를 열고 **Scene 3D → Plan with Alpamayo**를 누른다. Alpamayo 1.5가 현재 시점 이후 6.4초의 경로를 계산한다. 주황색 선이 현재 프레임의 3D 화면에 표시된다. **Alpamayo path**에 마우스를 올리면 모델의 판단 설명을 볼 수 있다.
+
+- 모델에는 현재까지 관측한 카메라별 이미지 4장과 최근 1.5초의 자차 자세 16개를 전달한다. 카메라 촬영 시각과 원본 시각을 모두 검사한다. 프레임을 이동하면 경로 표시를 지운다.
+- 추론 환경은 [NVIDIA Alpamayo 1.5 설치 안내](https://github.com/NVlabs/alpamayo1.5#prerequisites)를 따른다. Hugging Face 모델 접근 권한과 CUDA GPU가 필요하다. 앱을 시작할 때 `PERCEPTION_ALPAMAYO_PYTHON`에 이 환경의 Python 실행 파일 경로를 지정한다. 앱은 PyTorch SDPA로 실행한다.
+
+#### Alpamayo 결과 파일 검수
 
 Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져온다. 매칭 파일 JSONL에 `scene`, `frame`, `timestamp_ns`, `timestamp_domain`, `output`을 한 줄씩 기록한다. `output`은 해당 t0의 공식 `output.safetensors` 경로다. `--step-ms`에는 사용한 모델의 예측 간격을 지정한다. 다중 후보의 `--trajectory-set`과 `--sample`은 평가 전에 정한다.
 

@@ -1796,7 +1796,8 @@ void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
 
 void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-                              const std::filesystem::path& export_root, const RoadObservation* road, const SessionFrame* previous)
+                              const std::filesystem::path& export_root, const RoadObservation* road, const SessionFrame* previous,
+                              const AlpamayoPlan* plan)
 {
   const auto& frame = session.frames.at(index);
   previous_frame_ = previous;
@@ -1870,7 +1871,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
       const bool same_image = texture_.handle && road && road->channel == shown_channel_ && frame.scene == scene_ && frame.token == token_ &&
                               camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
       scene_view_.Draw(session, index, prediction, selected, reference, comparison,
-                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr, ground);
+                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr, ground, plan);
     }
     ImGui::EndChild();
   };
