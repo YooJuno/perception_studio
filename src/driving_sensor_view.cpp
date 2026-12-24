@@ -48,6 +48,57 @@ void DrawPaneDivider(float width, float height, float left, float total, float m
   ImGui::SameLine(0.f, 0.f);
 }
 
+struct CameraGalleryRow {
+  std::size_t first, count;
+  float height, width;
+};
+
+std::vector<CameraGalleryRow> ArrangeCameraGallery(const std::vector<float>& aspects, std::size_t begin, ImVec2 space,
+                                                  const ImVec2& spacing, float caption)
+{
+  const auto images = aspects.size() - begin;
+  std::vector<CameraGalleryRow> best;
+  float best_area = -1.f;
+  for (std::size_t columns = std::min<std::size_t>(4, images); columns > 0; --columns) {
+    const auto rows = (images + columns - 1) / columns;
+    const auto base = images / rows, extra = images % rows;
+    std::vector<CameraGalleryRow> candidate;
+    float total_height = 0.f, total_area = 0.f;
+    std::size_t first = begin;
+    for (std::size_t row = 0; row < rows; ++row) {
+      const auto count = base + (row < extra ? 1 : 0);
+      float aspect = 0.f;
+      for (std::size_t i = first; i < first + count; ++i) aspect += aspects[i];
+      const float width = space.x - (count - 1) * spacing.x;
+      if (width < 2.f) break;
+      const float height = width / aspect;
+      candidate.push_back({first, count, height, width});
+      first += count;
+      total_height += height;
+      total_area += width * height;
+    }
+    if (candidate.size() != rows) continue;
+    const float available_height = std::max(72.f, space.y - rows * caption - (rows - 1) * spacing.y);
+    const float scale = std::min(1.f, available_height / total_height);
+    const float area = total_area * scale * scale;
+    if (area <= best_area) continue;
+    for (auto& row : candidate) {
+      row.height *= scale;
+      row.width = row.width * scale + (row.count - 1) * spacing.x;
+    }
+    best_area = area;
+    best = std::move(candidate);
+  }
+  return best;
+}
+
+float GalleryImageArea(const std::vector<CameraGalleryRow>& rows, float gap)
+{
+  float area = 0.f;
+  for (const auto& row : rows) area += row.height * (row.width - (row.count - 1) * gap);
+  return area;
+}
+
 ImU32 RoadColor(const RoadObject& object)
 {
   if (!object.Signal()) return IM_COL32(200, 168, 255, 255);
@@ -474,44 +525,73 @@ void DrivingSensorView::DrawCameraGallery(const SessionFrame& frame)
     return;
   }
   const auto space = ImGui::GetContentRegionAvail();
-  const int count = static_cast<int>(camera_tiles_.size());
-  const bool compact = space.y < 410.f && count > 4;
-  const int columns = std::clamp(int(space.x / (compact ? 120.f : 205.f)), 1, std::min(3, count));
-  const int rows = (count + columns - 1) / columns;
   const auto& style = ImGui::GetStyle();
-  const float height = std::max(compact && columns > 1 ? 56.f : 92.f,
-                                space.y / rows - ImGui::GetTextLineHeightWithSpacing() - style.CellPadding.y * 2.f);
+  const float caption = ImGui::GetTextLineHeightWithSpacing();
+  std::vector<float> aspects;
+  aspects.reserve(camera_tiles_.size());
+  for (const auto& tile : camera_tiles_)
+    aspects.push_back(tile.area.area() ? float(tile.area.width) / tile.area.height : 4.f / 3.f);
+  const auto rows = ArrangeCameraGallery(aspects, 0, space, style.ItemSpacing, caption);
   std::string view;
-  if (ImGui::BeginTable("##CameraGallery", columns, ImGuiTableFlags_SizingStretchSame)) {
-    for (const auto& tile : camera_tiles_) {
-      if (tile.index >= frame.cameras.size()) continue;
-      const auto& camera = frame.cameras[tile.index];
-      ImGui::TableNextColumn();
-      ImGui::PushID(static_cast<int>(tile.index));
-      ImGui::TextUnformatted(CameraName(camera));
-      const float width = std::max(1.f, ImGui::GetContentRegionAvail().x);
-      if (ImGui::InvisibleButton("##CameraTile", {width, height})) view = camera.channel;
-      const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
-      auto* draw = ImGui::GetWindowDrawList();
-      draw->AddRectFilled(low, high, IM_COL32(13, 22, 31, 255), 4.f);
-      if (gallery_texture_.handle && tile.area.area() > 0) {
-        const auto& box = tile.area;
-        const float scale = std::min(width / box.width, height / box.height);
-        const ImVec2 size{scale * box.width, scale * box.height};
-        const ImVec2 start{low.x + (width - size.x) * .5f, low.y + (height - size.y) * .5f};
-        const ImVec2 uv0{(box.x + .5f) / gallery_texture_.width, (box.y + .5f) / gallery_texture_.height};
-        const ImVec2 uv1{(box.x + box.width - .5f) / gallery_texture_.width,
-                         (box.y + box.height - .5f) / gallery_texture_.height};
-        draw->AddImage(ImTextureID(gallery_texture_.handle), start, {start.x + size.x, start.y + size.y}, uv0, uv1);
-      } else draw->AddText({low.x + 8.f, low.y + 8.f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), "Image unavailable");
-      if (ImGui::IsItemHovered()) {
-        draw->AddRect(low, high, ImGui::GetColorU32(ImGuiCol_SliderGrab), 4.f);
-        ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-        ImGui::SetItemTooltip("Open %s in the camera pane", CameraName(camera));
-      }
-      ImGui::PopID();
+  const auto tile_image = [&](std::size_t i, float height) {
+    const auto& tile = camera_tiles_[i];
+    if (tile.index >= frame.cameras.size()) return;
+    const auto& camera = frame.cameras[tile.index];
+    ImGui::PushID(static_cast<int>(tile.index));
+    if (ImGui::InvisibleButton("##CameraTile", {height * aspects[i], height + caption})) view = camera.channel;
+    const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+    const ImVec2 image_min{low.x, low.y + caption};
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(low, high, true);
+    draw->AddText(low, ImGui::GetColorU32(ImGuiCol_Text), CameraName(camera));
+    if (gallery_texture_.handle && tile.area.area() > 0) {
+      const auto& box = tile.area;
+      const ImVec2 uv0{(box.x + .5f) / gallery_texture_.width, (box.y + .5f) / gallery_texture_.height};
+      const ImVec2 uv1{(box.x + box.width - .5f) / gallery_texture_.width,
+                       (box.y + box.height - .5f) / gallery_texture_.height};
+      draw->AddImage(ImTextureID(gallery_texture_.handle), image_min, high, uv0, uv1);
+    } else {
+      draw->AddRectFilled(image_min, high, IM_COL32(13, 22, 31, 255), 4.f);
+      draw->AddText({image_min.x + 8.f, image_min.y + 8.f}, ImGui::GetColorU32(ImGuiCol_TextDisabled), "Image unavailable");
     }
-    ImGui::EndTable();
+    draw->PopClipRect();
+    if (ImGui::IsItemHovered()) {
+      draw->AddRect(image_min, high, ImGui::GetColorU32(ImGuiCol_SliderGrab));
+      ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
+      ImGui::SetItemTooltip("Open %s in the camera pane", CameraName(camera));
+    }
+    ImGui::PopID();
+  };
+  const auto draw_rows = [&](const std::vector<CameraGalleryRow>& layout, float width) {
+    const float origin = ImGui::GetCursorPosX();
+    for (const auto& row : layout) {
+      ImGui::SetCursorPosX(origin + (width - row.width) * .5f);
+      for (std::size_t i = row.first; i < row.first + row.count; ++i) {
+        if (i > row.first) ImGui::SameLine(0.f, style.ItemSpacing.x);
+        tile_image(i, row.height);
+      }
+    }
+  };
+
+  std::vector<CameraGalleryRow> side;
+  float portrait_height = 0.f, portrait_width = 0.f, side_width = 0.f;
+  if (aspects.size() >= 5 && aspects.front() < .9f && space.x >= 440.f && space.y >= 160.f) {
+    portrait_height = std::min(space.y - caption, space.x * .34f / aspects.front());
+    portrait_width = portrait_height * aspects.front();
+    side = ArrangeCameraGallery(aspects, 1, {space.x - portrait_width - style.ItemSpacing.x, space.y},
+                                style.ItemSpacing, caption);
+    for (const auto& row : side) side_width = std::max(side_width, row.width);
+  }
+  const auto gap = style.ItemSpacing.x;
+  if (!side.empty() && portrait_width * portrait_height + GalleryImageArea(side, gap) > GalleryImageArea(rows, gap)) {
+    ImGui::SetCursorPosX(ImGui::GetCursorPosX() + (space.x - portrait_width - gap - side_width) * .5f);
+    tile_image(0, portrait_height);
+    ImGui::SameLine(0.f, gap);
+    ImGui::BeginGroup();
+    draw_rows(side, side_width);
+    ImGui::EndGroup();
+  } else {
+    draw_rows(rows, space.x);
   }
   if (!view.empty()) {
     viewport_.Reset();

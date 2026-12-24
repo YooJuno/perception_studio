@@ -453,9 +453,14 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     transform = Eigen::Map<const Matrix>(ego.data());
   } else if (frame.detector_from_lidar) transform = Eigen::Map<const Matrix>(frame.detector_from_lidar->data());
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(prediction ? "Model detections" : reference ? "Dataset labels" : "No 3D detections");
-  ImGui::SetItemTooltip("%s", prediction ? "Current perception output for this frame." :
-                       reference ? "Official dataset objects for this frame." : "Run perception to load detected objects.");
+  if (prediction) {
+    ImGui::TextUnformatted(prediction->live_inference ? "Live detections" : "Saved detections");
+    ImGui::SetItemTooltip("%s", prediction->live_inference ? "Fresh model output from the current sensor inputs." :
+                                                           "Model output from a completed or earlier recording analysis.");
+  } else {
+    ImGui::TextUnformatted(reference ? "Dataset labels" : "No 3D detections");
+    ImGui::SetItemTooltip("%s", reference ? "Official dataset objects for this frame." : "Press Play to run live inference.");
+  }
   if (!has_ego) {
     SameLineIfFits("Sensor-centered");
     ImGui::TextDisabled("Sensor-centered");

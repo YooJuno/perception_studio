@@ -400,7 +400,8 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
   result.camera_views = data.at("camera_views").get<std::size_t>();
   result.camera_cache_hits = data.value("camera_cache_hits", std::size_t{0});
   result.lidar_cached = data.value("lidar_cached", false);
-  if (live && (!data.value("live_inference", false) || result.lidar_cached || result.camera_cache_hits))
+  result.live_inference = data.value("live_inference", false);
+  if (live && (!result.live_inference || result.lidar_cached || result.camera_cache_hits))
     throw std::runtime_error("Live inference must return freshly computed sensor detections.");
   if (result.camera_cache_hits > result.camera_views) throw std::runtime_error("Invalid cached camera count.");
   result.lidar_ms = Number(data, "lidar_ms", 0, 1.e8);
