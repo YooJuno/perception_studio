@@ -6,9 +6,9 @@
 
 | 작업 | 앱에서 열기 |
 | --- | --- |
-| 카메라·LiDAR 3D 검출과 모델 비교 | **Driving → Scene / Evaluation** |
-| 센서 장애 A/B, 누락된 보행자, 자동 라벨 검수 | **Driving → Scene → Review** |
-| 3D 점군·ROI·파노라마 검수, LiDAR·IMU 매핑 | **Driving → Scene → View options / Map** |
+| 카메라·LiDAR 3D 검출과 모델 비교 | **Scene** · **Scene tools → Evaluation** |
+| 센서 장애 A/B, 누락된 보행자, 자동 라벨 검수 | **Scene → Review** |
+| 3D 점군·ROI·파노라마 검수, LiDAR·IMU 매핑 | **Scene → View options / Map** |
 
 nuScenes Mini 10개 씬의 404프레임에서 YOLOX-s 카메라 검출로 CenterPoint의 약한 3D 후보를 확인했습니다. 정답과 대응한 검출은 **2,882 → 3,574건**, 오검출은 **441 → 485건**이었습니다. 같은 클래스의 수평 중심 거리 2 m 기준으로 비교했습니다. [장면별 결과](docs/experiments/nuscenes-camera-lidar-recovery.json)
 
@@ -30,7 +30,7 @@ cmake --build build --target perception_studio --parallel 4
 ./build/perception_studio
 ```
 
-**Driving → Library → Public datasets**에서 nuScenes Mini를 준비하거나 **Add recording**에서 기존 `frames.jsonl`이나 점군 파일을 엽니다. [macOS 빌드와 Ubuntu 설치 패키지](docs/workbench-guide.md#빌드)
+**Library → Public datasets**에서 nuScenes Mini를 준비하거나 **Add recording**에서 기존 `frames.jsonl`이나 점군 파일을 엽니다. [macOS 빌드와 Ubuntu 설치 패키지](docs/workbench-guide.md#빌드)
 
 ## 문서
 

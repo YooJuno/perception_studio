@@ -142,8 +142,6 @@ std::optional<DrivingCalibrationChoice> DrivingCalibrationEditor::Draw(const std
     CollectTiming(effective_scene);
     timing_loaded_ = true;
   }
-  ImGui::Text("%s", base.title.c_str());
-  SameLineIfFits(base.dataset.c_str()); ImGui::TextDisabled("%s · %s", base.dataset.c_str(), base.split.c_str());
   std::optional<DrivingCalibrationChoice> choice;
   ImGui::BeginDisabled(busy);
   ImGui::SetNextItemWidth(235.f);

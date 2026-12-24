@@ -1639,30 +1639,29 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     } else if (layout_ == CameraLayout) DrawCamera(frame, prediction, selected, reference, comparison, true, road);
     else DrawMap(frame, index, prediction, selected, reference, comparison, export_root, road);
     ImGui::EndChild();
-  } else if (area.x >= 800.f) {
-    const float camera_width = std::max(area.x * .61f, area.x - 540.f);
-    ImGui::BeginChild("##DrivingCamera", {camera_width, 0.f}, ImGuiChildFlags_Borders);
+  } else {
+    const bool wide = area.x >= 800.f;
+    const bool objects = prediction && (!wide || area.y > 260.f) &&
+                         (keep_object_list_ || !selected.empty() || detail_index_);
+    const auto gap = ImGui::GetStyle().ItemSpacing.y;
+    const float objects_height = !wide && objects ? 150.f : 0.f;
+    const float stacked_height = std::max(145.f, (area.y - gap - (objects ? objects_height + gap : 0.f)) * .5f);
+    const float camera_width = wide ? std::max(area.x * .61f, area.x - 540.f) : 0.f;
+    ImGui::BeginChild("##DrivingCamera", {camera_width, wide ? 0.f : stacked_height}, ImGuiChildFlags_Borders);
     DrawCamera(frame, prediction, selected, reference, comparison, true, road);
     ImGui::EndChild();
-    ImGui::SameLine();
+    if (wide) ImGui::SameLine();
     ImGui::BeginGroup();
-    const bool objects = prediction && area.y > 260.f && (keep_object_list_ || !selected.empty() || detail_index_);
-    // Keep room for the selection and several rows without resizing on every click.
-    const float map_height = area.y * (details_ ? .48f : .58f);
-    ImGui::BeginChild("##DrivingTop", {0.f, objects ? map_height : 0.f}, ImGuiChildFlags_Borders);
+    const float map_height = wide ? (objects ? area.y * (details_ ? .48f : .58f) : 0.f) : stacked_height;
+    ImGui::BeginChild("##DrivingTop", {0.f, map_height}, ImGuiChildFlags_Borders);
     DrawMap(frame, index, prediction, selected, reference, comparison, export_root, road);
     ImGui::EndChild();
     if (objects) {
-      ImGui::BeginChild("##DrivingList", {0.f, 0.f}, ImGuiChildFlags_Borders);
+      ImGui::BeginChild("##DrivingList", {0.f, objects_height}, ImGuiChildFlags_Borders);
       DrawObjects(frame, prediction, selected);
       ImGui::EndChild();
     }
     ImGui::EndGroup();
-  } else if (ImGui::BeginTabBar("##SensorViews")) {
-    if (ImGui::BeginTabItem("Camera")) { DrawCamera(frame, prediction, selected, reference, comparison, true, road); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("LiDAR")) { DrawMap(frame, index, prediction, selected, reference, comparison, export_root, road); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("Objects")) { DrawObjects(frame, prediction, selected); ImGui::EndTabItem(); }
-    ImGui::EndTabBar();
   }
 }
 }

@@ -358,9 +358,7 @@ void DrawStudioNavigation(StudioView)
   // The two rendering backends share one navigation bar and one history.
   const float width = ImGui::GetContentRegionAvail().x;
   const float unit = ImGui::GetFontSize();
-  const bool driving = WorkspacePageActive("Driving perception") || WorkspacePageActive("Sensor fault A/B") ||
-    (WorkspacePageActive("Camera + LiDAR") && !page_history.empty() && page_history.back().name == "Sensor fault A/B");
-  const auto tab = [](const char* label, bool selected) {
+  const auto navigation_button = [](const char* label, bool selected) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.f, 0.f, 0.f, 0.f});
     if (!selected) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
     const bool clicked = ImGui::Button(label);
@@ -373,24 +371,26 @@ void DrawStudioNavigation(StudioView)
     return clicked;
   };
   ImGui::PushID("Studio navigation");
-  if (width > unit * 68.f) {
+  if (WorkspacePageActive("Driving perception")) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Perception Studio");
-    ImGui::SameLine(0.f, 1.6f * unit);
-  }
-  if (tab("Driving", driving) && !WorkspacePageActive("Driving perception")) {
-    ReturnToNativeWorkspace();
-    OpenDrivingStudio();
+  } else {
+    if (navigation_button("Perception Studio", false)) {
+      ReturnToNativeWorkspace();
+      OpenDrivingStudio();
+    }
+    ImGui::SetItemTooltip("Return to Library and Scene");
   }
   const char* tool_label = width >= unit * 48.f ? "Tools    Ctrl+K" : "Tools";
   const float tool_width = ImGui::CalcTextSize(tool_label).x + 2.f * ImGui::GetStyle().FramePadding.x;
   const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
   // The point-cloud viewer also places its native help control at the right edge.
   const float margin = active_backend == Workspace::Lidar ? 12.f * unit : 2.f;
-  if (width > unit * 55.f && right - tool_width - margin > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x)
-    ImGui::SameLine(right - tool_width - margin);
+  const auto tools_left = right - tool_width - margin;
+  if (tools_left >= ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetStyle().ItemSpacing.x)
+    ImGui::SameLine(tools_left);
   else SameLineIfFits(tool_label);
-  const bool tools = tab(tool_label, WorkspacePageActive("Workspace tools"));
+  const bool tools = navigation_button(tool_label, WorkspacePageActive("Workspace tools"));
   ImGui::SetItemTooltip("Find tools, examples, labels and training (Ctrl+K)");
   if (tools || (!ImGui::GetIO().WantTextInput && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_K, ImGuiInputFlags_RouteGlobal))) {
     if (WorkspacePageActive("Workspace tools")) CloseWorkspacePage();
