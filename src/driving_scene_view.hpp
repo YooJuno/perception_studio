@@ -17,7 +17,7 @@ public:
   void Draw(const PreparedSession& session, std::size_t position, const DrivingFrameResult* prediction,
             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road,
-            const studio::render::Texture* camera_image);
+            const studio::render::Texture* camera_image, double ground);
 
 private:
   DrivingOrbit orbit_;

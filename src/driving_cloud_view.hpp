@@ -21,7 +21,7 @@ public:
   bool UsesCameraRgb() const { return color_mode_ == CameraColor; }
   void RemoveCameraColors() { if (UsesCameraRgb()) color_mode_ = Uniform; }
   bool DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVec2 high, float factor, bool show_points);
-  void Draw3D(const Eigen::Matrix4d& ego, float range, const DrivingFrameResult* prediction,
+  void Draw3D(const Eigen::Matrix4d& ego, float range, double ground, const DrivingFrameResult* prediction,
               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
               std::string& selected, std::string_view object_class);
   void Set3D(bool enabled) { spatial_ = enabled; }

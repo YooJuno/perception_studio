@@ -20,9 +20,9 @@ import certifi
 import numpy as np
 
 if __package__:
-    from .perception_data import rectified_camera, save_scene, transform
+    from .perception_data import driving_ego_pose, rectified_camera, save_scene, transform
 else:
-    from perception_data import rectified_camera, save_scene, transform
+    from perception_data import driving_ego_pose, rectified_camera, save_scene, transform
 
 BASE = "https://boreas.s3.us-west-2.amazonaws.com/"
 SEQUENCE = "boreas-objects-v1"
@@ -194,7 +194,7 @@ def prepare(window, cache, output, max_frames=None, *, continuous=False, detecto
         frame = {"dataset": SEQUENCE, "scene": scene, "frame": str(stamp), "timestamp_ns": stamp_ns,
                  "timestamp_domain": CLOCK, "lidar": scan_path.as_posix(),
                  "ego_timestamp_ns": stamp_ns, "world_from_lidar": world_from_scan.tolist(),
-                 "world_from_ego": (world_from_scan @ lidar_from_ego).tolist(),
+                 "world_from_ego": driving_ego_pose(SEQUENCE, world_from_scan, world_from_scan @ lidar_from_ego).tolist(),
                  "cameras": [rectified_camera("CAM_FRONT", f"{SEQUENCE}/P_camera", image,
                                               exposure * 1000, CLOCK, intrinsic, image_size(image), camera_from_scan)]}
         if detector_height is not None:

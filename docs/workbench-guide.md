@@ -92,6 +92,8 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 **Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며, 휠로 확대한다. 클릭하면 객체를 선택한다. 차량의 밝은 부분은 전면, 붉은 띠는 후면이며, 방향을 확정한 객체를 선택하면 화살표가 표시된다. **Ego history**의 청록색 선은 현재 프레임까지의 최근 3초 경로다. 공식 주석은 일시 정지한 뒤 **Review → Dataset labels → Official 3D labels**에서 표시한다. 흰색 띠는 공식 HD 지도의 횡단보도 범위를 표시한다. nuScenes는 원본 데이터셋의 `maps/expansion`에 있는 Map Expansion v1.3을 사용한다.
 
+3D 격자와 자차의 높이는 현재 LiDAR 스캔에서 추정한 가까운 노면을 기준으로 표시한다. 기존 Boreas 녹화의 Applanix 좌표는 열 때 차량 전방이 +X인 좌표로 맞춘다.
+
 **Analysis**의 기본 객체 모델은 모든 녹화에서 **YOLOX-s + CenterPoint**다. 녹화를 바꿔도 직접 고른 모델과 **한국 도로** 설정을 유지한다. 녹화가 선택한 모델의 입력 조건을 충족하면 분석을 실행할 수 있다. 3D 차량은 결과에 들어 있는 클래스와 박스 제원을 사용해 그린다.
 
 **Analysis → Road analysis**를 실행하면 추정 차선과 신호등·표지판을 볼 수 있다. 3D 위치가 확보된 신호등은 점등 상태를, 표지판은 같은 프레임의 카메라 검출 영역을 표시한다. 거리 근거가 없는 검출은 **Camera only**로 표시한다. 표시 항목은 **View options → Road layers**에서 고른다.

@@ -101,6 +101,19 @@ MetadataState CalibrationMetadata(const Json& camera, std::optional<SessionCamer
   return status;
 }
 
+void NormalizeBoreasVehicleAxes(SessionFrame& frame)
+{
+  if (frame.dataset != "boreas-objects-v1" || !frame.world_from_ego || !frame.world_from_lidar) return;
+  using Matrix = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
+  Eigen::Map<Matrix> ego(frame.world_from_ego->data());
+  const Eigen::Map<const Matrix> lidar(frame.world_from_lidar->data());
+  // Older recordings used Applanix's forward +Y axis as vehicle +X.
+  const Eigen::Vector3d forward = ego.col(1).head<3>();
+  if (lidar.col(0).head<3>().dot(forward) < .95) return;
+  ego.col(1).head<3>() = -ego.col(0).head<3>();
+  ego.col(0).head<3>() = forward;
+}
+
 SessionFrame ReadFrame(const Json& object, const std::filesystem::path& directory)
 {
   SessionFrame frame;
@@ -118,6 +131,7 @@ SessionFrame ReadFrame(const Json& object, const std::filesystem::path& director
       ego_clock->is_string() ? ego_clock->get<std::string>() : "";
   frame.ego_pose = PoseMetadata(object, "world_from_ego", &frame.world_from_ego);
   frame.lidar_pose = PoseMetadata(object, "world_from_lidar", &frame.world_from_lidar);
+  NormalizeBoreasVehicleAxes(frame);
   PoseMetadata(object, "detector_from_lidar", &frame.detector_from_lidar);
   const auto& cameras = object.at("cameras");
   if (!cameras.is_array()) throw std::runtime_error("Frame cameras must be a list");

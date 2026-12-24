@@ -1,6 +1,7 @@
 #include "driving_sensor_view.hpp"
 #include "driving_road_review.hpp"
 
+#include "perception/driving_ground.hpp"
 #include "perception/lidar_session.hpp"
 #include "pinhole_camera.hpp"
 #include "session_labels.hpp"
@@ -341,6 +342,8 @@ void DrivingSensorView::Reset()
   camera_tiles_.clear();
   renderer_.reset();
   scan_.reset();
+  ground_scan_.reset();
+  ground_.reset();
   projection_.clear();
   projection_shift_.reset();
   calibration_sample_.reset();
@@ -1040,22 +1043,13 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
 
 void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction,
                                 std::string& selected, const std::vector<ReviewBox>* reference,
-                                const DrivingFrameResult* comparison, const RoadObservation* road)
+                                const DrivingFrameResult* comparison, const RoadObservation* road, double ground)
 {
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("LiDAR");
   ImGui::SetItemTooltip("Ego coordinates in meters. Forward is up in the 2D view and positive left is on the left.");
   ImGui::SameLine();
   cloud_view_.DrawModes();
-  SameLineIfFits("70 m");
-  ImGui::SetNextItemWidth(77.f);
-  const char* range = range_ == 25.f ? "25 m" : range_ == 50.f ? "50 m" : "70 m";
-  if (ImGui::BeginCombo("##Range", range)) {
-    if (ImGui::Selectable("25 m", range_ == 25.f)) range_ = 25.f;
-    if (ImGui::Selectable("50 m", range_ == 50.f)) range_ = 50.f;
-    if (ImGui::Selectable("70 m", range_ == 70.f)) range_ = 70.f;
-    ImGui::EndCombo();
-  }
   if (!cloud_view_.Is3D()) {
     SameLineIfFits("Points");
     ImGui::Checkbox("Points", &points_);
@@ -1077,7 +1071,7 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   const auto ego = EgoFromLidar(frame);
   cloud_view_.UpdateSamples(scan_, ego);
   if (cloud_view_.Is3D()) {
-    cloud_view_.Draw3D(ego, range_, prediction, reference, comparison, selected, object_class_);
+    cloud_view_.Draw3D(ego, range_, ground, prediction, reference, comparison, selected, object_class_);
     return;
   }
   const auto area = ImGui::GetContentRegionAvail();
@@ -1103,7 +1097,7 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   auto* draw = ImGui::GetWindowDrawList();
   draw->PushClipRect(low, high, true);
   draw->AddRectFilled(low, high, IM_COL32(12, 22, 33, 255), 5.f);
-  const int minor_step = range_ <= 25.f ? 5 : 10;
+  constexpr int minor_step = 10;
   const int major_step = minor_step * 2;
   const auto axis = IM_COL32(80, 111, 130, 255);
   const auto tick_text = IM_COL32(153, 179, 197, 255);
@@ -1853,6 +1847,12 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
   const bool visible = ImGui::BeginChild("##SceneSensorCanvas", {0.f, 0.f});
   struct EndChild { ~EndChild() { ImGui::EndChild(); } } end_canvas;
   if (!visible) return;
+  const auto ego = EgoFromLidar(frame);
+  if (ground_scan_ != scan_) {
+    ground_scan_ = scan_;
+    ground_ = scan_ ? EstimateDrivingGround(*scan_, ego) : std::nullopt;
+  }
+  const double ground = ground_.value_or(frame.detector_from_lidar ? ego(2, 3) - frame.detector_from_lidar->at(11) : 0.);
   const auto camera_pane = [&](float width, float height) {
     if (ImGui::BeginChild("##DrivingCamera", {width, height}, ImGuiChildFlags_Borders))
       DrawCamera(frame, prediction, selected, reference, comparison, true, road);
@@ -1860,7 +1860,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
   };
   const auto lidar_pane = [&](float height) {
     if (ImGui::BeginChild("##DrivingTop", {0.f, height}, ImGuiChildFlags_Borders))
-      DrawMap(frame, prediction, selected, reference, comparison, road);
+      DrawMap(frame, prediction, selected, reference, comparison, road, ground);
     ImGui::EndChild();
   };
   const auto scene_pane = [&](float height) {
@@ -1870,7 +1870,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
       const bool same_image = texture_.handle && road && road->channel == shown_channel_ && frame.scene == scene_ && frame.token == token_ &&
                               camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
       scene_view_.Draw(session, index, prediction, selected, reference, comparison,
-                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr);
+                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr, ground);
     }
     ImGui::EndChild();
   };

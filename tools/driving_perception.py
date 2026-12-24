@@ -25,7 +25,7 @@ if __package__:
     from .fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from .fusion_comparison import records, sensor_path
     from .fusion_moving_surface import firing_offsets
-    from .perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
+    from .perception_data import _rotation_quaternion, driving_ego_pose, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
     from .surround_filter import Tracker
 else:
     from camera_cuboid_projection import image_box
@@ -35,7 +35,7 @@ else:
     from fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from fusion_comparison import records, sensor_path
     from fusion_moving_surface import firing_offsets
-    from perception_data import _rotation_quaternion, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
+    from perception_data import _rotation_quaternion, driving_ego_pose, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
     from surround_filter import Tracker
 
 
@@ -81,7 +81,7 @@ def recording_frames(manifest, scene, *, start=0, live=False):
         raw["index"] = index
         raw["cloud"] = sensor_path(manifest, raw.get("lidar", raw.get("cloud")))
         raw["world_from_lidar"] = rigid_transform(raw["world_from_lidar"])
-        raw["world_from_ego"] = rigid_transform(raw["world_from_ego"])
+        raw["world_from_ego"] = driving_ego_pose(dataset, raw["world_from_lidar"], raw["world_from_ego"])
         raw["detector_from_lidar"] = rigid_transform(raw["detector_from_lidar"])
         if raw["detector_from_lidar"][2, 3] <= 0:
             raise ValueError("The 3D detector requires a calibrated LiDAR mount height.")

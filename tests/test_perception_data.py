@@ -10,7 +10,7 @@ from tools.boreas_recording import boxes as boreas_boxes, fill_annotation_gaps, 
 from tools.nuscenes_import import import_recording
 from tools.nuscenes_labels import export_labels
 from tools.nuscenes_projection_audit import compare_reference, project_points
-from tools.perception_data import CAMERAS, lidar_pose_at, nusc, nusc_frames, project, rectified_camera, transform, write_recording
+from tools.perception_data import CAMERAS, driving_ego_pose, lidar_pose_at, nusc, nusc_frames, project, rectified_camera, transform, write_recording
 
 
 class PerceptionDataTests(unittest.TestCase):
@@ -49,6 +49,14 @@ class PerceptionDataTests(unittest.TestCase):
             np.testing.assert_allclose(box["orientation_xyzw"], [0, 0, -2**-.5, 2**-.5])
             self.assertEqual(box["id"], "track-id")
             self.assertEqual(box["size"], [4., 2., 1.])
+
+    def test_boreas_ego_axes_point_forward_for_legacy_and_new_recordings(self):
+        lidar = transform(np.eye(3), (4., 5., 2.2))
+        applanix = transform([[0., 1., 0.], [-1., 0., 0.], [0., 0., 1.]], (4., 5., 1.75))
+        vehicle = driving_ego_pose("boreas-objects-v1", lidar, applanix)
+        np.testing.assert_allclose(vehicle, transform(np.eye(3), (4., 5., 1.75)))
+        np.testing.assert_allclose(driving_ego_pose("boreas-objects-v1", lidar, vehicle), vehicle)
+        np.testing.assert_allclose(driving_ego_pose("nuscenes", lidar, applanix), applanix)
 
     def test_pose_interpolation_respects_time_coverage_and_shortest_rotation(self):
         def rotation(degrees):

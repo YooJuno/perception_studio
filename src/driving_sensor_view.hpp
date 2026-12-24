@@ -73,7 +73,7 @@ private:
                               const SessionCamera* source_camera, const ImagePlacement& placement);
   void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-               const RoadObservation* road);
+               const RoadObservation* road, double ground);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;
@@ -84,7 +84,7 @@ private:
   std::optional<ReviewBox> pedestrian_proposal_;
   bool zoom_to_pedestrian_gap_{};
   std::size_t camera_{};
-  float range_ = 50.f;
+  static constexpr float range_ = 50.f;
   bool points_ = true;
   bool follow_context_{};
   bool image_points_ = true, image_boxes_ = true, mount_only_ = false;
@@ -98,6 +98,8 @@ private:
   std::vector<CameraThumbnail> camera_tiles_;
   ImageViewport viewport_;
   PreviewScan scan_;
+  PreviewScan ground_scan_;
+  std::optional<double> ground_;
   std::vector<ProjectedPoint> projection_;
   std::optional<PointProjectionShift> projection_shift_;
   struct CalibrationSample {

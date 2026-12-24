@@ -310,7 +310,7 @@ bool DrivingCloudView::DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVe
   return editing;
 }
 
-void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, const DrivingFrameResult* prediction,
+void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double ground, const DrivingFrameResult* prediction,
                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                              std::string& selected, std::string_view object_class)
 {
@@ -321,7 +321,7 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, const Dri
   const bool hovered = ImGui::IsItemHovered();
   const double distance = cropped_ ? std::max(8.,(crop_high_-crop_low_).norm()*1.1) : range*1.28;
   const Eigen::Vector3d target = cropped_ ? Eigen::Vector3d((crop_low_.x()+crop_high_.x())*.5,
-      (crop_low_.y()+crop_high_.y())*.5,(floor_+ceiling_)*.5) : Eigen::Vector3d::Zero();
+      (crop_low_.y()+crop_high_.y())*.5,(floor_+ceiling_)*.5) : Eigen::Vector3d(0.,0.,ground);
   constexpr double elevation = .61;
   orbit_.Update(hovered,ImGui::IsItemActive(),elevation,distance,DrivingPerspective::Focal(low,high));
   const DrivingPerspective view(low,high,orbit_,target,distance,elevation,.53f);
@@ -330,12 +330,13 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, const Dri
   draw.AddRectFilled(low,high,IM_COL32(12,22,33,255),5.f);
   const auto limit = cropped_ ? int(std::ceil(distance)) : static_cast<int>(range);
   const auto step = limit>35 ? 10 : 5;
+  const Eigen::Vector3d ground_center(target.x(), target.y(), ground);
   for (int n = -limit; n <= limit; n += step) {
-    view.Line(draw,target+Eigen::Vector3d(n,-limit,0.),target+Eigen::Vector3d(n,limit,0.),IM_COL32(61,85,106,145));
-    view.Line(draw,target+Eigen::Vector3d(-limit,n,0.),target+Eigen::Vector3d(limit,n,0.),IM_COL32(61,85,106,145));
+    view.Line(draw,ground_center+Eigen::Vector3d(n,-limit,0.),ground_center+Eigen::Vector3d(n,limit,0.),IM_COL32(61,85,106,145));
+    view.Line(draw,ground_center+Eigen::Vector3d(-limit,n,0.),ground_center+Eigen::Vector3d(limit,n,0.),IM_COL32(61,85,106,145));
   }
-  view.Line(draw,{0.,0.,0.},{4.,0.,0.},CropColor,2.f);
-  if (const auto head = view.Camera({4.,0.,0.}); head.z() >= DrivingPerspective::Near)
+  view.Line(draw,{0.,0.,ground},{4.,0.,ground},CropColor,2.f);
+  if (const auto head = view.Camera({4.,0.,ground}); head.z() >= DrivingPerspective::Near)
     draw.AddText(view.Screen(head),CropColor,"Forward");
   const auto stride = std::max<std::size_t>(1,(samples_.size()+SampleLimit-1)/SampleLimit);
   for (std::size_t i = 0; i < samples_.size(); i += stride) {

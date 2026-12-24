@@ -290,7 +290,7 @@ bool Inside(const Face& face, ImVec2 mouse)
 }
 
 void MapLines(ImDrawList& draw, const Perspective& view, const DrivingRoadMap& map,
-              const std::array<double, 16>& world)
+              const std::array<double, 16>& world, double ground)
 {
   const double x = world[3], y = world[7], norm = std::hypot(world[0], world[4]);
   if (norm < 1.e-8 || std::abs(x) > 1.e6 || std::abs(y) > 1.e6) return;
@@ -298,7 +298,7 @@ void MapLines(ImDrawList& draw, const Perspective& view, const DrivingRoadMap& m
   const auto cell = [](double q) { return static_cast<int>(std::floor(q / DrivingRoadMap::CellMeters)); };
   const auto local = [&](const std::array<double, 2>& p) {
     const double dx = p[0]-x, dy = p[1]-y;
-    return Vec(fx*dx + fy*dy, fx*dy - fy*dx, .015);
+    return Vec(fx*dx + fy*dy, fx*dy - fy*dx, ground + .015);
   };
   for (int bx = cell(x-82.); bx <= cell(x+82.); ++bx)
     for (int by = cell(y-82.); by <= cell(y+82.); ++by) {
@@ -320,13 +320,13 @@ void MapLines(ImDrawList& draw, const Perspective& view, const DrivingRoadMap& m
     }
 }
 
-void RoadTraces(ImDrawList& draw, const Perspective& view, const RoadObservation& road)
+void RoadTraces(ImDrawList& draw, const Perspective& view, const RoadObservation& road, double ground)
 {
   if (road.show_paint) for (const auto& trace : road.traces)
     for (std::size_t i = 1; i < trace.samples.size(); ++i) {
       const auto& a = trace.samples[i-1];
       const auto& b = trace.samples[i];
-      view.Line(draw, Vec(a[0], a[1], .035), Vec(b[0], b[1], .035), IM_COL32(128, 193, 251, 240), 2.3f);
+      view.Line(draw, Vec(a[0], a[1], ground + .035), Vec(b[0], b[1], ground + .035), IM_COL32(128, 193, 251, 240), 2.3f);
     }
 }
 
@@ -442,11 +442,12 @@ void DrivingSceneView::Reset()
 void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position, const DrivingFrameResult* prediction,
                             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                             const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road,
-                            const studio::render::Texture* camera_image)
+                            const studio::render::Texture* camera_image, double ground)
 {
   const auto& frame = session.frames.at(position);
   const bool has_ego = HasCaptureEgoPose(frame);
   const bool ego_geometry = has_ego && frame.world_from_lidar.has_value();
+  if (!ego_geometry) ground = 0.;
   Matrix transform = Matrix::Identity();
   if (ego_geometry) {
     const auto ego = DrivingEgoFromLidar(frame);
@@ -504,22 +505,22 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   const auto distance = std::hypot(25.,9.);
   const auto elevation = std::atan2(9.,25.);
   orbit_.Update(hovered, ImGui::IsItemActive(), elevation, distance, Perspective::Focal(low,high));
-  const Perspective view(low, high, orbit_, Vec(15.,0.,0.), distance, elevation, .42f);
+  const Perspective view(low, high, orbit_, Vec(15.,0.,ground), distance, elevation, .42f);
   auto& draw = *ImGui::GetWindowDrawList();
   draw.PushClipRect(low, high, true);
   draw.AddRectFilledMultiColor(low, high, IM_COL32(15, 26, 39, 255), IM_COL32(15, 26, 39, 255),
                                IM_COL32(33, 51, 69, 255), IM_COL32(33, 51, 69, 255));
-  if (mapped) MapLines(draw, view, *map, *frame.world_from_ego);
+  if (mapped) MapLines(draw, view, *map, *frame.world_from_ego, ground);
   else {
     constexpr auto grid = IM_COL32(117, 146, 172, 26);
-    for (int x = -10; x <= 80; x += 10) view.Line(draw, Vec(x, -60., 0.), Vec(x, 60., 0.), grid);
-    for (int y = -60; y <= 60; y += 10) view.Line(draw, Vec(-10., y, 0.), Vec(80., y, 0.), grid);
+    for (int x = -10; x <= 80; x += 10) view.Line(draw, Vec(x, -60., ground), Vec(x, 60., ground), grid);
+    for (int y = -60; y <= 60; y += 10) view.Line(draw, Vec(-10., y, ground), Vec(80., y, ground), grid);
   }
   for (std::size_t i = 1; i < path_.size(); ++i) {
     const auto& a = path_[i-1];
     const auto& b = path_[i];
     if (!a.xy || !b.xy || !b.connected) continue;
-    const Vec start((*a.xy)[0], (*a.xy)[1], .045), end((*b.xy)[0], (*b.xy)[1], .045);
+    const Vec start((*a.xy)[0], (*a.xy)[1], ground + .045), end((*b.xy)[0], (*b.xy)[1], ground + .045);
     if ((end-start).head<2>().norm() < .035) continue;
     const Vec side = Vec(start.y()-end.y(), end.x()-start.x(), 0.).normalized() * .34;
     const std::array<Vec, 4> strip{start+side, start-side, end-side, end+side};
@@ -527,10 +528,16 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
       draw.AddConvexPolyFilled(ribbon->points.data(), ribbon->count, ribbon->color);
     view.Line(draw, start, end, Cyan, 2.5f);
   }
-  if (road) RoadTraces(draw, view, *road);
+  if (road) RoadTraces(draw, view, *road, ground);
 
   std::vector<Actor> actors;
-  if (has_ego) actors.push_back({Vec(0., 0., .77), Vec(4.55, 1.86, 1.54), 0., Form::Car, IM_COL32(62, 202, 182, 255)});
+  if (has_ego) {
+    const Vec tip(4., 0., ground + .07);
+    view.Line(draw, Vec(2.55, 0., tip.z()), tip, Cyan, 2.f);
+    view.Line(draw, Vec(3.55, .28, tip.z()), tip, Cyan, 2.f);
+    view.Line(draw, Vec(3.55, -.28, tip.z()), tip, Cyan, 2.f);
+    actors.push_back({Vec(0., 0., ground + .77), Vec(4.55, 1.86, 1.54), 0., Form::Car, IM_COL32(62, 202, 182, 255)});
+  }
   if (prediction) {
     for (const auto& object : prediction->objects)
       if (!object.surface_review) if (auto actor = ToActor(object.box, transform, &object)) actors.push_back(*actor);

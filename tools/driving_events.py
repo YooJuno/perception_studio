@@ -10,10 +10,10 @@ import numpy as np
 
 if __package__:
     from .driving_evaluation import completed_run, load_predictions, recording_frames
-    from .perception_data import rigid_transform
+    from .perception_data import driving_ego_pose, rigid_transform
 else:
     from driving_evaluation import completed_run, load_predictions, recording_frames
-    from perception_data import rigid_transform
+    from perception_data import driving_ego_pose, rigid_transform
 
 
 ROAD_USERS = {"pedestrian", "bicycle"}
@@ -125,12 +125,13 @@ def analyze(recording, scene, run):
     receipt, digest = completed_run(run, frames, scene, input_hash)
     tracks = {}
     for position, (index, row) in enumerate(frames):
-        pose = rigid_transform(row["world_from_ego"])
+        world_from_lidar = rigid_transform(row["world_from_lidar"])
+        pose = driving_ego_pose(row["dataset"], world_from_lidar, row["world_from_ego"])
         origin, forward = pose[:2, 3], pose[:2, 0]
         norm = np.linalg.norm(forward)
         if norm < 1.e-9:
             raise ValueError("Driving events need a horizontal ego heading.")
-        predictions, _ = load_predictions(run, row, index, rigid_transform(row["world_from_lidar"]), digest)
+        predictions, _ = load_predictions(run, row, index, world_from_lidar, digest)
         for item in predictions:
             if item["coasting"]:
                 continue

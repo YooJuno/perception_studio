@@ -37,6 +37,17 @@ def transform(rotation, translation):
     return matrix
 
 
+def driving_ego_pose(dataset, world_from_lidar, world_from_ego):
+    pose = rigid_transform(world_from_ego)
+    if dataset != "boreas-objects-v1" or np.dot(world_from_lidar[:3, 0], pose[:3, 1]) < .95:
+        return pose
+    # Legacy Boreas recordings carry the Applanix pose, with forward along +Y.
+    result = pose.copy()
+    result[:3, 0] = pose[:3, 1]
+    result[:3, 1] = -pose[:3, 0]
+    return result
+
+
 def rectified_camera(name, model, image, time_ns, domain, intrinsic, size, camera_from_lidar):
     return {
         "camera_id": name, "calibration_id": model, "calibrated": True,
