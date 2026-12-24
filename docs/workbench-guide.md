@@ -55,7 +55,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 ## 주행 인지 작업공간
 
-앱을 실행하면 **Library**가 열린다. **Play example**로 설치된 공개 녹화를 바로 재생하고, **Resume last recording**으로 이전 프레임에서 다시 시작한다. **Add recording**에서 `frames.jsonl`, PCD·NPY·XYZI BIN 파일 또는 점군 폴더를 추가하고, **Public datasets**에서 공개 녹화를 받는다. **Sensors** 필터로 카메라+LiDAR, LiDAR 단독, 카메라 단독을 고른다. 분할, 공식 3D 주석, 자차 자세, HD 지도와 객체 클래스는 **Filters**에서 고른다. **Duration**은 첫 스캔과 마지막 스캔의 시각 차이이며, **Local size**는 녹화에 연결된 로컬 카메라·LiDAR 파일의 중복을 뺀 합계다.
+앱을 실행하면 **Scene**이 열린다. 라이브러리에 최근 녹화가 있으면 마지막 프레임을 표시한다. 첫 실행에서는 설치된 녹화 중 카메라와 LiDAR가 함께 있는 연속 장면을 우선 열고, 사용자가 재생을 누를 때까지 정지 상태로 둔다. **Add recording**에서 `frames.jsonl`, PCD·NPY·XYZI BIN 파일 또는 점군 폴더를 추가하고, **Public datasets**에서 공개 녹화를 받는다. **Sensors** 필터로 카메라+LiDAR, LiDAR 단독, 카메라 단독을 고른다. 분할, 공식 3D 주석, 자차 자세, HD 지도와 객체 클래스는 **Filters**에서 고른다. **Duration**은 첫 스캔과 마지막 스캔의 시각 차이이며, **Local size**는 녹화에 연결된 로컬 카메라·LiDAR 파일의 중복을 뺀 합계다.
 
 **Public datasets → KAIST K-Radar → 한 프레임 예제**는 전방 카메라 두 대와 OS2-64 점군의 정적 예제를 연다. 촬영 프레임 사이를 이동하거나 추적을 비교하려면 카메라·LiDAR·타임스탬프가 들어 있는 별도 시퀀스가 필요하다. [KAIST 시퀀스 배포 안내](https://github.com/kaist-avelab/K-Radar/blob/main/docs/dataset.md#preparing-the-dataset)
 

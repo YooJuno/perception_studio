@@ -159,7 +159,7 @@ struct State {
   std::size_t mapping_revision{};
   bool open{}, use_active{}, playing{}, catalog_ready{}, refresh_queued{}, evaluation_fresh{}, analyze_on_play = true;
   bool cold_comparison{}, include_transfusion{}, model_checked{}, open_example_after_download{};
-  bool preview_source_calibration{}, recent_loaded{}, video_review{};
+  bool preview_source_calibration{}, recent_loaded{}, open_initial_scene{}, video_review{};
   std::map<std::string_view, lidar_viewer::DetectorModelInstallation> model_installations;
   bool show_reference{}, reference_checked{}, reveal_road_review{};
 };
@@ -174,11 +174,23 @@ void LoadRecentRecording()
     if (fs::file_size(state.recent_file, status) > 16 * 1024 || status) return;
     std::ifstream file(state.recent_file);
     const auto value = nlohmann::json::parse(file);
-    state.recent = RecentRecording{fs::u8path(value.at("manifest").get<std::string>()),
-                                  value.at("scene").get<std::string>(), value.at("frame").get<std::size_t>()};
+    const auto manifest = fs::u8path(value.at("manifest").get<std::string>());
+    if (manifest.empty()) return;
+    state.recent = RecentRecording{fs::weakly_canonical(manifest), value.at("scene").get<std::string>(),
+                                  value.at("frame").get<std::size_t>()};
   } catch (const std::exception&) {
     state.recent.reset();
   }
+}
+
+const DrivingSceneData* RecentScene()
+{
+  LoadRecentRecording();
+  if (!state.recent) return nullptr;
+  const auto found = std::find_if(state.catalog.scenes.begin(), state.catalog.scenes.end(), [](const auto& scene) {
+    return scene.recording->manifest == state.recent->manifest && scene.scene == state.recent->scene && scene.Playable();
+  });
+  return found == state.catalog.scenes.end() ? nullptr : &*found;
 }
 
 void SaveRecentRecording()
@@ -320,6 +332,30 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   }
   SetPosition(next);
   state.open_tab = Tab::Scene;
+}
+
+void OpenInitialScene(const fs::path& datasets)
+{
+  if (state.acquisition.Running() || state.picker.Active() || !std::exchange(state.open_initial_scene, false)) return;
+  if (const auto* recent = RecentScene()) {
+    UseScene(*recent, datasets, state.recent->frame);
+    return;
+  }
+  const auto priority = [](const DrivingSceneData& scene) {
+    return std::tuple{scene.paired_frames > 1, scene.paired_frames > 0, scene.Playable()};
+  };
+  const auto& scenes = state.catalog.scenes;
+  const auto initial = std::max_element(scenes.begin(), scenes.end(), [&](const auto& a, const auto& b) {
+    return priority(a) < priority(b);
+  });
+  if (initial == scenes.end() || !initial->Playable()) return;
+
+  const auto first_pair = std::find_if(initial->frames.begin(), initial->frames.end(), [&](std::size_t index) {
+    const auto& frame = initial->recording->frames[index];
+    return HasDrivingScan(frame) && std::any_of(frame.cameras.begin(), frame.cameras.end(), HasDrivingCameraImage);
+  });
+  const auto position = first_pair == initial->frames.end() ? 0 : static_cast<std::size_t>(first_pair - initial->frames.begin());
+  UseScene(*initial, datasets, position);
 }
 
 void TogglePlayback(bool can_analyze);
@@ -478,46 +514,8 @@ void DrawRecordingSize(const DrivingSceneData& scene)
   ImGui::SetItemTooltip("%ju bytes in unique local camera and LiDAR files", *scene.sensor_bytes);
 }
 
-void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedSession>& active)
+void DrawAddRecording(const fs::path& datasets)
 {
-  if (state.video_review) {
-    if (ImGui::Button("Back to recordings")) state.video_review = false;
-    if (state.video_review) {
-      ImGui::Spacing();
-      DrawDashcam(datasets.parent_path());
-    }
-    return;
-  }
-  ImGui::BeginDisabled(state.replay.Running() || state.evaluator.Running() || state.picker.Active() || SettingUpModel());
-  if (!state.scene) {
-    LoadRecentRecording();
-    const auto recent = std::find_if(state.catalog.scenes.begin(), state.catalog.scenes.end(), [](const auto& scene) {
-      return state.recent && scene.recording->manifest == state.recent->manifest && scene.scene == state.recent->scene && scene.Playable();
-    });
-    if (recent != state.catalog.scenes.end()) {
-      if (PrimaryAction("Resume last recording")) UseScene(*recent, datasets, state.recent->frame);
-      ImGui::SetItemTooltip("%s · frame %zu", recent->title.c_str(), state.recent->frame + 1);
-      SameLineIfFits("Play example");
-    }
-    const auto example = std::find_if(state.catalog.scenes.begin(), state.catalog.scenes.end(), [](const auto& scene) {
-      return scene.scene == "scene-0103" && scene.synchronized_frames != 0;
-    });
-    const auto fallback = std::find_if(state.catalog.scenes.begin(), state.catalog.scenes.end(), [](const auto& scene) {
-      return scene.synchronized_frames != 0;
-    });
-    const auto selected = example == state.catalog.scenes.end() ? fallback : example;
-    const bool cached = selected != state.catalog.scenes.end();
-    const auto* action = cached ? "Play example" : "Download KITTI example";
-    ImGui::BeginDisabled(!state.catalog_ready || state.acquisition.Running());
-    const bool play = recent == state.catalog.scenes.end() ? PrimaryAction(action) : ImGui::Button(action);
-    if (play) {
-      if (cached) PlayExample(*selected, datasets);
-      else Acquire(datasets, "kitti", true);
-    }
-    ImGui::EndDisabled();
-    if (cached) ImGui::SetItemTooltip("%s · %s", selected->dataset.c_str(), selected->title.c_str());
-    SameLineIfFits("Add recording");
-  }
   if (ImGui::Button("Add recording")) ImGui::OpenPopup("##AddRecording");
   if (ImGui::BeginPopup("##AddRecording")) {
     if (ImGui::MenuItem("Open recording or scan…")) state.picker.OpenFile(datasets);
@@ -525,10 +523,10 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     if (ImGui::MenuItem("Add point cloud folder…")) state.picker.OpenDirectory(datasets);
     ImGui::EndPopup();
   }
-  SameLineIfFits("Analyze video");
-  if (ImGui::Button("Analyze video")) state.video_review = true;
-  ImGui::SetItemTooltip("Open an MP4 or other camera video to review lanes, signals and signs.");
-  SameLineIfFits("Public datasets");
+}
+
+void DrawPublicDatasets(const fs::path& datasets)
+{
   ImGui::BeginDisabled(state.acquisition.Running());
   if (ImGui::Button("Public datasets")) ImGui::OpenPopup("##PublicDrivingData");
   ImGui::EndDisabled();
@@ -556,15 +554,80 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     if (ImGui::MenuItem("Point cloud examples…")) OpenLidarExamples();
     ImGui::EndPopup();
   }
-  SameLineIfFits("Refresh");
-  ImGui::BeginDisabled(state.scan.valid());
-  if (ImGui::Button("Refresh")) Refresh(datasets, active);
-  ImGui::EndDisabled();
+}
+
+void DrawRecordingDownload()
+{
   if (state.acquisition.Running()) {
     const auto progress = LastLine(state.acquisition.LogTail(500));
     ImGui::TextWrapped("%s", progress.empty() ? "Preparing public data…" : progress.c_str());
     if (ImGui::SmallButton("Stop download")) state.acquisition.Cancel();
   }
+}
+
+void DrawSceneStart(const fs::path& datasets)
+{
+  if (!state.catalog_ready && state.scan.valid()) {
+    ImGui::TextDisabled("Finding local recordings…");
+    return;
+  }
+  ImGui::TextUnformatted("Open a recording to view the camera and LiDAR.");
+  ImGui::BeginDisabled(state.picker.Active());
+  DrawAddRecording(datasets);
+  ImGui::EndDisabled();
+  SameLineIfFits("Public datasets");
+  DrawPublicDatasets(datasets);
+  DrawRecordingDownload();
+}
+
+void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedSession>& active)
+{
+  if (state.video_review) {
+    if (ImGui::Button("Back to recordings")) state.video_review = false;
+    if (state.video_review) {
+      ImGui::Spacing();
+      DrawDashcam(datasets.parent_path());
+    }
+    return;
+  }
+  ImGui::BeginDisabled(state.replay.Running() || state.evaluator.Running() || state.picker.Active() || SettingUpModel());
+  if (!state.scene) {
+    const auto* recent = RecentScene();
+    if (recent) {
+      if (PrimaryAction("Resume last recording")) UseScene(*recent, datasets, state.recent->frame);
+      ImGui::SetItemTooltip("%s · frame %zu", recent->title.c_str(), state.recent->frame + 1);
+      SameLineIfFits("Play example");
+    }
+    const auto example = std::find_if(state.catalog.scenes.begin(), state.catalog.scenes.end(), [](const auto& scene) {
+      return scene.scene == "scene-0103" && scene.synchronized_frames != 0;
+    });
+    const auto fallback = std::find_if(state.catalog.scenes.begin(), state.catalog.scenes.end(), [](const auto& scene) {
+      return scene.synchronized_frames != 0;
+    });
+    const auto selected = example == state.catalog.scenes.end() ? fallback : example;
+    const bool cached = selected != state.catalog.scenes.end();
+    const auto* action = cached ? "Play example" : "Download KITTI example";
+    ImGui::BeginDisabled(!state.catalog_ready || state.acquisition.Running());
+    const bool play = recent ? ImGui::Button(action) : PrimaryAction(action);
+    if (play) {
+      if (cached) PlayExample(*selected, datasets);
+      else Acquire(datasets, "kitti", true);
+    }
+    ImGui::EndDisabled();
+    if (cached) ImGui::SetItemTooltip("%s · %s", selected->dataset.c_str(), selected->title.c_str());
+    SameLineIfFits("Add recording");
+  }
+  DrawAddRecording(datasets);
+  SameLineIfFits("Analyze video");
+  if (ImGui::Button("Analyze video")) state.video_review = true;
+  ImGui::SetItemTooltip("Open an MP4 or other camera video to review lanes, signals and signs.");
+  SameLineIfFits("Public datasets");
+  DrawPublicDatasets(datasets);
+  SameLineIfFits("Refresh");
+  ImGui::BeginDisabled(state.scan.valid());
+  if (ImGui::Button("Refresh")) Refresh(datasets, active);
+  ImGui::EndDisabled();
+  DrawRecordingDownload();
   ImGui::EndDisabled();
   if (state.scan.valid() && !state.catalog_ready) {
     ImGui::TextDisabled("Indexing recordings…");
@@ -2311,7 +2374,7 @@ void OpenDrivingStudio(bool use_active)
   OpenWorkspacePage("Driving perception");
   state.open = true;
   state.use_active = use_active;
-  if (!state.scene) state.open_tab = Tab::Library;
+  if (!state.scene) state.open_tab = Tab::Scene;
 }
 
 void OpenDrivingLibrary()
@@ -2362,6 +2425,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     if (state.scan.valid() && state.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       state.catalog = state.scan.get();
       state.catalog_ready = true;
+      state.open_initial_scene = !state.scene;
       if (std::exchange(state.refresh_queued, false)) Refresh(datasets, active);
     }
   } catch (const std::exception& problem) { state.error = problem.what(); }
@@ -2370,14 +2434,9 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     if (ImGui::BeginTabBar("##DrivingWorkflow", ImGuiTabBarFlags_DrawSelectedOverline)) {
       const auto tab = std::exchange(state.open_tab, {});
       const auto flags = [&](Tab item) { return tab == item ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None; };
-      if (ImGui::BeginTabItem("Library", nullptr, flags(Tab::Library))) {
-        try { DrawCatalog(datasets, active); }
-        catch (const std::exception& problem) { state.error = problem.what(); }
-        ImGui::EndTabItem();
-        state.playing = state.playing && state.open_tab == Tab::Scene;
-      }
       if (ImGui::BeginTabItem("Scene", nullptr, flags(Tab::Scene))) {
         try {
+          if (!state.scene) OpenInitialScene(datasets);
           if (state.scene) {
             UpdatePlayback();
             DrawPerceptionToolbar();
@@ -2398,9 +2457,15 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
               EndChild end;
               if (visible) DrawPlaybackTransport();
             }
-          } else ChooseRecordingButton();
+          } else DrawSceneStart(datasets);
         } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
         ImGui::EndTabItem();
+      }
+      if (ImGui::BeginTabItem("Library", nullptr, flags(Tab::Library))) {
+        try { DrawCatalog(datasets, active); }
+        catch (const std::exception& problem) { state.error = problem.what(); }
+        ImGui::EndTabItem();
+        state.playing = state.playing && state.open_tab == Tab::Scene;
       }
       ImGui::EndTabBar();
     }
