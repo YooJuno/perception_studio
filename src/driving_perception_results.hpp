@@ -268,6 +268,9 @@ public:
   void Select(const DrivingSceneData& scene, const std::filesystem::path& root, DrivingCameraModel model,
               const std::filesystem::path& exact_run = {});
   void Start(const DrivingSceneData& scene, bool use_inference_cache = true);
+  void StartLive(const DrivingSceneData& scene, const std::filesystem::path& root, DrivingCameraModel model,
+                 std::size_t position);
+  void AllowFrame(std::size_t position);
   void Poll();
   void Cancel();
   std::optional<DrivingFrameResult> Frame(const SessionFrame& frame, std::size_t index) const;
@@ -279,13 +282,15 @@ public:
   const std::filesystem::path& Directory() const { return output_; }
 
 private:
+  void Launch(const std::filesystem::path& root, bool use_inference_cache,
+              std::optional<std::size_t> playback_start = {});
   void AdvanceCount();
   bool VerifyCompletion(const std::filesystem::path& folder) const;
-  std::filesystem::path cache_, inference_cache_, output_, manifest_;
+  std::filesystem::path cache_, inference_cache_, output_, manifest_, playback_permits_;
   std::string fingerprint_, scene_, status_;
   std::vector<std::size_t> indexes_;
   DrivingCameraModel model_ = DrivingCameraModel::YoloX;
-  std::size_t ready_{};
+  std::size_t ready_{}, permitted_{};
   bool complete_{};
   lidar_viewer::TrainingJob worker_;
 };

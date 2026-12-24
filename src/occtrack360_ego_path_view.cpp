@@ -12,14 +12,13 @@
 namespace perception {
 namespace {
 constexpr ImU32 pastColor = IM_COL32(126,178,248,255);
-constexpr ImU32 futureColor = IM_COL32(96,221,182,255);
 constexpr ImU32 currentColor = IM_COL32(244,248,252,255);
 constexpr ImU32 gridColor = IM_COL32(47,61,76,255);
 
 ImU32 Color(float seconds)
 {
   if (seconds == 0.f) return currentColor;
-  return seconds < 0.f ? pastColor : futureColor;
+  return pastColor;
 }
 }
 
@@ -27,7 +26,9 @@ void DrawOccTrack360EgoPath(const nlohmann::json& motion, float width, float hei
 {
   std::vector<EgoPathSample> poses;
   for (const auto& sample : motion.at("samples")) {
-    EgoPathSample pose{sample.at("time_s").get<float>(),std::nullopt,sample.at("continuous").get<bool>()};
+    const auto seconds = sample.at("time_s").get<float>();
+    if (!std::isfinite(seconds) || seconds > 0.f) continue;
+    EgoPathSample pose{seconds,std::nullopt,sample.at("continuous").get<bool>()};
     if (sample.at("xy_m").is_array()) pose.xy = sample.at("xy_m").get<std::array<float,2>>();
     poses.push_back(pose);
   }
@@ -38,7 +39,7 @@ void DrawRecordedEgoPath(const std::vector<EgoPathSample>& poses, float width, f
                          const char* forward_axis, const char* lateral_axis)
 {
   if (width <= 72.f || height <= 56.f) return;
-  ImGui::TextUnformatted("Recorded ego path");
+  ImGui::TextUnformatted("Ego history");
   if (poses.empty()) {
     ImGui::TextDisabled("Recorded poses unavailable");
     return;
@@ -86,8 +87,7 @@ void DrawRecordedEgoPath(const std::vector<EgoPathSample>& poses, float width, f
     if (!pose.xy) continue;
     const auto current = project(*pose.xy);
     if (index && pose.connected && poses[index-1].xy) {
-      const auto color = pose.seconds <= 0.f ? pastColor : futureColor;
-      draw->AddLine(project(*poses[index-1].xy),current,color,2.4f);
+      draw->AddLine(project(*poses[index-1].xy),current,pastColor,2.4f);
     }
     const float distance = std::hypot(mouse.x-current.x,mouse.y-current.y);
     if (distance < nearest) {

@@ -4,6 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import numpy as np
 
@@ -15,7 +16,8 @@ from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
 from tools.driving_inference_cache import InferenceCache
-from tools.driving_perception import SceneTracker, camera_pedestrians, decode_boxes, fuse, pedestrian_label_gaps
+from tools.driving_perception import (SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
+                                      fuse, pedestrian_label_gaps, permitted_frames)
 from tools.perception_data import align_kitti_captures
 
 
@@ -24,6 +26,45 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_playback_does_not_read_the_next_frame_until_the_cursor_advances(self):
+        read = []
+
+        def frames():
+            for index in (4, 5):
+                read.append(index)
+                yield index
+
+        with TemporaryDirectory() as directory:
+            permits = Path(directory)
+            (permits / "4").mkdir()
+            (permits / "6").mkdir()
+            feed = permitted_frames(frames(), permits, first=4, count=2)
+            self.assertEqual(next(feed), 4)
+
+            def advance(_):
+                self.assertEqual(read, [4])
+                (permits / "5").mkdir()
+
+            with patch("tools.driving_perception.sleep", side_effect=advance) as wait:
+                self.assertEqual(next(feed), 5)
+                wait.assert_called_once()
+
+    def test_live_views_exclude_future_captures_even_with_negative_time_correction(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            (root / "image.jpg").touch()
+            camera = dict(camera_id="past", image="image.jpg", calibrated=True, timestamp_ns=90, timestamp_domain="clock",
+                          T_camera_source=np.eye(4).tolist(), K=np.eye(3).tolist(), image_size=[64, 64])
+            mount = np.eye(4)
+            mount[0, 3] = 1
+            cameras = [camera, dict(camera, camera_id="later", timestamp_ns=110),
+                       dict(camera, camera_id="offset_later", source_timestamp_ns=110),
+                       dict(camera, camera_id="retimed", source_timestamp_ns=95, T_camera_lidar_same_time=mount.tolist())]
+            frame = dict(timestamp_ns=100, cameras=cameras)
+            result = calibrated_views(frame, root / "frames.jsonl", "clock", live=True)
+            self.assertEqual([view["camera_id"] for view in result], ["past", "retimed"])
+            np.testing.assert_array_equal(result[1]["T_camera_source"], mount)
+
     def test_missing_pedestrian_review_uses_distinct_measured_boxes_per_camera(self):
         front = dict(camera_id="CAM_FRONT", timestamp_ns=110, K=[[100, 0, 50], [0, 100, 50], [0, 0, 1]],
                      image_size=(100, 100), T_camera_source=np.eye(4))

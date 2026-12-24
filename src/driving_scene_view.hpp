@@ -21,8 +21,7 @@ public:
 
 private:
   DrivingOrbit orbit_;
-  enum EgoPathMode { History, Off, RecordedFuture };
-  int path_mode_ = History;
+  bool show_ego_history_ = true;
   std::optional<std::size_t> path_frame_;
   std::vector<EgoPathSample> path_;
   std::string selected_reference_;

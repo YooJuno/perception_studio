@@ -235,6 +235,7 @@ void DrivingPerceptionRun::Select(const DrivingSceneData& scene, const fs::path&
   complete_ = false;
   status_.clear();
   output_.clear();
+  playback_permits_.clear();
   std::error_code status;
   std::vector<fs::path> runs;
   if (!exact_run.empty()) {
@@ -263,9 +264,29 @@ void DrivingPerceptionRun::Start(const DrivingSceneData& scene, bool use_inferen
   const auto current = Fingerprint(manifest_, InputSignature(scene, model_)).substr(0, 32) + "-" + DrivingCameraModelID(model_);
   if (Fingerprint(manifest_) != fingerprint_ || cache_.filename().u8string() != current)
     throw std::runtime_error("The recording or model setup changed. Reopen the scene before analyzing it.");
-  fs::create_directories(cache_);
+  Launch(cache_, use_inference_cache);
+}
+
+void DrivingPerceptionRun::StartLive(const DrivingSceneData& scene, const fs::path& root, DrivingCameraModel model,
+                                    std::size_t position)
+{
+  if (Running() || root.empty() || !scene.recording || position >= scene.frames.size())
+    throw std::runtime_error("Choose a recording frame before starting live inference.");
+  if (model == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model))
+    throw std::runtime_error("This model requires offline track refinement.");
+  manifest_ = scene.recording->manifest;
+  fingerprint_ = Fingerprint(manifest_);
+  scene_ = scene.scene;
+  model_ = model;
+  indexes_.assign(scene.frames.begin() + position, scene.frames.end());
+  Launch(root, false, position);
+}
+
+void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache, std::optional<std::size_t> playback_start)
+{
+  fs::create_directories(root);
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-  const auto job = cache_ / (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+  const auto job = root / (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
   if (!fs::create_directory(job)) throw std::runtime_error("Unable to create an analysis folder.");
   const auto result = job / "result";
   const auto script = ToolsDirectory() / "driving_perception.py";
@@ -276,11 +297,27 @@ void DrivingPerceptionRun::Start(const DrivingSceneData& scene, bool use_inferen
       "--native-dir", lidar_viewer::ExecutablePath().parent_path().u8string(), "--camera-model", DrivingCameraModelID(model_),
       "--lidar-threads", "1", "--camera-workers", "3"};
   if (use_inference_cache) command.insert(command.end(), {"--inference-cache", inference_cache_.u8string()});
+  fs::path permits;
+  if (playback_start) {
+    permits = job / "playback";
+    fs::create_directories(permits / std::to_string(*playback_start));
+    command.insert(command.end(), {"--playback-permits", permits.u8string(), "--playback-start",
+                                   std::to_string(*playback_start), "--limit", std::to_string(indexes_.size())});
+  }
   worker_.StartCommand(command, job / "run.log");
   output_ = result;
+  playback_permits_ = std::move(permits);
+  permitted_ = playback_start.value_or(0);
   complete_ = false;
   ready_ = 0;
   status_ = "Starting camera and LiDAR models…";
+}
+
+void DrivingPerceptionRun::AllowFrame(std::size_t position)
+{
+  if (!Running() || worker_.Stopping() || playback_permits_.empty() || position <= permitted_) return;
+  fs::create_directory(playback_permits_ / std::to_string(position));
+  permitted_ = position;
 }
 
 bool DrivingPerceptionRun::VerifyCompletion(const fs::path& folder) const
@@ -303,6 +340,7 @@ bool DrivingPerceptionRun::VerifyCompletion(const fs::path& folder) const
       }
     }
     return report.at("type") == "DrivingPerception" && report.at("schema_version") == 1 &&
+           report.value("live_inference", false) == !playback_permits_.empty() &&
            report.at("scene") == scene_ && report.at("manifest_sha256") == fingerprint_ &&
            report.at("camera_model") == DrivingCameraModelID(model_) && report.at("frames") == indexes_.size();
   } catch (const std::exception&) { return false; }
@@ -350,7 +388,7 @@ bool DrivingPerceptionRun::HasFrame(std::size_t index) const
 }
 
 static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& scene,
-                                     const SessionFrame& frame, std::size_t index)
+                                     const SessionFrame& frame, std::size_t index, bool live = false)
 {
   const auto data = ReadFile(FrameFile(folder, index), 8 * 1024 * 1024);
   if (data.at("type") != "DrivingPerceptionFrame" || data.at("schema_version") != 1 ||
@@ -362,6 +400,8 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
   result.camera_views = data.at("camera_views").get<std::size_t>();
   result.camera_cache_hits = data.value("camera_cache_hits", std::size_t{0});
   result.lidar_cached = data.value("lidar_cached", false);
+  if (live && (!data.value("live_inference", false) || result.lidar_cached || result.camera_cache_hits))
+    throw std::runtime_error("Live inference must return freshly computed sensor detections.");
   if (result.camera_cache_hits > result.camera_views) throw std::runtime_error("Invalid cached camera count.");
   result.lidar_ms = Number(data, "lidar_ms", 0, 1.e8);
   if (data.contains("previous_scan_ns")) {
@@ -783,7 +823,7 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
 std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame& frame, std::size_t index) const
 {
   if (!HasFrame(index)) return {};
-  return ReadResult(output_, scene_, frame, index);
+  return ReadResult(output_, scene_, frame, index, !playback_permits_.empty());
 }
 
 std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const fs::path& run, const DrivingSceneData& scene)

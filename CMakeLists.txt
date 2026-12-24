@@ -33,7 +33,7 @@ add_subdirectory(modules/lidar EXCLUDE_FROM_ALL)
 add_subdirectory(modules/vision EXCLUDE_FROM_ALL)
 
 add_library(perception_review_core STATIC src/session.cpp src/session_labels.cpp src/session_review_bundle.cpp
-  src/track_review.cpp src/track_world_path.cpp src/fusion_results.cpp src/failure_review.cpp
+  src/track_review.cpp src/track_world_path.cpp src/ego_path.cpp src/fusion_results.cpp src/failure_review.cpp
   src/road_label_results.cpp src/object_gaps.cpp src/vehicle_returns.cpp)
 target_include_directories(perception_review_core PUBLIC include PRIVATE modules/lidar/include)
 target_link_libraries(perception_review_core PUBLIC Eigen3::Eigen nlohmann_json::nlohmann_json
@@ -136,6 +136,9 @@ if(BUILD_TESTING)
   target_include_directories(perception_track_review_test PRIVATE src)
   target_link_libraries(perception_track_review_test PRIVATE perception_review_core)
   add_test(NAME perception_track_review COMMAND perception_track_review_test)
+  add_executable(perception_ego_history_test tests/check_ego_history.cpp)
+  target_link_libraries(perception_ego_history_test PRIVATE perception_review_core)
+  add_test(NAME perception_ego_history COMMAND perception_ego_history_test)
   add_executable(perception_camera_rgb_test tests/check_camera_rgb.cpp src/lidar_camera_rgb.cpp
     src/camera_point_projection.cpp src/driving_alignment_landmarks.cpp)
   target_include_directories(perception_camera_rgb_test PRIVATE src)

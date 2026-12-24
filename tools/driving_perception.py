@@ -3,6 +3,7 @@
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from hashlib import file_digest
+from itertools import chain
 import json
 from math import atan2, cos, sin
 import os
@@ -11,7 +12,7 @@ import signal
 import subprocess
 import sys
 from threading import local
-from time import perf_counter
+from time import perf_counter, sleep
 
 import cv2
 import numpy as np
@@ -55,9 +56,10 @@ def atomic_json(path, document):
     pending.replace(path)
 
 
-def load_recording(manifest, scene):
-    frames = []
+def recording_frames(manifest, scene, *, start=0, live=False):
     clock = dataset = None
+    last_stamp = None
+    position = 0
     tokens = set()
     for index, raw in enumerate(records(manifest)):
         if raw["scene"] != scene:
@@ -67,11 +69,15 @@ def load_recording(manifest, scene):
             clock = raw["timestamp_domain"]
             dataset = raw["dataset"]
         if (not clock or raw["timestamp_domain"] != clock or dataset not in SCAN_CHANNELS or raw["dataset"] != dataset
-                or type(stamp) is not int or stamp < 0 or (frames and stamp <= frames[-1]["timestamp_ns"])
+                or type(stamp) is not int or stamp < 0 or (last_stamp is not None and stamp <= last_stamp)
                 or raw["frame"] in tokens or raw.get("ego_timestamp_ns") != stamp
                 or raw.get("ego_timestamp_domain", clock) != clock):
             raise ValueError("This scene needs ordered sensor timestamps and an ego pose for each LiDAR scan.")
         tokens.add(raw["frame"])
+        last_stamp = stamp
+        position += 1
+        if position <= start:
+            continue
         raw["index"] = index
         raw["cloud"] = sensor_path(manifest, raw.get("lidar", raw.get("cloud")))
         raw["world_from_lidar"] = rigid_transform(raw["world_from_lidar"])
@@ -80,14 +86,29 @@ def load_recording(manifest, scene):
         if raw["detector_from_lidar"][2, 3] <= 0:
             raise ValueError("The 3D detector requires a calibrated LiDAR mount height.")
         raw["ego_from_lidar"] = np.linalg.solve(raw["world_from_ego"], raw["world_from_lidar"])
-        raw["cameras"] = calibrated_views(raw, manifest, clock)
-        frames.append(raw)
+        raw["cameras"] = calibrated_views(raw, manifest, clock, live=live)
+        yield raw
+
+
+def load_recording(manifest, scene):
+    frames = list(recording_frames(manifest, scene))
     if not frames or not any(frame["cameras"] for frame in frames):
         raise ValueError("Choose a scene with synchronized, calibrated camera and LiDAR frames.")
     return frames
 
 
-def calibrated_views(frame, manifest, clock):
+def permitted_frames(frames, permits, first, count):
+    for position in range(first, first + count):
+        marker = permits / str(position)
+        while not marker.is_dir():
+            sleep(.02)
+        frame = next(frames, None)
+        if frame is None:
+            raise ValueError("The recording ended before the selected playback range.")
+        yield frame
+
+
+def calibrated_views(frame, manifest, clock, *, live=False):
     views = []
     names = set()
     for camera in frame["cameras"]:
@@ -99,6 +120,15 @@ def calibrated_views(frame, manifest, clock):
         if (camera.get("calibrated") is not True or camera.get("timestamp_domain") != clock
                 or type(time) is not int or abs(time - frame["timestamp_ns"]) > MAX_CAMERA_OFFSET_NS):
             continue
+        source_time = camera.get("source_timestamp_ns", time)
+        if live and (type(source_time) is not int or max(time, source_time) > frame["timestamp_ns"]):
+            continue
+        transform = camera["T_camera_source"]
+        if live and source_time != time:
+            # A retimed calibration can interpolate poses from the full log.
+            transform = camera.get("T_camera_lidar_same_time")
+            if transform is None:
+                continue
         intrinsics = np.asarray(camera["K"], dtype=float)
         size = camera["image_size"]
         if (intrinsics.shape != (3, 3) or not np.isfinite(intrinsics).all() or min(intrinsics[0, 0], intrinsics[1, 1]) <= 0
@@ -106,7 +136,7 @@ def calibrated_views(frame, manifest, clock):
                 or len(size) != 2 or any(type(dim) is not int or not 0 < dim <= 16384 for dim in size)):
             raise ValueError(f"Invalid camera calibration: {name}")
         views.append({**camera, "image": sensor_path(manifest, camera["image"]), "K": intrinsics,
-                      "T_camera_source": rigid_transform(camera["T_camera_source"])})
+                      "T_camera_source": rigid_transform(transform)})
     return views
 
 
@@ -440,11 +470,26 @@ class SceneTracker:
 
 
 def run(args):
+    live = args.playback_permits is not None
+    pedestrian_detail = args.camera_model == "detail_mini"
+    two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
+    offline = two_sweeps or args.camera_model == "offline_mini"
+    if live and (offline or args.inference_cache is not None or not args.limit):
+        raise ValueError("Live playback needs a causal model, a frame count and fresh inference.")
     with args.recording.open("rb") as stream:
         manifest_hash = file_digest(stream, "sha256").hexdigest()
-    frames = load_recording(args.recording, args.scene)
-    if args.limit:
-        frames = frames[:args.limit]
+    if live:
+        feed = recording_frames(args.recording, args.scene, start=args.playback_start, live=True)
+        allowed = permitted_frames(feed, args.playback_permits, args.playback_start, args.limit)
+        first = next(allowed)
+        frames = chain((first,), allowed)
+        frame_count = args.limit
+    else:
+        frames = load_recording(args.recording, args.scene)
+        if args.limit:
+            frames = frames[:args.limit]
+        first = frames[0]
+        frame_count = len(frames)
     args.output.mkdir(parents=True)
     folder = args.output / "frames"
     folder.mkdir()
@@ -452,11 +497,8 @@ def run(args):
     cv2.setNumThreads(1)
     sys.path.insert(0, str(args.python_root))
     lidar_model = "transfusion" if args.camera_model == "transfusion_yolox_s" else "tiny"
-    if lidar_model == "transfusion" and frames[0]["dataset"] not in ("argoverse2", "nuscenes"):
+    if lidar_model == "transfusion" and first["dataset"] not in ("argoverse2", "nuscenes"):
         raise ValueError("This TransFusion recipe needs AV2 or nuScenes recorded LiDAR reflectivity.")
-    pedestrian_detail = args.camera_model == "detail_mini"
-    two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
-    offline = two_sweeps or args.camera_model == "offline_mini"
     vehicle_appearance = args.camera_model == "adaptive_vehicle_mini"
     adaptive = offline or vehicle_appearance or args.camera_model == "adaptive_mini"
     frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
@@ -464,10 +506,10 @@ def run(args):
     buffered = []
     pedestrian_gaps = []
     refinement = None
-    if adaptive and frames[0]["dataset"] != "nuscenes":
+    if adaptive and first["dataset"] != "nuscenes":
         raise ValueError("Adaptive Mini uses nuScenes camera and LiDAR calibration")
     minimum = ADAPTIVE_SCORE if adaptive else RECOVERY_SCORE
-    history = [None] * len(frames)
+    history = []
     pair_sources = []
     if two_sweeps:
         if __package__:
@@ -509,7 +551,7 @@ def run(args):
         tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline,
                                        two_sweeps=two_sweeps, detail=detail, vehicle_appearance=vehicle_appearance)
     else:
-        tracker = SceneTracker(frames[0]["timestamp_ns"])
+        tracker = SceneTracker(first["timestamp_ns"])
     try:
         with ThreadPoolExecutor(max_workers=args.camera_workers + 1) as pool:
             for revision, frame in enumerate(frames, 1):
@@ -523,10 +565,10 @@ def run(args):
                 observations = [value for value, _ in detected]
                 people = [camera_pedestrians(camera, detections)
                           for camera, detections in zip(cameras, observations, strict=True)]
-                previous = history[revision - 1]
+                previous = history[revision - 1] if two_sweeps else None
                 paired = []
                 if previous:
-                    pair, pair_hit = lidar.infer(frame, revision + len(frames), previous)
+                    pair, pair_hit = lidar.infer(frame, revision + frame_count, previous)
                     pair_hits += pair_hit
                     paired = decode_boxes(frame, np.asarray(pair["raw"], dtype=float).reshape(-1, 9))
                 if adaptive:
@@ -549,7 +591,7 @@ def run(args):
                                   timestamp_ns=frame["timestamp_ns"], frame_index=frame["index"], objects=objects,
                                   lidar_points=raw["point_count"], camera_views=len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
-                                  processing_ms=(perf_counter() - started) * 1000.)
+                                  processing_ms=(perf_counter() - started) * 1000., live_inference=live)
                 if previous:
                     frame_data.update(previous_scan_ns=previous.age_ns, pair_cached=pair_hit, pair_ms=pair["model_ms"])
                     frame_data["lidar_ms"] += pair["model_ms"]
@@ -560,7 +602,7 @@ def run(args):
                 else:
                     collect_gaps(frame, cameras, people, objects)
                     atomic_json(folder / f"{frame['index']}.json", frame_data)
-                print(f"Perception {revision}/{len(frames)}", flush=True)
+                print(f"Perception {revision}/{frame_count}", flush=True)
         if offline:
             print("Refining recorded tracks…", flush=True)
             started = perf_counter()
@@ -577,7 +619,7 @@ def run(args):
                 if len(row["objects"]) != len(objects):
                     row["review_candidates"] = [b for b in objects if "surface_review" in b]
                 collect_gaps(frame, frame["cameras"], people, row["objects"])
-                row["processing_ms"] += (perf_counter() - started) * 1000. + refinement["refinement_ms"] / len(frames)
+                row["processing_ms"] += (perf_counter() - started) * 1000. + refinement["refinement_ms"] / frame_count
                 atomic_json(folder / f"{frame['index']}.json", row)
         with args.recording.open("rb") as stream:
             if file_digest(stream, "sha256").hexdigest() != manifest_hash:
@@ -588,8 +630,9 @@ def run(args):
             atomic_json(args.output / "pedestrian-label-gaps.json", dict(type="DrivingPedestrianLabelGaps", schema_version=1,
                 scene=args.scene, manifest_sha256=manifest_hash, camera_model=args.camera_model, rows=pedestrian_gaps))
         atomic_json(args.output / "report.json", dict(type="DrivingPerception", schema_version=1, scene=args.scene,
-                                                      dataset=frames[0]["dataset"], manifest_sha256=manifest_hash,
-                                                      frames=len(frames), lidar="CenterPoint tiny" if lidar_model == "tiny" else "TransFusion LiDAR v2.1", provider=provider,
+                                                      dataset=first["dataset"], manifest_sha256=manifest_hash,
+                                                      frames=frame_count, live_inference=live,
+                                                      lidar="CenterPoint tiny" if lidar_model == "tiny" else "TransFusion LiDAR v2.1", provider=provider,
                                                       lidar_weights_sha256=lidar.key["weights_sha256"], camera=camera_key,
                                                       scan_pairs=pair_sources, pair_cache_hits=pair_hits,
                                                       lidar_cache_hits=lidar_hits, camera_cache_hits=camera_hits,
@@ -619,9 +662,13 @@ if __name__ == "__main__":
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--limit", type=int)
+    parser.add_argument("--playback-permits", type=Path)
+    parser.add_argument("--playback-start", type=int, default=0)
     args = parser.parse_args()
     if args.limit is not None and args.limit < 1:
         parser.error("The frame limit must be positive.")
+    if args.playback_start < 0 or (args.playback_start and args.playback_permits is None):
+        parser.error("A playback start position requires playback permissions.")
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(143))
     try:
         run(args)

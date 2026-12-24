@@ -42,7 +42,7 @@ enum class Tab { Library, Scene };
 enum class PlaybackPanel { Analysis, Review, ViewOptions, Map, Calibration, Evaluation };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
 enum class DataFilter { All, Reference, Pose, Map };
-enum class ModelSetupGoal { Analyze, Compare };
+enum class ModelSetupGoal { Analyze, Compare, Live };
 enum class ComparisonScope { All, Frustum, Vehicle };
 
 bool InComparison(DrivingCameraModel model, ComparisonScope scope)
@@ -110,7 +110,7 @@ struct State {
   std::optional<DrivingSceneData> base_scene, scene;
   DrivingCalibrationEditor calibration;
   DrivingAlignmentReview alignment;
-  DrivingPerceptionRun replay, comparison_replay;
+  DrivingPerceptionRun replay, comparison_replay, live;
   std::future<DrivingLabelReview> labels;
   std::future<FailureQueue> findings_request;
   std::optional<FailureQueue> findings;
@@ -139,7 +139,7 @@ struct State {
   nlohmann::json comparison, events;
   std::string event_kind;
   int evaluation_range = 30;
-  std::optional<DrivingFrameResult> result, comparison_result;
+  std::optional<DrivingFrameResult> result, comparison_result, live_result;
   std::optional<DrivingCameraModel> comparison_model;
   std::optional<std::vector<ReviewBox>> reference;
   DrivingCameraModel model = DrivingCameraModel::YoloX;
@@ -162,6 +162,7 @@ struct State {
   bool preview_source_calibration{}, recent_loaded{}, open_initial_scene{}, video_review{};
   std::map<std::string_view, lidar_viewer::DetectorModelInstallation> model_installations;
   bool show_reference{}, reference_checked{}, reveal_road_review{};
+  bool live_active{}, inspect_saved_run{};
 };
 
 State state;
@@ -244,11 +245,20 @@ void Refresh(const fs::path& datasets, std::shared_ptr<const PreparedSession> ac
   });
 }
 
-void SetPosition(std::size_t cursor, std::string_view camera = {})
+void StopLiveInference()
 {
+  state.live.Cancel();
+  state.live_active = false;
+  state.live_result.reset();
+}
+
+void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancing = false)
+{
+  if (!advancing && cursor != state.cursor) StopLiveInference();
   state.cursor = cursor;
   state.result.reset();
   state.comparison_result.reset();
+  state.live_result.reset();
   state.reference.reset();
   state.reference_checked = false;
   state.sensors.FocusReference();
@@ -284,6 +294,8 @@ DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::o
 
 void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size_t position = 0)
 {
+  StopLiveInference();
+  state.inspect_saved_run = false;
   auto calibrated = scene;
   std::optional<DrivingCalibrationProfile> profile;
   std::string error;
@@ -310,7 +322,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.completed_models.clear();
   state.evaluation_fresh = false;
   state.selected.clear();
-  state.show_reference = !scene.images && scene.official_labels > 0;
+  state.show_reference = false;
   state.playback_panel.reset();
   state.mapping_frames.clear();
   state.mapping_positions.clear();
@@ -762,10 +774,23 @@ bool CanAnalyzePerception(const DrivingSceneData& scene)
          SupportsDrivingModel(scene, state.model);
 }
 
+bool CanRunLiveInference(const DrivingSceneData& scene)
+{
+  return CanAnalyzePerception(scene) && state.model != DrivingCameraModel::OfflineMini && !UsesTwoSweeps(state.model);
+}
+
+bool InspectingSavedAnalysis()
+{
+  return !state.playing && (state.replay.Count() || state.comparison_model) &&
+         (state.inspect_saved_run || state.playback_panel == PlaybackPanel::Review);
+}
+
 void StartPerception()
 {
   if (!state.scene || state.replay.Running() || state.evaluator.Running() || SettingUpModel() ||
       !CanAnalyzePerception(*state.scene)) return;
+  state.playing = false;
+  StopLiveInference();
   if (!ModelInstalled(state.model)) { SetUpModel(state.model, ModelSetupGoal::Analyze); return; }
   state.replay.Start(*state.scene);
   state.result.reset();
@@ -786,15 +811,20 @@ double PlaybackInterval(std::size_t position)
 void TogglePlayback(bool can_analyze)
 {
   if (state.playing) { state.playing = false; return; }
-  if (state.scene->frames.size() < 2) return;
-  if (state.cursor + 1 == state.scene->frames.size()) SetPosition(0);
+  const auto frames = state.scene->frames.size();
+  if (frames == 1 && !can_analyze) return;
+  if (frames > 1 && state.cursor + 1 == frames) SetPosition(0);
+  if (state.live_active && !state.live.Running() && !state.live.HasFrame(state.scene->frames.at(state.cursor)))
+    StopLiveInference();
+  state.inspect_saved_run = false;
+  state.show_reference = false;
+  state.selected.clear();
   state.playing = true;
-  state.next_frame_time = ImGui::GetTime() + PlaybackInterval(state.cursor);
-  state.sensors.Prefetch(FrameAt(state.cursor + 1));
-  if (can_analyze && state.analyze_on_play && !state.replay.Complete()) StartPerception();
+  state.next_frame_time = ImGui::GetTime() + (frames > 1 ? PlaybackInterval(state.cursor) : 0.);
+  if (frames > 1 && !(can_analyze && state.analyze_on_play)) state.sensors.Prefetch(FrameAt(state.cursor + 1));
 }
 
-void ReadPlaybackResults()
+void ReadSavedAnalysisResults()
 {
   const auto index = state.scene->frames[state.cursor];
   if (!state.result && state.replay.Count() && state.replay.HasFrame(index)) state.result = state.replay.Frame(FrameAt(state.cursor), index);
@@ -802,23 +832,43 @@ void ReadPlaybackResults()
     state.comparison_result = state.comparison_replay.Frame(FrameAt(state.cursor), index);
 }
 
-void UpdatePlayback()
+void UpdatePlayback(const fs::path& datasets)
 {
   if (!state.scene) return;
   state.sensors.Poll();
   if (!state.playing) return;
+  if (state.sensors.Loading()) return;
+  const bool live = state.analyze_on_play && CanRunLiveInference(*state.scene);
+  if (live) {
+    if (!state.live_active) {
+      if (state.live.Running() || SettingUpModel()) return;
+      if (!ModelInstalled(state.model)) { SetUpModel(state.model, ModelSetupGoal::Live); return; }
+      state.live.StartLive(*state.scene, datasets.parent_path() / "live-perception", state.model, state.cursor);
+      state.live_active = true;
+      state.error.clear();
+    }
+    state.live.AllowFrame(state.cursor);
+    if (!state.live.HasFrame(state.scene->frames.at(state.cursor))) {
+      if (!state.live.Running()) {
+        state.playing = false;
+        state.error = state.live.Status();
+      }
+      return;
+    }
+    if (!state.live_result) return;
+  }
   const auto next = state.cursor + 1;
   if (next >= state.scene->frames.size()) {
-    if (!state.sensors.Loading()) state.playing = false;
+    state.playing = false;
     return;
   }
-  state.sensors.Prefetch(FrameAt(next));
+  if (!live) state.sensors.Prefetch(FrameAt(next));
   const auto now = ImGui::GetTime();
-  if (state.sensors.Loading() || now < state.next_frame_time) return;
-  SetPosition(next);
+  if (now < state.next_frame_time) return;
+  SetPosition(next, {}, true);
   if (next + 1 < state.scene->frames.size()) {
     state.next_frame_time = std::max(state.next_frame_time + PlaybackInterval(next), now);
-    state.sensors.Prefetch(FrameAt(next + 1));
+    if (!live) state.sensors.Prefetch(FrameAt(next + 1));
   }
 }
 
@@ -860,6 +910,7 @@ void DrawComparisonControls(const fs::path& datasets)
     SameLineIfFits("Swap models");
     ImGui::BeginDisabled(!state.replay.Complete());
     if (ImGui::SmallButton("Swap models")) {
+      StopLiveInference();
       const auto prior_model = state.model;
       const auto prior_run = state.replay.Directory();
       state.model = *state.comparison_model;
@@ -1086,6 +1137,8 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
           state.replay.Select(scene, datasets.parent_path() / "driving-perception", model);
           state.model = model;
           state.preferred_model = model;
+          StopLiveInference();
+          state.inspect_saved_run = false;
           if (state.comparison_model == model) SelectComparisonModel(datasets, std::nullopt);
           state.result.reset();
           state.selected.clear();
@@ -1128,21 +1181,24 @@ void DrawAnalysisPanel(const fs::path& datasets)
     if (ImGui::Button("Stop analysis")) { state.replay.Cancel(); state.playing = false; }
   } else {
     ImGui::BeginDisabled(!available || setting_up || state.evaluator.Running());
-    if (PrimaryAction(state.replay.Complete() ? "Analyze again" : "Run perception")) StartPerception();
+    if (PrimaryAction(state.replay.Complete() ? "Analyze recording again" : "Analyze recording")) StartPerception();
     ImGui::EndDisabled();
   }
   ImGui::BeginDisabled(!available);
-  ImGui::Checkbox("Analyze on play", &state.analyze_on_play);
-  ImGui::SetItemTooltip("Start perception in the background when playback begins.");
+  if (ImGui::Checkbox("Live inference on play", &state.analyze_on_play) && !state.analyze_on_play) StopLiveInference();
+  ImGui::SetItemTooltip("Infer each displayed frame from its sensor inputs and wait for its result before advancing.");
   ImGui::EndDisabled();
   if (!SupportsDrivingModel(scene, state.model))
     ImGui::TextWrapped("This model cannot run on the current recording. Choose a compatible model to analyze it.");
   else if (!available)
     ImGui::TextWrapped("Object analysis needs synchronized sensor captures and detector calibration.");
+  else if (!CanRunLiveInference(scene))
+    ImGui::TextWrapped("This model refines tracks offline. Select a streaming model for live inference.");
   if (state.replay.Count())
     ImGui::TextDisabled("%zu / %zu frames analyzed", state.replay.Count(), scene.frames.size());
-  if (state.result && state.sensors.Details()) {
-    const auto& frame = *state.result;
+  const auto& shown = state.live_result ? state.live_result : state.result;
+  if (shown && state.sensors.Details()) {
+    const auto& frame = *shown;
     ImGui::TextDisabled("%.0f ms  ·  %zu cameras  ·  %zu LiDAR points", frame.processing_ms, frame.camera_views, frame.lidar_points);
     ImGui::SetItemTooltip("Cached sensor outputs: LiDAR %s · %zu camera views", frame.lidar_cached ? "yes" : "no",
                           frame.camera_cache_hits);
@@ -1271,6 +1327,7 @@ void DrawSceneFindings(const fs::path& datasets)
 void OpenSceneTool(PlaybackPanel tool)
 {
   state.playing = false;
+  StopLiveInference();
   state.playback_panel = tool;
 }
 
@@ -1333,8 +1390,10 @@ void DrawViewOptions()
   ImGui::SeparatorText("Display");
   if (state.scene->paired_frames) state.sensors.DrawDetailControls();
   if (state.scene->official_labels) {
+    ImGui::BeginDisabled(state.playing);
     ImGui::Checkbox("Official 3D labels", &state.show_reference);
-    ImGui::SetItemTooltip("Overlay official reference boxes in the current view.");
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Inspect the dataset's reference boxes while playback is paused.");
     if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
   }
   if (state.scene->paired_frames) state.road.DrawOverlays(state.sensors.Channel());
@@ -1394,7 +1453,17 @@ void DrawPerceptionToolbar()
       ImGui::EndPopup();
     }
   }
-  if (state.replay.Running()) {
+  if (InspectingSavedAnalysis() && state.replay.Count()) {
+    SameLineIfFits("Saved analysis");
+    ImGui::TextDisabled("Saved analysis");
+  } else if (state.live_active) {
+    const char* status = state.live_result ? "Live inference" :
+                         state.live.Running() ? "Running inference…" : "Live inference stopped";
+    SameLineIfFits(status);
+    ImGui::TextDisabled("%s", status);
+    if (state.live_result) ImGui::SetItemTooltip("Fresh inference · %zu camera views · %.0f ms",
+                                               state.live_result->camera_views, state.live_result->processing_ms);
+  } else if (state.replay.Running()) {
     SameLineIfFits("Analyzing 0000 / 0000");
     ImGui::TextDisabled("Analyzing %zu / %zu", state.replay.Count(), scene.frames.size());
   } else if (SettingUpModel()) {
@@ -1406,8 +1475,13 @@ void DrawPerceptionToolbar()
 void DrawPerceptionCanvas(const fs::path& datasets)
 {
   const auto& scene = *state.scene;
-  ReadPlaybackResults();
-  const bool use_reference = state.show_reference || (state.sensors.IsScene3D() && !state.result);
+  const auto index = scene.frames.at(state.cursor);
+  const bool saved = InspectingSavedAnalysis();
+  if (saved) ReadSavedAnalysisResults();
+  else if (state.live_active && !state.live_result && state.live.HasFrame(index))
+    state.live_result = state.live.Frame(FrameAt(state.cursor), index);
+  const auto& prediction = saved ? state.result : state.live_result;
+  const bool use_reference = !state.playing && state.show_reference;
   if (scene.official_labels && use_reference && !state.reference_checked) {
     state.reference_checked = true;
     const auto labels = LocalSessionLabels(*state.base_scene->recording);
@@ -1418,11 +1492,15 @@ void DrawPerceptionCanvas(const fs::path& datasets)
           loaded.original.at("provenance").value("annotation_origin", "") == "dataset") state.reference = std::move(loaded.boxes);
     }
   }
-  state.road.UpdateFrame(scene, state.cursor, state.sensors.Channel());
-  state.sensors.Draw(*scene.recording, scene.frames.at(state.cursor), state.result ? &*state.result : nullptr,
+  const bool road_review = !state.playing &&
+    (saved || state.playback_panel == PlaybackPanel::Review || state.playback_panel == PlaybackPanel::Analysis ||
+     state.playback_panel == PlaybackPanel::ViewOptions);
+  if (road_review) state.road.UpdateFrame(scene, state.cursor, state.sensors.Channel());
+  state.sensors.Draw(*scene.recording, index, prediction ? &*prediction : nullptr,
                      state.selected, use_reference && state.reference ? &*state.reference : nullptr,
-                     state.comparison_result ? &*state.comparison_result : nullptr,
-                     datasets.empty() ? fs::path{} : datasets.parent_path() / "point-cloud-crops", state.road.Layer(),
+                     saved && state.comparison_result ? &*state.comparison_result : nullptr,
+                     datasets.empty() ? fs::path{} : datasets.parent_path() / "point-cloud-crops",
+                     road_review ? state.road.Layer() : nullptr,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr);
   if (const auto pick = state.sensors.TakeRoadPick()) {
     state.playing = false;
@@ -1588,16 +1666,21 @@ void DrawPlaybackTransport()
 {
   const auto& scene = *state.scene;
   if (scene.frames.size() == 1) {
+    if (CanRunLiveInference(scene) && state.analyze_on_play) {
+      if (PrimaryAction(state.playing ? "Pause" : "Infer frame")) TogglePlayback(true);
+      return;
+    }
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("Single frame");
     return;
   }
-  const bool available = CanAnalyzePerception(scene);
+  const bool available = CanRunLiveInference(scene);
   const bool keyboard = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                         !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive();
   if (PrimaryAction(state.playing ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
     TogglePlayback(available);
-  ImGui::SetItemTooltip("Play the recorded sensors (Space)");
+  ImGui::SetItemTooltip(available && state.analyze_on_play ? "Play the recorded sensors with fresh inference (Space)" :
+                                                          "Play the recorded sensors (Space)");
   SameLineIfFits("Prev");
   ImGui::BeginDisabled(state.cursor == 0);
   if (ImGui::Button("Prev") || (state.cursor > 0 && keyboard && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) {
@@ -1619,7 +1702,7 @@ void DrawPlaybackTransport()
     if (ImGui::Selectable("2x", state.rate == 2.f)) state.rate = 2.f;
     ImGui::EndCombo();
   }
-  const auto* history = state.history.Find(state.replay.Complete() ? state.replay.Directory() : fs::path{},
+  const auto* history = state.history.Find(InspectingSavedAnalysis() && state.replay.Complete() ? state.replay.Directory() : fs::path{},
                                            scene, state.selected);
   if (history) {
     if (keyboard && (ImGui::IsKeyPressed(ImGuiKey_LeftBracket) || ImGui::IsKeyPressed(ImGuiKey_RightBracket))) {
@@ -1808,6 +1891,7 @@ void OpenEventFrame(const nlohmann::json& event)
       state.sensors.Select(FrameAt(state.cursor), object->evidence.front().channel);
   }
   state.playback_panel.reset();
+  state.inspect_saved_run = true;
 }
 
 void DrawEventSearch(const fs::path& datasets)
@@ -1878,6 +1962,7 @@ void OpenComparisonFrame(const fs::path& datasets, DrivingCameraModel model, std
   const auto& run = state.comparison.at("models").at(DrivingCameraModelID(model)).at("directory");
   state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", model,
                       fs::u8path(run.get<std::string>()));
+  StopLiveInference();
   state.model = model;
   SelectComparisonModel(datasets, std::nullopt);
   const auto& models = state.comparison.at("models");
@@ -1891,6 +1976,7 @@ void OpenComparisonFrame(const fs::path& datasets, DrivingCameraModel model, std
   state.show_reference = true;
   SetPosition(static_cast<std::size_t>(found - indexes.begin()));
   state.playback_panel.reset();
+  state.inspect_saved_run = true;
 }
 
 void ScoreRow(const char* label, const nlohmann::json& score)
@@ -2382,6 +2468,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     PollDrivingLabels();
     const bool analyzing = state.replay.Running();
     state.replay.Poll();
+    state.live.Poll();
     if (analyzing && !state.replay.Running()) {
       state.evaluation_fresh = false;
       if (state.model_before_comparison) {
@@ -2401,11 +2488,12 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       if (const auto goal = std::exchange(state.model_setup_goal, {}); goal && setup.stage == lidar_viewer::DetectorSetupStage::Ready) {
         if (*goal == ModelSetupGoal::Compare)
           StartModelComparison(datasets, state.comparison_scope);
-        else {
+        else if (*goal == ModelSetupGoal::Analyze) {
           state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", state.model);
           StartPerception();
         }
       }
+      if (setup.stage != lidar_viewer::DetectorSetupStage::Ready) state.playing = false;
     }
     PollEvaluation();
     PollEventSearch();
@@ -2427,7 +2515,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
         try {
           if (!state.scene) OpenInitialScene(datasets);
           if (state.scene) {
-            UpdatePlayback();
+            UpdatePlayback(datasets);
             DrawPerceptionToolbar();
             const auto& style = ImGui::GetStyle();
             const float transport_rows = state.scene->frames.size() == 1 ? 1.f :
@@ -2473,6 +2561,7 @@ void ReleaseDrivingStudio()
   state.playing = false;
   state.picker.Cancel();
   state.replay.Cancel();
+  StopLiveInference();
   state.history.Clear();
   state.acquisition.Cancel();
   state.evaluator.Cancel();

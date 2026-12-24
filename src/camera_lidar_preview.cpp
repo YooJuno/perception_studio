@@ -2140,7 +2140,7 @@ void DrawCameraContent(CameraLidarPreview& state, const std::filesystem::path& c
     DrawImage(state,crop_root);
     return;
   }
-  if (!state.ego_path) state.ego_path = SampleRecordedEgoPath(*state.session,state.frame_index);
+  if (!state.ego_path) state.ego_path = SampleEgoHistory(*state.session,state.frame_index);
   const auto area = ImGui::GetContentRegionAvail();
   const auto spacing = ImGui::GetStyle().ItemSpacing;
   const bool beside = area.x >= 640.f;
@@ -2580,10 +2580,10 @@ void DrawCameraLidarPreview(const std::filesystem::path& reports_root)
   const bool has_pose = state.frame.timestamp_ns && !state.frame.timestamp_domain.empty() &&
                         (state.frame.world_from_lidar || HasCaptureEgoPose(state.frame));
   if ((state.show_ego_path || has_pose) && !state.show_bev && !state.show_summary) {
-    constexpr auto path_label = "Recorded path";
+    constexpr auto path_label = "Ego history";
     SameLineIfWidthFits(CheckboxWidth(path_label));
     ImGui::Checkbox(path_label,&state.show_ego_path);
-    ImGui::SetItemTooltip("Show the recorded trajectory in the current vehicle or LiDAR frame.");
+    ImGui::SetItemTooltip("Show recorded positions through this frame in vehicle or LiDAR coordinates.");
   }
   bool use_in_3d = false;
   if (state.use_in_3d) {

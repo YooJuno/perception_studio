@@ -300,13 +300,13 @@ void DrawOccTrack360Sensors(const fs::path& home, int drive, int& frame,
       }
       DrawOccTrack360ImageExport(home,requestedDrive,requested);
       if (hasMotion) {
-        const char* label = showEgoPath ? "Hide ego path" : "Recorded ego path…";
+        const char* label = showEgoPath ? "Hide ego history" : "Ego history…";
         SameLineIfFits(label);
         if (ImGui::SmallButton(label)) showEgoPath = !showEgoPath;
       }
       if (showEgoPath && hasMotion && panelWidth < 650.f) drawPath();
       if (showEgoPath && !hasMotion)
-        ImGui::TextDisabled("Recorded ego path unavailable for this scan");
+        ImGui::TextDisabled("Ego history unavailable for this scan");
     } catch (const std::exception& problem) { ImGui::TextWrapped("%s",problem.what()); }
   }
   if (!error.empty()) ImGui::TextWrapped("%s",error.c_str());
