@@ -366,25 +366,7 @@ void DrawSelection(const fs::path& cache)
   ImGui::SeparatorText("Selected case");
   ImGui::TextWrapped("%s · Frame %zu · %s · %s", frame.scene.c_str(), FrameNumber(item, item.frame),
                      FailureKindLabel(item.kind), item.model.c_str());
-  if (item.sensor_fault) {
-    const auto& fault = *item.sensor_fault;
-    const auto* camera = fault.camera == "all" ? "All cameras" : fault.camera.c_str();
-    const auto last = fault.first + fault.length - 1;
-    if (fault.mode == "yaw") ImGui::TextWrapped("Calibration yaw %+.1f° · %s · Scene frames %zu-%zu",
-                                               fault.yaw_deg, camera, fault.first, last);
-    else if (fault.mode == "delay") ImGui::TextWrapped("Delay %zu ms · %s · Scene frames %zu-%zu",
-                                                      fault.delay_ms, camera, fault.first, last);
-    else if (fault.mode == "dropout") ImGui::TextWrapped("Camera dropout · %s · Scene frames %zu-%zu", camera, fault.first, last);
-    else if (fault.mode == "lidar_dropout") ImGui::TextWrapped("LiDAR dropout · Scene frames %zu-%zu", fault.first, last);
-    else if (fault.mode == "ground_recovery") ImGui::TextUnformatted("Pedestrian ground recovery");
-    const char* before = fault.mode == "normal" ? "LiDAR" : "Normal";
-    const char* after = fault.mode == "normal" ? "Fusion" :
-                        fault.mode == "ground_recovery" ? "Ground recovery" : "With fault";
-    if (fault.resolved)
-      ImGui::Text("%s %zu · %s %zu · %zu new, %zu resolved", before, fault.normal, after, fault.fault, item.count, *fault.resolved);
-    else ImGui::Text("%s %zu · %s %zu (+%zu)", before, fault.normal, after, fault.fault, item.count);
-  } else if (item.previous) ImGui::TextWrapped("%s · ID %s to %s", item.category.c_str(),
-                                        item.previous_id.c_str(), item.current_id.c_str());
+  DrawFailureDetails(item);
   auto prior = item.previous;
   if (const auto* transition = SelectedTransition(item)) {
     const auto& changes = item.sensor_fault->transitions;
@@ -434,19 +416,7 @@ void DrawSelection(const fs::path& cache)
     }
   }
   if (linked_revision) ImGui::Text("Saved label revision v%zu", *linked_revision);
-  ImGui::SetNextItemWidth(155.f);
-  int next = static_cast<int>(status.value_or(FailureStatus::Pending));
-  ImGui::BeginDisabled(!status);
-  if (ImGui::Combo("Review status", &next, status_names, IM_ARRAYSIZE(status_names))) {
-    try {
-      const auto choice = static_cast<FailureStatus>(next);
-      SaveFailureStatus(Reviews(cache), item, choice);
-      status = choice;
-      error.clear();
-    } catch (const std::exception& problem) { error = problem.what(); }
-  }
-  ImGui::EndDisabled();
-  if (!status) ImGui::TextDisabled("The saved review could not be read.");
+  DrawFailureReviewStatus(Reviews(cache), item, status, error);
   bool edit = false;
   if (!item.sensor_fault) {
     SameLineIfFits("Edit 3D labels…");
@@ -492,13 +462,45 @@ void OpenFailureReview(const fs::path& fault_report)
   show = refresh = read_link = true;
 }
 
-void OpenFailureReviewForScene(const std::string& scene_id)
+void DrawFailureDetails(const FailureCase& item)
 {
-  OpenFailureReview();
-  scene = scene_id;
-  selected.clear();
-  filter = input_filter = 0;
-  pending_only = false;
+  if (item.sensor_fault) {
+    const auto& fault = *item.sensor_fault;
+    const auto* camera = fault.camera == "all" ? "All cameras" : fault.camera.c_str();
+    const auto last = fault.first + fault.length - 1;
+    if (fault.mode == "yaw") ImGui::TextWrapped("Calibration yaw %+.1f° · %s · Scene frames %zu-%zu",
+                                               fault.yaw_deg, camera, fault.first, last);
+    else if (fault.mode == "delay") ImGui::TextWrapped("Delay %zu ms · %s · Scene frames %zu-%zu",
+                                                      fault.delay_ms, camera, fault.first, last);
+    else if (fault.mode == "dropout") ImGui::TextWrapped("Camera dropout · %s · Scene frames %zu-%zu", camera, fault.first, last);
+    else if (fault.mode == "lidar_dropout") ImGui::TextWrapped("LiDAR dropout · Scene frames %zu-%zu", fault.first, last);
+    else if (fault.mode == "ground_recovery") ImGui::TextUnformatted("Pedestrian ground recovery");
+    const char* before = fault.mode == "normal" ? "LiDAR" : "Normal";
+    const char* after = fault.mode == "normal" ? "Fusion" :
+                        fault.mode == "ground_recovery" ? "Ground recovery" : "With fault";
+    if (fault.resolved)
+      ImGui::TextWrapped("%s %zu · %s %zu · %zu new, %zu resolved", before, fault.normal, after, fault.fault, item.count, *fault.resolved);
+    else ImGui::TextWrapped("%s %zu · %s %zu (+%zu)", before, fault.normal, after, fault.fault, item.count);
+  } else if (item.previous) ImGui::TextWrapped("%s · ID %s to %s", item.category.c_str(),
+                                        item.previous_id.c_str(), item.current_id.c_str());
+}
+
+void DrawFailureReviewStatus(const fs::path& directory, const FailureCase& item,
+                             std::optional<FailureStatus>& status, std::string& error)
+{
+  ImGui::SetNextItemWidth(155.f);
+  int next = static_cast<int>(status.value_or(FailureStatus::Pending));
+  ImGui::BeginDisabled(!status);
+  if (ImGui::Combo("Review status", &next, status_names, IM_ARRAYSIZE(status_names))) {
+    try {
+      const auto choice = static_cast<FailureStatus>(next);
+      SaveFailureStatus(directory, item, choice);
+      status = choice;
+      error.clear();
+    } catch (const std::exception& problem) { error = problem.what(); }
+  }
+  ImGui::EndDisabled();
+  if (!status) ImGui::TextDisabled("The saved review could not be read.");
 }
 
 void DrawFailureReview(const fs::path& cache)

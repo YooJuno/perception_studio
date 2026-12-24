@@ -9,7 +9,7 @@
 - **3D Machine Vision**의 Hand–eye 보정, RGB-D 객체 점군 추출, CAD 기반 6D 자세와 로봇 기준 좌표
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
-상단 **Driving**에서 녹화 관리, 영상·점군 재생, 인지 분석과 매핑을 수행한다. **Review**는 실패 검수를 연다. 개별 센서 뷰어는 **Tools → Recordings & sensors**에서 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Driving → Library → Add recording**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+상단 **Driving**에서 녹화 관리, 영상·점군 재생, 인지 분석과 매핑을 수행한다. **Scene → Review**에서 열린 녹화의 실패 사례를 검수한다. 개별 센서 뷰어는 **Tools → Recordings & sensors**에서 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Driving → Library → Add recording**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
 
 ### 작업별 메뉴
 
@@ -67,7 +67,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 | 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Review** |
 | 공식 3D 라벨, 도로 오버레이, 센서 세부 정보 | **View options** |
 
-**Review**에서 현재 씬의 저장된 미검출·오검출·ID 변경을 선택하면 카메라와 LiDAR가 그 프레임으로 이동한다. **Detailed comparison**은 A/B 입력과 결과를 따로 살펴볼 때 연다.
+**Review**에서 현재 씬의 저장된 미검출·오검출·ID 변경을 선택하면 카메라와 LiDAR가 그 프레임으로 이동한다. 같은 패널에서 A/B 수치와 검수 상태를 확인하고 기록한다. 여러 녹화의 실패를 검색하거나 A/B 영상을 비교할 때는 **Tools → Testing & review → Failure review**를 연다.
 
 선택한 패널 버튼을 다시 누르면 패널이 닫힌다. 보기와 재생 위치는 유지된다. 분할 화면에서 객체를 선택하면 목록이 열리고, **View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 

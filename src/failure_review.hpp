@@ -74,6 +74,8 @@ FailureStatus ReadFailureStatus(const std::filesystem::path& directory, const Fa
 void SaveFailureStatus(const std::filesystem::path& directory, const FailureCase& item, FailureStatus status);
 
 void OpenFailureReview(const std::filesystem::path& fault_report = {});
-void OpenFailureReviewForScene(const std::string& scene_id);
+void DrawFailureDetails(const FailureCase& item);
+void DrawFailureReviewStatus(const std::filesystem::path& directory, const FailureCase& item,
+                             std::optional<FailureStatus>& status, std::string& error);
 void DrawFailureReview(const std::filesystem::path& cache);
 }

@@ -3,7 +3,6 @@
 #include "perception/session.hpp"
 #include "camera_lidar_preview.hpp"
 #include "driving_studio_ui.hpp"
-#include "failure_review.hpp"
 #include "navsim_review_ui.hpp"
 #include "surround_tracking_ui.hpp"
 #include "occtrack360_ui.hpp"
@@ -361,8 +360,6 @@ void DrawStudioNavigation(StudioView)
   const float unit = ImGui::GetFontSize();
   const bool driving = WorkspacePageActive("Driving perception") || WorkspacePageActive("Sensor fault A/B") ||
     (WorkspacePageActive("Camera + LiDAR") && !page_history.empty() && page_history.back().name == "Sensor fault A/B");
-  const bool reviewing = WorkspacePageActive("Failure review") ||
-    (WorkspacePageActive("Camera + LiDAR") && !page_history.empty() && page_history.back().name == "Failure review");
   const auto tab = [](const char* label, bool selected) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.f, 0.f, 0.f, 0.f});
     if (!selected) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -385,9 +382,6 @@ void DrawStudioNavigation(StudioView)
     ReturnToNativeWorkspace();
     OpenDrivingStudio();
   }
-  SameLineIfFits("Review");
-  if (tab("Review", reviewing) && !WorkspacePageActive("Failure review")) OpenFailureReview();
-  ImGui::SetItemTooltip("Open failure review for saved comparisons and detections");
   const char* tool_label = width >= unit * 48.f ? "Tools    Ctrl+K" : "Tools";
   const float tool_width = ImGui::CalcTextSize(tool_label).x + 2.f * ImGui::GetStyle().FramePadding.x;
   const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;

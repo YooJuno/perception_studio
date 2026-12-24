@@ -98,6 +98,12 @@ struct DrivingAlignmentReview {
   bool loaded{}, updated{};
 };
 
+struct SceneFindingSelection {
+  std::string id;
+  std::optional<FailureStatus> status;
+  std::string error;
+};
+
 struct State {
   DrivingDataCatalog catalog;
   std::future<DrivingDataCatalog> scan;
@@ -108,6 +114,7 @@ struct State {
   std::future<DrivingLabelReview> labels;
   std::future<FailureQueue> findings_request;
   std::optional<FailureQueue> findings;
+  std::optional<SceneFindingSelection> selected_finding;
   std::string findings_error;
   PedestrianLabelGapReview pedestrian_labels;
   lidar_viewer::TrainingJob pedestrian_proposer;
@@ -281,6 +288,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.road.Reset();
   state.scene = std::move(calibrated);
   state.base_scene = scene;
+  state.selected_finding.reset();
   state.calibration.Reset(profile);
   state.alignment = {};
   state.calibration_preview.Reset();
@@ -1108,8 +1116,10 @@ void DrawSceneFindings(const fs::path& datasets)
 {
   if (datasets.empty()) return;
   if (state.findings_request.valid() && state.findings_request.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    try { state.findings = state.findings_request.get(); }
-    catch (const std::exception& error) { state.findings_error = error.what(); }
+    try {
+      state.findings = state.findings_request.get();
+      state.selected_finding.reset();
+    } catch (const std::exception& error) { state.findings_error = error.what(); }
   }
   ImGui::SeparatorText("Saved findings");
   if (ImGui::SmallButton("Refresh findings") || (!state.findings && state.findings_error.empty() && !state.findings_request.valid())) {
@@ -1141,6 +1151,7 @@ void DrawSceneFindings(const fs::path& datasets)
     return;
   }
   std::stable_sort(visible.begin(), visible.end(), [](const auto& a, const auto& b) { return a.second < b.second; });
+  const auto reviews = datasets.parent_path() / "failure-reviews";
   const float height = std::min(180.f, (visible.size()+1.7f)*ImGui::GetTextLineHeightWithSpacing());
   if (ImGui::BeginTable("##Scene findings", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f,height})) {
     ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 44.f);
@@ -1155,8 +1166,11 @@ void DrawSceneFindings(const fs::path& datasets)
       ImGui::PushID(item->id.c_str());
       ImGui::TableNextRow();
       ImGui::TableNextColumn();
-      if (ImGui::Selectable(std::to_string(position + 1).c_str(), position == state.cursor,
-                            ImGuiSelectableFlags_SpanAllColumns)) {
+      const bool selected = state.selected_finding && state.selected_finding->id == item->id;
+      if (ImGui::Selectable(std::to_string(position + 1).c_str(), selected, ImGuiSelectableFlags_SpanAllColumns)) {
+        state.selected_finding = SceneFindingSelection{item->id, {}, {}};
+        try { state.selected_finding->status = ReadFailureStatus(reviews, *item); }
+        catch (const std::exception& error) { state.selected_finding->error = error.what(); }
         state.playing = false;
         state.selected.clear();
         SetPosition(position);
@@ -1177,7 +1191,18 @@ void DrawSceneFindings(const fs::path& datasets)
     }
     ImGui::EndTable();
   }
-  if (ImGui::SmallButton("Detailed comparison")) OpenFailureReviewForScene(active.scene);
+  if (!state.selected_finding) return;
+  auto& selection = *state.selected_finding;
+  const auto found = std::find_if(visible.begin(), visible.end(), [&](const auto& row) {
+    return selection.id == row.first->id;
+  });
+  if (found == visible.end()) return;
+  const auto [item, position] = *found;
+  ImGui::SeparatorText("Selected finding");
+  ImGui::TextWrapped("Frame %zu · %s", position + 1, FailureKindLabel(item->kind));
+  DrawFailureDetails(*item);
+  DrawFailureReviewStatus(reviews, *item, selection.status, selection.error);
+  if (!selection.error.empty()) ImGui::TextWrapped("%s", selection.error.c_str());
 }
 
 void DrawReviewPanel(const fs::path& datasets)
