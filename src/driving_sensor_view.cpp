@@ -467,7 +467,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   if (frame.timestamp_domain == "kradar_annotation_bundle") {
     ImGui::SameLine();
     ImGui::TextDisabled("공개 예제 · 노출 시각 미제공");
-  } else if (const auto offset = DrivingCameraOffsetMs(frame, camera)) {
+  } else if (const auto offset = has_lidar_ ? DrivingCameraOffsetMs(frame, camera) : std::nullopt) {
     ImGui::SameLine();
     ImGui::TextDisabled("Camera %+.1f ms", *offset);
   }

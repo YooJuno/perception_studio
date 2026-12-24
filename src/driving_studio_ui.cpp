@@ -1476,6 +1476,11 @@ void DrawTrackStrip(const DrivingTrackHistory& track, int frames)
 void DrawPlaybackTransport()
 {
   const auto& scene = *state.scene;
+  if (scene.frames.size() == 1) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextDisabled("Single frame");
+    return;
+  }
   const bool available = CanAnalyzePerception(scene);
   const bool keyboard = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                         !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive();
@@ -2325,7 +2330,8 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
           if (state.scene) {
             UpdatePlayback();
             const auto& style = ImGui::GetStyle();
-            const float transport_rows = ImGui::GetContentRegionAvail().x < 300.f ? 3.f : 2.f;
+            const float transport_rows = state.scene->frames.size() == 1 ? 1.f :
+                                         ImGui::GetContentRegionAvail().x < 300.f ? 3.f : 2.f;
             const float transport_height = transport_rows * ImGui::GetFrameHeightWithSpacing() + style.WindowPadding.y * 2.f;
             struct EndChild { ~EndChild() { ImGui::EndChild(); } };
             const bool mapping = state.playback_panel == PlaybackPanel::Map;
