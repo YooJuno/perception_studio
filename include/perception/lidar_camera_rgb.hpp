@@ -19,6 +19,8 @@ struct CameraRgb {
 
 CameraRgb ColorLidarPoints(const SessionFrame& capture, const FrameData& display,
                            const lidar_viewer::RoiCoordinateFrame& coordinates, const std::string& channel);
+CameraRgb ColorLidarPoints(const std::vector<SessionCamera>& cameras, const std::vector<KittiPoint>& points,
+                           const lidar_viewer::RoiCoordinateFrame& coordinates, const std::string& channel);
 
 // Snapshot taken before submitting geometry to the existing playback worker.
 struct CameraRgbJob {

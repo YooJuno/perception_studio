@@ -11,6 +11,7 @@ namespace perception {
 class DrivingCameraTools {
 public:
   void Reset();
+  void DrawControls(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous);
   bool Draw(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous,
             studio::render::Renderer* renderer, const studio::render::Texture& original, ImageViewport& viewport);
 

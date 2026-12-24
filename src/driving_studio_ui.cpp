@@ -814,7 +814,7 @@ void UpdatePlayback()
   }
   state.sensors.Prefetch(FrameAt(next));
   const auto now = ImGui::GetTime();
-  if ((!state.sensors.IsScene3D() && state.sensors.Loading()) || now < state.next_frame_time) return;
+  if (state.sensors.Loading() || now < state.next_frame_time) return;
   SetPosition(next);
   if (next + 1 < state.scene->frames.size()) {
     state.next_frame_time = std::max(state.next_frame_time + PlaybackInterval(next), now);
@@ -1338,17 +1338,6 @@ void DrawViewOptions()
     if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
   }
   if (state.scene->paired_frames) state.road.DrawOverlays(state.sensors.Channel());
-  if (state.scene->scans) {
-    ImGui::BeginDisabled(!HasDrivingScan(FrameAt(state.cursor)));
-    if (ImGui::Button("Open full point cloud viewer")) {
-      try {
-        OpenDrivingScan(state.base_scene->recording, state.base_scene->frames.at(state.cursor));
-        state.playing = false;
-      } catch (const std::exception& problem) { state.error = problem.what(); }
-    }
-    ImGui::SetItemTooltip("Inspect the current scan with alignment, intensity, filtering and panorama tools.");
-    ImGui::EndDisabled();
-  }
   if (const auto& profile = state.calibration.Active())
     ImGui::TextWrapped("TF profile · %s", profile->name.c_str());
 }
@@ -1375,7 +1364,7 @@ void DrawPerceptionToolbar()
     ImGui::TextUnformatted(tool);
     return;
   }
-  state.sensors.DrawLayoutControls();
+  state.sensors.DrawLayoutControls(FrameAt(state.cursor));
   for (const auto& [panel, label] : {std::pair{PlaybackPanel::Analysis, "Analysis"},
                                     {PlaybackPanel::Review, "Review"},
                                     {PlaybackPanel::ViewOptions, "View options"}, {PlaybackPanel::Map, "Map"}}) {

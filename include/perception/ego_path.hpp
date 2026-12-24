@@ -9,6 +9,8 @@ struct EgoPathSample {
   bool connected;
 };
 
-std::vector<EgoPathSample> SampleRecordedEgoPath(const PreparedSession& session, std::size_t frame);
+enum class RecordedPathWindow { AroundCapture, HistoryOnly };
+std::vector<EgoPathSample> SampleRecordedEgoPath(const PreparedSession& session, std::size_t frame,
+                                               RecordedPathWindow window = RecordedPathWindow::AroundCapture);
 bool HasCaptureEgoPose(const SessionFrame& frame);
 }

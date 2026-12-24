@@ -99,14 +99,15 @@ bool HasCaptureEgoPose(const SessionFrame& frame)
          frame.ego_timestamp_ns == frame.timestamp_ns && frame.ego_timestamp_domain == frame.timestamp_domain;
 }
 
-std::vector<EgoPathSample> SampleRecordedEgoPath(const PreparedSession& session, std::size_t frame)
+std::vector<EgoPathSample> SampleRecordedEgoPath(const PreparedSession& session, std::size_t frame, RecordedPathWindow window)
 {
   const auto& anchor = session.frames.at(frame);
   const bool use_ego = HasCaptureEgoPose(anchor);
   if ((!use_ego && !anchor.world_from_lidar) || !anchor.timestamp_ns || anchor.timestamp_domain.empty()) return {};
   constexpr auto margin = 800'000'000LL;
-  constexpr auto past = 1'000'000'000LL;
-  constexpr auto future = 3'000'000'000LL;
+  const bool history_only = window == RecordedPathWindow::HistoryOnly;
+  const auto past = history_only ? 3'000'000'000LL : 1'000'000'000LL;
+  const auto future = history_only ? 0LL : 3'000'000'000LL;
   constexpr auto step = 250'000'000LL;
   struct TimedPoint {
     std::int64_t stamp;
@@ -114,10 +115,11 @@ std::vector<EgoPathSample> SampleRecordedEgoPath(const PreparedSession& session,
   };
   std::vector<TimedPoint> poses;
   const auto stamp = *anchor.timestamp_ns;
+  const auto last_stamp = history_only ? stamp : stamp + future + margin;
   for (const auto& item : session.frames) {
     if (item.scene != anchor.scene || item.timestamp_domain != anchor.timestamp_domain || !item.timestamp_ns ||
         (use_ego ? !HasCaptureEgoPose(item) : !item.world_from_lidar)) continue;
-    if (*item.timestamp_ns < stamp-past-margin || *item.timestamp_ns > stamp+future+margin) continue;
+    if (*item.timestamp_ns < stamp-past-margin || *item.timestamp_ns > last_stamp) continue;
     const auto& pose = use_ego ? *item.world_from_ego : *item.world_from_lidar;
     poses.push_back({*item.timestamp_ns,{pose[3],pose[7],pose[11]}});
   }

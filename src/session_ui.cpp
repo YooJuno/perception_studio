@@ -72,8 +72,6 @@ int selected_frame = 1;
 std::string requested_frame;
 bool pending_lidar_frame{};
 bool show_dialog{};
-bool open_driving_scan{};
-bool inspect_driving_scan_3d{};
 std::string error;
 
 struct PendingPreparedVisionFrame {
@@ -373,7 +371,7 @@ void CheckFrame(const PreparedSession& session, std::size_t index, const std::fi
 }
 
 LidarSessionSource PrepareScene(const PreparedSession& session, std::size_t index,
-                               std::vector<std::size_t>& indices, bool skip_missing = false, bool allow_untimed = false)
+                               std::vector<std::size_t>& indices)
 {
   const auto& scene = session.frames.at(index).scene;
   std::vector<const SessionFrame*> frames;
@@ -381,25 +379,13 @@ LidarSessionSource PrepareScene(const PreparedSession& session, std::size_t inde
   LidarSessionSource source;
   for (std::size_t item = 0; item < session.frames.size(); ++item) {
     if (session.frames[item].scene != scene) continue;
-    std::error_code status;
-    if (skip_missing && item != index && !std::filesystem::is_regular_file(session.frames[item].scan, status)) continue;
     if (item == index) source.selected = frames.size();
     frames.push_back(&session.frames[item]);
     scene_indices.push_back(item);
   }
   if (frames.size() < 2) throw std::runtime_error("The selected scene needs at least two LiDAR scans");
-  try {
-    source.frames = MakeLidarFrames(frames, 0, frames.size());
-    AttachPreparedMotion(session, *frames.front(), source.frames);
-  } catch (const std::runtime_error&) {
-    if (!allow_untimed) throw;
-    source.frames.clear();
-    for (const auto* frame : frames) source.frames.push_back(MakeLidarFrame(*frame));
-    source.manifest = session.manifest;
-    source.name = scene;
-    indices = std::move(scene_indices);
-    return source;
-  }
+  source.frames = MakeLidarFrames(frames, 0, frames.size());
+  AttachPreparedMotion(session, *frames.front(), source.frames);
   source.manifest = session.manifest;
   source.name = scene;
   std::vector<std::int64_t> intervals;
@@ -594,25 +580,6 @@ std::optional<FrameHandle> PreparedLidarFrame()
   const auto& frame = active_session->frames.at(active_frame);
   try { return MakeLidarFrame(frame); }
   catch (const std::runtime_error&) { return std::nullopt; }
-}
-
-void OpenDrivingScan(std::shared_ptr<const PreparedSession> recording, std::size_t frame)
-{
-  CheckFrame(*recording, frame, {}, Workspace::Lidar);
-  OpenQualityFrame(std::move(recording), frame, Workspace::Lidar, {});
-  try {
-    next_lidar_scene = PrepareScene(*active_session, frame, active_scene_indices, true, true);
-    active_lidar_scene = true;
-  } catch (const std::runtime_error&) {
-    // A single usable scan still opens when the surrounding recording has no common clock.
-  }
-  open_driving_scan = true;
-  inspect_driving_scan_3d = true;
-}
-
-bool TakeDrivingScan3DRequest()
-{
-  return std::exchange(inspect_driving_scan_3d, false);
 }
 
 std::optional<PreparedVisionInput> PreparedVisionRecording(const std::filesystem::path& input)
@@ -1165,7 +1132,6 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
   const auto datasets = DrivingDatasets();
   DrawWorkspaceTools(busy, datasets);
   DrawDrivingStudio(datasets, active_session, active_frame);
-  if (std::exchange(open_driving_scan, false)) return Workspace::Lidar;
   DrawSurroundTracking(datasets.parent_path());
   if (const auto selected = DrawOccTrack360(datasets.parent_path(),busy || loading.valid() || picker.Active()))
     LoadSessionForDialog(selected->manifest,selected->scan);

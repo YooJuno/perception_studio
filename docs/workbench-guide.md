@@ -59,10 +59,11 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 **Public datasets → KAIST K-Radar → 한 프레임 예제**는 전방 카메라 두 대와 OS2-64 점군의 정적 예제를 연다. 촬영 프레임 사이를 이동하거나 추적을 비교하려면 카메라·LiDAR·타임스탬프가 들어 있는 별도 시퀀스가 필요하다. [KAIST 시퀀스 배포 안내](https://github.com/kaist-avelab/K-Radar/blob/main/docs/dataset.md#preparing-the-dataset)
 
-라이브러리에서 클릭하면 **Scene**이 열린다. 카메라와 LiDAR가 있는 녹화는 기본적으로 두 센서를 함께 표시한다. 창이 좁으면 영상 아래에 점군이 배치된다. LiDAR 단독은 전체 3D 점군으로, 카메라 단독은 영상으로 표시한다. 두 센서가 있는 녹화는 **Split view**, **Camera only**, **LiDAR only**, **Scene 3D**로 바꿀 수 있다. 하단에서 재생, 프레임 이동, 배속을 조작한다. 연속 재생 중에는 다음 카메라 영상과 LiDAR 스캔을 미리 준비한다.
+라이브러리에서 클릭하면 **Scene**이 열린다. 카메라와 LiDAR가 있는 녹화는 기본적으로 두 센서를 함께 표시한다. 가운데 경계를 드래그해 너비를 조정하고, 더블클릭해 기본 너비로 되돌린다. 창이 좁으면 영상 아래에 점군이 배치된다. LiDAR 단독은 전체 3D 점군으로, 카메라 단독은 영상으로 표시한다. 두 센서가 있는 녹화에서는 **Scene 3D**에서도 객체 장면 옆에 같은 프레임의 카메라와 점군을 볼 수 있다. 하단에서 재생, 프레임 이동, 배속을 조작한다. 연속 재생 중에는 다음 카메라 영상과 LiDAR 스캔을 미리 준비한다.
 
 | 작업 | 열기 |
 | --- | --- |
+| 이미지 처리, 점군 색상·크기, 점군 영역 자르기 | **Sensor tools** |
 | 모델 선택, 객체·도로 분석, 재생 시 자동 분석 | **Analysis** |
 | 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Review** |
 | 공식 3D 라벨, 도로 오버레이, 센서 세부 정보 | **View options** |
@@ -72,9 +73,9 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 선택한 패널 버튼을 다시 누르면 패널이 닫힌다. 보정과 평가는 **Back to scene**으로 닫고 작업 중인 프레임으로 돌아간다. 분할 화면에서 객체를 선택하면 목록이 열리고, **View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 
-왼쪽 카메라의 **Image tools**에서 현재 프레임의 2D 검출, 사람 분할, 영상 품질을 검수한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다. 오른쪽 LiDAR는 계속 같은 프레임을 보여 준다.
+카메라 선택 메뉴의 **All cameras**에서 현재 프레임에 저장된 영상들을 한꺼번에 본다. 타일을 클릭하면 해당 카메라 영상이 열린다. **Sensor tools → Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 검수한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
 
-오른쪽 **LiDAR**의 **2D / 3D**로 현재 점군을 본다. **Crop**을 누르고 2D에서 드래그해 영역을 그린 뒤 **Height**로 높이 범위를 정한다. **3D**에서 같은 영역을 회전해 검수하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. 저장 결과를 누르면 폴더가 열린다. **View options → Open full point cloud viewer**로 같은 프레임의 정렬·지면 분리·반사 강도·파노라마 도구를 쓸 수 있다.
+**Sensor tools → LiDAR → Color by**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 선택한다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. **Draw crop**을 선택하고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. **3D**에서 같은 영역을 회전해 검수하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
 
 | 공개 녹화 | 검증한 범위 |
 | --- | --- |
@@ -89,7 +90,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 3. **Scene tools → Evaluation → Run model comparison**으로 CenterPoint 단독, YOLOX-s·NanoDet 카메라 융합, 카메라 프러스텀 보완을 비교한다. AV2와 nuScenes에서는 **Include TransFusion**을 선택할 수 있다. 15m·30m·50m 범위에서 같은 클래스와 수평 중심 거리 2m 이내로 공식 박스와 연결한다. 오류 타임라인을 눌러 두 모델의 박스를 한 영상과 탑뷰에 겹치고, 추적 ID 변화와 위치 불확실성을 확인한다.
 4. **Scene tools → Evaluation → Driving events**에서 완료한 분석의 보행자·자전거 접근과 횡단, 전방 차량과의 거리 감소 후보를 찾아 검수 프레임으로 이동한다.
 
-**Scene → Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며, 휠로 확대한다. 클릭하면 객체를 선택한다. 차량의 밝은 부분은 전면, 붉은 띠는 후면이며, 방향을 확정한 객체를 선택하면 화살표가 표시된다. **Model detections**는 모델 결과, **Dataset labels**는 공식 주석이다. 청록색 선은 자차가 녹화에서 이동한 다음 3초 경로다. 흰색 띠는 공식 HD 지도의 횡단보도 범위를 표시한다. nuScenes는 원본 데이터셋의 `maps/expansion`에 있는 Map Expansion v1.3을 사용한다.
+**Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며, 휠로 확대한다. 클릭하면 객체를 선택한다. 차량의 밝은 부분은 전면, 붉은 띠는 후면이며, 방향을 확정한 객체를 선택하면 화살표가 표시된다. **Model detections**는 모델 결과, **Dataset labels**는 공식 주석이다. 기본 **Ego history**의 청록색 선은 현재 시점까지의 최근 3초 경로다. 검수 중 **Recorded future**를 직접 고르면 녹화에서 이후 3초의 경로를 주황색으로 보여 준다. 흰색 띠는 공식 HD 지도의 횡단보도 범위를 표시한다. nuScenes는 원본 데이터셋의 `maps/expansion`에 있는 Map Expansion v1.3을 사용한다.
 
 **Analysis**의 기본 객체 모델은 모든 녹화에서 **YOLOX-s + CenterPoint**다. 녹화를 바꿔도 직접 고른 모델과 **한국 도로** 설정을 유지한다. 녹화가 선택한 모델의 입력 조건을 충족하면 분석을 실행할 수 있다. 3D 차량은 결과에 들어 있는 클래스와 박스 제원을 사용해 그린다.
 

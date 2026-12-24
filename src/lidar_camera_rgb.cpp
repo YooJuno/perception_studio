@@ -33,22 +33,28 @@ struct Sample {
 }  // namespace
 
 CameraRgb ColorLidarPoints(const SessionFrame& capture, const FrameData& display,
+                           const lidar_viewer::RoiCoordinateFrame& coordinates, const std::string& channel)
+{
+  return ColorLidarPoints(capture.cameras, display.points, coordinates, channel);
+}
+
+CameraRgb ColorLidarPoints(const std::vector<SessionCamera>& cameras, const std::vector<KittiPoint>& points,
                            const lidar_viewer::RoiCoordinateFrame& coordinates, const std::string& channel) try
 {
   CameraRgb colors;
-  colors.pixels.assign(display.points.size(), -1);
-  std::vector<double> best(display.points.size(), std::numeric_limits<double>::infinity());
+  colors.pixels.assign(points.size(), -1);
+  std::vector<double> best(points.size(), std::numeric_limits<double>::infinity());
   // Filtering and ground separation can change the ordering of the original scan.
   std::vector<Eigen::Vector3d> lidar;
-  lidar.reserve(display.points.size());
-  for (const auto& point : display.points) {
+  lidar.reserve(points.size());
+  for (const auto& point : points) {
     const auto raw = coordinates.InverseTransform({point.x, point.y, point.z});
     lidar.emplace_back(raw.x, raw.y, raw.z);
   }
   std::vector<Sample> samples;
   samples.reserve(lidar.size());
   std::vector<double> depth;
-  for (const auto& camera : capture.cameras) {
+  for (const auto& camera : cameras) {
     if ((!channel.empty() && camera.channel != channel) || !camera.geometry ||
         camera.calibration != MetadataState::Available) continue;
     ++colors.calibrated;

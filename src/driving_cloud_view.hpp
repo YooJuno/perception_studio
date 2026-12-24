@@ -12,9 +12,14 @@ class DrivingCloudView {
 public:
   void Reset();
   void Poll();
-  void DrawModes(bool has_scan);
+  void DrawModes();
+  void DrawAppearance(bool camera_rgb_available, bool loading);
   void DrawCropControls(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
                         const PreviewScan& scan, const std::filesystem::path& export_root);
+  void UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego);
+  void SetCameraColors(std::optional<CameraRgb> colors) { camera_colors_ = std::move(colors); }
+  bool UsesCameraRgb() const { return color_mode_ == CameraColor; }
+  void RemoveCameraColors() { if (UsesCameraRgb()) color_mode_ = Uniform; }
   bool DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVec2 high, float factor, bool show_points);
   void Draw3D(const Eigen::Matrix4d& ego, float range, const DrivingFrameResult* prediction,
               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
@@ -23,8 +28,14 @@ public:
   bool Is3D() const { return spatial_; }
 
 private:
+  enum ColorMode { Uniform, Intensity, Height, CameraColor };
+  struct Sample {
+    Eigen::Vector3d position;
+    std::size_t index;
+  };
   bool Contains(const Eigen::Vector3d& point) const;
-  void UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego);
+  lidar_viewer::RoiSettings CropRegions() const;
+  ImU32 PointColor(const Sample& sample) const;
   void SaveCrop(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
                 const std::filesystem::path& parent);
 
@@ -33,9 +44,14 @@ private:
   std::optional<Eigen::Vector2d> drag_start_;
   Eigen::Vector2d crop_low_, crop_high_;
   float floor_{-2.f}, ceiling_{4.f};
+  float point_size_{1.5f}, height_min_{-1.f}, height_max_{4.f};
+  int color_mode_ = Uniform;
+  bool matched_only_{};
+  std::optional<std::pair<float, float>> intensity_range_;
+  std::optional<CameraRgb> camera_colors_;
   PreviewScan source_;
   Eigen::Matrix4d ego_ = Eigen::Matrix4d::Identity();
-  std::vector<Eigen::Vector3d> samples_;
+  std::vector<Sample> samples_;
   std::future<lidar_viewer::RoiExportResult> export_;
   std::filesystem::path exported_path_;
   std::string status_;

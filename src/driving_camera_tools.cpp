@@ -16,6 +16,8 @@ namespace perception {
 namespace {
 namespace fs = std::filesystem;
 using Json = nlohmann::json;
+constexpr const char* ToolNames[]{"Original", "2D detection", "Person segmentation", "Optical flow",
+                                  "Image quality", "Stereo depth"};
 
 const SessionCamera* PreviousView(const SessionFrame* previous, const SessionCamera& camera)
 {
@@ -117,29 +119,28 @@ void DrivingCameraTools::Reset()
   processed_ = {};
 }
 
-bool DrivingCameraTools::Draw(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous,
-                              studio::render::Renderer* renderer, const studio::render::Texture& original, ImageViewport& viewport)
+void DrivingCameraTools::DrawControls(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous)
 {
+  ImGui::TextUnformatted("Image processing");
+  ImGui::SetNextItemWidth(-1.f);
+  if (!ImGui::BeginCombo("##SceneCameraTool", ToolNames[static_cast<int>(tool_)])) return;
   Json stereo;
   const auto* reference = PreviousView(previous, camera);
   const auto* right = StereoView(frame, camera, stereo);
-  constexpr const char* names[]{"Original", "2D detection", "Person segmentation", "Optical flow", "Image quality", "Stereo depth"};
-  constexpr const char* views[]{"", "detection", "segmentation", "optical_flow", "image_quality", "stereo"};
-  const auto name = tool_ == Tool::Original ? std::string("Image tools###SceneCameraTool")
-                                             : std::string(names[static_cast<int>(tool_)]) + "###SceneCameraTool";
-  SameLineIfFits(name.c_str());
-  if (ImGui::Button(name.c_str())) ImGui::OpenPopup("##SceneCameraTools");
-  const ImVec2 anchor{ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 3.f};
-  ImGui::SetItemTooltip("Process this camera image in place. The LiDAR view uses the same scene frame.");
-  ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing);
-  if (ImGui::BeginPopup("##SceneCameraTools")) {
-    for (int i = 0; i < int(std::size(names)); ++i) {
-      if ((i == int(Tool::Flow) && !reference) || (i == int(Tool::Stereo) && !right)) continue;
-      if (ImGui::MenuItem(names[i], nullptr, int(tool_) == i)) tool_ = static_cast<Tool>(i);
-    }
-    ImGui::EndPopup();
+  for (int i = 0; i < int(std::size(ToolNames)); ++i) {
+    if ((i == int(Tool::Flow) && !reference) || (i == int(Tool::Stereo) && !right)) continue;
+    if (ImGui::Selectable(ToolNames[i], int(tool_) == i)) tool_ = static_cast<Tool>(i);
   }
+  ImGui::EndCombo();
+}
 
+bool DrivingCameraTools::Draw(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous,
+                              studio::render::Renderer* renderer, const studio::render::Texture& original, ImageViewport& viewport)
+{
+  constexpr const char* views[]{"", "detection", "segmentation", "optical_flow", "image_quality", "stereo"};
+  const auto* reference = (tool_ == Tool::Flow || tool_ == Tool::Quality) ? PreviousView(previous, camera) : nullptr;
+  Json stereo;
+  const auto* right = tool_ == Tool::Stereo ? StereoView(frame, camera, stereo) : nullptr;
   Json request;
   if (tool_ != Tool::Original) {
     request = {{"op","scene_camera"}, {"view",views[static_cast<int>(tool_)]}, {"current",camera.image.u8string()}};

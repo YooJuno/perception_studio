@@ -5,6 +5,7 @@
 #include <opencv2/imgproc.hpp>
 
 #include <algorithm>
+#include <cmath>
 #include <condition_variable>
 #include <mutex>
 #include <stdexcept>
@@ -22,23 +23,64 @@ struct CameraRequest {
   CameraImageResolution resolution;
   std::optional<SessionCameraGeometry> geometry;
   CameraPointOverlay overlay;
+  CameraFrameExtras extras;
 };
+
+cv::Mat ReadPreview(const std::filesystem::path& file, std::array<int,2> size, int limit)
+{
+  auto image = industrial::ReadImage(file, cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
+  if (size[0] > 0 && size[1] > 0 && (image.cols != size[0] || image.rows != size[1]))
+    throw std::runtime_error("Camera image does not match its calibrated dimensions.");
+  const auto longest = std::max(image.cols, image.rows);
+  if (longest > limit) {
+    const double scale = static_cast<double>(limit) / longest;
+    cv::resize(image, image, {}, scale, scale, cv::INTER_AREA);
+  }
+  cv::Mat rgba;
+  cv::cvtColor(image, rgba, cv::COLOR_BGR2RGBA);
+  return rgba;
+}
+
+void DecodeGallery(const std::vector<SessionCamera>& cameras, DecodedCameraFrame& result)
+{
+  const auto count = std::count_if(cameras.begin(), cameras.end(), [](const auto& camera) { return !camera.image.empty(); });
+  if (!count) return;
+  const int columns = static_cast<int>(std::ceil(std::sqrt(double(count))));
+  const int limit = std::min(640, 4096 / columns);
+  std::vector<cv::Mat> images;
+  cv::Size cell;
+  for (std::size_t i = 0; i < cameras.size(); ++i) {
+    const auto& camera = cameras[i];
+    if (camera.image.empty()) continue;
+    cv::Mat rgba;
+    try {
+      rgba = ReadPreview(camera.image, camera.geometry ? camera.geometry->image_size : std::array<int,2>{}, limit);
+    } catch (const std::exception&) {
+      // Keep the camera's slot visible when its image cannot be decoded.
+    }
+    cell.width = std::max(cell.width, rgba.cols);
+    cell.height = std::max(cell.height, rgba.rows);
+    result.thumbnails.push_back({i, {}});
+    images.push_back(std::move(rgba));
+  }
+  if (!cell.area()) return;
+  const int rows = (static_cast<int>(images.size()) + columns - 1) / columns;
+  result.gallery = cv::Mat::zeros(rows * cell.height, columns * cell.width, CV_8UC4);
+  for (std::size_t i = 0; i < images.size(); ++i) {
+    if (images[i].empty()) continue;
+    auto& area = result.thumbnails[i].area;
+    area = {int(i % columns) * cell.width, int(i / columns) * cell.height, images[i].cols, images[i].rows};
+    images[i].copyTo(result.gallery(area));
+  }
+}
 
 DecodedCameraFrame Decode(CameraRequest request)
 {
   DecodedCameraFrame result;
   result.scan = std::move(request.scan);
-  if (!request.image.empty()) try {
-    auto image = industrial::ReadImage(request.image,cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
-    if (request.size[0] > 0 && request.size[1] > 0 && (image.cols != request.size[0] || image.rows != request.size[1]))
-      throw std::runtime_error("Camera image does not match its calibrated dimensions.");
-    const auto longest = std::max(image.cols,image.rows);
+  if (!request.extras.gallery && !request.image.empty()) try {
     const int limit = request.resolution == CameraImageResolution::Detail ? 2560 : 1400;
-    if (longest > limit) {
-      const double scale = static_cast<double>(limit) / longest;
-      cv::resize(image,image,{},scale,scale,cv::INTER_AREA);
-    }
-    cv::cvtColor(image,result.rgba,cv::COLOR_BGR2RGBA);
+    result.rgba = ReadPreview(request.image, request.size, limit);
   } catch (const std::exception& error) {
     result.error = error.what();
   }
@@ -53,6 +95,15 @@ DecodedCameraFrame Decode(CameraRequest request)
       if (mount) result.projection_shift = MeasurePointProjectionShift(*result.scan, camera, transform);
     }
   } catch (const std::exception& error) {
+    if (result.error.empty()) result.error = error.what();
+  }
+  if (request.extras.color_scan && result.scan)
+    result.colors = ColorLidarPoints(request.extras.cameras, *result.scan, {}, "");
+  if (request.extras.gallery) try {
+    DecodeGallery(request.extras.cameras, result);
+  } catch (const std::exception& error) {
+    result.gallery.release();
+    result.thumbnails.clear();
     if (result.error.empty()) result.error = error.what();
   }
   return result;
@@ -100,11 +151,13 @@ CameraFrameLoader::~CameraFrameLoader() = default;
 
 std::uint64_t CameraFrameLoader::Request(std::filesystem::path image, std::array<int,2> size,
                                          std::optional<FrameHandle> lidar, PreviewScan scan, CameraImageResolution resolution,
-                                         std::optional<SessionCameraGeometry> geometry, CameraPointOverlay overlay)
+                                         std::optional<SessionCameraGeometry> geometry, CameraPointOverlay overlay,
+                                         CameraFrameExtras extras)
 {
   std::lock_guard lock(impl_->mutex);
   const auto request = ++impl_->serial;
-  impl_->queued = CameraRequest{request,std::move(image),size,std::move(lidar),std::move(scan),resolution,std::move(geometry),overlay};
+  impl_->queued = CameraRequest{request,std::move(image),size,std::move(lidar),std::move(scan),resolution,
+                                std::move(geometry),overlay,std::move(extras)};
   impl_->result.reset();
   impl_->ready.notify_one();
   return request;

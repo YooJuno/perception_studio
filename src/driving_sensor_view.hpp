@@ -23,7 +23,7 @@ public:
   void FocusReference(std::string_view id = {});
   void FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap = nullptr);
   void ShowPedestrianProposal(const ReviewBox& box);
-  bool HasSensorData() const { return texture_.handle || scan_; }
+  bool HasSensorData() const { return texture_.handle || gallery_texture_.handle || scan_; }
   bool Loading() const { return request_.has_value(); }
   std::string_view Channel() const { return shown_channel_; }
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
@@ -31,7 +31,7 @@ public:
             const std::filesystem::path& export_root, const RoadObservation* road = nullptr,
             const SessionFrame* previous = nullptr);
   void SetSensors(bool camera, bool lidar);
-  void DrawLayoutControls();
+  void DrawLayoutControls(const SessionFrame& frame);
   void DrawDetailControls();
   bool IsScene3D() const { return layout_ == SceneLayout; }
   std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
@@ -42,9 +42,13 @@ public:
 
 private:
   enum Layout { SplitLayout, CameraLayout, LidarLayout, SceneLayout };
+  bool GalleryVisible() const { return camera_gallery_ && layout_ != LidarLayout; }
+  bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && layout_ != CameraLayout; }
   std::size_t road_pick_{};
   int layout_ = SplitLayout;
   bool has_camera_{true}, has_lidar_{true};
+  bool tools_open_{}, camera_gallery_{};
+  std::optional<float> split_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
   DrivingCloudView cloud_view_;
   DrivingCameraTools camera_tools_;
@@ -53,7 +57,7 @@ private:
   struct PrefetchedFrame {
     const SessionFrame* frame;
     const SessionCamera* camera;
-    bool points, mount, detail;
+    bool points, mount, detail, gallery, camera_rgb;
     std::optional<std::uint64_t> request;
   };
   const SessionCamera* FindCamera(const SessionFrame& frame) const;
@@ -62,12 +66,14 @@ private:
   void DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
                   const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
+  void DrawCameraGallery(const SessionFrame& frame);
+  void DrawToolSidebar(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root);
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
   void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                               const SessionCamera* source_camera, const ImagePlacement& placement);
-  void DrawMap(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
+  void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-               const std::filesystem::path& export_root, const RoadObservation* road);
+               const RoadObservation* road);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;
@@ -88,6 +94,8 @@ private:
   std::optional<PrefetchedFrame> prefetch_;
   std::unique_ptr<studio::render::Renderer> renderer_;
   studio::render::Texture texture_;
+  studio::render::Texture gallery_texture_;
+  std::vector<CameraThumbnail> camera_tiles_;
   ImageViewport viewport_;
   PreviewScan scan_;
   std::vector<ProjectedPoint> projection_;

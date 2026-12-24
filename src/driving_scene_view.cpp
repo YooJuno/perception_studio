@@ -433,6 +433,7 @@ const char* Evidence(const Actor& actor)
 void DrivingSceneView::Reset()
 {
   orbit_.Reset();
+  path_mode_ = History;
   path_frame_.reset();
   path_.clear();
   selected_reference_.clear();
@@ -451,11 +452,6 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     const auto ego = DrivingEgoFromLidar(frame);
     transform = Eigen::Map<const Matrix>(ego.data());
   } else if (frame.detector_from_lidar) transform = Eigen::Map<const Matrix>(frame.detector_from_lidar->data());
-  if (path_frame_ != position) {
-    path_frame_ = position;
-    path_ = has_ego ? SampleRecordedEgoPath(session, position) : std::vector<EgoPathSample>{};
-  }
-
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(prediction ? "Model detections" : reference ? "Dataset labels" : "No 3D detections");
   ImGui::SetItemTooltip("%s", prediction ? "Current perception output for this frame." :
@@ -476,11 +472,20 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     SameLineIfFits("Lane observations");
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(IM_COL32(128, 193, 251, 255)), "Lane observations");
   }
-  SameLineIfFits("Recorded path");
+  SameLineIfFits("Ego history         ");
   ImGui::BeginDisabled(!has_ego);
-  ImGui::Checkbox("Recorded path", &show_path_);
+  ImGui::SetNextItemWidth(162.f);
+  if (ImGui::Combo("##EgoPath", &path_mode_, "Ego history\0Hide ego path\0Recorded future\0")) path_frame_.reset();
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("The recorded ego trajectory for the next three seconds.");
+  ImGui::SetItemTooltip("%s", path_mode_ == RecordedFuture ?
+    "Replay review: recorded poses up to three seconds after this frame." :
+    "Ego history uses only poses from the last three seconds, through this frame.");
+  if (path_frame_ != position) {
+    path_frame_ = position;
+    path_.clear();
+    if (has_ego && path_mode_ != Off) path_ = SampleRecordedEgoPath(session, position,
+      path_mode_ == History ? RecordedPathWindow::HistoryOnly : RecordedPathWindow::AroundCapture);
+  }
   if (orbit_.Changed()) {
     SameLineIfFits("Reset view");
     if (ImGui::SmallButton("Reset view")) orbit_.Reset();
@@ -509,17 +514,19 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     for (int x = -10; x <= 80; x += 10) view.Line(draw, Vec(x, -60., 0.), Vec(x, 60., 0.), grid);
     for (int y = -60; y <= 60; y += 10) view.Line(draw, Vec(-10., y, 0.), Vec(80., y, 0.), grid);
   }
-  if (show_path_) for (std::size_t i = 1; i < path_.size(); ++i) {
+  const auto path_line = path_mode_ == History ? Cyan : IM_COL32(255, 188, 96, 255);
+  const auto path_fill = path_mode_ == History ? IM_COL32(49, 197, 176, 68) : IM_COL32(238, 152, 66, 75);
+  for (std::size_t i = 1; i < path_.size(); ++i) {
     const auto& a = path_[i-1];
     const auto& b = path_[i];
-    if (a.seconds < 0.f || !a.xy || !b.xy || !b.connected) continue;
+    if ((path_mode_ == RecordedFuture && a.seconds < 0.f) || !a.xy || !b.xy || !b.connected) continue;
     const Vec start((*a.xy)[0], (*a.xy)[1], .045), end((*b.xy)[0], (*b.xy)[1], .045);
     if ((end-start).head<2>().norm() < .035) continue;
     const Vec side = Vec(start.y()-end.y(), end.x()-start.x(), 0.).normalized() * .34;
     const std::array<Vec, 4> strip{start+side, start-side, end-side, end+side};
-    if (const auto ribbon = ProjectFace(view, strip, IM_COL32(49, 197, 176, 68), 0))
+    if (const auto ribbon = ProjectFace(view, strip, path_fill, 0))
       draw.AddConvexPolyFilled(ribbon->points.data(), ribbon->count, ribbon->color);
-    view.Line(draw, start, end, Cyan, 2.5f);
+    view.Line(draw, start, end, path_line, 2.5f);
   }
   if (road) RoadTraces(draw, view, *road);
 
