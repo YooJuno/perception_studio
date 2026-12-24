@@ -38,6 +38,8 @@ else:
     from perception_data import _rotation_quaternion, driving_ego_pose, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
     from surround_filter import Tracker
 
+from studio_core import read_image
+
 
 ROOT = Path(__file__).resolve().parents[1]
 SCAN_CHANNELS = {"argoverse2": 5, "nuscenes": 5, "kitti-raw": 4, "boreas-objects-v1": 4, "a2d2-preview": 4, "k-radar-frame": 4}
@@ -135,7 +137,7 @@ def calibrated_views(frame, manifest, clock, *, live=False):
                 or not np.allclose(intrinsics[2], (0, 0, 1), atol=1e-6, rtol=0)
                 or len(size) != 2 or any(type(dim) is not int or not 0 < dim <= 16384 for dim in size)):
             raise ValueError(f"Invalid camera calibration: {name}")
-        views.append({**camera, "image": sensor_path(manifest, camera["image"]), "K": intrinsics,
+        views.append({**camera, "image": sensor_path(manifest, camera["image"], strict=not live), "K": intrinsics,
                       "T_camera_source": rigid_transform(transform)})
     return views
 
@@ -266,6 +268,26 @@ def decode_boxes(frame, rows):
     return boxes
 
 
+class CameraImageError(ValueError):
+    pass
+
+
+def read_calibrated_camera(camera):
+    path = camera["image"]
+    try:
+        image = read_image(path, cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+    except cv2.error as error:
+        raise CameraImageError(f"Cannot decode camera image: {path.name}") from error
+    if image is None:
+        raise CameraImageError(f"Cannot read camera image: {path.name}")
+    width, height = image.shape[1::-1]
+    expected_width, expected_height = camera["image_size"]
+    if (width, height) != (expected_width, expected_height):
+        raise CameraImageError(f"Camera image {path.name} is {width}×{height}; calibration expects "
+                               f"{expected_width}×{expected_height}.")
+    return image
+
+
 def camera_detector(model, *, adaptive=False):
     sys.path.insert(0, str(ROOT / "modules/vision/python"))
     import studio_models
@@ -273,11 +295,9 @@ def camera_detector(model, *, adaptive=False):
     state = local()
 
     def infer(camera):
+        image = read_calibrated_camera(camera)
         if not hasattr(state, "model"):
             state.model = studio_models.get_model(model)
-        image = cv2.imread(str(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
-        if image is None or list(image.shape[1::-1]) != camera["image_size"]:
-            raise ValueError(f"Camera image size differs from calibration: {camera['image'].name}")
         detections, _ = state.model.predict(image)
         if adaptive:
             # The router estimates observation quality from all detector classes.
@@ -300,9 +320,7 @@ def camera_silhouette(camera):
     def segment(bounds):
         nonlocal image
         if image is None:
-            image = cv2.imread(str(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
-            if image is None or list(image.shape[1::-1]) != camera["image_size"]:
-                raise ValueError(f"Camera image size differs from calibration: {camera['image'].name}")
+            image = read_calibrated_camera(camera)
         return silhouette(image, bounds)
 
     return segment
@@ -527,7 +545,15 @@ def run(args):
     lidar_hits = camera_hits = pair_hits = 0
 
     def infer_image(camera):
-        return cache.get("camera", camera["image"], dict(camera_key, image_size=camera["image_size"]), lambda: infer_camera(camera))
+        try:
+            detections, hit = cache.get("camera", camera["image"], dict(camera_key, image_size=camera["image_size"]),
+                                        lambda: infer_camera(camera))
+            return camera, detections, hit
+        except CameraImageError as error:
+            if not live:
+                raise
+            print(f"Skipping {camera['camera_id']}: {error}", flush=True)
+            return None
 
     def collect_gaps(frame, images, people, objects):
         gaps = pedestrian_label_gaps(images, people, objects)
@@ -557,12 +583,13 @@ def run(args):
             for revision, frame in enumerate(frames, 1):
                 started = perf_counter()
                 prediction = pool.submit(lidar.infer, frame, revision)
-                cameras = frame["cameras"] if infer_camera else []
-                detected = list(pool.map(infer_image, cameras))
+                available = frame["cameras"] if infer_camera else []
+                detected = [result for result in pool.map(infer_image, available) if result is not None]
                 raw, lidar_hit = prediction.result()
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
-                observations = [value for value, _ in detected]
+                cameras = [camera for camera, _, _ in detected]
+                observations = [value for _, value, _ in detected]
                 people = [camera_pedestrians(camera, detections)
                           for camera, detections in zip(cameras, observations, strict=True)]
                 previous = history[revision - 1] if two_sweeps else None
@@ -584,12 +611,13 @@ def run(args):
                         fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations,
                                               segmenter=segmenter, inspect=True)
                     objects = tracker.update(frame, fused)
-                image_hits = sum(hit for _, hit in detected)
+                image_hits = sum(hit for _, _, hit in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
                 frame_data = dict(type="DrivingPerceptionFrame", schema_version=1, scene=args.scene, frame=frame["frame"],
                                   timestamp_ns=frame["timestamp_ns"], frame_index=frame["index"], objects=objects,
-                                  lidar_points=raw["point_count"], camera_views=len(cameras), lidar_ms=raw["model_ms"],
+                                  lidar_points=raw["point_count"], camera_views=len(cameras),
+                                  camera_views_skipped=len(available) - len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
                                   processing_ms=(perf_counter() - started) * 1000., live_inference=live)
                 if previous:

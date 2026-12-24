@@ -54,8 +54,8 @@ def sha256(path):
     return digest.hexdigest()
 
 
-def sensor_path(manifest, path):
-    return (manifest.parent / path).resolve(strict=True)
+def sensor_path(manifest, path, *, strict=True):
+    return (manifest.parent / path).resolve(strict=strict)
 
 
 def checked_capture(manifest, dataset_root, release, scenes, *, use_prepared_geometry=False):

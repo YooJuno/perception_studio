@@ -1479,12 +1479,16 @@ void DrawPerceptionToolbar(const fs::path& datasets)
     SameLineIfFits("Saved analysis");
     ImGui::TextDisabled("Saved analysis");
   } else if (state.live_active && state.playback_panel != PlaybackPanel::Review) {
-    const char* status = state.live_result ? "Live inference" :
-                         state.live.Running() ? "Running inference…" : "Live inference stopped";
+    const char* status = state.live.Running() ? "Running inference…" : "Live inference stopped";
+    if (state.live_result) {
+      status = !state.live_result->camera_views_skipped ? "Live inference" :
+               state.live_result->camera_views ? "Live inference · camera skipped" : "Live inference · LiDAR only";
+    }
     SameLineIfFits(status);
     ImGui::TextDisabled("%s", status);
-    if (state.live_result) ImGui::SetItemTooltip("Fresh inference · %zu camera views · %.0f ms",
-                                               state.live_result->camera_views, state.live_result->processing_ms);
+    if (state.live_result) ImGui::SetItemTooltip("Fresh inference · %zu camera views used · %zu skipped · %.0f ms",
+                                               state.live_result->camera_views, state.live_result->camera_views_skipped,
+                                               state.live_result->processing_ms);
   } else if (state.replay.Running()) {
     SameLineIfFits("Analyzing 0000 / 0000");
     ImGui::TextDisabled("Analyzing %zu / %zu", state.replay.Count(), scene.frames.size());

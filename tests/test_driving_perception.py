@@ -6,6 +6,7 @@ from tempfile import TemporaryDirectory
 import unittest
 from unittest.mock import patch
 
+import cv2
 import numpy as np
 
 from tools.a2d2_recording import can_signals, ego_poses
@@ -16,8 +17,8 @@ from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
 from tools.driving_inference_cache import InferenceCache
-from tools.driving_perception import (SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
-                                      fuse, pedestrian_label_gaps, permitted_frames)
+from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
+                                      fuse, pedestrian_label_gaps, permitted_frames, read_calibrated_camera)
 from tools.perception_data import align_kitti_captures
 
 
@@ -26,6 +27,24 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_camera_loads_from_a_unicode_path_without_opencv_path_decoding(self):
+        with TemporaryDirectory() as directory:
+            folder = Path(directory) / "주행 녹화"
+            folder.mkdir()
+            camera = dict(image=folder / "frame.jpg", image_size=[48, 64])
+            pixels = np.full((64, 48, 3), 127, dtype=np.uint8)
+            success, encoded = cv2.imencode(".jpg", pixels)
+            self.assertTrue(success)
+            camera["image"].write_bytes(encoded.tobytes())
+            with patch("tools.driving_perception.cv2.imread", return_value=None) as filename_decode:
+                self.assertEqual(read_calibrated_camera(camera).shape, pixels.shape)
+                filename_decode.assert_not_called()
+            with self.assertRaisesRegex(CameraImageError, "calibration expects 64×48"):
+                read_calibrated_camera(dict(camera, image_size=[64, 48]))
+            camera["image"].unlink()
+            with self.assertRaisesRegex(CameraImageError, "Cannot read camera image"):
+                read_calibrated_camera(camera)
+
     def test_playback_does_not_read_the_next_frame_until_the_cursor_advances(self):
         read = []
 
@@ -64,6 +83,11 @@ class DrivingPerceptionTests(unittest.TestCase):
             result = calibrated_views(frame, root / "frames.jsonl", "clock", live=True)
             self.assertEqual([view["camera_id"] for view in result], ["past", "retimed"])
             np.testing.assert_array_equal(result[1]["T_camera_source"], mount)
+            (root / "image.jpg").unlink()
+            pending = calibrated_views(frame, root / "frames.jsonl", "clock", live=True)
+            self.assertEqual(len(pending), 2)
+            with self.assertRaises(CameraImageError):
+                read_calibrated_camera(pending[0])
 
     def test_missing_pedestrian_review_uses_distinct_measured_boxes_per_camera(self):
         front = dict(camera_id="CAM_FRONT", timestamp_ns=110, K=[[100, 0, 50], [0, 100, 50], [0, 0, 1]],

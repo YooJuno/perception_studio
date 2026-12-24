@@ -201,7 +201,7 @@ struct DrivingFrameResult {
   bool review_alignment{};
   std::vector<DrivingObject> objects, review_candidates;
   std::vector<PedestrianDetection> pedestrians;
-  std::size_t lidar_points{}, camera_views{}, camera_cache_hits{};
+  std::size_t lidar_points{}, camera_views{}, camera_cache_hits{}, camera_views_skipped{};
   double processing_ms{}, lidar_ms{};
   bool lidar_cached{}, pair_cached{}, live_inference{};
   double previous_scan_ms{};

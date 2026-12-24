@@ -399,6 +399,7 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
   result.lidar_points = data.at("lidar_points").get<std::size_t>();
   result.camera_views = data.at("camera_views").get<std::size_t>();
   result.camera_cache_hits = data.value("camera_cache_hits", std::size_t{0});
+  result.camera_views_skipped = data.value("camera_views_skipped", std::size_t{0});
   result.lidar_cached = data.value("lidar_cached", false);
   result.live_inference = data.value("live_inference", false);
   if (live && (!result.live_inference || result.lidar_cached || result.camera_cache_hits))
