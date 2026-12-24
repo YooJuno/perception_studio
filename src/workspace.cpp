@@ -60,7 +60,8 @@ ImVec4 Color(std::uint32_t rgb)
 
 Workspace Owner(StudioView view)
 {
-  return view == StudioView::PointClouds || view == StudioView::Mapping || view == StudioView::Samples
+  return view == StudioView::PointClouds || view == StudioView::Mapping ||
+         view == StudioView::Samples || view == StudioView::Training
     ? Workspace::Lidar : Workspace::Vision;
 }
 
@@ -353,18 +354,15 @@ bool TakeStudioSessionRequest(Workspace workspace)
   return true;
 }
 
-void DrawStudioNavigation(StudioView view)
+void DrawStudioNavigation(StudioView)
 {
   // The two rendering backends share one navigation bar and one history.
   const float width = ImGui::GetContentRegionAvail().x;
   const float unit = ImGui::GetFontSize();
-  const bool native = !WorkspacePageActive();
   const bool driving = WorkspacePageActive("Driving perception") || WorkspacePageActive("Sensor fault A/B") ||
     (WorkspacePageActive("Camera + LiDAR") && !page_history.empty() && page_history.back().name == "Sensor fault A/B");
   const bool reviewing = WorkspacePageActive("Failure review") ||
     (WorkspacePageActive("Camera + LiDAR") && !page_history.empty() && page_history.back().name == "Failure review");
-  static StudioView last_sensor = StudioView::Camera;
-  if (native && view != StudioView::Mapping) last_sensor = view;
   const auto tab = [](const char* label, bool selected) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.f, 0.f, 0.f, 0.f});
     if (!selected) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
@@ -387,27 +385,6 @@ void DrawStudioNavigation(StudioView view)
     ReturnToNativeWorkspace();
     OpenDrivingStudio();
   }
-  SameLineIfFits("Sensors");
-  if (tab("Sensors", native && view != StudioView::Mapping)) OpenStudioView(last_sensor);
-  if (native && view != StudioView::Mapping) {
-    // Keep the selector in the fixed-height point-cloud header as well as in Camera.
-    constexpr std::pair<StudioView, const char*> options[] = {
-      {StudioView::Camera, "Camera"}, {StudioView::PointClouds, "Point clouds"},
-      {StudioView::CameraMapping, "Camera mapping"}, {StudioView::Samples, "Samples"},
-      {StudioView::Models, "Models"}, {StudioView::Examples, "Examples"}
-    };
-    const auto selected = std::find_if(std::begin(options), std::end(options),
-                                       [&](const auto& item) { return item.first == view; });
-    ImGui::SameLine(0.f, 2.f);
-    ImGui::SetNextItemWidth(width >= unit * 52.f ? unit * 10.5f : unit * 7.f);
-    if (ImGui::BeginCombo("##SensorView", selected == std::end(options) ? "View" : selected->second)) {
-      for (const auto& [target, label] : options)
-        if (ImGui::Selectable(label, view == target)) OpenStudioView(target);
-      ImGui::EndCombo();
-    }
-  }
-  SameLineIfFits("Mapping");
-  if (tab("Mapping", native && view == StudioView::Mapping)) OpenStudioView(StudioView::Mapping);
   SameLineIfFits("Review");
   if (tab("Review", reviewing) && !WorkspacePageActive("Failure review")) OpenFailureReview();
   ImGui::SetItemTooltip("Open failure review for saved comparisons and detections");

@@ -2,6 +2,8 @@
 
 #include "camera_frame_loader.hpp"
 #include "driving_alignment_landmarks.hpp"
+#include "driving_cloud_view.hpp"
+#include "driving_camera_tools.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_road_map.hpp"
 #include "driving_scene_view.hpp"
@@ -21,11 +23,14 @@ public:
   void FocusReference(std::string_view id = {});
   void FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap = nullptr);
   void ShowPedestrianProposal(const ReviewBox& box);
-  bool HasImage() const { return static_cast<bool>(texture_.handle); }
+  bool HasSensorData() const { return texture_.handle || scan_; }
   bool Loading() const { return request_.has_value(); }
   std::string_view Channel() const { return shown_channel_; }
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
-            const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
+            const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
+            const std::filesystem::path& export_root, const RoadObservation* road = nullptr,
+            const SessionFrame* previous = nullptr);
+  void SetSensors(bool camera, bool lidar);
   void DrawLayoutControls();
   void DrawDetailControls();
   bool IsScene3D() const { return layout_ == SceneLayout; }
@@ -36,10 +41,14 @@ public:
   void RestoreCalibrationLandmark(const DrivingAlignmentLandmark& mark);
 
 private:
-  static constexpr int SceneLayout = 3;
+  enum Layout { SplitLayout, CameraLayout, LidarLayout, SceneLayout };
   std::size_t road_pick_{};
-  int layout_{};
+  int layout_ = SplitLayout;
+  bool has_camera_{true}, has_lidar_{true};
   DrivingSceneView scene_view_;
+  DrivingCloudView cloud_view_;
+  DrivingCameraTools camera_tools_;
+  const SessionFrame* previous_frame_{};
   bool details_{}, keep_object_list_{};
   struct PrefetchedFrame {
     const SessionFrame* frame;
@@ -49,15 +58,16 @@ private:
   };
   const SessionCamera* FindCamera(const SessionFrame& frame) const;
   std::uint64_t RequestFrame(CameraFrameLoader& loader, const SessionFrame& frame,
-                             const SessionCamera& camera, const PreviewScan& scan = {}) const;
+                             const SessionCamera* camera, const PreviewScan& scan = {}) const;
   void DrawCamera(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
                   const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
   void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                               const SessionCamera* source_camera, const ImagePlacement& placement);
-  void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road = nullptr);
+  void DrawMap(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
+               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
+               const std::filesystem::path& export_root, const RoadObservation* road);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;
@@ -80,7 +90,6 @@ private:
   studio::render::Texture texture_;
   ImageViewport viewport_;
   PreviewScan scan_;
-  std::optional<std::vector<std::array<double, 2>>> scan_ego_points_;
   std::vector<ProjectedPoint> projection_;
   std::optional<PointProjectionShift> projection_shift_;
   struct CalibrationSample {

@@ -73,6 +73,7 @@ std::string requested_frame;
 bool pending_lidar_frame{};
 bool show_dialog{};
 bool open_driving_scan{};
+bool inspect_driving_scan_3d{};
 std::string error;
 
 struct PendingPreparedVisionFrame {
@@ -372,7 +373,7 @@ void CheckFrame(const PreparedSession& session, std::size_t index, const std::fi
 }
 
 LidarSessionSource PrepareScene(const PreparedSession& session, std::size_t index,
-                               std::vector<std::size_t>& indices, bool skip_missing = false)
+                               std::vector<std::size_t>& indices, bool skip_missing = false, bool allow_untimed = false)
 {
   const auto& scene = session.frames.at(index).scene;
   std::vector<const SessionFrame*> frames;
@@ -387,8 +388,18 @@ LidarSessionSource PrepareScene(const PreparedSession& session, std::size_t inde
     scene_indices.push_back(item);
   }
   if (frames.size() < 2) throw std::runtime_error("The selected scene needs at least two LiDAR scans");
-  source.frames = MakeLidarFrames(frames, 0, frames.size());
-  AttachPreparedMotion(session, *frames.front(), source.frames);
+  try {
+    source.frames = MakeLidarFrames(frames, 0, frames.size());
+    AttachPreparedMotion(session, *frames.front(), source.frames);
+  } catch (const std::runtime_error&) {
+    if (!allow_untimed) throw;
+    source.frames.clear();
+    for (const auto* frame : frames) source.frames.push_back(MakeLidarFrame(*frame));
+    source.manifest = session.manifest;
+    source.name = scene;
+    indices = std::move(scene_indices);
+    return source;
+  }
   source.manifest = session.manifest;
   source.name = scene;
   std::vector<std::int64_t> intervals;
@@ -590,12 +601,18 @@ void OpenDrivingScan(std::shared_ptr<const PreparedSession> recording, std::size
   CheckFrame(*recording, frame, {}, Workspace::Lidar);
   OpenQualityFrame(std::move(recording), frame, Workspace::Lidar, {});
   try {
-    next_lidar_scene = PrepareScene(*active_session, frame, active_scene_indices, true);
+    next_lidar_scene = PrepareScene(*active_session, frame, active_scene_indices, true, true);
     active_lidar_scene = true;
   } catch (const std::runtime_error&) {
     // A single usable scan still opens when the surrounding recording has no common clock.
   }
   open_driving_scan = true;
+  inspect_driving_scan_3d = true;
+}
+
+bool TakeDrivingScan3DRequest()
+{
+  return std::exchange(inspect_driving_scan_3d, false);
 }
 
 std::optional<PreparedVisionInput> PreparedVisionRecording(const std::filesystem::path& input)
@@ -998,32 +1015,25 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
     picker.OpenFile(start_directory());
   };
   const std::vector<CatalogSection> sections{
-    {"Recordings", {
-      {"Driving perception", "Recordings, TF profiles, camera–LiDAR fusion and model comparison", available,
-        [] { OpenDrivingStudio(); }},
-      {"Open prepared recording", "Open a local frames.jsonl recording", available && CanOpenPreparedRecording(),
-        [] { OpenPreparedRecordingPicker(); }},
-      {"Camera datasets", "Open imagery, stereo, RGB-D or surround camera recordings", available,
+    {"Recordings & sensors", {
+      {"Dataset library", "Add, filter and replay local or public recordings in Driving", available, OpenDrivingLibrary},
+      {"Camera viewer", "Open camera imagery, stereo and RGB-D with vision model controls", available,
+        [] { OpenStudioView(StudioView::Camera); }},
+      {"Point cloud viewer", "Scan alignment, ground segmentation, clustering, detection, tracking and ROI export", available,
+        [] { OpenStudioView(StudioView::PointClouds); }},
+      {"Camera and LiDAR preview", "Project sensor returns and review object boxes on camera images", available && paired,
+        [] { OpenCurrentCameraLidarPreview(); }, "Open a recording with a LiDAR scan, camera image and calibration."},
+      {"Open stereo or RGB-D", "Open native stereo, RGB-D or surround camera inputs", available,
         [] { OpenWorkspacePage("Camera datasets", Workspace::Vision); }},
-      {"LiDAR recordings", "Browse local captures and public examples", available,
-        [] { OpenWorkspacePage("LiDAR recordings", Workspace::Lidar); }},
       {"Live sensors", "Connect an Ethernet LiDAR or subscribe to ROS 2", available,
         [] { OpenWorkspacePage("Live sensors", Workspace::Lidar); }},
       {"Examples", "Open example recordings and built-in workflows", available,
         [] { OpenStudioView(StudioView::Examples); }},
-      {"nuScenes Mini", "Prepare camera, LiDAR and reference labels for ten scenes", data_available,
-        [] { OpenNuScenesMiniDownload(); }},
-      {"Argoverse 2 Sensor", "Download calibrated camera, LiDAR and labeled driving scenes", data_available,
-        [] { OpenArgoverse2Import(); }},
     }},
     {"Detection & tracking", {
-      {"Camera and LiDAR preview", "Project sensor returns and review object boxes on camera images", available && paired,
-        [] { OpenCurrentCameraLidarPreview(); }, "Open a recording with a LiDAR scan, camera image and calibration."},
       {"Scene processing", "Run 3D detection and dataset processing queues", available && detection,
         [] { OpenPreparedSessionReview(SessionReview::SceneDetection); }, "Open a recording with a supported detector and calibrated scans."},
       {"Surround tracking", "Evaluate fused detections, camera overlap and motion filters", available, OpenSurroundTracking},
-      {"Point cloud viewer", "Scan alignment, ground segmentation, clustering, detection, tracking and ROI export", available,
-        [] { OpenStudioView(StudioView::PointClouds); }},
       {"OccTrack360", "Review labeled occupancy, LiDAR and instance tracks", available, OpenOccTrack360},
     }},
     {"Testing & review", {
@@ -1044,6 +1054,8 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
         [] { OpenWorkspacePage("Perception benchmark", Workspace::Lidar); }},
     }},
     {"Maps & odometry", {
+      {"Map an open point cloud sequence", "Build a map from the current native Scan Viewer input", available,
+        [] { OpenStudioView(StudioView::Mapping); }},
       {"Camera mapping", "Open camera odometry, visual 3D maps and reconstructed scenes", available,
         [] { OpenStudioView(StudioView::CameraMapping); }},
       {"Align scans and find revisits", "Inspect loop candidates and register LiDAR scans",
@@ -1074,8 +1086,10 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
     {"Labels & training", {
       {"Review 3D labels", "Inspect and edit candidate boxes for the current recording", available && labels,
         [] { OpenPreparedSessionReview(SessionReview::Labels); }, "Open a recording with reference labels or saved detections."},
-      {"Point cloud samples and training", "Review LiDAR samples, labels and train detection models", available,
+      {"LiDAR samples", "Inspect labeled point clouds and edit the sample library", available,
         [] { OpenStudioView(StudioView::Samples); }},
+      {"Train LiDAR detector", "Open the native LitePT and CenterPoint training workspace", available,
+        [] { OpenStudioView(StudioView::Training); }},
       {"Camera model library", "Find 2D detection, segmentation and optical flow models", available,
         [] { OpenStudioView(StudioView::Models); }},
       {"Train a planner", "Prepare NAVSIM data and train or evaluate a closed-loop planner", data_available,

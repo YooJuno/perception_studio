@@ -108,7 +108,8 @@ SessionFrame ReadFrame(const Json& object, const std::filesystem::path& director
   frame.token = object.at("frame").get<std::string>();
   frame.dataset = object.value("dataset", "");
   if (frame.scene.empty() || frame.token.empty()) throw std::runtime_error("A scene or frame ID is empty");
-  frame.scan = SensorPath(object.at(object.contains("lidar") ? "lidar" : "cloud"), directory);
+  const auto scan = object.find(object.contains("lidar") ? "lidar" : "cloud");
+  if (scan != object.end() && !scan->is_null()) frame.scan = SensorPath(*scan, directory);
   frame.timestamp_ns = Timestamp(object, "timestamp_ns");
   frame.timestamp_domain = object.value("timestamp_domain", "");
   frame.ego_timestamp_ns = Timestamp(object, "ego_timestamp_ns", false);
@@ -131,6 +132,7 @@ SessionFrame ReadFrame(const Json& object, const std::filesystem::path& director
       stream.calibration_id = identity->get<std::string>();
     frame.cameras.push_back(std::move(stream));
   }
+  if (frame.scan.empty() && frame.cameras.empty()) throw std::runtime_error("Frame has no camera or LiDAR source");
   return frame;
 }
 

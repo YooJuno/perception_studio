@@ -492,6 +492,15 @@ void OpenFailureReview(const fs::path& fault_report)
   show = refresh = read_link = true;
 }
 
+void OpenFailureReviewForScene(const std::string& scene_id)
+{
+  OpenFailureReview();
+  scene = scene_id;
+  selected.clear();
+  filter = input_filter = 0;
+  pending_only = false;
+}
+
 void DrawFailureReview(const fs::path& cache)
 {
   if (cache.empty()) return;
@@ -500,7 +509,6 @@ void DrawFailureReview(const fs::path& cache)
     try {
       list = loading.get();
       read_link = true;
-      if (!list.scenes.count(scene)) scene.clear();
     } catch (const std::exception& problem) { error = problem.what(); }
   }
   if (refresh && !loading.valid()) {
@@ -514,7 +522,9 @@ void DrawFailureReview(const fs::path& cache)
   if (loading.valid()) {
     ImGui::TextDisabled("Reading saved detector results…");
   } else if (list.queue.scenes == 0) {
-    ImGui::TextWrapped("Run scene detection or a sensor fault A/B comparison on an imported nuScenes recording.");
+    ImGui::TextWrapped("Open a labeled nuScenes recording and run Sensor fault A/B from Scene → Review. "
+                       "Open the failed frames from the comparison summary.");
+    if (ImGui::Button("Choose recording")) OpenDrivingLibrary();
   } else if (list.queue.cases.empty() && list.queue.comparisons.empty()) {
     ImGui::TextDisabled("No failures in the saved results for %zu recording scenes.", list.queue.scenes);
   } else {

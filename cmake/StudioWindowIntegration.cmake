@@ -117,11 +117,19 @@ function(perception_lidar_studio_window source)
   endif()
   string(SUBSTRING "${${source}}" 0 ${start} before)
   string(SUBSTRING "${${source}}" ${finish} -1 after)
-  set(${source} "${before}  if (studio.current_index < studio.frames.size() && !GeometryPending(studio))\n    perception::SyncPreparedLidarFrame(studio.frames[studio.current_index],studio.current_index);\n  using perception::StudioView;\n  perception::DrawStudioNavigation(studio.page==StudioPage::Mapping ? StudioView::Mapping :\n    studio.page==StudioPage::Samples || studio.page==StudioPage::Training ? StudioView::Samples : StudioView::PointClouds);\n${after}")
+  set(${source} "${before}  if (studio.current_index < studio.frames.size() && !GeometryPending(studio))\n    perception::SyncPreparedLidarFrame(studio.frames[studio.current_index],studio.current_index);\n  using perception::StudioView;\n  perception::DrawStudioNavigation(studio.page==StudioPage::Mapping ? StudioView::Mapping :\n    studio.page==StudioPage::Training ? StudioView::Training :\n    studio.page==StudioPage::Samples ? StudioView::Samples : StudioView::PointClouds);\n${after}")
   perception_change(${source} [=[int RunViewer(int argc, char ** argv)]=] [=[void OpenPreparedViewerInput(ViewerState& studio)
 {
+  const bool inspect_3d = perception::TakeDrivingScan3DRequest();
   if (studio.live.Active() || DatasetInputBusy(studio))
     throw std::runtime_error("Disconnect live input or wait for the active recording operation.");
+  const auto show_3d = [&] {
+    if (!inspect_3d) return;
+    studio.is_playing=false;
+    CancelAutomaticAdvance(studio);
+    SelectRoiTool(studio,ViewerState::RoiTool::Navigate);
+    SetProjectionMode(studio,CameraState::ProjectionMode::View3D);
+  };
   auto scene=perception::PreparedLidarScene();
   auto frame=scene ? std::nullopt : perception::PreparedLidarFrame();
   if (!scene && !frame) {
@@ -132,7 +140,10 @@ function(perception_lidar_studio_window source)
   const std::size_t selected=scene ? scene->selected : 0;
   auto frames=scene ? std::move(scene->frames) : std::vector<FrameHandle>{std::move(*frame)};
   if (selected==studio.current_index && frames.size()==studio.frames.size() &&
-      frames.at(selected).path==studio.frames.at(selected).path) return;
+      frames.at(selected).path==studio.frames.at(selected).path) {
+    show_3d();
+    return;
+  }
   auto first=LoadFrame(frames.at(selected));
   if (studio.frame_reader) studio.frame_reader->CancelPending();
   CancelGeometry(studio);
@@ -149,10 +160,11 @@ function(perception_lidar_studio_window source)
   studio.file_groups.clear();
   if (scene)studio.file_groups.push_back({scene->manifest,scene->name,0,studio.frames.size()-1});
   else BuildFileGroups(studio);
-  studio.input_fps_estimate=scene ? std::optional<double>{scene->frames_per_second} : EstimateInputFps(studio);
+  studio.input_fps_estimate=scene && scene->frames_per_second > 0 ? std::optional<double>{scene->frames_per_second} : EstimateInputFps(studio);
   SyncPlaybackFpsToInput(studio);
   StoreFrameInCache(studio,selected,std::move(first));
   LoadFrameByIndex(studio,selected);
+  show_3d();
   studio.fit_view_requested=true;
   studio.ui_error.clear();
 }
@@ -215,6 +227,7 @@ int RunViewer(int argc, char ** argv)]=])
       }
       if (const auto view=perception::TakeStudioViewRequest(perception::Workspace::Lidar)) {
         const auto page=*view==StudioView::Mapping ? StudioPage::Mapping :
+          *view==StudioView::Training ? StudioPage::Training :
           *view==StudioView::Samples ? StudioPage::Samples : StudioPage::Scans;
         SelectStudioPage(studio,page);
       }

@@ -5,19 +5,19 @@
 [주행 인지 작업공간](#주행-인지-작업공간) · [공개 예제로 시작](#공개-예제로-시작하기) · [다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [스트라드비젼 서라운드 추적](#스트라드비젼-서라운드-추적) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](ROADMAP.md)
 
 - **Camera**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
-- **Point clouds**와 **Mapping**의 점군 재생, 지면 분리, 객체 검출·추적, ROI, LiDAR/IMU 매핑
+- **Scene**의 점군 재생, ROI와 LiDAR 매핑. 전용 점군 뷰어의 지면 분리·객체 검출·추적
 - **3D Machine Vision**의 Hand–eye 보정, RGB-D 객체 점군 추출, CAD 기반 6D 자세와 로봇 기준 좌표
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
-상단 **Driving**은 주행 분석, **Sensors**는 카메라·점군, **Mapping**은 지도, **Review**는 실패 검수를 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Driving → Data → Open recording** 또는 **Tools → Open prepared recording**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+상단 **Driving**에서 녹화 관리, 영상·점군 재생, 인지 분석과 매핑을 수행한다. **Review**는 실패 검수를 연다. 개별 센서 뷰어는 **Tools → Recordings & sensors**에서 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Driving → Library → Add recording**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
 
 ### 작업별 메뉴
 
-**Tools** 또는 **Ctrl+K**를 열어 왼쪽에서 작업을 선택한다. 검색어를 입력하면 전체 분류에서 도구 이름과 설명을 찾는다. **Back** 또는 **Esc**로 이전 페이지에 돌아간다. 녹화 관련 추가 명령은 **Recordings → Recording commands**에 있다.
+**Tools** 또는 **Ctrl+K**를 열어 왼쪽에서 작업을 선택한다. 검색어를 입력하면 전체 분류에서 도구 이름과 설명을 찾는다. **Back** 또는 **Esc**로 이전 페이지에 돌아간다. 녹화 관련 추가 명령은 **Recordings & sensors → Recording commands**에 있다.
 
 | 분류 | 할 수 있는 작업 |
 | --- | --- |
-| Recordings | 녹화·파일 열기, 센서 연결, 예제와 공개 데이터셋 준비 |
+| Recordings & sensors | 녹화·파일 열기, 카메라·점군 뷰어, 센서 연결과 공개 데이터셋 |
 | Detection & tracking | 영상과 점군의 투영 확인, 씬 처리, 서라운드 추적 |
 | Testing & review | 센서 장애 A/B, 실패 프레임, 동기화 품질, 추적 ID와 성능 평가 |
 | Maps & odometry | 카메라·LiDAR 정합, 장소 재방문과 루프 검수, 정적 지도 |
@@ -30,41 +30,50 @@
 
 ### LiDAR Studio 기능
 
-Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑, 학습, 벤치마크를 빌드한다. 현재 고정 버전 `ccaf6cf`에는 공개 `main` 이후의 실시간 매핑 미리보기, 매핑 카메라 조작, 방향별 파노라마 보정과 LiDAR·IMU 예제 추가분이 포함되어 있다. [LiDAR Studio 원본](https://github.com/YooJuno/lidar_studio)
+Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑, 학습, 벤치마크를 빌드한다. 연결된 버전에는 실시간 매핑 미리보기, 매핑 카메라 조작, 방향별 파노라마 보정과 LiDAR·IMU 예제 추가분이 포함되어 있다. [LiDAR Studio 원본](https://github.com/YooJuno/lidar_studio)
 
 | Perception Studio 화면 | 기능 |
 | --- | --- |
-| **Point clouds** | BIN·NPY·PCD·PCAP와 녹화 폴더, 3D·2D·파노라마, 센서 정렬·IMU 레벨링, 지면 분리, 클러스터링, 모델 검출과 추적, ROI 편집과 내보내기 |
-| **Mapping** | ICP·GICP·NDT·KISS-ICP·LOAM·Continuous-time ICP, RKO-LIO·ESKF-LIO·Elevator-LIO, Kinematic-ICP, 지도와 궤적, 2D 점유 내보내기, Local driving 리플레이 |
-| **Samples** | SemanticKITTI·KITTI Object·nuScenes 원본 구조, 포인트 및 3D 박스 라벨 검수, 샘플 편집, LitePT·CenterPoint 학습 |
+| **Tools → Point cloud viewer** | BIN·NPY·PCD·PCAP와 녹화 폴더, 3D·2D·파노라마, 센서 정렬·IMU 레벨링, 지면 분리, 클러스터링, 모델 검출과 추적, ROI 편집과 내보내기 |
+| **Driving → Scene → Map** | ICP·GICP·NDT·KISS-ICP·LOAM·Continuous-time ICP, RKO-LIO·ESKF-LIO·Elevator-LIO, Kinematic-ICP, 지도와 궤적, 2D 점유 내보내기, Local driving 리플레이 |
+| **Tools → LiDAR samples** | SemanticKITTI·KITTI Object·nuScenes 원본 구조, 포인트 및 3D 박스 라벨 검수, 샘플 편집 |
+| **Tools → Train LiDAR detector** | 리뷰한 점군 데이터셋이나 원본 학습 자료로 LitePT·CenterPoint 학습 |
 | **Tools → LiDAR recordings / Live sensors** | 공개 예제와 녹화 라이브러리, 직접 Ethernet 센서와 PCAP, Jazzy 빌드의 ROS 2 입력 |
 | **Tools → Perception benchmark** | 지면 분리·객체 검출·추적의 정확도와 지연 시간, 이전 보고서 비교, 프레임별 결과·TSV |
 
-**Mapping → LiDAR + IMU → Open Elevator-LIO recordings** 또는 **Tools**에서 `Elevator-LIO`를 찾는다. Office5·Campus2 등 MID-360 예제를 열면 원본 IMU와 포인트별 시각이 준비된다. 라이브러리에 저장한 예제에는 **Prepare LIO input**을 사용할 수 있다. 같은 매핑 목록에서 Elevator-LIO, 일반 ESKF-LIO, RKO-LIO를 선택해 비교한다. Ubuntu에서 ROS 2 bag을 읽거나 토픽을 구독하려면 Jazzy 환경에서 CMake의 `LIDAR_VIEWER_ENABLE_ROSBAG=ON`을 사용한다.
+**Scene → Map → Mapping methods and settings → Open Elevator-LIO recordings** 또는 **Tools**에서 `Elevator-LIO`를 찾는다. Office5·Campus2 등 MID-360 예제를 열면 원본 IMU와 포인트별 시각이 준비된다. 라이브러리에 저장한 예제에는 **Prepare LIO input**을 사용할 수 있다. 같은 매핑 목록에서 Elevator-LIO, 일반 ESKF-LIO, RKO-LIO를 선택해 비교한다. Ubuntu에서 ROS 2 bag을 읽거나 토픽을 구독하려면 Jazzy 환경에서 CMake의 `LIDAR_VIEWER_ENABLE_ROSBAG=ON`을 사용한다.
 
 비활성 상태인 매핑 방법에 마우스를 올리면 필요한 입력이나 빌드 조건이 표시된다. Kinematic-ICP에 필요한 휠 자세는 같은 화면에서 **Open wheel poses CSV**로 추가한다.
 
-**Mapping**의 시작·끝 슬라이더로 실행 구간을 고른다. Ctrl+클릭하면 스캔 번호를 직접 입력할 수 있다. 결과 표에서 방법을 선택하면 해당 지도와 궤적을 보여 준다. **Map points**로 지도 점을 숨기고 **All trajectories**로 여러 경로를 겹쳐 볼 수 있다. 3D 지도에서 스캔 재생과 탐색은 오른쪽 패널 하단에 있다.
+**Scene → Map**에서 시작·끝을 고르고 **Build map**을 누른다. 기본 방법은 GICP다. 추가 알고리즘과 IMU·휠 설정은 **Mapping methods and settings**에 있다. Ctrl+클릭하면 스캔 번호를 직접 입력할 수 있다. 결과 표에서 방법을 선택하면 해당 지도와 궤적을 보여 준다. **Map points**로 지도 점을 숨기고 **All trajectories**로 여러 경로를 겹쳐 볼 수 있다. 3D 지도에서 스캔 재생과 탐색은 오른쪽 패널 하단에 있다.
 
 #### 카메라 영상으로 3D 점군 색칠하기
 
-보정된 카메라와 LiDAR가 함께 있는 녹화를 열고 **Sensors → Point clouds → View → Color by → Camera RGB**를 선택한다. **All cameras**는 여러 영상에 잡힌 점을 광축에 가장 가까운 카메라의 색으로 표시한다. 카메라 이름을 선택하면 해당 영상에 대응하는 점만 색칠한다. 회색은 영상과 연결되지 않은 점이다. **Matched points only**로 회색 점을 숨길 수 있다.
+보정된 카메라와 LiDAR가 함께 있는 녹화를 열고 **Tools → Point cloud viewer → View → Color by → Camera RGB**를 선택한다. **All cameras**는 여러 영상에 잡힌 점을 광축에 가장 가까운 카메라의 색으로 표시한다. 카메라 이름을 선택하면 해당 영상에 대응하는 점만 색칠한다. 회색은 영상과 연결되지 않은 점이다. **Matched points only**로 회색 점을 숨길 수 있다.
 
 프레임별 보정 행렬과 영상 해상도를 사용한다. 같은 픽셀에는 카메라에서 가장 가까운 점만 연결하므로 보이지 않는 면이나 빈 공간을 채우지 않는다. 점이 드문 경계에서는 가림을 완전히 구분할 수 없다. 원본 좌표, 반사 강도, 라벨과 검출 결과는 그대로 유지된다.
 
 ## 주행 인지 작업공간
 
-앱을 실행하면 **Driving → Data**가 열린다. **Play example**로 설치된 공개 녹화를 바로 재생하고, **Resume last recording**으로 이전 프레임에서 다시 시작한다. **Open recording**에서 보유한 `frames.jsonl`을 추가하고, **Public datasets**에서 다른 공개 녹화를 받는다. 녹화는 데이터셋, 분할, 센서, 공식 3D 주석, 자차 자세, HD 지도, 객체 클래스 기준으로 찾을 수 있다.
+앱을 실행하면 **Driving → Library**가 열린다. **Play example**로 설치된 공개 녹화를 바로 재생하고, **Resume last recording**으로 이전 프레임에서 다시 시작한다. **Add recording**에서 `frames.jsonl`, PCD·NPY·XYZI BIN 파일 또는 점군 폴더를 추가하고, **Public datasets**에서 공개 녹화를 받는다. **Sensors** 필터로 카메라+LiDAR, LiDAR 단독, 카메라 단독을 고른다. 분할, 공식 3D 주석, 자차 자세, HD 지도와 객체 클래스는 **Filters**에서 고른다. **Duration**은 첫 스캔과 마지막 스캔의 시각 차이이며, **Local size**는 녹화에 연결된 로컬 카메라·LiDAR 파일의 중복을 뺀 합계다.
 
-**Perception** 상단에서 **Split view**, **Camera only**, **Top view only**, **Scene 3D**를 고른다. 하단에서 재생, 프레임 이동, 배속을 조작한다. 연속 재생 중에는 다음 카메라 영상과 LiDAR 스캔을 미리 준비한다.
+**Public datasets → KAIST K-Radar → 한 프레임 예제**는 전방 카메라 두 대와 OS2-64 점군의 정적 예제를 연다. 촬영 프레임 사이를 이동하거나 추적을 비교하려면 카메라·LiDAR·타임스탬프가 들어 있는 별도 시퀀스가 필요하다. [KAIST 시퀀스 배포 안내](https://github.com/kaist-avelab/K-Radar/blob/main/docs/dataset.md#preparing-the-dataset)
+
+라이브러리에서 클릭하면 **Scene**가 열린다. 카메라+LiDAR는 분할로, LiDAR 단독은 전체 3D 점군으로, 카메라 단독은 영상으로 표시한다. 두 센서가 있는 녹화는 **Split view**, **Camera only**, **LiDAR only**, **Scene 3D**로 바꿀 수 있다. 하단에서 재생, 프레임 이동, 배속을 조작한다. 연속 재생 중에는 다음 카메라 영상과 LiDAR 스캔을 미리 준비한다.
 
 | 작업 | 열기 |
 | --- | --- |
 | 모델 선택, 객체·도로 분석, 재생 시 자동 분석 | **Analysis** |
-| 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Review tools** |
-| 공식 3D 라벨, 도로 오버레이, 센서 세부 정보, 점군 작업공간 | **View options** |
+| 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Review** |
+| 공식 3D 라벨, 도로 오버레이, 센서 세부 정보 | **View options** |
+
+**Review**에서 현재 씬의 저장된 미검출·오검출·ID 변경을 선택하면 카메라와 LiDAR가 그 프레임으로 이동한다. **Detailed comparison**은 A/B 입력과 결과를 따로 살펴볼 때 연다.
 
 선택한 패널 버튼을 다시 누르면 패널이 닫힌다. 보기와 재생 위치는 유지된다. 분할 화면에서 객체를 선택하면 목록이 열리고, **View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
+
+왼쪽 카메라의 **Image tools**에서 현재 프레임의 2D 검출, 사람 분할, 영상 품질을 검수한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다. 오른쪽 LiDAR는 계속 같은 프레임을 보여 준다.
+
+오른쪽 **LiDAR**의 **2D / 3D**로 현재 점군을 본다. **Crop**을 누르고 2D에서 드래그해 영역을 그린 뒤 **Height**로 높이 범위를 정한다. **3D**에서 같은 영역을 회전해 검수하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. 저장 결과를 누르면 폴더가 열린다. **View options → Open full point cloud viewer**로 같은 프레임의 정렬·지면 분리·반사 강도·파노라마 도구를 쓸 수 있다.
 
 | 공개 녹화 | 검증한 범위 |
 | --- | --- |
@@ -75,17 +84,17 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 | Boreas Objects | Toronto 주행 120프레임, 공식 주석 95프레임, 검출기 장착 높이 1.9m |
 
 1. **Calibration**에서 카메라별 원본 TF와 촬영 시각을 확인한다. 장착 회전·이동, 촬영 시각 오프셋, `fx·fy·cx·cy`를 조정할 수 있다. 원본 렌즈 영상은 **Intrinsics and lens distortion**에서 Brown–Conrady 핀홀 또는 등거리 어안 모델을 선택해 보정한다. 이미 보정된 공개 영상에는 **Already rectified**를 사용한다. 저장한 프로필을 선택하면 오른쪽 점 투영과 객체 융합이 같은 보정값을 사용한다. **Show source calibration**으로 같은 프레임의 원본 투영을 확인하고, 필요할 때 프로필을 해당 녹화의 기본값으로 지정한다.
-2. **Perception → Play**로 카메라와 LiDAR를 시간순으로 재생한다. **LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 지도, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다. **View options → Open point cloud**는 현재 프레임을 점군 화면으로 가져온다.
+2. **Scene → Play**로 카메라와 LiDAR를 시간순으로 재생한다. **LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 지도, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다.
 3. **Evaluation → Run model comparison**으로 CenterPoint 단독, YOLOX-s·NanoDet 카메라 융합, 카메라 프러스텀 보완을 비교한다. AV2와 nuScenes에서는 **Include TransFusion**을 선택할 수 있다. 15m·30m·50m 범위에서 같은 클래스와 수평 중심 거리 2m 이내로 공식 박스와 연결한다. 오류 타임라인을 눌러 두 모델의 박스를 한 영상과 탑뷰에 겹치고, 추적 ID 변화와 위치 불확실성을 확인한다.
 4. **Evaluation → Driving events**에서 완료한 분석의 보행자·자전거 접근과 횡단, 전방 차량과의 거리 감소 후보를 찾아 검수 프레임으로 이동한다.
 
-**Perception → Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 객체를 눌러 선택하고 마우스 휠로 확대한다. **Model detections**는 모델 결과, **Dataset labels**는 공식 주석이다. 청록색 선은 자차가 녹화에서 이동한 다음 3초 경로다. 흰색 띠는 공식 HD 지도의 횡단보도 범위를 표시한다. nuScenes는 원본 데이터셋의 `maps/expansion`에 있는 Map Expansion v1.3을 사용한다.
+**Scene → Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며, 휠로 확대한다. 클릭하면 객체를 선택한다. 차량의 밝은 부분은 전면, 붉은 띠는 후면이며, 방향을 확정한 객체를 선택하면 화살표가 표시된다. **Model detections**는 모델 결과, **Dataset labels**는 공식 주석이다. 청록색 선은 자차가 녹화에서 이동한 다음 3초 경로다. 흰색 띠는 공식 HD 지도의 횡단보도 범위를 표시한다. nuScenes는 원본 데이터셋의 `maps/expansion`에 있는 Map Expansion v1.3을 사용한다.
 
 **Analysis**의 기본 객체 모델은 모든 녹화에서 **YOLOX-s + CenterPoint**다. 녹화를 바꿔도 직접 고른 모델과 **한국 도로** 설정을 유지한다. 녹화가 선택한 모델의 입력 조건을 충족하면 분석을 실행할 수 있다. 3D 차량은 결과에 들어 있는 클래스와 박스 제원을 사용해 그린다.
 
 **Analysis → Road analysis**를 실행하면 추정 차선과 신호등·표지판을 볼 수 있다. 3D 위치가 확보된 신호등은 점등 상태를, 표지판은 같은 프레임의 카메라 검출 영역을 표시한다. 거리 근거가 없는 검출은 **Camera only**로 표시한다. 표시 항목은 **View options → Road layers**에서 고른다.
 
-**Cones**는 선택한 카메라에서 주황색 라바콘을 찾는다. 콘 반사점이 모이면 그 위치를 쓰고, 반사점이 부족한 경우 카메라에서 본 콘 바닥과 주변 LiDAR 노면을 함께 사용해 위치를 추정한다. 카메라에서만 확인된 콘은 3D 공간에 배치할 근거가 확보될 때까지 **Camera only**에 집계한다. **Review tools → Road observations → Next cone**으로 해당 프레임을 찾을 수 있다. 모델 가중치는 첫 도로 분석 때 별도로 받아 사용한다. [Coneslayer 모델과 라이선스](https://github.com/mkrupczak3/Coneslayer/tree/ce7400b9bebb634227b09f88a53e37a54fac2479)
+**Cones**는 선택한 카메라에서 주황색 라바콘을 찾는다. 콘 반사점이 모이면 그 위치를 쓰고, 반사점이 부족한 경우 카메라에서 본 콘 바닥과 주변 LiDAR 노면을 함께 사용해 위치를 추정한다. 카메라에서만 확인된 콘은 3D 공간에 배치할 근거가 확보될 때까지 **Camera only**에 집계한다. **Review → Road observations → Next cone**으로 해당 프레임을 찾을 수 있다. 모델 가중치는 첫 도로 분석 때 별도로 받아 사용한다. [Coneslayer 모델과 라이선스](https://github.com/mkrupczak3/Coneslayer/tree/ce7400b9bebb634227b09f88a53e37a54fac2479)
 
 한 프레임의 카메라 추론과 LiDAR 추론은 각 센서 입력과 가중치별로 캐시한다. 모델 조합이나 카메라 TF를 바꿔도 해당 센서 원본이 같으면 재사용한다. **Cold runs**를 선택하면 두 센서를 다시 추론한다. 재생 처리 시간은 각 모델 실행의 캐시 사용 여부와 함께 확인한다.
 
@@ -112,7 +121,7 @@ scene="scene-0103"
 
 #### 프러스텀 비교
 
-- **Driving → Perception → Analysis**에서 **Fused + LiDAR frustums** 또는 **Fused + masked frustums**를 선택한다. 두 모드는 같은 YOLOX-s와 CenterPoint를 사용한다. 마스크 모드는 YOLOX-s 박스에서 GrabCut으로 전경을 분리하고, 마스크 안에 투영된 점을 깊이와 3D 연결성으로 걸러낸다. 마스크나 점 그룹의 근거가 부족하면 박스 방식으로 돌아간다.
+- **Driving → Scene → Analysis**에서 **Fused + LiDAR frustums** 또는 **Fused + masked frustums**를 선택한다. 두 모드는 같은 YOLOX-s와 CenterPoint를 사용한다. 마스크 모드는 YOLOX-s 박스에서 GrabCut으로 전경을 분리하고, 마스크 안에 투영된 점을 깊이와 3D 연결성으로 걸러낸다. 마스크나 점 그룹의 근거가 부족하면 박스 방식으로 돌아간다.
 - **View options → Sensor details**를 켜고 복구된 물체를 선택한다. 영상에서 청록색은 박스 피팅에 쓴 점, 회색은 2D 박스에 들어왔지만 제외된 점이다. 노면 필터를 통과한 점을 세고 화면에는 일부를 표시한다.
 - **Driving → Evaluation → Compare frustums**는 같은 공식 주석으로 두 모드를 평가한다. **Frustum regressions**를 열어 새 미검출·오검출·ID 변경을 확인하고, 행을 누르면 두 결과를 메인 화면에서 비교할 수 있다. 미검출과 ID 변경은 같은 정답 객체를 기준으로 비교한다.
 
@@ -122,9 +131,9 @@ CLI에서 위 명령의 `--scene "$scene"`을 `--suite docs/experiments/frustum-
 
 ### 녹화 기반 센서 장애 A/B와 실패 프레임 검수
 
-라벨이 있는 nuScenes 녹화를 열고 **Driving → Perception → Review tools → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
+라벨이 있는 nuScenes 녹화를 열고 **Driving → Scene → Review → Compare and test → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
 
-**Driving → Perception → Review tools → Auto labels**는 완료한 분석의 현재 스캔 실측 박스를 ID별로 묶어 **Track review**에 연다. 원본 검출 점수와 지지 카메라를 보면서 박스를 수정·승인하고, **Export revision**으로 저장한다. 필요하면 실측 박스 사이의 누락 구간을 별도 후보로 제안할 수 있다. 같은 분석을 다시 열면 마지막 검수본이 이어진다. nuScenes의 **Export training bundle**은 승인한 3D 박스와 카메라별 투영, 원본 센서 파일을 하나의 학습 묶음에 저장한다.
+**Driving → Scene → Review → Labels → Auto labels**는 완료한 분석의 현재 스캔 실측 박스를 ID별로 묶어 **Track review**에 연다. 원본 검출 점수와 지지 카메라를 보면서 박스를 수정·승인하고, **Export revision**으로 저장한다. 필요하면 실측 박스 사이의 누락 구간을 별도 후보로 제안할 수 있다. 같은 분석을 다시 열면 마지막 검수본이 이어진다. nuScenes의 **Export training bundle**은 승인한 3D 박스와 카메라별 투영, 원본 센서 파일을 하나의 학습 묶음에 저장한다.
 
 nuScenes Mini `scene-0061`의 39프레임에서 28개 트랙의 박스 218개를 후보로 만들었다. 30 m 범위에서 같은 클래스의 정답 중심과 2 m 이내로 매칭했을 때 승용차 정밀도·재현율은 91.7%·79.8%, 보행자는 93.0%·5.5%였다. 이 결과의 보행자 후보 수는 43개이고 정답은 726개였다. 승인 박스 한 개와 카메라 6장을 내보낸 뒤 학습 데이터 로더로 다시 읽었다.
 
@@ -132,7 +141,7 @@ nuScenes Mini `scene-0061`의 39프레임에서 28개 트랙의 박스 218개를
 
 같은 30 m·중심 2 m 기준에서 카메라 보조 후보를 추가하니 `scene-0061`의 보행자 매칭 수가 40/726 → 135/726, `scene-0916`은 32/396 → 186/396으로 늘었다. 후보 정밀도는 각각 97.1%, 98.9%였다. 두 씬에서 개별 승인한 보조 후보를 묶음으로 내보내 근거 카메라, LiDAR 반사 수와 트랙 ID가 남는 것을 확인했다.
 
-카메라 모델로 분석을 마치면 **Driving → Perception → Review tools → Missing 3D pedestrians**에서 점수 0.50 이상의 2D 보행자 검출 중 실측 3D 박스와 연결되지 않은 후보를 검수할 수 있다. 같은 영상에서 실측 박스의 투영과 2D 검출을 IoU 0.30 이상으로 일대일 연결한다. 후보를 선택하면 같은 촬영의 카메라와 LiDAR가 열리고 2D 박스가 강조된다. 이전 분석의 검수 목록은 분석을 다시 실행해 생성한다.
+카메라 모델로 분석을 마치면 **Driving → Scene → Review → Labels → Missing 3D pedestrians**에서 점수 0.50 이상의 2D 보행자 검출 중 실측 3D 박스와 연결되지 않은 후보를 검수할 수 있다. 같은 영상에서 실측 박스의 투영과 2D 검출을 IoU 0.30 이상으로 일대일 연결한다. 후보를 선택하면 같은 촬영의 카메라와 LiDAR가 열리고 2D 박스가 강조된다. 이전 분석의 검수 목록은 분석을 다시 실행해 생성한다.
 
 nuScenes Mini의 `scene-0061`과 `scene-0916`에서 카메라별 후보가 각각 146건, 72건 나왔다. 30 m 이내 공식 3D 주석을 투영해 후보와 대조한 결과, 실측 3D 트랙과 연결되지 않은 정답을 프레임·객체별로 각각 78건, 49건 찾았다. 같은 객체가 여러 카메라에 나타나는 경우는 이 집계에서 한 번만 셌다.
 
@@ -149,7 +158,7 @@ nuScenes Mini `scene-0061`, `scene-0916`, `scene-0103`에서 시작 박스가 �
 
 **Adaptive 3D**는 **Motion-aware** 추적과 **Camera-guided recovery**를 사용한다. 복원을 끄거나 **Baseline**을 선택해 같은 녹화에서 비교할 수 있다. **Added**는 카메라 박스와 LiDAR 반사점으로 복원한 추가 후보 수다.
 
-**Driving → Evaluation → Compare vehicle IDs**는 Mini 기본 추적과 차량 재식별을 켠 결과를 비교한다. **Vehicle re-ID regressions**에서 악화 프레임을 열고, **Perception**에서 차량을 선택하면 재연결 순간의 관측 공백, 영상 유사도와 예측 위치 차이를 확인할 수 있다.
+**Driving → Evaluation → Compare vehicle IDs**는 Mini 기본 추적과 차량 재식별을 켠 결과를 비교한다. **Vehicle re-ID regressions**에서 악화 프레임을 열고, **Scene**에서 차량을 선택하면 재연결 순간의 관측 공백, 영상 유사도와 예측 위치 차이를 확인할 수 있다.
 
 [3D 융합, 비동기 추적, nuScenes 평가와 Autoware 데이터 교환](fusion-replay.md)
 
@@ -298,9 +307,9 @@ python3 -m venv .venv-nuscenes-eval
 
 | 새 PC에서 받을 항목 | 앱 메뉴 |
 | --- | --- |
-| IILABS MID-360, Elevator-VIGS Office1·Office2 | **LiDAR → Examples → Download and open**. LiDAR 점군과 IMU를 함께 준비한 뒤 **Mapping**에서 오도메트리를 선택 |
+| IILABS MID-360, Elevator-VIGS Office1·Office2 | **Public datasets → Point cloud examples**. LiDAR 점군과 IMU를 함께 준비한 뒤 **Mapping**에서 오도메트리를 선택 |
 | nuScenes Mini | **Vision → Tools → Driving examples → Download nuScenes Mini…** |
-| CenterPoint tiny 등 LiDAR 검출 모델 | **LiDAR → Objects → Method → Install**. 지원 플랫폼에서는 전용 CPU 런타임도 함께 준비 |
+| CenterPoint tiny 등 LiDAR 검출 모델 | **Tools → Point cloud viewer → Objects → Method → Install**. 지원 플랫폼에서는 전용 CPU 런타임도 함께 준비 |
 
 데이터셋과 공개 가중치는 앱이 원본 제공처에서 새 PC로 내려받는다. 직접 만든 지도·라벨·체크포인트를 이어 쓰려면 앱에서 내보낸 결과나 해당 작업 폴더를 별도로 옮긴다. AWML ShortRange 2.0 원본 서버는 이전 확인에서 주소 조회가 실패했다. 동일 모델이 필요한 경우 기존 파일을 보관하고, 첫 검출 확인에는 CenterPoint tiny를 사용한다.
 

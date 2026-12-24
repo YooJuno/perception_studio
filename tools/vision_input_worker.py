@@ -160,6 +160,70 @@ def prepared_frame(engine, base_engine, request):
     return response, pixels
 
 
+
+def scene_camera(engine, request):
+    """Apply the camera tools to an explicit image in the shared scene."""
+    from studio_core import read_image
+    from studio_models import get_model, model_status
+    from studio_segmentation import PersonSegmentation, colorize, model_path, valid_weights
+    from studio_stereo import stereo_depth
+    from studio_vision_tools import dense_flow, image_quality
+
+    def image_at(key):
+        path = request.get(key)
+        if not path:
+            return None
+        decoded = read_image(Path(path), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        if decoded is None:
+            raise ValueError(f"Could not read the {key} camera image")
+        return decoded
+
+    view = request["view"]
+    image = image_at("current")
+    if image is None:
+        raise ValueError("The selected frame has no camera image")
+    info = {}
+    if view == "image_quality":
+        info = image_quality(image, image_at("previous"))
+    elif view == "optical_flow":
+        image, info = dense_flow(image_at("previous"), image, method="dis")
+    elif view == "stereo":
+        options = request["stereo"]
+        right = image_at("right")
+        preview, info, _ = stereo_depth(image, right, **options, rectified=True,
+                                        num_disparities=min(64, (image.shape[1] - 6) // 16 * 16))
+        if info["available"]:
+            image = preview
+    elif view in {"detection", "segmentation"}:
+        model = "yolox_s" if view == "detection" else "pphumanseg"
+        if model not in engine.extra_models:
+            available = (model_status(model)["available"] if view == "detection"
+                         else valid_weights(model_path(model), model))
+            if not available:
+                return {"model_to_install": model, "message": "Install the model to process this image"}, None
+            engine.extra_models[model] = get_model(model) if view == "detection" else PersonSegmentation()
+        result, info = engine.extra_models[model].predict(image)
+        if view == "segmentation":
+            image, info = colorize(image, result, info)
+        else:
+            info["count"] = len(result)
+            image = image.copy()
+            for item in result:
+                x0, y0, x1, y1 = np.asarray(item["bbox_xyxy"], int)
+                cv2.rectangle(image, (x0, y0), (x1, y1), (88, 224, 255), 2)
+                label = f'{item["class_name"]} {item["confidence"]:.2f}'
+                cv2.putText(image, label, (max(0, x0), max(15, y0 - 5)),
+                            cv2.FONT_HERSHEY_SIMPLEX, .5, (88, 224, 255), 1, cv2.LINE_AA)
+    else:
+        raise ValueError("Unknown scene camera tool")
+
+    scale = min(1., 1400 / max(image.shape[:2]))
+    if scale < 1:
+        image = cv2.resize(image, None, fx=scale, fy=scale, interpolation=cv2.INTER_AREA)
+    rgba = cv2.cvtColor(image, cv2.COLOR_BGR2RGBA)
+    return {"info": info, "width": rgba.shape[1], "height": rgba.shape[0], "image_bytes": rgba.nbytes}, rgba.tobytes()
+
+
 def main():
     worker_root = Path(sys.argv[1]).resolve(strict=True)
     sys.path.insert(0, str(worker_root))
@@ -172,6 +236,8 @@ def main():
             op = request.get("op")
             if op == "frame" and request.get("view") in {"mapping_rgbd", "mapping_stereo"}:
                 return mapping_input(self.source, request)
+            if op == "scene_camera":
+                return scene_camera(self, request)
             if op == "prepared_frame":
                 return prepared_frame(self, base_engine, request)
             action = request.get("action") if op == "workbench" else None

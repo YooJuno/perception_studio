@@ -140,24 +140,30 @@ ImU32 RoadColor(RoadLayer layer)
 const SessionCamera* DrivingSensorView::FindCamera(const SessionFrame& frame) const
 {
   auto camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), [&](const auto& item) {
-    return item.channel == preferred_ && Readable(item);
+    return item.channel == preferred_ && HasDrivingCameraImage(item);
   });
   if (camera == frame.cameras.end()) camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), [](const auto& item) {
     return std::string_view(CameraName(item)) == "Front" && Readable(item);
   });
   if (camera == frame.cameras.end()) camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), Readable);
+  if (camera == frame.cameras.end()) camera = std::find_if(frame.cameras.begin(), frame.cameras.end(), HasDrivingCameraImage);
   return camera == frame.cameras.end() ? nullptr : &*camera;
 }
 
 std::uint64_t DrivingSensorView::RequestFrame(CameraFrameLoader& loader, const SessionFrame& frame,
-                                             const SessionCamera& camera, const PreviewScan& scan) const
+                                             const SessionCamera* camera, const PreviewScan& scan) const
 {
-  const auto lidar = scan ? std::optional<FrameHandle>{} : std::optional<FrameHandle>{MakeLidarFrame(frame)};
-  const auto overlay = mount_only_ && MountCalibration(frame, camera) ? CameraPointOverlay::MountOnly
-                                                                    : CameraPointOverlay::CaptureAligned;
+  std::optional<FrameHandle> lidar;
+  if (!scan && HasDrivingScan(frame)) {
+    try { lidar = MakeLidarFrame(frame); }
+    catch (const std::exception&) { if (!camera) throw; }
+  }
+  const auto geometry = camera ? camera->geometry : std::nullopt;
+  const auto overlay = mount_only_ && camera && MountCalibration(frame, *camera) ? CameraPointOverlay::MountOnly
+                                                                                 : CameraPointOverlay::CaptureAligned;
   const auto resolution = follow_id_.empty() && !detail_index_ ? CameraImageResolution::Playback : CameraImageResolution::Detail;
-  return loader.Request(camera.image, camera.geometry->image_size, lidar, scan, resolution,
-                        image_points_ ? camera.geometry : std::nullopt, overlay);
+  return loader.Request(camera ? camera->image : std::filesystem::path{}, geometry ? geometry->image_size : std::array<int, 2>{},
+                        lidar, scan, resolution, image_points_ ? geometry : std::nullopt, overlay);
 }
 
 void DrivingSensorView::Prefetch(const SessionFrame& frame)
@@ -169,10 +175,10 @@ void DrivingSensorView::Prefetch(const SessionFrame& frame)
   const auto* camera = FindCamera(frame);
   if (prefetch_loader_) prefetch_loader_->Cancel();
   prefetch_ = PrefetchedFrame{&frame, camera, image_points_, mount_only_, detail, {}};
-  if (!camera) return;
+  if (!camera && !HasDrivingScan(frame)) return;
   try {
     if (!prefetch_loader_) prefetch_loader_ = std::make_unique<CameraFrameLoader>();
-    prefetch_->request = RequestFrame(*prefetch_loader_, frame, *camera);
+    prefetch_->request = RequestFrame(*prefetch_loader_, frame, camera);
   } catch (const std::exception&) {
     // The foreground request reports decode errors if this frame is selected.
   }
@@ -191,7 +197,6 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
     if (detail_index_) viewport_.Reset();
     detail_index_.reset();
     scan_.reset();
-    scan_ego_points_.reset();
     calibration_sample_.reset();
   }
   scan_path_ = frame.scan;
@@ -206,19 +211,18 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
   const auto* camera = FindCamera(frame);
   auto prefetched = std::exchange(prefetch_, {});
   if (!camera) {
-    if (prefetch_loader_) prefetch_loader_->Cancel();
     camera_ = frame.cameras.size();
     shown_channel_.clear();
     error_ = "Camera unavailable for this frame";
-    return;
+  } else {
+    if (shown_channel_ != camera->channel || image_path_ != camera->image) {
+      viewport_.Reset();
+      if (calibration_sample_) calibration_sample_->observed_pixel.reset();
+    }
+    image_path_ = camera->image;
+    shown_channel_ = camera->channel;
+    camera_ = static_cast<std::size_t>(camera - frame.cameras.data());
   }
-  if (shown_channel_ != camera->channel || image_path_ != camera->image) {
-    viewport_.Reset();
-    if (calibration_sample_) calibration_sample_->observed_pixel.reset();
-  }
-  image_path_ = camera->image;
-  shown_channel_ = camera->channel;
-  camera_ = static_cast<std::size_t>(camera - frame.cameras.data());
   if (prefetched && prefetched->frame == &frame && prefetched->camera == camera && prefetched->request &&
       prefetched->points == image_points_ && prefetched->mount == mount_only_ &&
       (prefetched->detail || (follow_id_.empty() && !detail_index_))) {
@@ -230,13 +234,16 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
   if (prefetch_loader_) prefetch_loader_->Cancel();
   try {
     if (!loader_) loader_ = std::make_unique<CameraFrameLoader>();
-    request_ = RequestFrame(*loader_, frame, *camera, scan_);
+    if (camera || (!scan_ && HasDrivingScan(frame))) request_ = RequestFrame(*loader_, frame, camera, scan_);
   } catch (const std::exception& error) { error_ = error.what(); }
 }
 
 void DrivingSensorView::Reset()
 {
   scene_view_.Reset();
+  cloud_view_.Reset();
+  camera_tools_.Reset();
+  previous_frame_ = nullptr;
   if (loader_) loader_->Cancel();
   if (prefetch_loader_) prefetch_loader_->Cancel();
   prefetch_.reset();
@@ -245,7 +252,6 @@ void DrivingSensorView::Reset()
   texture_ = {};
   renderer_.reset();
   scan_.reset();
-  scan_ego_points_.reset();
   projection_.clear();
   projection_shift_.reset();
   calibration_sample_.reset();
@@ -270,6 +276,7 @@ void DrivingSensorView::Reset()
 
 void DrivingSensorView::Poll()
 {
+  cloud_view_.Poll();
   if (map_load_.valid() && map_load_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     try {
       auto map = map_load_.get();
@@ -286,11 +293,10 @@ void DrivingSensorView::Poll()
   auto result = loader_->Poll(*request_);
   if (!result) return;
   request_.reset();
-  if (scan_ != result->scan) scan_ego_points_.reset();
   scan_ = std::move(result->scan);
   projection_ = std::move(result->projection);
   projection_shift_ = result->projection_shift;
-  error_ = std::move(result->error);
+  if (!shown_channel_.empty() || !result->error.empty()) error_ = std::move(result->error);
   if (result->rgba.empty()) return;
   try {
     const auto& rgb = result->rgba;
@@ -436,7 +442,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     if (follow_id_.empty() || !focus.camera) viewport_.Reset();
     else if (focus.camera->channel != shown_channel_) Select(frame, focus.camera->channel);
   }
-  if (camera_ >= frame.cameras.size() || !frame.cameras[camera_].geometry) {
+  if (camera_ >= frame.cameras.size() || (!controls && !frame.cameras[camera_].geometry)) {
     ImGui::TextWrapped("%s", error_.c_str());
     return;
   }
@@ -446,7 +452,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       for (std::size_t i = 0; i < frame.cameras.size(); ++i) {
         ImGui::PushID(static_cast<int>(i));
         const auto& view = frame.cameras[i];
-        if (ImGui::Selectable(CameraName(view), i == camera_, Readable(view) ? 0 : ImGuiSelectableFlags_Disabled)) {
+        if (ImGui::Selectable(CameraName(view), i == camera_, (controls ? HasDrivingCameraImage(view) : Readable(view)) ? 0 : ImGuiSelectableFlags_Disabled)) {
           if (!follow_id_.empty() || detail_index_) viewport_.Reset();
           detail_index_.reset();
           follow_id_.clear();
@@ -465,9 +471,19 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     ImGui::SameLine();
     ImGui::TextDisabled("Camera %+.1f ms", *offset);
   }
-  SameLineIfFits("LiDAR on image");
-  bool reload = ImGui::Checkbox("LiDAR on image", &image_points_) && image_points_;
-  ImGui::SetItemTooltip("Show projected LiDAR returns. Colors encode range from the LiDAR origin.");
+  if (controls && camera_tools_.Draw(frame, camera, previous_frame_, renderer_.get(), texture_, viewport_)) return;
+  if (!has_lidar_ || !camera.geometry) {
+    if (texture_.handle) viewport_.Draw(texture_, ImGui::GetContentRegionAvail(), ImGuiButtonFlags_MouseButtonLeft);
+    else ImGui::TextWrapped("%s", request_ ? "Decoding camera…" : error_.c_str());
+    return;
+  }
+  const bool has_scan = HasDrivingScan(frame);
+  bool reload = false;
+  if (has_scan) {
+    SameLineIfFits("LiDAR on image");
+    reload = ImGui::Checkbox("LiDAR on image", &image_points_) && image_points_;
+    ImGui::SetItemTooltip("Show projected LiDAR returns. Colors encode range from the LiDAR origin.");
+  }
   if (controls && (prediction || !image_boxes_)) {
     SameLineIfFits("Model boxes");
     ImGui::Checkbox("Model boxes", &image_boxes_);
@@ -508,7 +524,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     }
   }
   if (reload && controls && !details_ && !mount_only_) Select(frame);
-  if (image_points_ && (!controls || details_ || mount_only_)) {
+  if (has_scan && image_points_ && (!controls || details_ || mount_only_)) {
     const bool mount_available = MountCalibration(frame, camera) != nullptr;
     SameLineIfFits("Mount TF only");
     ImGui::BeginDisabled(!mount_available);
@@ -834,14 +850,18 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   draw->PopClipRect();
 }
 
-void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
-                                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road)
+void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction,
+                                std::string& selected, const std::vector<ReviewBox>* reference,
+                                const DrivingFrameResult* comparison, const std::filesystem::path& export_root,
+                                const RoadObservation* road)
 {
   ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted("LiDAR top view");
-  ImGui::SetItemTooltip("Ego coordinates in meters. Forward is up and positive left is on the left.");
+  ImGui::TextUnformatted("LiDAR");
+  ImGui::SetItemTooltip("Ego coordinates in meters. Forward is up in the 2D view and positive left is on the left.");
   ImGui::SameLine();
-  ImGui::SetNextItemWidth(82.f);
+  cloud_view_.DrawModes(bool(scan_));
+  SameLineIfFits("70 m");
+  ImGui::SetNextItemWidth(77.f);
   const char* range = range_ == 25.f ? "25 m" : range_ == 50.f ? "50 m" : "70 m";
   if (ImGui::BeginCombo("##Range", range)) {
     if (ImGui::Selectable("25 m", range_ == 25.f)) range_ = 25.f;
@@ -849,9 +869,11 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
     if (ImGui::Selectable("70 m", range_ == 70.f)) range_ = 70.f;
     ImGui::EndCombo();
   }
-  ImGui::SameLine();
-  ImGui::Checkbox("Points", &points_);
-  if (!map_file_.empty()) {
+  if (!cloud_view_.Is3D()) {
+    SameLineIfFits("Points");
+    ImGui::Checkbox("Points", &points_);
+  }
+  if (!cloud_view_.Is3D() && !map_file_.empty()) {
     SameLineIfFits("HD map");
     ImGui::Checkbox("HD map", &show_road_map_);
     if (ImGui::BeginItemTooltip()) {
@@ -864,6 +886,12 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
     }
     if (show_road_map_ && (!map_error_.empty() || !road_map_ || !frame.world_from_ego))
       ImGui::TextDisabled("%s", !map_error_.empty() ? map_error_.c_str() : !road_map_ ? "Loading HD map…" : "No ego pose for map alignment");
+  }
+  const auto ego = EgoFromLidar(frame);
+  cloud_view_.DrawCropControls(frame, index, ego, scan_, export_root);
+  if (cloud_view_.Is3D()) {
+    cloud_view_.Draw3D(ego, range_, prediction, reference, comparison, selected, object_class_);
+    return;
   }
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x < 1 || area.y < 1) return;
@@ -959,24 +987,7 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       }
     }
   }
-  const auto ego = EgoFromLidar(frame);
-  if (points_ && scan_) {
-    if (!scan_ego_points_) {
-      auto& samples = scan_ego_points_.emplace();
-      const auto stride = std::max<std::size_t>(1, (scan_->size() + 4999) / 5000);
-      samples.reserve((scan_->size() + stride - 1) / stride);
-      for (std::size_t i = 0; i < scan_->size(); i += stride) {
-        const auto& point = (*scan_)[i];
-        const Eigen::Vector4d q = ego * Eigen::Vector4d(point.x, point.y, point.z, 1.);
-        if (q.allFinite()) samples.push_back({q.x(), q.y()});
-      }
-    }
-    for (const auto& [forward, left] : *scan_ego_points_) {
-      if (!visible(forward, left)) continue;
-      const auto p = screen(forward, left);
-      draw->AddRectFilled(p, {p.x + 1.f, p.y + 1.f}, IM_COL32(156, 184, 206, 100));
-    }
-  }
+  const bool editing_crop = cloud_view_.DrawTop(*draw, center, grid_low, grid_high, factor, points_);
   if (road && road->channel == shown_channel_ && !mount_only_ && follow_id_.empty()) {
     if (road->show_cones) for (const auto& cone : road->cones) {
       const auto& [x, y, z] = cone.base;
@@ -1060,7 +1071,7 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   }
   if (prediction) {
     const auto mouse = ImGui::GetIO().MousePos;
-    const bool click = ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const bool click = !editing_crop && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     if (details_ && (object_class_.empty() || object_class_ == "pedestrian")) {
       for (std::size_t i = 0; i < prediction->pedestrians.size(); ++i) {
         const auto& [x, y] = prediction->pedestrians[i].ego_xy;
@@ -1522,11 +1533,20 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
   ImGui::EndTable();
 }
 
+void DrivingSensorView::SetSensors(bool camera, bool lidar)
+{
+  has_camera_ = camera;
+  has_lidar_ = lidar;
+  layout_ = camera && lidar ? SplitLayout : camera ? CameraLayout : LidarLayout;
+  cloud_view_.Set3D(lidar && !camera);
+}
+
 void DrivingSensorView::DrawLayoutControls()
 {
+  if (!has_camera_ || !has_lidar_) return;
   SameLineIfFits("Split view       ");
   ImGui::SetNextItemWidth(145.f);
-  ImGui::Combo("##PanelLayout", &layout_, "Split view\0Camera only\0Top view only\0Scene 3D\0");
+  ImGui::Combo("##PanelLayout", &layout_, "Split view\0Camera only\0LiDAR only\0Scene 3D\0");
   ImGui::SetItemTooltip("Change the view without moving the playback cursor. Scene 3D shows objects and road geometry around the ego vehicle.");
 }
 
@@ -1534,7 +1554,7 @@ void DrivingSensorView::DrawDetailControls()
 {
   ImGui::Checkbox("Sensor details", &details_);
   ImGui::SetItemTooltip("Show projection controls, timing and filtered-track evidence in the sensor views.");
-  if (layout_ == 0) {
+  if (layout_ == SplitLayout) {
     ImGui::Checkbox("Keep object list open", &keep_object_list_);
     ImGui::SetItemTooltip("In split view the object list also opens when you select an object.");
   }
@@ -1568,9 +1588,11 @@ void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
 }
 
 void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
-                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, const RoadObservation* road)
+                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
+                              const std::filesystem::path& export_root, const RoadObservation* road, const SessionFrame* previous)
 {
   const auto& frame = session.frames.at(index);
+  previous_frame_ = previous;
   if (!selected.empty()) {
     FocusReference();
     if (pedestrian_label_gap_) FocusPedestrianLabelGap();
@@ -1605,7 +1627,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     }
   }
   const auto area = ImGui::GetContentRegionAvail();
-  if (layout_ != 0) {
+  if (layout_ != SplitLayout) {
     ImGui::BeginChild("##FocusedSensor", {0.f, 0.f}, ImGuiChildFlags_Borders);
     if (IsScene3D()) {
       const char* map_status = map_file_.empty() ? "" : !map_error_.empty() ? "HD map unavailable" :
@@ -1614,8 +1636,8 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
                               camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
       scene_view_.Draw(session, index, prediction, selected, reference, comparison,
                        road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr);
-    } else if (layout_ == 1) DrawCamera(frame, prediction, selected, reference, comparison, true, road);
-    else DrawMap(frame, prediction, selected, reference, comparison, road);
+    } else if (layout_ == CameraLayout) DrawCamera(frame, prediction, selected, reference, comparison, true, road);
+    else DrawMap(frame, index, prediction, selected, reference, comparison, export_root, road);
     ImGui::EndChild();
   } else if (area.x >= 800.f) {
     const float camera_width = std::max(area.x * .61f, area.x - 540.f);
@@ -1628,7 +1650,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     // Keep room for the selection and several rows without resizing on every click.
     const float map_height = area.y * (details_ ? .48f : .58f);
     ImGui::BeginChild("##DrivingTop", {0.f, objects ? map_height : 0.f}, ImGuiChildFlags_Borders);
-    DrawMap(frame, prediction, selected, reference, comparison, road);
+    DrawMap(frame, index, prediction, selected, reference, comparison, export_root, road);
     ImGui::EndChild();
     if (objects) {
       ImGui::BeginChild("##DrivingList", {0.f, 0.f}, ImGuiChildFlags_Borders);
@@ -1638,7 +1660,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     ImGui::EndGroup();
   } else if (ImGui::BeginTabBar("##SensorViews")) {
     if (ImGui::BeginTabItem("Camera")) { DrawCamera(frame, prediction, selected, reference, comparison, true, road); ImGui::EndTabItem(); }
-    if (ImGui::BeginTabItem("LiDAR")) { DrawMap(frame, prediction, selected, reference, comparison, road); ImGui::EndTabItem(); }
+    if (ImGui::BeginTabItem("LiDAR")) { DrawMap(frame, index, prediction, selected, reference, comparison, export_root, road); ImGui::EndTabItem(); }
     if (ImGui::BeginTabItem("Objects")) { DrawObjects(frame, prediction, selected); ImGui::EndTabItem(); }
     ImGui::EndTabBar();
   }

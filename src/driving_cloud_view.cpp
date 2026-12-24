@@ -1,0 +1,299 @@
+#include "driving_cloud_view.hpp"
+
+#include "perception/lidar_session.hpp"
+#include "perception/workspace.hpp"
+#include "session_labels.hpp"
+
+#include <Eigen/Geometry>
+#include <algorithm>
+#include <chrono>
+#include <cmath>
+#include <limits>
+
+namespace perception {
+namespace {
+constexpr auto CropColor = IM_COL32(88, 225, 190, 255);
+constexpr auto PointColor = IM_COL32(158, 191, 216, 162);
+constexpr auto TextColor = IM_COL32(168, 195, 214, 255);
+constexpr std::size_t SampleLimit = 20000;
+
+bool Within(ImVec2 p, ImVec2 a, ImVec2 b)
+{
+  return p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y;
+}
+
+void Outline(ImDrawList& draw, const DrivingPerspective& view, const std::array<Eigen::Vector3d,8>& corners, ImU32 tint)
+{
+  for (unsigned i = 0; i < corners.size(); ++i)
+    for (const unsigned bit : {1u, 2u, 4u})
+      if (!(i & bit)) view.Line(draw, corners[i], corners[i|bit], tint, 1.4f);
+}
+}
+
+void DrivingCloudView::Reset()
+{
+  orbit_.Reset();
+  cropped_ = selecting_ = false;
+  drag_start_.reset();
+  source_.reset();
+  samples_.clear();
+  samples_dirty_ = true;
+  floor_ = -2.f;
+  ceiling_ = 4.f;
+  if (!export_.valid()) {
+    status_.clear();
+    exported_path_.clear();
+  }
+}
+
+void DrivingCloudView::Poll()
+{
+  if (!export_.valid() || export_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
+  try {
+    const auto result = export_.get();
+    exported_path_ = result.destination;
+    status_ = "Saved " + std::to_string(result.points) + " points";
+  } catch (const std::exception& error) { status_ = error.what(); }
+}
+
+bool DrivingCloudView::Contains(const Eigen::Vector3d& point) const
+{
+  return !cropped_ || ((point.head<2>().array() >= crop_low_.array()).all() &&
+                       (point.head<2>().array() <= crop_high_.array()).all() &&
+                       point.z() >= floor_ && point.z() <= ceiling_);
+}
+
+void DrivingCloudView::UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego)
+{
+  if (!samples_dirty_ && scan == source_ && ego.isApprox(ego_, 1.e-10)) return;
+  samples_dirty_ = false;
+  source_ = scan;
+  ego_ = ego;
+  samples_.clear();
+  if (!scan) return;
+  const std::size_t stride = cropped_ ? 1 : std::max<std::size_t>(1, (scan->size() + SampleLimit-1)/SampleLimit);
+  samples_.reserve(std::min(scan->size(), SampleLimit));
+  for (std::size_t i = 0; i < scan->size(); i += stride) {
+    const auto& p = scan->at(i);
+    if (p.x == 0.f && p.y == 0.f && p.z == 0.f) continue;
+    const Eigen::Vector3d point = (ego * Eigen::Vector4d(p.x,p.y,p.z,1.)).head<3>();
+    if (point.allFinite() && Contains(point)) samples_.push_back(point);
+  }
+}
+
+void DrivingCloudView::SaveCrop(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+                              const std::filesystem::path& parent)
+{
+  try {
+    auto handle = MakeLidarFrame(frame);
+    lidar_viewer::RoiExportRequest request;
+    request.sources.push_back({std::move(handle),index});
+    request.roi_names_as_labels = false;
+    request.profile = frame.dataset;
+    auto& box = request.regions.boxes.emplace_back();
+    box.name = "crop";
+    const auto center = (crop_low_ + crop_high_) * .5;
+    const auto size = crop_high_ - crop_low_;
+    box.center = {float(center.x()),float(center.y()),(floor_+ceiling_)*.5f};
+    box.size = {float(size.x()),float(size.y()),ceiling_-floor_};
+    const Eigen::Matrix4d sensor = ego.inverse();
+    auto& transform = request.region_to_sensor.emplace();
+    transform.translation = {float(sensor(0,3)),float(sensor(1,3)),float(sensor(2,3))};
+    for (int i = 0; i < 3; ++i) for (int j = 0; j < 3; ++j)
+      transform.rotation[3*i+j] = float(sensor(i,j));
+    exported_path_.clear();
+    status_ = "Saving crop…";
+    export_ = std::async(std::launch::async, [request = std::move(request), parent]() mutable {
+      std::filesystem::create_directories(parent);
+      request.destination = lidar_viewer::AvailableRoiExportDestination(parent,request);
+      return lidar_viewer::ExportRoiDataset(request,std::make_shared<lidar_viewer::RoiExportProgress>());
+    });
+  } catch (const std::exception& error) { status_ = error.what(); }
+}
+
+void DrivingCloudView::DrawModes(bool has_scan)
+{
+  const auto mode = [&](const char* name, bool selected) {
+    if (selected) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+    const bool pressed = ImGui::Button(name);
+    if (selected) ImGui::PopStyleColor();
+    return pressed;
+  };
+  if (mode("2D",!spatial_)) spatial_ = false;
+  ImGui::SameLine();
+  if (mode("3D",spatial_)) {
+    spatial_ = true;
+    selecting_ = false;
+    drag_start_.reset();
+  }
+  ImGui::SetItemTooltip("Rotate the original point cloud with left drag. Right drag pans. Scroll to zoom.");
+  ImGui::SameLine();
+  ImGui::BeginDisabled(!has_scan);
+  if (mode("Crop",selecting_)) {
+    selecting_ = !selecting_;
+    spatial_ = false;
+    drag_start_.reset();
+  }
+  ImGui::SetItemTooltip("Drag a rectangle in 2D. Both views use the same crop and height interval.");
+  ImGui::EndDisabled();
+  if (spatial_ && orbit_.Changed()) {
+    SameLineIfFits("Reset view");
+    if (ImGui::Button("Reset view")) orbit_.Reset();
+  }
+}
+
+void DrivingCloudView::DrawCropControls(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+                                      const PreviewScan& scan, const std::filesystem::path& export_root)
+{
+  if (selecting_) ImGui::TextDisabled("Drag on the point cloud to draw the crop.");
+  if (cropped_) {
+    ImGui::SetNextItemWidth(std::min(145.f,ImGui::GetContentRegionAvail().x*.55f));
+    if (ImGui::DragFloatRange2("Height", &floor_, &ceiling_, .05f, -60.f, 60.f, "%.2f m", "%.2f m"))
+      samples_dirty_ = true;
+    SameLineIfFits("Clear");
+    if (ImGui::SmallButton("Clear")) { cropped_ = false; samples_dirty_ = true; }
+  }
+  UpdateSamples(scan,ego);
+  if (cropped_) {
+    ImGui::BeginDisabled(samples_.empty() || export_root.empty() || export_.valid() || ceiling_<=floor_);
+    if (ImGui::SmallButton("Save crop")) SaveCrop(frame,index,ego,export_root);
+    if (!export_root.empty()) ImGui::SetItemTooltip("Save source-coordinate PCD, NPY and metadata in %s",
+                                                    export_root.u8string().c_str());
+    ImGui::EndDisabled();
+    SameLineIfFits("000000 points");
+    if (scan) ImGui::TextDisabled("%zu points",samples_.size());
+  }
+  if (!status_.empty()) {
+    SameLineIfFits(status_.c_str());
+    if (exported_path_.empty()) ImGui::TextWrapped("%s",status_.c_str());
+    else {
+      ImGui::TextLinkOpenURL(status_.c_str(),exported_path_.u8string().c_str());
+      ImGui::SetItemTooltip("%s",exported_path_.u8string().c_str());
+    }
+  }
+}
+
+bool DrivingCloudView::DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVec2 high, float factor, bool show_points)
+{
+  const bool editing = selecting_;
+  const auto mouse = ImGui::GetIO().MousePos;
+  const auto meters = [&](ImVec2 p) {
+    return Eigen::Vector2d((center.y-std::clamp(p.y,low.y,high.y))/factor,
+                           (center.x-std::clamp(p.x,low.x,high.x))/factor);
+  };
+  const auto pixel = [&](Eigen::Vector2d xy) {
+    return ImVec2{center.x-float(xy.y())*factor,center.y-float(xy.x())*factor};
+  };
+  if (selecting_ && ImGui::IsItemHovered() && Within(mouse,low,high) && ImGui::IsMouseClicked(ImGuiMouseButton_Left))
+    drag_start_ = meters(mouse);
+  if (drag_start_ && ImGui::IsMouseReleased(ImGuiMouseButton_Left)) {
+    const auto end = meters(mouse);
+    if (((end-*drag_start_).cwiseAbs().array() * factor >= 4.).all()) {
+      crop_low_ = end.cwiseMin(*drag_start_);
+      crop_high_ = end.cwiseMax(*drag_start_);
+      cropped_ = true;
+      selecting_ = false;
+      samples_dirty_ = true;
+    }
+    drag_start_.reset();
+  }
+  if (samples_dirty_) {
+    const auto scan = source_;
+    UpdateSamples(scan,ego_);
+  }
+  if (show_points || cropped_) {
+    const auto stride = std::max<std::size_t>(1,(samples_.size()+6999)/7000);
+    for (std::size_t i = 0; i < samples_.size(); i += stride) {
+      const auto p = pixel(samples_[i].head<2>());
+      if (Within(p,low,high)) draw.AddRectFilled(p,{p.x+1.f,p.y+1.f},cropped_ ? CropColor : PointColor);
+    }
+  }
+  if (cropped_ || drag_start_) {
+    const auto a = drag_start_ ? pixel(*drag_start_) : pixel(crop_low_);
+    const auto b = drag_start_ ? pixel(meters(mouse)) : pixel(crop_high_);
+    const ImVec2 from{std::min(a.x,b.x),std::min(a.y,b.y)}, to{std::max(a.x,b.x),std::max(a.y,b.y)};
+    draw.AddRect(from,to,CropColor,0.f,0,1.8f);
+  }
+  return editing;
+}
+
+void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, const DrivingFrameResult* prediction,
+                             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
+                             std::string& selected, std::string_view object_class)
+{
+  const auto area = ImGui::GetContentRegionAvail();
+  if (area.x < 3.f || area.y < 3.f) return;
+  ImGui::InvisibleButton("##RawPointCloud",area,DrivingPerspective::Buttons);
+  const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+  const bool hovered = ImGui::IsItemHovered();
+  const double distance = cropped_ ? std::max(8.,(crop_high_-crop_low_).norm()*1.1) : range*1.28;
+  const Eigen::Vector3d target = cropped_ ? Eigen::Vector3d((crop_low_.x()+crop_high_.x())*.5,
+      (crop_low_.y()+crop_high_.y())*.5,(floor_+ceiling_)*.5) : Eigen::Vector3d::Zero();
+  constexpr double elevation = .61;
+  orbit_.Update(hovered,ImGui::IsItemActive(),elevation,distance,DrivingPerspective::Focal(low,high));
+  const DrivingPerspective view(low,high,orbit_,target,distance,elevation,.53f);
+  auto& draw = *ImGui::GetWindowDrawList();
+  draw.PushClipRect(low,high,true);
+  draw.AddRectFilled(low,high,IM_COL32(12,22,33,255),5.f);
+  const auto limit = cropped_ ? int(std::ceil(distance)) : static_cast<int>(range);
+  const auto step = limit>35 ? 10 : 5;
+  for (int n = -limit; n <= limit; n += step) {
+    view.Line(draw,target+Eigen::Vector3d(n,-limit,0.),target+Eigen::Vector3d(n,limit,0.),IM_COL32(61,85,106,145));
+    view.Line(draw,target+Eigen::Vector3d(-limit,n,0.),target+Eigen::Vector3d(limit,n,0.),IM_COL32(61,85,106,145));
+  }
+  view.Line(draw,{0.,0.,0.},{4.,0.,0.},CropColor,2.f);
+  if (const auto head = view.Camera({4.,0.,0.}); head.z() >= DrivingPerspective::Near)
+    draw.AddText(view.Screen(head),CropColor,"Forward");
+  const auto stride = std::max<std::size_t>(1,(samples_.size()+SampleLimit-1)/SampleLimit);
+  for (std::size_t i = 0; i < samples_.size(); i += stride) {
+    const auto& point = samples_[i];
+    if (!cropped_ && point.head<2>().cwiseAbs().maxCoeff() > range) continue;
+    const auto camera = view.Camera(point);
+    if (camera.z() < DrivingPerspective::Near) continue;
+    const auto p = view.Screen(camera);
+    if (!Within(p,low,high)) continue;
+    const auto height = std::clamp((point.z()+.4)*.28,0.,1.);
+    draw.AddRectFilled(p,{p.x+1.5f,p.y+1.5f},IM_COL32(95+int(height*160.),174+int(height*45.),223-int(height*120.),205));
+  }
+  const auto delta = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+  const bool click = hovered && ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+                     !ImGui::GetIO().KeyShift && delta.x == 0.f && delta.y == 0.f;
+  double nearest = 14.;
+  const auto box_at = [&](const ReviewBox& box, ImU32 color, bool pick) {
+    const auto& [x,y,z] = box.center;
+    const Eigen::Vector3d center = (ego * Eigen::Vector4d(x,y,z,1.)).head<3>();
+    if (!Contains(center) || (!cropped_ && center.head<2>().cwiseAbs().maxCoeff() > range)) return;
+    const auto q = ReviewBoxOrientation(box);
+    const Eigen::Matrix3d rotation = ego.topLeftCorner<3,3>() * Eigen::Quaterniond(q[3],q[0],q[1],q[2]).toRotationMatrix();
+    const auto& a = box.size;
+    std::array<Eigen::Vector3d,8> corners;
+    for (unsigned i = 0; i < corners.size(); ++i)
+      corners[i] = center + rotation * Eigen::Vector3d((i&1 ? .5 : -.5)*a[0],(i&2 ? .5 : -.5)*a[1],
+                                                      (i&4 ? .5 : -.5)*a[2]);
+    Outline(draw,view,corners,color);
+    if (pick && click) {
+      const auto camera = view.Camera(center);
+      if (camera.z() < DrivingPerspective::Near) return;
+      const auto p = view.Screen(camera), mouse = ImGui::GetIO().MousePos;
+      const double distance = std::hypot(p.x-mouse.x,p.y-mouse.y);
+      if (distance < nearest) { nearest = distance; selected = box.id; }
+    }
+  };
+  if (reference) for (const auto& box : *reference) box_at(box,IM_COL32(227,237,248,175),false);
+  if (prediction) for (const auto& obj : prediction->objects)
+    if (object_class.empty() || obj.box.label == object_class)
+      box_at(obj.box,obj.box.id == selected ? IM_COL32(242,245,249,255) : CropColor,true);
+  if (comparison) for (const auto& obj : comparison->objects)
+    if (object_class.empty() || obj.box.label == object_class)
+      box_at(obj.box,IM_COL32(231,154,244,220),false);
+  if (cropped_) {
+    std::array<Eigen::Vector3d,8> corners;
+    for (unsigned i = 0; i < corners.size(); ++i)
+      corners[i] = {(i&1 ? crop_high_.x() : crop_low_.x()),(i&2 ? crop_high_.y() : crop_low_.y()),
+                    (i&4 ? ceiling_ : floor_)};
+    Outline(draw,view,corners,CropColor);
+  }
+  if (!source_) draw.AddText({low.x+10.f,low.y+9.f},TextColor,"No LiDAR scan loaded");
+  draw.PopClipRect();
+}
+}

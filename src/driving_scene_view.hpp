@@ -1,6 +1,7 @@
 #pragma once
 
 #include "perception/ego_path.hpp"
+#include "driving_orbit.hpp"
 
 namespace studio::render { struct Texture; }
 
@@ -19,7 +20,7 @@ public:
             const studio::render::Texture* camera_image);
 
 private:
-  float zoom_ = 1.f;
+  DrivingOrbit orbit_;
   bool show_path_ = true;
   std::optional<std::size_t> path_frame_;
   std::vector<EgoPathSample> path_;

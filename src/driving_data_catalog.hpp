@@ -9,6 +9,8 @@ namespace perception {
 inline constexpr double DrivingCameraSyncLimitMs = 75.;
 
 std::optional<double> DrivingCameraOffsetMs(const SessionFrame& frame, const SessionCamera& camera);
+bool HasDrivingCameraImage(const SessionCamera& camera);
+bool HasDrivingScan(const SessionFrame& frame);
 bool HasSynchronizedDrivingCamera(const SessionFrame& frame);
 
 struct DrivingSceneData {
@@ -21,7 +23,9 @@ struct DrivingSceneData {
   std::size_t paired_frames{}, synchronized_frames{}, images{}, scans{}, ego_poses{}, detector_ready{}, official_labels{}, local_labels{};
   std::map<std::string, std::size_t> class_frames;
   std::filesystem::path road_map;
-  double duration_seconds{};
+  std::optional<double> duration_seconds;
+  std::optional<std::uintmax_t> sensor_bytes;
+  bool Playable() const { return scans || images; }
 };
 
 struct DrivingDataCatalog {
@@ -32,6 +36,7 @@ struct DrivingDataCatalog {
 DrivingDataCatalog ReadDrivingDataCatalog(const std::filesystem::path& datasets,
                                           std::shared_ptr<const PreparedSession> active = {});
 std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const PreparedSession> session);
+std::filesystem::path PrepareLocalDrivingScans(const std::filesystem::path& datasets, const std::filesystem::path& input);
 void RegisterDrivingRecording(const std::filesystem::path& datasets, const std::filesystem::path& manifest);
 bool IsRegisteredDrivingRecording(const std::filesystem::path& datasets, const std::filesystem::path& manifest);
 void UnregisterDrivingRecording(const std::filesystem::path& datasets, const std::filesystem::path& manifest);

@@ -28,9 +28,9 @@ DecodedCameraFrame Decode(CameraRequest request)
 {
   DecodedCameraFrame result;
   result.scan = std::move(request.scan);
-  try {
+  if (!request.image.empty()) try {
     auto image = industrial::ReadImage(request.image,cv::IMREAD_COLOR | cv::IMREAD_IGNORE_ORIENTATION);
-    if (image.cols != request.size[0] || image.rows != request.size[1])
+    if (request.size[0] > 0 && request.size[1] > 0 && (image.cols != request.size[0] || image.rows != request.size[1]))
       throw std::runtime_error("Camera image does not match its calibrated dimensions.");
     const auto longest = std::max(image.cols,image.rows);
     const int limit = request.resolution == CameraImageResolution::Detail ? 2560 : 1400;
@@ -39,9 +39,13 @@ DecodedCameraFrame Decode(CameraRequest request)
       cv::resize(image,image,{},scale,scale,cv::INTER_AREA);
     }
     cv::cvtColor(image,result.rgba,cv::COLOR_BGR2RGBA);
+  } catch (const std::exception& error) {
+    result.error = error.what();
+  }
+  try {
     if (!result.scan && request.lidar)
       result.scan = std::make_shared<const std::vector<KittiPoint>>(LoadFramePoints(*request.lidar).points);
-    if (result.scan && request.geometry) {
+    if (result.scan && request.geometry && !result.rgba.empty()) {
       const auto& camera = *request.geometry;
       const bool mount = request.overlay == CameraPointOverlay::MountOnly && camera.camera_from_lidar_same_time;
       const auto& transform = mount ? *camera.camera_from_lidar_same_time : camera.camera_from_lidar;
@@ -49,7 +53,7 @@ DecodedCameraFrame Decode(CameraRequest request)
       if (mount) result.projection_shift = MeasurePointProjectionShift(*result.scan, camera, transform);
     }
   } catch (const std::exception& error) {
-    result.error = error.what();
+    if (result.error.empty()) result.error = error.what();
   }
   return result;
 }

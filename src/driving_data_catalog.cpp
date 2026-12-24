@@ -3,6 +3,9 @@
 #include "perception/runtime_paths.hpp"
 #include "session_labels.hpp"
 
+#include <lidar_viewer/data_io.hpp>
+#include <lidar_viewer/settings_io.hpp>
+
 #include <openssl/sha.h>
 #include <algorithm>
 #include <array>
@@ -70,6 +73,7 @@ void CountLabelClasses(DrivingSceneData& scene, const std::string& dataset, cons
 
 std::string DatasetTitle(const SessionFrame& frame)
 {
+  if (frame.dataset == "local-lidar") return "Local point clouds";
   if (frame.dataset == "argoverse2") return "Argoverse 2 Sensor";
   if (frame.dataset == "nuscenes") return "nuScenes";
   if (frame.dataset == "kitti-raw") return "KITTI Raw";
@@ -194,9 +198,19 @@ std::optional<double> DrivingCameraOffsetMs(const SessionFrame& frame, const Ses
   return double(*camera.timestamp_ns - *frame.timestamp_ns) * 1.e-6;
 }
 
+bool HasDrivingCameraImage(const SessionCamera& camera)
+{
+  return IsFile(camera.image);
+}
+
+bool HasDrivingScan(const SessionFrame& frame)
+{
+  return IsFile(frame.scan);
+}
+
 bool HasSynchronizedDrivingCamera(const SessionFrame& frame)
 {
-  return IsFile(frame.scan) && std::any_of(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
+  return HasDrivingScan(frame) && std::any_of(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
     const auto offset = DrivingCameraOffsetMs(frame, camera);
     return camera.geometry && offset && std::abs(*offset) <= DrivingCameraSyncLimitMs && IsFile(camera.image);
   });
@@ -209,6 +223,7 @@ std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const Prepar
   const auto source = ReadMetadata(base / "source.json");
   const auto labels = LocalSessionLabels(*session);
   std::vector<DrivingSceneData> results;
+  std::vector<std::set<fs::path>> assets;
   std::map<std::pair<std::string, std::string>, std::size_t> index;
   for (std::size_t at = 0; at < session->frames.size(); ++at) {
     const auto& frame = session->frames[at];
@@ -222,15 +237,24 @@ std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const Prepar
       scene.split = SceneSplit(frame, receipt, source);
       scene.road_map = FindRoadMap(*session, frame, receipt);
       results.push_back(std::move(scene));
+      assets.emplace_back();
     }
     auto& scene = results[group->second];
+    const auto count_asset = [&](const fs::path& path) {
+      if (path.empty() || !assets[group->second].insert(path.lexically_normal()).second) return;
+      std::error_code error;
+      const auto bytes = fs::file_size(path, error);
+      if (!error) scene.sensor_bytes = scene.sensor_bytes.value_or(0) + bytes;
+    };
+    count_asset(frame.scan);
+    for (const auto& camera : frame.cameras) count_asset(camera.image);
     scene.frames.push_back(at);
     const bool scan = IsFile(frame.scan);
     const auto views = std::count_if(frame.cameras.begin(), frame.cameras.end(), [](const auto& camera) {
       return camera.geometry && IsFile(camera.image);
     });
     scene.scans += scan;
-    scene.images += static_cast<std::size_t>(views);
+    scene.images += static_cast<std::size_t>(std::count_if(frame.cameras.begin(), frame.cameras.end(), HasDrivingCameraImage));
     scene.paired_frames += scan && views > 0;
     scene.ego_poses += frame.world_from_ego.has_value() && frame.world_from_lidar.has_value();
     scene.synchronized_frames += HasSynchronizedDrivingCamera(frame);
@@ -253,10 +277,21 @@ std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const Prepar
   }
   for (auto& scene : results) {
     const auto& first = session->frames[scene.frames.front()];
-    const auto& last = session->frames[scene.frames.back()];
-    if (first.timestamp_ns && last.timestamp_ns && first.timestamp_domain == last.timestamp_domain &&
-        *last.timestamp_ns >= *first.timestamp_ns)
-      scene.duration_seconds = static_cast<double>(*last.timestamp_ns - *first.timestamp_ns) * 1.e-9;
+    if (!first.timestamp_ns || first.timestamp_domain.empty()) continue;
+    auto earliest = *first.timestamp_ns;
+    auto latest = earliest;
+    bool common_clock = true;
+    for (const auto index : scene.frames) {
+      const auto& frame = session->frames[index];
+      if (!frame.timestamp_ns || frame.timestamp_domain != first.timestamp_domain) {
+        common_clock = false;
+        break;
+      }
+      earliest = std::min(earliest, *frame.timestamp_ns);
+      latest = std::max(latest, *frame.timestamp_ns);
+    }
+    if (common_clock)
+      scene.duration_seconds = static_cast<double>((static_cast<long double>(latest) - earliest) / 1.e9L);
   }
   return results;
 }
@@ -292,6 +327,38 @@ DrivingDataCatalog ReadDrivingDataCatalog(const fs::path& datasets, std::shared_
     return std::tie(a.dataset, a.split, a.title) < std::tie(b.dataset, b.split, b.title);
   });
   return catalog;
+}
+
+fs::path PrepareLocalDrivingScans(const fs::path& datasets, const fs::path& input)
+{
+  if (datasets.empty()) throw std::runtime_error("The datasets folder is unavailable.");
+  const auto source = fs::canonical(input);
+  const auto allowed = [](const fs::path& path) {
+    const auto extension = path.extension().u8string();
+    return extension == ".pcd" || extension == ".npy" || extension == ".bin";
+  };
+  if (fs::is_regular_file(source) && !allowed(source))
+    throw std::runtime_error("Choose a frames.jsonl recording, a PCD, NPY, or XYZI BIN scan.");
+  const auto frames = ResolveInputFrames(source);
+  std::string contents;
+  std::size_t index = 0;
+  for (const auto& frame : frames) {
+    if (frame.format != InputFormat::Pcd && frame.format != InputFormat::Numpy && frame.format != InputFormat::KittiXyzi)
+      throw std::runtime_error("Add PCD, NPY, or XYZI BIN scans here. Open packet captures or ROS bags with the full point cloud viewer.");
+    Json row{{"dataset", "local-lidar"}, {"scene", source.filename().u8string()},
+             {"frame", std::to_string(++index)}, {"lidar", fs::absolute(frame.path).u8string()}, {"cameras", Json::array()}};
+    if (frame.scan_timestamp_ns && *frame.scan_timestamp_ns > 0) {
+      row["timestamp_ns"] = *frame.scan_timestamp_ns;
+      row["timestamp_domain"] = "lidar_capture";
+    }
+    contents += row.dump() + '\n';
+  }
+  if (contents.empty()) throw std::runtime_error("No supported point cloud files were found.");
+  const auto directory = datasets / "local-point-clouds" / ReceiptPath(datasets, source).stem();
+  fs::create_directories(directory);
+  const auto manifest = directory / "frames.jsonl";
+  lidar_viewer::settings::AtomicWriteText(manifest, contents);
+  return manifest;
 }
 
 void RegisterDrivingRecording(const fs::path& datasets, const fs::path& manifest)

@@ -23,46 +23,8 @@ using Matrix = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
 constexpr ImU32 Caption = IM_COL32(171, 193, 207, 255);
 constexpr ImU32 Cyan = IM_COL32(86, 223, 207, 255);
 constexpr ImU32 Violet = IM_COL32(219, 155, 245, 245);
-constexpr double Near = .7;
-
-class Perspective {
-public:
-  Perspective(ImVec2 low, ImVec2 high, double zoom)
-      : eye(-10. * zoom, 0., 9. * zoom), center{(low.x + high.x) * .5f, low.y + (high.y - low.y) * .42f},
-        focal(std::min((high.y - low.y) * .94f, (high.x - low.x) * .87f)) {}
-
-  Vec Camera(const Vec& point) const
-  {
-    const auto delta = point - eye;
-    return {-delta.y(), up.dot(delta), forward.dot(delta)};
-  }
-
-  ImVec2 Screen(const Vec& camera) const
-  {
-    return {center.x + focal * float(camera.x() / camera.z()), center.y - focal * float(camera.y() / camera.z())};
-  }
-
-  void Line(ImDrawList& draw, const Vec& a, const Vec& b, ImU32 color, float weight = 1.f) const
-  {
-    auto p = Camera(a), q = Camera(b);
-    if (p.z() < Near && q.z() < Near) return;
-    if (p.z() < Near) p = Intersect(p, q);
-    if (q.z() < Near) q = Intersect(q, p);
-    draw.AddLine(Screen(p), Screen(q), color, weight);
-  }
-
-  static Vec Intersect(const Vec& a, const Vec& b)
-  {
-    return a + (b - a) * ((Near - a.z()) / (b.z() - a.z()));
-  }
-
-  const Vec eye;
-
-private:
-  const Vec forward = Vec(25., 0., -9.).normalized(), up = Vec(9., 0., 25.).normalized();
-  ImVec2 center;
-  float focal;
-};
+using Perspective = DrivingPerspective;
+constexpr double Near = Perspective::Near;
 
 ImU32 Shaded(ImU32 color, float light)
 {
@@ -121,7 +83,11 @@ struct Actor {
 
 std::optional<Actor> ToActor(const ReviewBox& box, const Matrix& ego, const DrivingObject* prediction)
 {
-  const Vec center = (ego * Eigen::Vector4d(box.center[0], box.center[1], box.center[2], 1.)).head<3>();
+  Vec center = (ego * Eigen::Vector4d(box.center[0], box.center[1], box.center[2], 1.)).head<3>();
+  if (prediction) {
+    center.x() = prediction->ego_xy[0];
+    center.y() = prediction->ego_xy[1];
+  }
   const Vec size = Eigen::Map<const Vec>(box.size.data());
   // Keep the local scene bounded even for very large dataset barriers.
   if (!center.allFinite() || !size.allFinite() || size.minCoeff() <= 0. || size.maxCoeff() > 35. ||
@@ -129,7 +95,7 @@ std::optional<Actor> ToActor(const ReviewBox& box, const Matrix& ego, const Driv
   const auto q = ReviewBoxOrientation(box);
   const Vec heading = ego.topLeftCorner<3, 3>() * (Eigen::Quaterniond(q[3], q[0], q[1], q[2]) * Vec::UnitX());
   const auto form = Shape(box.label);
-  return Actor{center, size, std::atan2(heading.y(), heading.x()), form,
+  return Actor{center, size, prediction ? prediction->heading : std::atan2(heading.y(), heading.x()), form,
                prediction && (prediction->coasting || prediction->interpolated || prediction->backfilled)
                   ? IM_COL32(104, 125, 147, 255) : ActorColor(form), &box, prediction};
 }
@@ -249,6 +215,8 @@ void Mesh(std::vector<Face>& faces, const Perspective& view, const Actor& actor,
     Prism(faces, view, ring(-1., .99, 1., -.01), ring(-.94, .88, .94, .085), Shaded(actor.color, 1.05f), index);
     Prism(faces, view, ring(-.69, .57, .79, .085), ring(-.52, .23, .71, .48),
           actor.box ? Shaded(actor.color, .96f) : IM_COL32(113, 245, 225, 255), index, glass);
+    FaceAt(faces, view, ring(.79, .86, .76, .09), IM_COL32(230, 239, 246, 255), index);
+    FaceAt(faces, view, ring(-.92, -.85, .76, .09), IM_COL32(210, 91, 96, 255), index);
     return;
   }
   if (actor.shape == Form::Van) {
@@ -464,6 +432,7 @@ const char* Evidence(const Actor& actor)
 
 void DrivingSceneView::Reset()
 {
+  orbit_.Reset();
   path_frame_.reset();
   path_.clear();
   selected_reference_.clear();
@@ -512,19 +481,24 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   ImGui::Checkbox("Recorded path", &show_path_);
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("The recorded ego trajectory for the next three seconds.");
-  if (zoom_ != 1.f) {
-    SameLineIfFits("Reset zoom");
-    if (ImGui::SmallButton("Reset zoom")) zoom_ = 1.f;
+  if (orbit_.Changed()) {
+    SameLineIfFits("Reset view");
+    if (ImGui::SmallButton("Reset view")) orbit_.Reset();
   }
 
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x <= 2.f || area.y <= 2.f) return;
-  ImGui::InvisibleButton("##DrivingScene3D", area);
+  ImGui::InvisibleButton("##DrivingScene3D", area, Perspective::Buttons);
   const bool hovered = ImGui::IsItemHovered();
   const auto& io = ImGui::GetIO();
-  if (hovered && io.MouseWheel != 0.f) zoom_ = std::clamp(zoom_ * std::pow(.88f, io.MouseWheel), .72f, 2.2f);
+  const auto drag = ImGui::GetMouseDragDelta(ImGuiMouseButton_Left);
+  const bool picked = hovered && ImGui::IsItemDeactivated() && ImGui::IsMouseReleased(ImGuiMouseButton_Left) &&
+                      !io.KeyShift && drag.x == 0.f && drag.y == 0.f;
   const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
-  const Perspective view(low, high, zoom_);
+  const auto distance = std::hypot(25.,9.);
+  const auto elevation = std::atan2(9.,25.);
+  orbit_.Update(hovered, ImGui::IsItemActive(), elevation, distance, Perspective::Focal(low,high));
+  const Perspective view(low, high, orbit_, Vec(15.,0.,0.), distance, elevation, .42f);
   auto& draw = *ImGui::GetWindowDrawList();
   draw.PushClipRect(low, high, true);
   draw.AddRectFilledMultiColor(low, high, IM_COL32(15, 26, 39, 255), IM_COL32(15, 26, 39, 255),
@@ -580,7 +554,7 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   if (comparison) for (const auto& object : comparison->objects)
     if (!object.surface_review) if (const auto actor = ToActor(object.box, transform, &object)) Outline(draw, view, *actor, Violet, 1.2f);
   if (road) RoadObjects(draw, view, *road, low, high, camera_image);
-  if (hovered && ImGui::IsMouseClicked(ImGuiMouseButton_Left)) {
+  if (picked) {
     if (under_cursor && under_cursor->box) {
       if (under_cursor->prediction) selected = under_cursor->box->id;
       else selected_reference_ = under_cursor->box->id;
@@ -594,6 +568,15 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   });
   if (active != actors.end()) {
     Outline(draw, view, *active, Cyan, 1.6f);
+    if (!active->prediction || !active->prediction->heading_uncertain) {
+      const Vec forward(std::cos(active->yaw), std::sin(active->yaw), 0.);
+      const Vec left(-forward.y(), forward.x(), 0.);
+      const Vec arrow_start = active->center + Vec(0., 0., active->size.z() * .60);
+      const Vec arrow_end = arrow_start + forward * (active->size.x() * .5 + .6);
+      view.Line(draw, arrow_start, arrow_end, Cyan, 2.f);
+      view.Line(draw, arrow_end, arrow_end - .38*forward + .18*left, Cyan, 2.f);
+      view.Line(draw, arrow_end, arrow_end - .38*forward - .18*left, Cyan, 2.f);
+    }
     char text[96];
     const auto range = active->center.head<2>().norm();
     std::snprintf(text, sizeof(text), "%s  ·  %.1f m", active->box->label.c_str(), range);
@@ -613,6 +596,10 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
                         cone.support);
     ImGui::EndTooltip();
   }
+  const char* controls = "Drag to rotate  ·  Right drag to pan  ·  Wheel to zoom";
+  const float controls_width = ImGui::CalcTextSize(controls).x;
+  if (controls_width + 24.f < area.x)
+    draw.AddText({high.x - controls_width - 12.f, low.y + 11.f}, Caption, controls);
   draw.PopClipRect();
 }
 }

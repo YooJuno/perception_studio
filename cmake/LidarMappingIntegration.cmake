@@ -1,8 +1,8 @@
 function(perception_lidar_mapping_entry_points source)
   perception_change(${source} "In Scan Viewer, open a recording with at least two scans."
-    "Open a recording with at least two scans in Point clouds.")
+    "Choose a recording with at least two overlapping LiDAR scans.")
   perception_change(${source} "Use the scan shown in Scan Viewer as the first scan."
-    "Use the scan shown in Point clouds as the first scan.")
+    "Use the current replay frame as the first scan.")
   perception_change(${source} [=[    if (ImGui::BeginTable("##Scan range",2,ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
       ImGui::TableNextColumn();
       ImGui::AlignTextToFramePadding();
@@ -155,22 +155,11 @@ function(perception_lidar_mapping_entry_points source)
     if (is_live || loading || input.scan_count < 2) {
       const auto* reason=loading ? "Wait for the recording to open." : is_live ? "Open a saved recording to run offline mapping." :
         "Open a saved recording with at least two LiDAR scans.";
-      ImGui::BeginDisabled();
-      ImGui::Button("Run mapping", {-1, 30*scale});
+      if (loading || is_live) ImGui::TextDisabled("%s",reason);
+      ImGui::BeginDisabled(loading);
+      if (ImGui::Button("Choose recording", {-1, 30*scale})) perception::OpenDrivingLibrary();
       ImGui::EndDisabled();
-      if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) ImGui::SetTooltip("%s",reason);
-      ImGui::SeparatorText("Odometry");
-      registration_methods(false,reason);
-      method("KISS-ICP",kiss_on,false,"kiss_icp",reason);
-      method("LOAM features",loam_on,false,nullptr,reason);
-      method("Continuous-time ICP",continuous_on,false,nullptr,reason);
-      ImGui::SeparatorText("LiDAR + IMU");
-      method("Elevator-LIO",elevator_on,false,"elevator_lio",reason);
-      method("ESKF-LIO",lio_on,false,"lio",reason);
-      method("RKO-LIO",rko_on,false,"rko_lio",reason);
-      if (ImGui::Button("Open Elevator-LIO recordings")) perception::OpenElevatorLioExamples();
-      ImGui::SeparatorText("LiDAR + wheel odometry");
-      method("Kinematic-ICP",kinematic_on,false,nullptr,reason);
+      if (ImGui::Button("LiDAR + IMU examples")) perception::OpenElevatorLioExamples();
       return;
     }]=])
   string(FIND "${${source}}" "    if (lio_ready || rko_ready) {" begin)
@@ -261,12 +250,17 @@ function(perception_lidar_mapping_entry_points source)
   perception_change(${source} "    ImGui::Spacing();\n${run_mapping}" "")
   set(odometry_controls "    ImGui::SeparatorText(\"Odometry\");\n    constexpr std::array method_traces")
   perception_change(${source} "${odometry_controls}"
-    "    const auto & first_scan=frames.at(input.first_index);\n${source_readiness}${lio_readiness}${run_mapping}${odometry_controls}")
+    "    const auto & first_scan=frames.at(input.first_index);\n${source_readiness}${lio_readiness}${run_mapping}    if (!ImGui::CollapsingHeader(\"Mapping methods and settings\")) { ImGui::EndDisabled(); return; }\n${odometry_controls}")
   perception_change(${source} [=[    constexpr std::array method_traces{"icp_method","gicp_method","ndt_method"};
     for (std::size_t i = 0; i < methods.size(); ++i) {
       if (i) ImGui::SameLine();
       ImGui::Checkbox(m::MethodName(m::kMethods[i]), &methods[i]);
       Trace(method_traces[i]);
     }]=] [=[    registration_methods(true,"Registers scans using the selected odometry method.");]=])
+  perception_change(${source} "methods{true, true, true}" "methods{false, true, false}")
+  perception_change(${source} [=[    if (ImGui::Button("Run mapping", {-1, 30*scale})) Start(frames,ground);]=]
+    [=[    if (ImGui::Button("Build map", {-1, 30*scale})) Start(frames,ground);]=])
+  perception_change(${source} "Run mapping to register scans for the 3D map and 2D occupancy grid."
+    "Build a map from the selected scans to inspect the trajectory and occupancy grid.")
   set(${source} "${${source}}" PARENT_SCOPE)
 endfunction()

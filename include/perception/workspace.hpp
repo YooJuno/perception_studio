@@ -15,7 +15,7 @@ struct ImGuiStyle;
 
 namespace perception {
 enum class Workspace { Vision, Lidar };
-enum class StudioView { Camera, CameraMapping, Models, Examples, PointClouds, Mapping, Samples };
+enum class StudioView { Camera, CameraMapping, Models, Examples, PointClouds, Mapping, Samples, Training };
 enum class SessionReview { Labels, DatasetTracks, SceneDetection, CameraLidar, Revisits };
 struct PreparedSession;
 struct PreparedVisionInput {
@@ -60,6 +60,7 @@ void EndWorkspacePage();
 bool DrawWorkspacePage(Workspace current, bool busy);
 void DrawWorkspacePageFallback();
 bool DrawLidarWorkspacePage(float header_bottom, bool busy, const std::function<void()>& draw_native_page);
+void OpenDrivingLibrary();
 void OpenLidarExamples();
 bool TakeLidarExamplesRequest();
 void OpenIndustrialWorkspace();
