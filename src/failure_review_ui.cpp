@@ -524,7 +524,7 @@ void DrawFailureReview(const fs::path& cache)
   if (loading.valid()) {
     ImGui::TextDisabled("Reading saved detector results…");
   } else if (list.queue.scenes == 0) {
-    ImGui::TextWrapped("Open a labeled nuScenes recording and run Sensor fault A/B from Scene → Review. "
+    ImGui::TextWrapped("Open a labeled nuScenes recording and run Sensor fault A/B from Scene → Labels & checks. "
                        "Open the failed frames from the comparison summary.");
     if (ImGui::Button("Choose recording")) OpenDrivingLibrary();
   } else if (list.queue.cases.empty() && list.queue.comparisons.empty()) {

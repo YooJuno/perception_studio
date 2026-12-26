@@ -1375,10 +1375,10 @@ void DrawReviewPanel(const fs::path& datasets)
       ImGui::EndDisabled();
     }
   }
-  if (ImGui::CollapsingHeader("Labels")) {
+  if (ImGui::CollapsingHeader("Auto-labeling")) {
     if (state.replay.Complete() || state.labels.valid()) {
       ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy());
-      if (ImGui::Button(state.labels.valid() ? "Preparing labels…" : "Auto labels")) {
+      if (ImGui::Button(state.labels.valid() ? "Preparing labels…" : "Open label candidates")) {
         state.playing = false;
         state.error.clear();
         state.labels = std::async(std::launch::async,
@@ -1391,7 +1391,7 @@ void DrawReviewPanel(const fs::path& datasets)
       DrawPedestrianLabelGaps(datasets);
     } else {
       if (CanAnalyzePerception(*state.scene) && !state.replay.Running() && !SettingUpModel()) {
-        if (ImGui::Button("Run analysis to create labels")) StartPerception();
+        if (ImGui::Button("Generate label candidates")) StartPerception();
       } else if (state.replay.Running()) ImGui::TextDisabled("Labels will be available when analysis finishes.");
     }
   }
@@ -1441,7 +1441,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
   }
   state.sensors.DrawLayoutControls(FrameAt(state.cursor));
   for (const auto& [panel, label] : {std::pair{PlaybackPanel::Analysis, "Analysis"},
-                                    {PlaybackPanel::Review, "Review"},
+                                    {PlaybackPanel::Review, "Labels & checks"},
                                     {PlaybackPanel::ViewOptions, "View options"}, {PlaybackPanel::Map, "Map"}}) {
     if (panel == PlaybackPanel::Map && scene.scans < 2) continue;
     if (panel == PlaybackPanel::Analysis && !scene.paired_frames) continue;
@@ -1459,6 +1459,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
       }
     }
     if (panel == PlaybackPanel::Map) ImGui::SetItemTooltip("Build a map from the LiDAR scans in this recording.");
+    if (panel == PlaybackPanel::Review) ImGui::SetItemTooltip("Open auto-labeling, dataset labels, and detection checks.");
     if (active) ImGui::PopStyleColor();
   }
   if (scene.paired_frames) {
