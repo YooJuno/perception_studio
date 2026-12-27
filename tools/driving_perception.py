@@ -611,7 +611,7 @@ def run(args, *, alter_cameras=None):
         weights = args.rf_detr_weights or weights_path(args.detector_config.parent)
         mask_model = RfDetrPedestrians(weights, threads=1)
         mask_recovery = PedestrianMaskRecovery()
-        mask_alignment = AlignmentMonitor()
+        mask_alignment = AlignmentMonitor(single_camera=True)
         appearance_settings = dict(method="hsv_histogram", motion_margin=PEDESTRIAN_MOTION_MARGIN,
                                    weight=PEDESTRIAN_APPEARANCE_WEIGHT, camera_score=PEDESTRIAN_CAMERA_SCORE,
                                    camera_iou=PEDESTRIAN_CAMERA_IOU)

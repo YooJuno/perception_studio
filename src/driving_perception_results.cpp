@@ -459,6 +459,7 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         item.horizontal = Number(entry, "horizontal_deg", -180., 180.);
         item.vertical = Number(entry, "vertical_deg", -180., 180.);
         item.iou = Number(entry, "iou", 0., 1.);
+        if (entry.contains("camera_shift_deg")) item.camera_shift = Number(entry, "camera_shift_deg", -180., 180.);
       }
       result.alignment.emplace(channel, item);
     }

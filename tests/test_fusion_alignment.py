@@ -54,6 +54,23 @@ class AlignmentTests(unittest.TestCase):
         self.assertEqual(report["channels"], 3)
         self.assertEqual(report["views"]["right"], {"scans": 0, "pairs": 0})
 
+    def test_single_camera_warning_needs_recent_horizontal_agreement(self):
+        monitor = AlignmentMonitor(single_camera=True)
+        shifted = [(1.8, .2, .6), (2., .3, .7)]
+        mixed = [(1.8, 1.7, .6), (2., 1.8, .7)]
+        for i in range(3):
+            report = monitor.update(i * 500_000_000, dict(front=shifted, rear=mixed))
+            self.assertFalse(report["review"])
+            self.assertEqual("camera_shift_deg" in report["views"]["front"], i == 2)
+            self.assertNotIn("camera_shift_deg", report["views"]["rear"])
+        self.assertAlmostEqual(report["views"]["front"]["camera_shift_deg"], 1.9)
+        missing = monitor.update(1_500_000_000, dict(front=[]))
+        self.assertNotIn("camera_shift_deg", missing["views"]["front"])
+        restored = monitor.update(2_000_000_000, dict(front=[(.1, .2, .8)]))
+        self.assertNotIn("camera_shift_deg", restored["views"]["front"])
+        reset = monitor.update(4_000_000_000, dict(front=shifted))
+        self.assertNotIn("camera_shift_deg", reset["views"]["front"])
+
     def test_rejected_camera_never_contributes_drift_evidence(self):
         channels = ("front", "left", "right")
         frames = [dict(timestamp_ns=i * 500_000_000, cameras=[camera(i*500_000_000, c) for c in channels])

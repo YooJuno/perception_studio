@@ -202,6 +202,7 @@ struct DrivingObject {
 struct DrivingCameraAlignment {
   std::size_t pairs{}, scans{};
   double horizontal{}, vertical{}, iou{};
+  std::optional<double> camera_shift;
 };
 
 struct DrivingPipelineTiming {

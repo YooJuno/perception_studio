@@ -19,6 +19,8 @@ CATEGORIES = ("car", "truck", "bus", "pedestrian")
 WINDOW = 5
 VEHICLE_ANCHORS = ("car", "truck", "bus")
 VEHICLE_ANCHOR_SCORE = .50
+LOCAL_PAIR_IOU = .45
+LOCAL_SHIFT_DEG = 1.4
 
 
 def camera_matches(camera, boxes, corners):
@@ -102,12 +104,32 @@ def compare_matches(nominal, altered, camera_log):
     return views
 
 
+def persistent_view_shift(groups, current):
+    """Flag a dominant horizontal offset in one camera with fresh corroboration."""
+    strong = [[row for row in group if row[2] >= LOCAL_PAIR_IOU] for group in groups]
+    strong = [group for group in strong if group]
+    latest = [row[0] for row in current if row[2] >= LOCAL_PAIR_IOU]
+    if len(strong) < 3 or sum(map(len, strong)) < 4 or not latest:
+        return None
+    centers = [median(row[0] for row in group) for group in strong]
+    vertical = median(median(abs(row[1]) for row in group) for group in strong)
+    shift = median(centers)
+    direction = 1 if shift > 0 else -1
+    margin = .8 * LOCAL_SHIFT_DEG
+    agreeing = sum(center * direction >= margin for center in centers)
+    if (abs(shift) >= LOCAL_SHIFT_DEG and vertical <= 1. and
+            agreeing >= max(3, len(centers) - 1) and median(latest) * direction >= margin):
+        return shift
+    return None
+
+
 class AlignmentMonitor:
     """Robust multi-view consensus over recent scans. Each camera has one vote."""
-    def __init__(self):
+    def __init__(self, *, single_camera=False):
         self.window = deque(maxlen=WINDOW)
         self.last = None
         self.streak = 0
+        self.single_camera = single_camera
 
     def update(self, stamp, pairs):
         if self.last is not None and not 0 < stamp - self.last <= 800_000_000:
@@ -129,6 +151,8 @@ class AlignmentMonitor:
                 summary.update(horizontal_deg=dx, vertical_deg=dy, iou=iou)
                 if len(groups) >= 2:
                     votes.append(dx)
+                if self.single_camera and (shift := persistent_view_shift(groups, pairs[channel])) is not None:
+                    summary["camera_shift_deg"] = shift
             views[channel] = summary
         enough = len(votes) >= 3 and len(self.window) == WINDOW
         shift = median(votes) if enough else None

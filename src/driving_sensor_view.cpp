@@ -664,6 +664,24 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       ImGui::EndCombo();
     }
     if (camera_gallery_) {
+      if (prediction) {
+        std::string cameras_to_check;
+        for (const auto& view : frame.cameras) {
+          const auto stats = prediction->alignment.find(view.channel);
+          if (stats == prediction->alignment.end() || !stats->second.camera_shift) continue;
+          if (!cameras_to_check.empty()) cameras_to_check += ", ";
+          cameras_to_check += CameraName(view);
+        }
+        if (!cameras_to_check.empty()) {
+          ImGui::PushStyleColor(ImGuiCol_Text, ImVec4{1.f, .72f, .37f, 1.f});
+          ImGui::TextWrapped("Check alignment · %s", cameras_to_check.c_str());
+          ImGui::PopStyleColor();
+          ImGui::SetItemTooltip("Select a camera to see the repeated shift between its LiDAR and image detections.");
+        } else if (prediction->review_alignment) {
+          ImGui::TextColored({1.f, .72f, .37f, 1.f}, "Check camera alignment");
+          ImGui::SetItemTooltip("Several cameras show a persistent horizontal shift. Inspect calibration and timing.");
+        }
+      }
       DrawCameraGallery(frame);
       return;
     }
@@ -713,9 +731,13 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
                             "The top view and object list always keep their current filters.");
     }
   }
-  if (controls && prediction && (details_ || prediction->review_alignment)) {
+  if (controls && prediction) {
     const auto alignment = prediction->alignment.find(camera.channel);
-    if (prediction->review_alignment) {
+    if (alignment != prediction->alignment.end() && alignment->second.camera_shift) {
+      ImGui::TextColored({1.f, .72f, .37f, 1.f}, "Check alignment · H %+.2f°", *alignment->second.camera_shift);
+      ImGui::SetItemTooltip("Recent vehicle detections in this camera show a persistent horizontal shift.\n"
+                            "Inspect both calibration and sensor timing.");
+    } else if (prediction->review_alignment) {
       ImGui::TextColored({1.f, .72f, .37f, 1.f}, "Check camera alignment");
       ImGui::SetItemTooltip("Several cameras show a persistent horizontal shift. Inspect calibration and timing.");
     }
