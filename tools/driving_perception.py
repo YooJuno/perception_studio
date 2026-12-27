@@ -542,7 +542,7 @@ class SceneTracker:
         return sorted(result, key=lambda box: (box["range_m"], int(box["id"])))
 
 
-def run(args):
+def run(args, *, alter_cameras=None):
     live = args.playback_permits is not None
     use_pedestrian_masks = args.camera_model == "rfdetr_causal"
     pedestrian_detail = args.camera_model == "detail_mini"
@@ -673,6 +673,8 @@ def run(args):
                 started = perf_counter()
                 prediction = pool.submit(lidar.infer, frame, revision)
                 available = frame["cameras"] if infer_camera else []
+                if alter_cameras is not None:
+                    available = alter_cameras(revision + args.playback_start, available)
                 detected = [result for result in pool.map(infer_image, available) if result is not None]
                 raw, lidar_hit = prediction.result()
                 provider = raw["provider"]

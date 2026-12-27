@@ -118,9 +118,10 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
       camera.empty() || !std::isfinite(yaw) || yaw == 0 || std::abs(yaw) > 15. || model.empty())
     throw std::runtime_error("Invalid sensor fault comparison settings.");
   const auto pipeline = report.value("pipeline", "");
-  const bool tracked = pipeline == "adaptive" || pipeline == "paired";
-  const auto delay = tracked ? Count(report.at("delay_ms")) : 0;
-  if ((!pipeline.empty() && !tracked) || (tracked && (delay == 0 || delay > 2000)))
+  const bool legacy_tracked = pipeline == "adaptive" || pipeline == "paired";
+  const bool tracked = legacy_tracked || pipeline == "driving_masks";
+  const auto delay = legacy_tracked ? Count(report.at("delay_ms")) : 0;
+  if ((!pipeline.empty() && !tracked) || (legacy_tracked && (delay == 0 || delay > 2000)))
     throw std::runtime_error("Invalid 3D replay configuration.");
   const auto& rows = report.at("cases");
   if (!rows.is_array()) throw std::runtime_error("Sensor fault cases must be a list.");
@@ -137,7 +138,7 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
         ((mode == "lidar_dropout" && report.value("lidar_dropout", false)) ||
          (mode == "ground_recovery" && report.value("ground_recovery", false)));
     const bool known_mode = mode == "dropout" || mode == "yaw" || optional_mode ||
-        (tracked && (mode == "normal" || mode == "delay"));
+        (legacy_tracked && (mode == "normal" || mode == "delay"));
     if (!known_mode ||
         !capture.timestamp_ns || !timestamp.is_number_integer() ||
         timestamp.get<std::int64_t>() != *capture.timestamp_ns)
@@ -277,17 +278,22 @@ FailureQueue ReadFailureQueue(const fs::path& cache)
   std::map<fs::path, std::shared_ptr<const PreparedSession>> sessions;
   std::map<fs::path, std::string> manifest_digests;
   std::set<std::pair<fs::path, std::string>> scenes;
-  std::set<std::pair<fs::path, std::string>> detector_scenes, compared_scenes;
+  std::set<std::pair<fs::path, std::string>> detector_scenes;
+  std::set<std::tuple<fs::path, std::string, bool>> compared_scenes;
   for (const auto& file : FindReports(cache)) {
     try {
       const auto bytes = ReadReport(file.path);
       const auto report = Json::parse(bytes);
       const auto type = report.value("type", "");
-      const bool sensor_fault = type == "NuScenesSensorFaultAB";
+      const bool driving_fault = type == "DrivingSensorFaultAB";
+      const bool sensor_fault = type == "NuScenesSensorFaultAB" || driving_fault;
       if (!sensor_fault && type != "NuScenesSceneDetection") continue;
       if (report.at("version") != 1) throw std::runtime_error("Unsupported review report version.");
+      if (driving_fault && report.at("pipeline") != "driving_masks")
+        throw std::runtime_error("Unsupported Scene fault comparison pipeline.");
       const auto manifest = fs::canonical(fs::u8path(report.at("manifest").get<std::string>()));
       const auto scene = report.at("scene").get<std::string>();
+      const auto dataset = driving_fault ? report.at("dataset").get<std::string>() : "nuscenes";
       const auto source = std::make_pair(manifest, scene);
       if (!sensor_fault && detector_scenes.count(source)) continue;
 
@@ -296,7 +302,7 @@ FailureQueue ReadFailureQueue(const fs::path& cache)
       FrameIndices frames;
       for (std::size_t frame = 0; frame < session->frames.size(); ++frame) {
         const auto& value = session->frames[frame];
-        if (value.scene == scene && value.dataset == "nuscenes") frames.emplace(value.token, frame);
+        if (value.scene == scene && value.dataset == dataset) frames.emplace(value.token, frame);
       }
       const auto expected = Count(sensor_fault ? report.at("frames") : report.at("labels").at("frames"));
       if (frames.empty() || frames.size() != expected)
@@ -324,7 +330,7 @@ FailureQueue ReadFailureQueue(const fs::path& cache)
             report.value("previous_sweep", false), has_trace("normal") && has_trace("yaw"), session, std::move(revision)};
         // Reports arrive newest first. A clean run with no cases also supersedes
         // the preceding run, without discarding any prior decisions.
-        comparison.latest = compared_scenes.insert(source).second;
+        comparison.latest = compared_scenes.emplace(manifest, scene, comparison.pipeline == "driving_masks").second;
         for (auto& item : cases) item.sensor_fault->comparison_index = queue.comparisons.size();
         queue.comparisons.push_back(std::move(comparison));
         queue.cases.insert(queue.cases.end(), std::make_move_iterator(cases.begin()), std::make_move_iterator(cases.end()));

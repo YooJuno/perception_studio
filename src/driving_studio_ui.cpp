@@ -72,6 +72,16 @@ struct DrivingLabelReview {
   std::optional<TrackDraftFocus> draft;
 };
 
+struct MaskFaultTest {
+  lidar_viewer::TrainingJob worker;
+  fs::path pending;
+  nlohmann::json report;
+  std::string error;
+  int frames = 4;
+  float yaw = 2.f;
+  bool all_cameras = true;
+};
+
 struct PedestrianLabelGapReview {
   fs::path run;
   std::future<std::vector<DrivingPedestrianLabelGap>> reading;
@@ -137,6 +147,8 @@ struct State {
   std::optional<FailureQueue> findings;
   std::optional<SceneFindingSelection> selected_finding;
   std::string findings_error;
+  MaskFaultTest mask_fault;
+  bool reveal_findings{}, sensor_fault_case{};
   PedestrianLabelGapReview pedestrian_labels;
   lidar_viewer::TrainingJob pedestrian_proposer;
   std::optional<PedestrianProposalJob> proposal_job;
@@ -309,6 +321,7 @@ void ClearDetectionCase()
   state.case_status.clear();
   state.sweep_reference.clear();
   state.sweep_baseline.reset();
+  state.sensor_fault_case = false;
   state.sensors.ClearDetectionFocus();
 }
 
@@ -978,10 +991,7 @@ void DrawComparisonControls(const fs::path& datasets)
   const auto first = std::find_if(state.completed_models.begin(), state.completed_models.end(), [](const auto& item) {
     return item.first != state.model;
   });
-  if (first == state.completed_models.end() && !state.comparison_model) {
-    ImGui::TextWrapped("Run a second model on this recording to overlay its results.");
-    return;
-  }
+  if (first == state.completed_models.end() && !state.comparison_model) return;
   ImGui::SetNextItemWidth(-FLT_MIN);
   const auto* name = state.comparison_model ? DrivingCameraModelLabel(*state.comparison_model) : "Overlay another model";
   ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
@@ -1326,6 +1336,37 @@ void PollDrivingLabels()
   }
 }
 
+void InspectMaskFault(const FailureCase& item, const SavedComparison& comparison, std::size_t position)
+{
+  if (comparison.session->manifest != state.scene->recording->manifest)
+    throw std::runtime_error("Open the calibration used for this comparison to view the model boxes.");
+  const auto& fault = *item.sensor_fault;
+  const auto& frame = FrameAt(position);
+  const auto index = state.scene->frames.at(position);
+  const auto inputs = item.run / "inference";
+  auto baseline = ReadDrivingFrameResult(inputs / "normal", frame, index, false);
+  auto changed = ReadDrivingFrameResult(inputs / fault.mode, frame, index, false);
+  if (!baseline || !changed) throw std::runtime_error("One of the sensor fault results is unavailable.");
+  std::string reference_id;
+  auto labels = ReadSceneReference(frame);
+  const ReviewBox* target = nullptr;
+  if (!fault.missed_objects.empty() && labels) {
+    reference_id = fault.missed_objects.front();
+    const auto label = std::find_if(labels->begin(), labels->end(), [&](const auto& box) { return box.id == reference_id; });
+    if (label != labels->end()) target = &*label;
+  }
+  const auto* camera = target ? ProjectedCamera(frame, *target, state.sensors.Channel()) : nullptr;
+  const auto channel = camera ? camera->channel : std::string(state.sensors.Channel());
+  SetPosition(position, channel);
+  state.checked_result = std::move(changed);
+  state.sweep_baseline = std::move(baseline);
+  state.sweep_reference = reference_id;
+  state.reference = std::move(labels);
+  state.reference_checked = true;
+  state.sensor_fault_case = true;
+  state.sensors.FocusDetectionCase({{}, reference_id});
+}
+
 void DrawSceneFindings(const fs::path& datasets)
 {
   if (datasets.empty()) return;
@@ -1347,6 +1388,12 @@ void DrawSceneFindings(const fs::path& datasets)
   if (!state.findings_error.empty()) ImGui::TextWrapped("%s", state.findings_error.c_str());
   if (!state.findings) return;
   const auto& active = *state.base_scene;
+  const auto& comparisons = state.findings->comparisons;
+  const bool mask_findings = state.model == DrivingCameraModel::PedestrianMasks &&
+    std::any_of(comparisons.begin(), comparisons.end(), [&](const auto& comparison) {
+      return comparison.latest && comparison.pipeline == "driving_masks" && comparison.scene == active.scene &&
+             comparison.session->manifest == state.scene->recording->manifest;
+    });
   std::map<std::string_view, std::size_t> positions;
   for (std::size_t i = 0; i < active.frames.size(); ++i)
     positions.emplace(active.recording->frames[active.frames[i]].token,i);
@@ -1355,7 +1402,10 @@ void DrawSceneFindings(const fs::path& datasets)
   for (const auto& item : state.findings->cases) {
     const auto& capture = item.session->frames.at(item.frame);
     if (capture.scene != active.scene || capture.dataset != FrameAt(state.cursor).dataset) continue;
-    if (item.sensor_fault && !state.findings->comparisons.at(item.sensor_fault->comparison_index).latest) continue;
+    const auto* comparison = item.sensor_fault ? &comparisons.at(item.sensor_fault->comparison_index) : nullptr;
+    if (comparison && !comparison->latest) continue;
+    if (mask_findings && (!comparison || comparison->pipeline != "driving_masks" ||
+                         comparison->session->manifest != state.scene->recording->manifest)) continue;
     const auto position = positions.find(capture.token);
     if (position != positions.end()) visible.emplace_back(&item,position->second);
   }
@@ -1387,9 +1437,15 @@ void DrawSceneFindings(const fs::path& datasets)
         state.playing = false;
         state.selected.clear();
         SetPosition(position);
-        if (item->sensor_fault && item->kind == FailureKind::Missed && !item->sensor_fault->missed_objects.empty()) {
-          state.show_reference = true;
-          state.sensors.FocusReference(item->sensor_fault->missed_objects.front());
+        if (item->sensor_fault) {
+          const auto& comparison = state.findings->comparisons.at(item->sensor_fault->comparison_index);
+          if (comparison.pipeline == "driving_masks") {
+            try { InspectMaskFault(*item, comparison, position); }
+            catch (const std::exception& error) { state.selected_finding->error = error.what(); }
+          } else if (item->kind == FailureKind::Missed && !item->sensor_fault->missed_objects.empty()) {
+            state.show_reference = true;
+            state.sensors.FocusReference(item->sensor_fault->missed_objects.front());
+          }
         }
       }
       ImGui::SetItemTooltip("Jump to frame %zu in this scene", position + 1);
@@ -1400,6 +1456,7 @@ void DrawSceneFindings(const fs::path& datasets)
       ImGui::TextUnformatted(mode == "dropout" ? "Camera dropout" : mode == "lidar_dropout" ? "LiDAR dropout" :
                              mode == "yaw" ? "Calibration yaw" : mode == "delay" ? "Camera delay" :
                              mode == "ground_recovery" ? "Ground recovery" : "Fusion");
+      ImGui::SetItemTooltip("%s", item->model.c_str());
       ImGui::PopID();
     }
     ImGui::EndTable();
@@ -1413,6 +1470,7 @@ void DrawSceneFindings(const fs::path& datasets)
   const auto [item, position] = *found;
   ImGui::SeparatorText("Selected finding");
   ImGui::TextWrapped("Frame %zu · %s", position + 1, FailureKindLabel(item->kind));
+  if (state.sensor_fault_case) ImGui::TextDisabled("Blue fault · Purple normal · Amber label");
   DrawFailureDetails(*item);
   DrawFailureReviewStatus(reviews, *item, selection.status, selection.error);
   if (!selection.error.empty()) ImGui::TextWrapped("%s", selection.error.c_str());
@@ -1854,8 +1912,122 @@ void DrawSweepReview(const fs::path& datasets)
   ImGui::EndTable();
 }
 
+void PollMaskFaultTest()
+{
+  auto& test = state.mask_fault;
+  test.worker.Poll();
+  if (test.pending.empty() || test.worker.Running()) return;
+  const auto report = std::exchange(test.pending, {});
+  try {
+    const auto code = test.worker.ExitCode().value_or(1);
+    if (code == 130) return;
+    if (code != 0) {
+      const auto log = test.worker.LogTail(1200);
+      throw std::runtime_error(log.empty() ? "The camera fault comparison did not finish." : log);
+    }
+    std::ifstream input(report);
+    auto result = nlohmann::json::parse(input);
+    if (result.at("type") != "DrivingSensorFaultAB" || result.at("version") != 1 ||
+        result.at("pipeline") != "driving_masks")
+      throw std::runtime_error("Unexpected camera fault comparison result.");
+    test.report = std::move(result);
+    state.findings.reset();
+    state.findings_error.clear();
+  } catch (const std::exception& error) {
+    test.error = error.what();
+  }
+}
+
+void DrawMaskFaultTest(const fs::path& datasets)
+{
+  auto& test = state.mask_fault;
+  const auto& scene = *state.scene;
+  const auto channel = std::string(state.sensors.Channel());
+  if (!ImGui::TreeNode("Sensor fault A/B")) return;
+  ImGui::BeginDisabled(test.worker.Running());
+  ImGui::BeginDisabled(channel.empty());
+  ImGui::Checkbox("All cameras", &test.all_cameras);
+  ImGui::EndDisabled();
+  const auto selected_channel = test.all_cameras || channel.empty() ? "all" : channel;
+  if (selected_channel != "all") ImGui::TextDisabled("Camera · %s", selected_channel.c_str());
+  ImGui::SetNextItemWidth(90.f);
+  ImGui::InputInt("Fault length (frames)", &test.frames, 0);
+  test.frames = std::clamp(test.frames, 1, static_cast<int>(scene.frames.size() - state.cursor));
+  ImGui::SetNextItemWidth(140.f);
+  ImGui::SliderFloat("Yaw (°)", &test.yaw, -15.f, 15.f, "%+.1f°", ImGuiSliderFlags_AlwaysClamp);
+  ImGui::TextDisabled("Fault frames %zu–%zu", state.cursor + 1, state.cursor + test.frames);
+  ImGui::BeginDisabled(datasets.empty() || test.yaw == 0.f || state.replay.Running() || SettingUpModel());
+  if (ImGui::Button("Run camera fault test")) {
+    try {
+      state.playing = false;
+      StopLiveInference();
+      const auto root = datasets.parent_path();
+      const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+      const auto job = root / "sensor-fault-ab" / (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+      fs::create_directories(job);
+      const auto report = job / "result" / "summary.json";
+      const auto script = ToolsDirectory() / "driving_mask_faults.py";
+      test.worker.StartCommand({PythonExecutable().u8string(), "-u", script.u8string(), scene.recording->manifest.u8string(),
+          "--scene", scene.scene, "--camera", selected_channel,
+          "--first-frame", std::to_string(state.cursor + 1), "--frame-count", std::to_string(test.frames),
+          "--yaw-deg", std::to_string(test.yaw), "--output", report.u8string(),
+          "--python-root", lidar_viewer::ProjectResourcePath("python").u8string(),
+          "--native-dir", lidar_viewer::ExecutablePath().parent_path().u8string(),
+          "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string(),
+          "--inference-cache", (root / "driving-inference").u8string()}, job / "run.log");
+      test.pending = report;
+      test.report = nullptr;
+      test.error.clear();
+    } catch (const std::exception& error) { test.error = error.what(); }
+  }
+  ImGui::EndDisabled();
+  ImGui::EndDisabled();
+  if (test.worker.Running()) {
+    const auto log = test.worker.LogTail(256);
+    const auto end = log.find_last_not_of("\r\n");
+    const auto newline = end == std::string::npos ? end : log.find_last_of("\r\n", end);
+    const auto start = newline == std::string::npos ? 0 : newline + 1;
+    const auto line = end == std::string::npos ? "Preparing comparison…" : log.substr(start, end - start + 1);
+    ImGui::TextWrapped("%s", line.c_str());
+    ImGui::BeginDisabled(test.worker.Stopping());
+    if (ImGui::SmallButton("Cancel fault test")) test.worker.Cancel();
+    ImGui::EndDisabled();
+  } else if (!test.error.empty()) {
+    ImGui::TextWrapped("%s", test.error.c_str());
+  } else if (!test.report.is_null() && test.report.at("scene") == scene.scene &&
+             test.report.at("manifest") == scene.recording->manifest.u8string()) {
+    const auto& totals = test.report.at("totals");
+    const auto first = test.report.at("first_frame").get<std::size_t>();
+    const auto last = first + test.report.at("frame_count").get<std::size_t>() - 1;
+    const auto& camera = test.report.at("camera").get_ref<const std::string&>();
+    ImGui::TextDisabled("Frames %zu–%zu · %s · %+.1f°", first, last, camera == "all" ? "All cameras" : camera.c_str(),
+                        test.report.at("yaw_deg").get<double>());
+    ImGui::SetItemTooltip("Current measurements within 30 m of the vehicle.");
+    if (ImGui::BeginTable("##MaskFaultMetrics", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchProp)) {
+      for (const auto& [title, weight] : {std::pair{"Input", 1.1f}, {"Misses", .9f}, {"False +", .9f}, {"ID changes", 1.2f}})
+        ImGui::TableSetupColumn(title, ImGuiTableColumnFlags_WidthStretch, weight);
+      ImGui::TableHeadersRow();
+      for (const auto& [key, label] : {std::pair{"normal", "Normal"}, {"dropout", "Dropout"}, {"yaw", "Yaw"}}) {
+        const auto& row = totals.at(key);
+        ImGui::TableNextRow();
+        ImGui::TableNextColumn();
+        ImGui::TextUnformatted(label);
+        for (const char* metric : {"missed", "false_positive", "id_switch"}) {
+          ImGui::TableNextColumn();
+          ImGui::Text("%zu", row.at(metric).get<std::size_t>());
+        }
+      }
+      ImGui::EndTable();
+    }
+    if (test.report.at("cases").empty()) ImGui::TextDisabled("No new failure cases.");
+    else if (ImGui::SmallButton("Open saved findings")) state.reveal_findings = true;
+  }
+  ImGui::TreePop();
+}
+
 void DrawReviewPanel(const fs::path& datasets)
 {
+  PollMaskFaultTest();
   const auto index = state.base_scene->frames.at(state.cursor);
   const auto& recording = state.base_scene->recording;
   if (ImGui::CollapsingHeader("Auto-labeling", ImGuiTreeNodeFlags_DefaultOpen)) {
@@ -1884,12 +2056,15 @@ void DrawReviewPanel(const fs::path& datasets)
     ImGui::SetItemTooltip("Show the dataset's reference boxes on this frame.");
     if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
   }
+  const bool reveal_findings = std::exchange(state.reveal_findings, false);
+  if (reveal_findings) ImGui::SetNextItemOpen(true);
   if (ImGui::CollapsingHeader("Detection failures")) {
     DrawDetectionChecks(datasets);
     if (ImGui::TreeNode("Pedestrian comparison")) {
       DrawSweepReview(datasets);
       ImGui::TreePop();
     }
+    if (reveal_findings) ImGui::SetNextItemOpen(true);
     if (ImGui::TreeNode("Saved findings")) {
       DrawSceneFindings(datasets);
       ImGui::TreePop();
@@ -1897,7 +2072,9 @@ void DrawReviewPanel(const fs::path& datasets)
   }
   if (ImGui::CollapsingHeader("Compare and test")) {
     DrawComparisonControls(datasets);
-    if (CanRunSensorFaultAB(*recording, index)) {
+    if (state.model == DrivingCameraModel::PedestrianMasks) {
+      if (state.scene->official_labels && CanAnalyzePerception(*state.scene)) DrawMaskFaultTest(datasets);
+    } else if (CanRunSensorFaultAB(*recording, index)) {
       ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
       if (ImGui::Button("Sensor fault A/B")) {
         state.playing = false;
@@ -2010,7 +2187,8 @@ void DrawPerceptionToolbar(const fs::path& datasets)
     ImGui::TextDisabled("Planning with Alpamayo…");
   }
   if (state.playback_panel == PlaybackPanel::Review && state.checked_result) {
-    const char* status = state.sweep_baseline ? "Pedestrian comparison" : state.checking_live ? "Checked live result" : "Checked saved result";
+    const char* status = state.sensor_fault_case ? "Sensor fault comparison" :
+                         state.sweep_baseline ? "Pedestrian comparison" : state.checking_live ? "Checked live result" : "Checked saved result";
     SameLineIfFits(status);
     ImGui::TextDisabled("%s", status);
   } else if (InspectingSavedAnalysis() && state.replay.Count() && !(state.live_active && state.live_result)) {

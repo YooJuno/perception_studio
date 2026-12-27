@@ -7,6 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from tools import sensor_fault_ab as ab
+from tools.driving_mask_faults import MeasuredReview, replay_fault
 
 
 CAMERA_TRANSFORM = [[0, -1, 0, 0], [0, 0, -1, 1.5], [1, 0, 0, 0], [0, 0, 0, 1]]
@@ -41,6 +42,31 @@ def recording(root):
 
 
 class SensorFaultABTests(unittest.TestCase):
+    def test_scene_camera_fault_applies_only_inside_window(self):
+        front = dict(camera_id="CAM_FRONT", T_camera_source=CAMERA_TRANSFORM, timestamp_ns=15)
+        back = dict(front, camera_id="CAM_BACK")
+        views = [front, back]
+        dropout = replay_fault("dropout", "CAM_FRONT", 2, 3, 2.)
+        yaw = replay_fault("yaw", "CAM_FRONT", 2, 3, 2.)
+        self.assertIs(dropout(1, views), views)
+        self.assertEqual(dropout(4, views), [back])
+        self.assertIs(yaw(5, views), views)
+        rotated, preserved = yaw(2, views)
+        self.assertEqual(rotated["timestamp_ns"], front["timestamp_ns"])
+        self.assertIs(preserved, back)
+        self.assertFalse(np.array_equal(rotated["T_camera_source"], front["T_camera_source"]))
+
+    def test_scene_comparison_keeps_id_regressions_after_fault_window(self):
+        tracker = MeasuredReview()
+        truth = [dict(id="pedestrian", kind="pedestrian", xy=[9., 0.])]
+        first = [dict(id=5, kind="pedestrian", xy=[9., 0.])]
+        later = [dict(id=15, kind="pedestrian", xy=[9., 0.])]
+        tracker.step(dict(frame="before"), first, truth)
+        missed = tracker.step(dict(frame="during"), [], truth)
+        after = tracker.step(dict(frame="after"), later, truth)
+        self.assertEqual(missed["missed"], {"pedestrian"})
+        self.assertEqual(after["id_switch"], {"pedestrian": "before"})
+
     def test_full_replay_compares_misses_and_post_dropout_id_change(self):
         with tempfile.TemporaryDirectory() as folder:
             root = Path(folder)

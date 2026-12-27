@@ -308,6 +308,19 @@ void CheckSensorFaultReports(const fs::path& root)
   false_detections["cases"][3]["false_detection_ids"].push_back("lidar-6");
   Write(report, false_detections.dump());
   Require(ReadFailureQueue(cache).skipped_reports == 1, "Accepted false detection IDs that do not match the result count.");
+  auto driving_fault = data;
+  driving_fault["type"] = "DrivingSensorFaultAB";
+  driving_fault["pipeline"] = "driving_masks";
+  driving_fault["dataset"] = "nuscenes";
+  driving_fault.erase("delay_ms");
+  driving_fault["cases"] = Json::array({
+      {{"frame", "old"}, {"timestamp_ns", 10}, {"mode", "yaw"}, {"kind", "false_positive"},
+       {"normal", 0}, {"fault", 1}, {"false_detection_ids", {"15"}}}});
+  Write(report, driving_fault.dump());
+  const auto driving = ReadFailureQueue(cache);
+  Require(driving.cases.size() == 1 && driving.comparisons[0].pipeline == "driving_masks" &&
+          driving.cases[0].sensor_fault && !driving.cases[0].sensor_fault->yaw_excluded,
+          "Expected causal Scene fault findings with the yaw-perturbed camera retained.");
   Write(report, data.dump());
   Write(manifest, content + "\n");
   const auto stale = ReadFailureQueue(cache);

@@ -153,7 +153,9 @@ CLI에서 위 명령의 `--scene "$scene"`을 `--suite docs/experiments/frustum-
 
 ### 녹화 기반 센서 장애 A/B와 실패 프레임 검수
 
-라벨이 있는 nuScenes 녹화를 열고 **Scene → Labels & checks → Compare and test → Sensor fault A/B**에서 카메라 프레임 누락, yaw 오차와 지연을 각각 비교한다. **View**에서 두 입력의 추적 박스를 겹쳐 볼 수 있다. **Open in Failure review**로 미검출·오검출·ID 변경·공백이 증가한 프레임과 직전 관측을 메인 화면에서 연다. **Tools**에서도 두 기능을 검색할 수 있다.
+**Fusion + RF-DETR pedestrian masks**를 선택하고 **Scene → Labels & checks → Compare and test → Sensor fault A/B**를 연다. 현재 프레임부터 시험할 길이와 yaw 각도를 지정한다. 같은 모델에서 정상 입력, 카메라 누락, yaw 오차를 적용해 현재 관측 박스의 미검출·오검출·ID 변경을 비교한다. 원시 센서 검출을 재사용하고 융합과 추적은 조건마다 다시 실행한다. 공식 라벨은 결과 채점에 사용한다. **Open saved findings**에서 사례를 열면 Scene에 정상 박스와 장애 입력 박스가 같이 표시된다.
+
+다른 모델의 nuScenes 센서 시험은 **Sensor fault A/B**에서 프레임 누락, yaw 오차와 지연을 비교한다. **View**에서 추적 박스를 겹쳐 보고 **Open in Failure review**에서 새 검출·추적 오류의 프레임을 연다.
 
 **Scene → Labels & checks → Auto-labeling**에서 **Generate label candidates**를 누른다. 분석이 끝나면 **Open label candidates**로 현재 스캔의 실측 박스를 ID별로 묶어 **Track review**에 연다. 원본 검출 점수와 지지 카메라를 보면서 박스를 수정·승인하고, **Export revision**으로 저장한다. 필요하면 실측 박스 사이의 누락 구간을 별도 후보로 제안할 수 있다. 같은 분석을 다시 열면 마지막 검수본이 이어진다. nuScenes의 **Export training bundle**은 승인한 3D 박스와 카메라별 투영, 원본 센서 파일을 하나의 학습 묶음에 저장한다.
 
