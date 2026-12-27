@@ -207,6 +207,9 @@ struct DrivingFrameResult {
   double previous_scan_ms{};
 };
 
+DrivingFrameResult ReadDrivingFrameResult(const std::filesystem::path& run, const SessionFrame& frame,
+                                         std::size_t index, bool live);
+
 inline constexpr char kPedestrianLabelGaps[] = "pedestrian-label-gaps.json";
 
 struct DrivingPedestrianLabelGap {

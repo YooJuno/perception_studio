@@ -3,12 +3,14 @@
 
 #include "perception/driving_ground.hpp"
 #include "perception/lidar_session.hpp"
+#include "perception/runtime_paths.hpp"
 #include "pinhole_camera.hpp"
 #include "session_labels.hpp"
 #include "review_camera_selection.hpp"
 
 #include <Eigen/Geometry>
 #include <imgui.h>
+#include <lidar_viewer/config.hpp>
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -342,6 +344,12 @@ void DrivingSensorView::Reset()
   camera_tiles_.clear();
   renderer_.reset();
   scan_.reset();
+  lidar_detector_.reset();
+  lidar_setup_.reset();
+  submitted_scan_.reset();
+  lidar_result_.reset();
+  lidar_detection_error_.clear();
+  lidar_selection_.clear();
   ground_scan_.reset();
   ground_.reset();
   projection_.clear();
@@ -369,6 +377,10 @@ void DrivingSensorView::Reset()
 void DrivingSensorView::Poll()
 {
   cloud_view_.Poll();
+  if (lidar_setup_ && lidar_detector_ && lidar_setup_->Progress().stage == lidar_viewer::DetectorSetupStage::Ready) {
+    lidar_setup_.reset();
+    lidar_detector_->Start(lidar_viewer::ProjectResourcePath("python"), "tiny");
+  }
   if (map_load_.valid() && map_load_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     try {
       auto map = map_load_.get();
@@ -1041,6 +1053,65 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   draw->PopClipRect();
 }
 
+const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& frame)
+{
+  if (!lidar_detector_ || !scan_ || !lidar_detector_->Status().ready) return nullptr;
+  using RowMajor = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
+  Eigen::Matrix4d detector = Eigen::Matrix4d::Identity();
+  if (frame.detector_from_lidar)
+    detector = Eigen::Map<const RowMajor>(frame.detector_from_lidar->data());
+  else if (ground_)
+    detector(2, 3) = -*ground_;
+  if (submitted_scan_ != scan_) {
+    submitted_scan_ = scan_;
+    lidar_result_.reset();
+    lidar_detection_error_.clear();
+    lidar_selection_.clear();
+    auto points = std::make_shared<std::vector<KittiPoint>>();
+    points->reserve(scan_->size());
+    for (const auto& p : *scan_) {
+      if (p.x == 0.f && p.y == 0.f && p.z == 0.f) continue;
+      const Eigen::Vector4d q = detector * Eigen::Vector4d(p.x, p.y, p.z, 1.);
+      if (q.allFinite()) points->push_back({float(q.x()), float(q.y()), float(q.z()), p.intensity});
+    }
+    lidar_detector_->Submit(++detection_revision_, std::move(points), .35f, 0.f);
+  }
+  const auto result = lidar_detector_->Poll();
+  if (result && result->revision == detection_revision_) {
+    lidar_detection_error_ = result->error;
+    if (!result->error.empty()) return nullptr;
+    const Eigen::Matrix4d lidar = detector.inverse();
+    const auto ego = EgoFromLidar(frame);
+    auto& batch = lidar_result_.emplace();
+    batch.lidar_points = scan_->size();
+    batch.processing_ms = result->processing_ms;
+    constexpr const char* classes[]{"car", "bus", "truck", "pedestrian", "bicycle"};
+    for (const auto& detection : result->detections) {
+      if (detection.class_id < 0 || static_cast<std::size_t>(detection.class_id) >= std::size(classes)) continue;
+      const auto& bounds = detection.oriented_bounds;
+      const Eigen::Vector4d center = lidar * Eigen::Vector4d(bounds.center.x, bounds.center.y, bounds.center.z, 1.);
+      const Eigen::Vector4d relative = ego * center;
+      const double yaw = std::atan2(bounds.axis_x.y, bounds.axis_x.x);
+      const Eigen::Quaterniond q(lidar.topLeftCorner<3, 3>() *
+        Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix());
+      auto& object = batch.objects.emplace_back();
+      object.box.id = "scan-" + std::to_string(batch.objects.size());
+      object.box.label = classes[detection.class_id];
+      object.box.center = {center.x(), center.y(), center.z()};
+      object.box.size = {2. * bounds.half_length, 2. * bounds.half_width, bounds.max_z - bounds.min_z};
+      object.box.source_rotation = {q.x(), q.y(), q.z(), q.w()};
+      object.box.yaw_deg = std::atan2(2. * (q.w()*q.z() + q.x()*q.y()),
+        1. - 2. * (q.y()*q.y() + q.z()*q.z())) * 180. / 3.141592653589793;
+      object.ego_xy = {relative.x(), relative.y()};
+      const Eigen::Vector3d direction = ego.topLeftCorner<3, 3>() * (q * Eigen::Vector3d::UnitX());
+      object.heading = std::atan2(direction.y(), direction.x());
+      object.distance = std::hypot(relative.x(), relative.y());
+      object.confidence = detection.confidence;
+    }
+  }
+  return lidar_result_ ? &*lidar_result_ : nullptr;
+}
+
 void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction,
                                 std::string& selected, const std::vector<ReviewBox>* reference,
                                 const DrivingFrameResult* comparison, const RoadObservation* road, double ground)
@@ -1070,8 +1141,13 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   }
   const auto ego = EgoFromLidar(frame);
   cloud_view_.UpdateSamples(scan_, ego);
+  cloud_view_.UpdateGround(ground);
+  const bool native = !prediction && lidar_detector_;
+  if (native) prediction = DetectLidar(frame);
+  auto& picked = native ? lidar_selection_ : selected;
   if (cloud_view_.Is3D()) {
-    cloud_view_.Draw3D(ego, range_, ground, prediction, reference, comparison, selected, object_class_);
+    cloud_view_.Draw3D(ego, range_, ground, prediction, reference, comparison, picked,
+                      native ? std::string_view{} : std::string_view(object_class_));
     return;
   }
   const auto area = ImGui::GetContentRegionAvail();
@@ -1262,13 +1338,13 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
     }
     double best = 14.0;
     for (const auto& object : prediction->objects) {
-      if (!object_class_.empty() && object.box.label != object_class_) continue;
+      if (!native && !object_class_.empty() && object.box.label != object_class_) continue;
       const auto& [x, y] = object.ego_xy;
       if (!visible(x, y)) continue;
       const auto p = screen(x, y);
       const auto distance = std::hypot(p.x - mouse.x, p.y - mouse.y);
-      if (click && distance < best) { selected = object.box.id; best = distance; }
-      const bool focused = object.box.id == selected;
+      if (click && distance < best) { picked = object.box.id; best = distance; }
+      const bool focused = object.box.id == picked;
       const auto color = focused && !object.surface_review ? Selected : EvidenceColor(object);
       for (std::size_t i = 1; i < object.trail.size(); ++i) {
         const auto& a = object.trail[i - 1];
@@ -1295,7 +1371,7 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
         const auto [vx, vy] = *object.velocity;
         draw->AddLine(p, screen(x + vx, y + vy), Selected, 2.f);
       }
-      if (focused) draw->AddText({p.x + 6, p.y - 10}, Selected, object.box.id.c_str());
+      if (focused) draw->AddText({p.x + 6, p.y - 10}, Selected, native ? object.box.label.c_str() : object.box.id.c_str());
     }
   }
   if (comparison) {
@@ -1727,9 +1803,13 @@ void DrivingSensorView::DrawLayoutControls(const SessionFrame& frame)
 {
   if (has_camera_ && has_lidar_) {
     const bool gallery = GalleryVisible(), rgb = CameraColorsVisible();
-    SameLineIfFits("Split view       ");
-    ImGui::SetNextItemWidth(145.f);
-    if (ImGui::Combo("##PanelLayout", &layout_, "Split view\0Camera only\0LiDAR only\0Scene 3D\0") &&
+    const auto padding = ImGui::GetStyle().FramePadding.x * 2.f;
+    const auto arrow = ImGui::GetFrameHeight();
+    const auto width = ImGui::CalcTextSize("Camera + LiDAR").x + padding + arrow + 4.f;
+    const auto remaining = ImGui::GetContentRegionAvail().x - (ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x);
+    if (remaining >= width + ImGui::GetStyle().ItemSpacing.x) ImGui::SameLine();
+    ImGui::SetNextItemWidth(std::min(width, ImGui::GetContentRegionAvail().x));
+    if (ImGui::Combo("##PanelLayout", &layout_, "Camera + LiDAR\0Camera only\0LiDAR only\0Scene 3D\0") &&
         (gallery != GalleryVisible() || rgb != CameraColorsVisible())) Select(frame);
     ImGui::SetItemTooltip("Change the view at the current frame. Scene 3D includes both sensor views.");
   }
@@ -1752,6 +1832,50 @@ void DrivingSensorView::DrawToolSidebar(const SessionFrame& frame, std::size_t i
     const bool was_rgb = cloud_view_.UsesCameraRgb();
     cloud_view_.DrawAppearance(has_camera_, Loading());
     if (!was_rgb && cloud_view_.UsesCameraRgb()) Select(frame);
+    ImGui::SeparatorText("Inspect");
+    cloud_view_.DrawInspection();
+    bool detection = bool(lidar_detector_);
+    if (ImGui::Checkbox("LiDAR-only detections", &detection)) {
+      submitted_scan_.reset();
+      lidar_result_.reset();
+      lidar_detection_error_.clear();
+      lidar_selection_.clear();
+      if (detection) {
+        lidar_detector_ = std::make_unique<lidar_viewer::LearnedDetector>();
+        lidar_detector_->Start(lidar_viewer::ProjectResourcePath("python"), "tiny");
+      } else {
+        lidar_setup_.reset();
+        lidar_detector_.reset();
+      }
+    }
+    ImGui::SetItemTooltip("Run CenterPoint Tiny on the current scan when this frame has no active analysis result.");
+    if (lidar_detector_) {
+      const auto status = lidar_detector_->Status();
+      if (!status.configured) {
+        const auto progress = lidar_setup_ ? lidar_setup_->Progress() : lidar_viewer::DetectorSetupProgress{};
+        if (progress.Active()) ImGui::TextWrapped("%s", progress.message.c_str());
+        else {
+          if (!progress.error.empty()) ImGui::TextWrapped("%s", progress.error.c_str());
+          if (ImGui::SmallButton("Install CenterPoint Tiny")) {
+            if (!lidar_setup_) lidar_setup_ = std::make_unique<lidar_viewer::DetectorSetup>(PythonExecutable());
+            lidar_setup_->Start(lidar_viewer::ProjectResourcePath("python"),
+                                lidar_viewer::ProjectResourcePath("tools/setup_detector.py"), "tiny");
+          }
+        }
+      } else if (!status.ready) ImGui::TextWrapped("%s", status.message.c_str());
+      else if (!lidar_detection_error_.empty()) ImGui::TextWrapped("%s", lidar_detection_error_.c_str());
+      else if (lidar_result_ && submitted_scan_ == scan_) {
+        ImGui::TextDisabled("%zu boxes · %.0f ms", lidar_result_->objects.size(), lidar_result_->processing_ms);
+        ImGui::SetItemTooltip("CenterPoint Tiny");
+      } else ImGui::TextDisabled("Waiting for current scan");
+      if (lidar_result_ && submitted_scan_ == scan_ && !lidar_selection_.empty()) {
+        const auto& objects = lidar_result_->objects;
+        const auto found = std::find_if(objects.begin(), objects.end(), [&](const auto& object) {
+          return object.box.id == lidar_selection_;
+        });
+        if (found != objects.end()) ImGui::Text("%s · score %.2f", found->box.label.c_str(), found->confidence);
+      }
+    }
     ImGui::SeparatorText("Crop");
     cloud_view_.DrawCropControls(frame, index, EgoFromLidar(frame), scan_, export_root);
   }
@@ -1797,7 +1921,7 @@ void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
 void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                               const std::filesystem::path& export_root, const RoadObservation* road, const SessionFrame* previous,
-                              const AlpamayoPlan* plan)
+                              const AlpamayoPlan* plan, bool sensors_only)
 {
   const auto& frame = session.frames.at(index);
   previous_frame_ = previous;
@@ -1835,7 +1959,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
       break;
     }
   }
-  if (tools_open_) {
+  if (tools_open_ && !sensors_only) {
     const auto room = ImGui::GetContentRegionAvail();
     const float sidebar = std::max(216.f, ImGui::GetFontSize() * 17.f);
     const bool beside = room.x >= sidebar + 480.f;
@@ -1875,6 +1999,15 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     }
     ImGui::EndChild();
   };
+  if (sensors_only) {
+    if (has_camera_ && has_lidar_) {
+      const auto room = ImGui::GetContentRegionAvail();
+      camera_pane(0.f, std::floor((room.y - ImGui::GetStyle().ItemSpacing.y) * .5f));
+      lidar_pane(0.f);
+    } else if (has_camera_) camera_pane(0.f, 0.f);
+    else if (has_lidar_) lidar_pane(0.f);
+    return;
+  }
   if (layout_ == CameraLayout) { camera_pane(0.f, 0.f); return; }
   if (layout_ == LidarLayout) { lidar_pane(0.f); return; }
 

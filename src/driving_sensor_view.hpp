@@ -1,5 +1,8 @@
 #pragma once
 
+#include <lidar_viewer/detector_setup.hpp>
+#include <lidar_viewer/learned_detector.hpp>
+
 #include "camera_frame_loader.hpp"
 #include "driving_alignment_landmarks.hpp"
 #include "driving_cloud_view.hpp"
@@ -29,7 +32,7 @@ public:
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const std::filesystem::path& export_root, const RoadObservation* road = nullptr,
-            const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr);
+            const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false);
   void SetSensors(bool camera, bool lidar);
   void DrawLayoutControls(const SessionFrame& frame);
   void DrawDetailControls();
@@ -74,6 +77,7 @@ private:
   void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                const RoadObservation* road, double ground);
+  const DrivingFrameResult* DetectLidar(const SessionFrame& frame);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;
@@ -100,6 +104,12 @@ private:
   PreviewScan scan_;
   PreviewScan ground_scan_;
   std::optional<double> ground_;
+  std::unique_ptr<lidar_viewer::LearnedDetector> lidar_detector_;
+  std::unique_ptr<lidar_viewer::DetectorSetup> lidar_setup_;
+  PreviewScan submitted_scan_;
+  std::uint64_t detection_revision_{};
+  std::optional<DrivingFrameResult> lidar_result_;
+  std::string lidar_detection_error_, lidar_selection_;
   std::vector<ProjectedPoint> projection_;
   std::optional<PointProjectionShift> projection_shift_;
   struct CalibrationSample {

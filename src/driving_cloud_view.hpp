@@ -14,6 +14,8 @@ public:
   void Poll();
   void DrawModes();
   void DrawAppearance(bool camera_rgb_available, bool loading);
+  void DrawInspection();
+  void UpdateGround(double ground);
   void DrawCropControls(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
                         const PreviewScan& scan, const std::filesystem::path& export_root);
   void UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego);
@@ -29,6 +31,7 @@ public:
 
 private:
   enum ColorMode { Uniform, Intensity, Height, CameraColor };
+  enum GroundMode { AllPoints, HighlightGround, OnlyGround, AboveGround };
   struct Sample {
     Eigen::Vector3d position;
     std::size_t index;
@@ -36,6 +39,8 @@ private:
   bool Contains(const Eigen::Vector3d& point) const;
   lidar_viewer::RoiSettings CropRegions() const;
   ImU32 PointColor(const Sample& sample) const;
+  void MarkPoint(ImDrawList& draw, const Sample& sample, ImVec2 pixel, bool picking,
+                 double depth, double& nearest, double& front, std::optional<std::size_t>& candidate) const;
   void SaveCrop(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
                 const std::filesystem::path& parent);
 
@@ -47,6 +52,18 @@ private:
   float point_size_{1.5f}, height_min_{-1.f}, height_max_{4.f};
   int color_mode_ = Uniform;
   bool matched_only_{};
+  int ground_mode_ = AllPoints;
+  bool inspect_points_{};
+  std::optional<std::size_t> inspected_;
+  struct GroundMask {
+    PreviewScan scan;
+    Eigen::Matrix4d ego;
+    double height{};
+    std::vector<unsigned char> ground;
+  };
+  std::future<GroundMask> ground_job_;
+  std::optional<GroundMask> ground_mask_;
+  std::string ground_error_;
   std::optional<std::pair<float, float>> intensity_range_;
   std::optional<CameraRgb> camera_colors_;
   PreviewScan source_;

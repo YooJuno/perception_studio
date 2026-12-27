@@ -40,7 +40,7 @@
 namespace perception {
 namespace {
 namespace fs = std::filesystem;
-enum class Tab { Library, Scene };
+enum class Tab { Recordings, Scene };
 enum class PlaybackPanel { Analysis, Review, ViewOptions, Map, Calibration, Evaluation };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
 enum class DataFilter { All, Reference, Pose, Map };
@@ -106,6 +106,14 @@ struct SceneFindingSelection {
   std::string error;
 };
 
+enum class DetectionCaseKind { All, FalsePositive, Missed, IdChange };
+
+struct DetectionCase {
+  std::size_t position;
+  DetectionCaseKind kind;
+  std::string label, reference, track, prior_track;
+};
+
 struct State {
   DrivingDataCatalog catalog;
   std::future<DrivingDataCatalog> scan;
@@ -131,6 +139,14 @@ struct State {
   lidar_viewer::TrainingJob acquisition;
   lidar_viewer::TrainingJob evaluator;
   lidar_viewer::TrainingJob event_finder;
+  lidar_viewer::TrainingJob detection_checks;
+  fs::path check_report, check_run, live_scene_manifest;
+  std::string live_scene_id, check_status, check_reference;
+  std::optional<std::vector<DetectionCase>> detection_cases;
+  int check_filter{};
+  bool checking_live{};
+  std::optional<std::size_t> selected_case;
+  std::optional<DrivingFrameResult> checked_result;
   lidar_viewer::TrainingJob alpamayo;
   fs::path alpamayo_output;
   std::optional<AlpamayoPlan> alpamayo_plan;
@@ -276,6 +292,9 @@ void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancin
   state.live_result.reset();
   state.reference.reset();
   state.reference_checked = false;
+  state.selected_case.reset();
+  state.checked_result.reset();
+  state.check_reference.clear();
   state.sensors.FocusReference();
   state.pedestrian_labels.selected.reset();
   state.pedestrian_labels.proposal.reset();
@@ -283,6 +302,18 @@ void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancin
   state.pedestrian_labels.proposal_status.clear();
   state.sensors.FocusPedestrianLabelGap();
   state.sensors.Select(FrameAt(cursor), camera);
+}
+
+void ClearDetectionChecks()
+{
+  state.detection_checks.Cancel();
+  state.check_report.clear();
+  state.check_run.clear();
+  state.check_status.clear();
+  state.check_reference.clear();
+  state.selected_case.reset();
+  state.checked_result.reset();
+  state.detection_cases.reset();
 }
 
 DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::optional<DrivingCalibrationProfile>& profile)
@@ -310,6 +341,8 @@ DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::o
 void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size_t position = 0)
 {
   StopLiveInference();
+  ClearDetectionChecks();
+  state.live_scene_manifest.clear();
   ClearAlpamayo();
   auto calibrated = scene;
   std::optional<DrivingCalibrationProfile> profile;
@@ -548,6 +581,12 @@ void DrawAddRecording(const fs::path& datasets)
     if (ImGui::MenuItem("Open recording or scan…")) state.picker.OpenFile(datasets);
     ImGui::SetItemTooltip("Add a frames.jsonl recording or a PCD, NPY, or XYZI BIN scan.");
     if (ImGui::MenuItem("Add point cloud folder…")) state.picker.OpenDirectory(datasets);
+    ImGui::Separator();
+    if (ImGui::MenuItem("Analyze video file…")) {
+      state.video_review = true;
+      state.open_tab = Tab::Recordings;
+    }
+    ImGui::SetItemTooltip("Analyze lanes, signals, and signs in a camera video.");
     ImGui::EndPopup();
   }
 }
@@ -645,9 +684,6 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     SameLineIfFits("Add recording");
   }
   DrawAddRecording(datasets);
-  SameLineIfFits("Analyze video");
-  if (ImGui::Button("Analyze video")) state.video_review = true;
-  ImGui::SetItemTooltip("Open an MP4 or other camera video to review lanes, signals and signs.");
   SameLineIfFits("Public datasets");
   DrawPublicDatasets(datasets);
   SameLineIfFits("Refresh");
@@ -709,27 +745,26 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
       state.sensor_filter = SensorFilter::All;
     }
   }
-  if (!count && !state.scan.valid()) ImGui::TextUnformatted(state.catalog.scenes.empty() ? "No recordings in the library yet." : "No recordings match the filters.");
-  if (!state.catalog.problems.empty() && ImGui::TreeNode("Library messages")) {
+  if (!count && !state.scan.valid()) ImGui::TextUnformatted(state.catalog.scenes.empty() ? "No recordings added yet." : "No recordings match the filters.");
+  if (!state.catalog.problems.empty() && ImGui::TreeNode("Recording messages")) {
     for (const auto& problem : state.catalog.problems) ImGui::TextWrapped("%s", problem.c_str());
     ImGui::TreePop();
   }
-  const bool wide = ImGui::GetContentRegionAvail().x >= 930;
-  if (!ImGui::BeginTable("##RecordingList", wide ? 10 : 6, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
-                        ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchSame)) return;
+  const bool wide = ImGui::GetContentRegionAvail().x >= 850.f;
+  const auto padding = ImGui::GetStyle().CellPadding;
+  ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(padding.x, std::max(padding.y, ImGui::GetFontSize() * .4f)));
+  if (!ImGui::BeginTable("##RecordingList", wide ? 6 : 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY |
+                        ImGuiTableFlags_BordersInnerH | ImGuiTableFlags_SizingStretchSame)) {
+    ImGui::PopStyleVar();
+    return;
+  }
   ImGui::TableSetupScrollFreeze(0, 1);
   ImGui::TableSetupColumn("Scene", ImGuiTableColumnFlags_WidthStretch, 2.f);
   ImGui::TableSetupColumn("Dataset", ImGuiTableColumnFlags_WidthStretch, 1.35f);
-  ImGui::TableSetupColumn("Split", ImGuiTableColumnFlags_WidthStretch, 1.03f);
   ImGui::TableSetupColumn("Sensors", ImGuiTableColumnFlags_WidthStretch, 1.15f);
-  if (wide) ImGui::TableSetupColumn("Paired frames", ImGuiTableColumnFlags_WidthStretch, .92f);
   ImGui::TableSetupColumn("Duration", ImGuiTableColumnFlags_WidthStretch, .78f);
   ImGui::TableSetupColumn("Local size", ImGuiTableColumnFlags_WidthStretch, .85f);
-  if (wide) {
-    ImGui::TableSetupColumn("3D labels", ImGuiTableColumnFlags_WidthStretch, .9f);
-    ImGui::TableSetupColumn("Ego poses", ImGuiTableColumnFlags_WidthStretch, .75f);
-    ImGui::TableSetupColumn("Map", ImGuiTableColumnFlags_WidthStretch, .7f);
-  }
+  if (wide) ImGui::TableSetupColumn("3D labels", ImGuiTableColumnFlags_WidthStretch, .9f);
   ImGui::TableHeadersRow();
   for (std::size_t i = 0; i < state.catalog.scenes.size(); ++i) {
     const auto& scene = state.catalog.scenes[i];
@@ -742,32 +777,28 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
           scene.scene == state.base_scene->scene, ImGuiSelectableFlags_SpanAllColumns)) UseScene(scene, datasets);
     ImGui::EndDisabled();
     if (ImGui::BeginItemTooltip()) {
-      ImGui::TextUnformatted(scene.scene.c_str());
-      ImGui::Text("%zu camera images  ·  %zu LiDAR scans", scene.images, scene.scans);
+      ImGui::Text("%s · %s", scene.dataset.c_str(), scene.split.c_str());
+      ImGui::Text("%zu frames · %zu camera images · %zu LiDAR scans", scene.frames.size(), scene.images, scene.scans);
       if (scene.images && scene.scans)
-        ImGui::Text("%zu / %zu paired · %zu synchronized", scene.paired_frames, scene.frames.size(), scene.synchronized_frames);
+        ImGui::Text("%zu paired · %zu synchronized", scene.paired_frames, scene.synchronized_frames);
       ImGui::Text("%zu reference frames  ·  %zu local annotation frames", scene.official_labels, scene.local_labels);
+      if (scene.ego_poses) ImGui::Text("%zu ego poses", scene.ego_poses);
+      if (!scene.road_map.empty()) ImGui::TextUnformatted("HD map available");
       for (const auto& [category, frames] : scene.class_frames) ImGui::Text("%s  ·  %zu labeled frames", category.c_str(), frames);
       ImGui::TextWrapped("%s", scene.recording->manifest.u8string().c_str());
       ImGui::EndTooltip();
     }
     if (ImGui::BeginPopupContextItem("##RecordingActions")) {
       if (ImGui::MenuItem("Copy recording path")) ImGui::SetClipboardText(scene.recording->manifest.u8string().c_str());
-      if (IsRegisteredDrivingRecording(datasets, scene.recording->manifest) && ImGui::MenuItem("Remove from library")) {
+      if (IsRegisteredDrivingRecording(datasets, scene.recording->manifest) && ImGui::MenuItem("Remove from recordings")) {
         UnregisterDrivingRecording(datasets, scene.recording->manifest);
         Refresh(datasets, active);
       }
       ImGui::EndPopup();
     }
     ImGui::TableNextColumn(); ImGui::TextUnformatted(scene.dataset.c_str());
-    ImGui::TableNextColumn(); ImGui::TextUnformatted(scene.split.c_str());
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(scene.images && scene.scans ? "Camera + LiDAR" : scene.scans ? "LiDAR" : scene.images ? "Camera" : "—");
-    if (wide) {
-      ImGui::TableNextColumn();
-      if (scene.images && scene.scans) ImGui::Text("%zu / %zu", scene.paired_frames, scene.frames.size());
-      else ImGui::TextDisabled("—");
-    }
     ImGui::TableNextColumn(); DrawRecordingDuration(scene);
     ImGui::TableNextColumn(); DrawRecordingSize(scene);
     if (wide) {
@@ -775,12 +806,11 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
       if (scene.official_labels) ImGui::Text("%zu official", scene.official_labels);
       else if (scene.local_labels) ImGui::Text("%zu local", scene.local_labels);
       else ImGui::TextDisabled("—");
-      ImGui::TableNextColumn(); ImGui::Text("%zu", scene.ego_poses);
-      ImGui::TableNextColumn(); ImGui::TextUnformatted(scene.road_map.empty() ? "—" : "Available");
     }
     ImGui::PopID();
   }
   ImGui::EndTable();
+  ImGui::PopStyleVar();
 }
 
 bool CanAnalyzePerception(const DrivingSceneData& scene)
@@ -832,6 +862,9 @@ void TogglePlayback(bool can_analyze)
   if (state.live_active && !state.live.Running() && !state.live.HasFrame(state.scene->frames.at(state.cursor)))
     StopLiveInference();
   if (state.playback_panel == PlaybackPanel::Review) state.playback_panel.reset();
+  state.selected_case.reset();
+  state.checked_result.reset();
+  state.check_reference.clear();
   state.show_reference = false;
   state.selected.clear();
   state.playing = true;
@@ -859,6 +892,8 @@ void UpdatePlayback(const fs::path& datasets)
       if (state.live.Running() || SettingUpModel()) return;
       if (!ModelInstalled(state.model)) { SetUpModel(state.model, ModelSetupGoal::Live); return; }
       state.live.StartLive(*state.scene, datasets.parent_path() / "live-perception", state.model, state.cursor);
+      state.live_scene_manifest = state.scene->recording->manifest;
+      state.live_scene_id = state.scene->scene;
       state.live_active = true;
       state.error.clear();
     }
@@ -1256,7 +1291,6 @@ void DrawSceneFindings(const fs::path& datasets)
       state.selected_finding.reset();
     } catch (const std::exception& error) { state.findings_error = error.what(); }
   }
-  ImGui::SeparatorText("Saved findings");
   if (ImGui::SmallButton("Refresh findings") || (!state.findings && state.findings_error.empty() && !state.findings_request.valid())) {
     if (!state.findings_request.valid()) {
       state.findings_error.clear();
@@ -1347,35 +1381,128 @@ void OpenSceneTool(PlaybackPanel tool)
   state.playback_panel = tool;
 }
 
+void PollDetectionChecks()
+{
+  state.detection_checks.Poll();
+  if (state.check_report.empty() || state.detection_checks.Running()) return;
+  const auto report = std::exchange(state.check_report, {});
+  try {
+    if (state.detection_checks.ExitCode() != 0) {
+      const auto log = state.detection_checks.LogTail(2048);
+      const auto message = log.rfind("Detection failures: ");
+      throw std::runtime_error(message == std::string::npos ? "Detection check failed. See the run log."
+                                                            : log.substr(message + 20));
+    }
+    std::ifstream file(report);
+    const auto payload = nlohmann::json::parse(file);
+    const auto count = payload.at("checked_frames").get<std::size_t>();
+    const auto& frames = state.scene->frames;
+    std::vector<DetectionCase> cases;
+    for (const auto& value : payload.at("cases")) {
+      const auto index = value.at("frame_index").get<std::size_t>();
+      const auto position = std::lower_bound(frames.begin(), frames.end(), index);
+      if (position == frames.end() || *position != index) continue;
+      const auto kind = value.at("kind").get<std::string>();
+      const auto type = kind == "false_positive" ? DetectionCaseKind::FalsePositive
+                       : kind == "missed" ? DetectionCaseKind::Missed : DetectionCaseKind::IdChange;
+      cases.push_back({std::size_t(position - frames.begin()), type, value.at("class").get<std::string>(),
+                       value.value("reference_id", ""), value.value("track_id", ""), value.value("prior_id", "")});
+    }
+    state.check_status = count ? std::to_string(count) + " labeled frames checked · 30 m"
+                               : "The available results have no matching labeled frames.";
+    state.detection_cases = std::move(cases);
+  } catch (const std::exception& error) { state.check_status = error.what(); }
+}
+
+const DrivingPerceptionRun* DetectionCheckSource()
+{
+  if (state.live_scene_manifest == state.scene->recording->manifest && state.live_scene_id == state.scene->scene &&
+      state.live.Count()) return &state.live;
+  if (state.replay.Count()) return &state.replay;
+  return nullptr;
+}
+
+void DrawDetectionChecks(const fs::path& datasets)
+{
+  const auto source = DetectionCheckSource();
+  if (state.base_scene->official_labels) {
+    ImGui::BeginDisabled(!source || state.detection_checks.Running() || datasets.empty());
+    if (ImGui::Button("Find detection failures")) {
+      const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+      const auto folder = datasets.parent_path() / "detection-checks" /
+        (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+      fs::create_directories(folder);
+      state.check_run = source->Directory();
+      state.detection_cases.reset();
+      state.selected_case.reset();
+      state.checked_result.reset();
+      state.check_reference.clear();
+      state.checking_live = source == &state.live;
+      state.check_status = state.checking_live ? "Checking live results…" : "Checking saved analysis…";
+      const auto output = folder / "cases.json";
+      state.detection_checks.StartCommand({PythonExecutable().u8string(), "-u",
+        (ToolsDirectory() / "driving_detection_failures.py").u8string(), state.scene->recording->manifest.u8string(),
+        "--reference-manifest", state.base_scene->recording->manifest.u8string(), "--scene", state.scene->scene,
+        "--run", state.check_run.u8string(), "--output", output.u8string()}, folder / "run.log");
+      state.check_report = output;
+    }
+    ImGui::SetItemTooltip("Check available model results against official 3D annotations within 30 m.");
+    ImGui::EndDisabled();
+    if (!source && !state.detection_cases) ImGui::TextWrapped("Play or analyze the recording first.");
+  } else ImGui::TextWrapped("This recording needs official 3D labels to check detection failures.");
+  if (!state.check_status.empty()) ImGui::TextWrapped("%s", state.check_status.c_str());
+  if (!state.detection_cases) return;
+  constexpr const char* labels[]{"All failures", "False positives", "Missed", "ID changes"};
+  ImGui::SetNextItemWidth(-1.f);
+  ImGui::Combo("##DetectionCaseFilter", &state.check_filter, labels, IM_ARRAYSIZE(labels));
+  const auto& frames = state.scene->frames;
+  const auto& cases = *state.detection_cases;
+  std::vector<std::size_t> visible;
+  visible.reserve(cases.size());
+  for (std::size_t i = 0; i < cases.size(); ++i)
+    if (!state.check_filter || state.check_filter == static_cast<int>(cases[i].kind)) visible.push_back(i);
+  if (visible.empty()) { ImGui::TextDisabled("No cases for this filter."); return; }
+  ImGui::TextDisabled("%zu cases", visible.size());
+  const float height = ImGui::GetTextLineHeightWithSpacing() * 10.f;
+  if (!ImGui::BeginTable("##DetectionCases", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, height})) return;
+  ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 44.f);
+  ImGui::TableSetupColumn("Failure");
+  ImGui::TableSetupColumn("Class");
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableHeadersRow();
+  ImGuiListClipper clipper;
+  clipper.Begin(static_cast<int>(visible.size()));
+  while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
+    const auto number = visible[row];
+    const auto& [position, type, label, reference, track, prior] = cases[number];
+    ImGui::PushID(static_cast<int>(number));
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    const auto frame_label = std::to_string(position + 1);
+    if (ImGui::Selectable(frame_label.c_str(), state.selected_case == number, ImGuiSelectableFlags_SpanAllColumns)) {
+      state.playing = false;
+      SetPosition(position);
+      state.checked_result = ReadDrivingFrameResult(state.check_run, FrameAt(position), frames[position], state.checking_live);
+      state.selected_case = number;
+      state.check_reference = reference;
+      state.selected = track;
+      if (state.selected.empty() && !state.check_reference.empty()) state.sensors.FocusReference(state.check_reference);
+    }
+    if (type == DetectionCaseKind::IdChange) ImGui::SetItemTooltip("Track %s → %s", prior.c_str(), track.c_str());
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(labels[static_cast<int>(type)]);
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(label.c_str());
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+}
+
 void DrawReviewPanel(const fs::path& datasets)
 {
   const auto index = state.base_scene->frames.at(state.cursor);
   const auto& recording = state.base_scene->recording;
-  if (state.scene->official_labels && ImGui::CollapsingHeader("Dataset labels")) {
-    ImGui::Checkbox("Official 3D labels", &state.show_reference);
-    ImGui::SetItemTooltip("Show the dataset's reference boxes on this frame.");
-    if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
-  }
-  DrawSceneFindings(datasets);
-  if (ImGui::CollapsingHeader("Compare and test")) {
-    if (state.base_scene->official_labels && ImGui::SmallButton("Compare models")) OpenSceneTool(PlaybackPanel::Evaluation);
-    DrawComparisonControls(datasets);
-    if (CanRunSensorFaultAB(*recording, index)) {
-      ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
-      if (ImGui::Button("Sensor fault A/B")) {
-        state.playing = false;
-        const auto preset = state.model == DrivingCameraModel::DetailMini ? SensorFaultPreset::Detail :
-                            state.model == DrivingCameraModel::TwoSweepMini ? SensorFaultPreset::TwoSweep :
-                            state.model == DrivingCameraModel::OfflineMini ? SensorFaultPreset::MiniOffline :
-                            state.model == DrivingCameraModel::VehicleMini ? SensorFaultPreset::MiniVehicle :
-                            SensorFaultPreset::Auto;
-        OpenSensorFaultAB(recording, index, preset);
-      }
-      ImGui::SetItemTooltip("Replay dropout, calibration yaw and latency using the original nuScenes calibration.");
-      ImGui::EndDisabled();
-    }
-  }
-  if (ImGui::CollapsingHeader("Auto-labeling")) {
+  if (ImGui::CollapsingHeader("Auto-labeling", ImGuiTreeNodeFlags_DefaultOpen)) {
     if (state.replay.Complete() || state.labels.valid()) {
       ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy());
       if (ImGui::Button(state.labels.valid() ? "Preparing labels…" : "Open label candidates")) {
@@ -1396,6 +1523,35 @@ void DrawReviewPanel(const fs::path& datasets)
     }
   }
 
+  if (state.scene->official_labels && ImGui::CollapsingHeader("Dataset labels")) {
+    ImGui::Checkbox("Official 3D labels", &state.show_reference);
+    ImGui::SetItemTooltip("Show the dataset's reference boxes on this frame.");
+    if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
+  }
+  if (ImGui::CollapsingHeader("Detection failures")) {
+    DrawDetectionChecks(datasets);
+    if (ImGui::TreeNode("Saved findings")) {
+      DrawSceneFindings(datasets);
+      ImGui::TreePop();
+    }
+  }
+  if (ImGui::CollapsingHeader("Compare and test")) {
+    DrawComparisonControls(datasets);
+    if (CanRunSensorFaultAB(*recording, index)) {
+      ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
+      if (ImGui::Button("Sensor fault A/B")) {
+        state.playing = false;
+        const auto preset = state.model == DrivingCameraModel::DetailMini ? SensorFaultPreset::Detail :
+                            state.model == DrivingCameraModel::TwoSweepMini ? SensorFaultPreset::TwoSweep :
+                            state.model == DrivingCameraModel::OfflineMini ? SensorFaultPreset::MiniOffline :
+                            state.model == DrivingCameraModel::VehicleMini ? SensorFaultPreset::MiniVehicle :
+                            SensorFaultPreset::Auto;
+        OpenSensorFaultAB(recording, index, preset);
+      }
+      ImGui::SetItemTooltip("Replay dropout, calibration yaw and latency using the original nuScenes calibration.");
+      ImGui::EndDisabled();
+    }
+  }
   if (std::exchange(state.reveal_road_review, false)) ImGui::SetNextItemOpen(true);
   if (ImGui::CollapsingHeader("Road observations")) {
     if (const auto next = state.road.DrawReview(*state.scene, state.cursor, state.sensors.Channel(), state.sensors.Details())) {
@@ -1408,7 +1564,6 @@ void DrawReviewPanel(const fs::path& datasets)
 
 void DrawViewOptions()
 {
-  ImGui::SeparatorText("Display");
   if (state.scene->paired_frames) state.sensors.DrawDetailControls();
   if (state.scene->paired_frames) state.road.DrawOverlays(state.sensors.Channel());
   if (const auto& profile = state.calibration.Active())
@@ -1417,13 +1572,45 @@ void DrawViewOptions()
 
 const char* ActiveSceneToolLabel()
 {
-  if (state.playback_panel == PlaybackPanel::Map) return "Map";
+  if (state.playback_panel == PlaybackPanel::Map) return "Mapping";
   if (state.playback_panel == PlaybackPanel::Calibration) return "Calibration";
   if (state.playback_panel == PlaybackPanel::Evaluation) return "Evaluation";
   return nullptr;
 }
 
-void DrawAlpamayo(const fs::path& datasets);
+void StartAlpamayo(const fs::path& datasets);
+
+void DrawSceneTools(const fs::path& datasets)
+{
+  const auto& scene = *state.scene;
+  if (!scene.paired_frames && !scene.scans) return;
+  SameLineIfFits("Scene tools");
+  if (ImGui::Button("Scene tools")) ImGui::OpenPopup("##SceneTools");
+  const ImVec2 anchor{ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 3.f};
+  ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing);
+  if (!ImGui::BeginPopup("##SceneTools")) return;
+  const bool displaying = state.playback_panel == PlaybackPanel::ViewOptions;
+  if (ImGui::MenuItem("View options", nullptr, displaying)) {
+    if (displaying) state.playback_panel.reset();
+    else state.playback_panel = PlaybackPanel::ViewOptions;
+  }
+  if (scene.paired_frames || scene.scans >= 2) ImGui::Separator();
+  if (scene.paired_frames && ImGui::MenuItem("Calibration", nullptr, state.playback_panel == PlaybackPanel::Calibration))
+    OpenSceneTool(PlaybackPanel::Calibration);
+  if (scene.scans >= 2 && ImGui::MenuItem("Mapping", nullptr, state.playback_panel == PlaybackPanel::Map))
+    OpenSceneTool(PlaybackPanel::Map);
+  if (scene.paired_frames && ImGui::MenuItem("Evaluation", nullptr, state.playback_panel == PlaybackPanel::Evaluation))
+    OpenSceneTool(PlaybackPanel::Evaluation);
+  if (state.sensors.IsScene3D() && scene.images) {
+    ImGui::Separator();
+    const bool pose = HasCaptureEgoPose(FrameAt(state.cursor));
+    if (ImGui::MenuItem("Plan with Alpamayo", nullptr, false, pose && !state.alpamayo.Running()))
+      StartAlpamayo(datasets);
+    if (!pose && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("Alpamayo needs a synchronized ego pose at this frame.");
+  }
+  ImGui::EndPopup();
+}
 
 void DrawPerceptionToolbar(const fs::path& datasets)
 {
@@ -1432,54 +1619,43 @@ void DrawPerceptionToolbar(const fs::path& datasets)
   ImGui::TextUnformatted(scene.title.c_str());
   ImGui::SetItemTooltip("%s · %s", scene.dataset.c_str(), scene.split.c_str());
   if (const auto* tool = ActiveSceneToolLabel()) {
-    SameLineIfFits("Back to scene");
-    if (ImGui::Button("Back to scene")) state.playback_panel.reset();
     SameLineIfFits(tool);
     ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted(tool);
-    return;
-  }
-  state.sensors.DrawLayoutControls(FrameAt(state.cursor));
-  for (const auto& [panel, label] : {std::pair{PlaybackPanel::Analysis, "Analysis"},
-                                    {PlaybackPanel::Review, "Labels & checks"},
-                                    {PlaybackPanel::ViewOptions, "View options"}, {PlaybackPanel::Map, "Map"}}) {
-    if (panel == PlaybackPanel::Map && scene.scans < 2) continue;
-    if (panel == PlaybackPanel::Analysis && !scene.paired_frames) continue;
-    if (panel == PlaybackPanel::ViewOptions && !scene.paired_frames && !scene.scans) continue;
-    if (panel == PlaybackPanel::Review && !scene.paired_frames && !scene.official_labels) continue;
-    const bool active = panel == state.playback_panel;
-    SameLineIfFits(label);
-    if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-    if (ImGui::Button(label)) {
-      if (active) state.playback_panel.reset();
-      else if (panel == PlaybackPanel::Map) OpenSceneTool(panel);
-      else {
-        if (panel == PlaybackPanel::Review) state.playing = false;
-        state.playback_panel = panel;
+    ImGui::TextDisabled("%s", tool);
+    SameLineIfFits("Close tool");
+    if (ImGui::Button("Close tool")) state.playback_panel.reset();
+  } else {
+    state.sensors.DrawLayoutControls(FrameAt(state.cursor));
+    for (const auto& [panel, label] : {std::pair{PlaybackPanel::Analysis, "Analysis"},
+                                      {PlaybackPanel::Review, "Labels & checks"}}) {
+      if (!scene.paired_frames && (panel == PlaybackPanel::Analysis || !scene.official_labels)) continue;
+      const bool active = panel == state.playback_panel;
+      SameLineIfFits(label);
+      if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+      if (ImGui::Button(label)) {
+        if (active) state.playback_panel.reset();
+        else {
+          if (panel == PlaybackPanel::Review) state.playing = false;
+          state.playback_panel = panel;
+        }
       }
-    }
-    if (panel == PlaybackPanel::Map) ImGui::SetItemTooltip("Build a map from the LiDAR scans in this recording.");
-    if (panel == PlaybackPanel::Review) ImGui::SetItemTooltip("Open auto-labeling, dataset labels, and detection checks.");
-    if (active) ImGui::PopStyleColor();
-  }
-  if (scene.paired_frames) {
-    SameLineIfFits("Scene tools");
-    if (ImGui::Button("Scene tools")) ImGui::OpenPopup("##SceneTools");
-    const ImVec2 anchor{ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 3.f};
-    ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing);
-    if (ImGui::BeginPopup("##SceneTools")) {
-      if (ImGui::MenuItem("Calibration")) OpenSceneTool(PlaybackPanel::Calibration);
-      ImGui::SetItemTooltip("Inspect and adjust camera–LiDAR alignment for this recording.");
-      if (ImGui::MenuItem("Evaluation")) OpenSceneTool(PlaybackPanel::Evaluation);
-      ImGui::SetItemTooltip("Compare model results and inspect driving events for this recording.");
-      ImGui::EndPopup();
+      if (panel == PlaybackPanel::Review) ImGui::SetItemTooltip("Open auto-labeling, dataset labels, and detection checks.");
+      if (active) ImGui::PopStyleColor();
     }
   }
-  DrawAlpamayo(datasets);
-  if (InspectingSavedAnalysis() && state.replay.Count()) {
+  DrawSceneTools(datasets);
+  if (state.alpamayo.Running() && !state.alpamayo.Stopping()) {
+    SameLineIfFits("Planning with Alpamayo…");
+    ImGui::TextDisabled("Planning with Alpamayo…");
+  }
+  if (state.playback_panel == PlaybackPanel::Review && state.checked_result) {
+    const char* status = state.checking_live ? "Checked live result" : "Checked saved result";
+    SameLineIfFits(status);
+    ImGui::TextDisabled("%s", status);
+  } else if (InspectingSavedAnalysis() && state.replay.Count() && !(state.live_active && state.live_result)) {
     SameLineIfFits("Saved analysis");
     ImGui::TextDisabled("Saved analysis");
-  } else if (state.live_active && state.playback_panel != PlaybackPanel::Review) {
+  } else if (state.live_active) {
     const char* status = state.live.Running() ? "Running inference…" : "Live inference stopped";
     if (state.live_result) {
       status = !state.live_result->camera_views_skipped ? "Live inference" :
@@ -1499,9 +1675,8 @@ void DrawPerceptionToolbar(const fs::path& datasets)
   }
 }
 
-void DrawAlpamayo(const fs::path& datasets)
+void PollAlpamayo()
 {
-  if (!state.sensors.IsScene3D() || !state.scene->images) return;
   auto& job = state.alpamayo;
   job.Poll();
   if (!state.alpamayo_output.empty() && !job.Running()) {
@@ -1519,58 +1694,54 @@ void DrawAlpamayo(const fs::path& datasets)
     }
     state.alpamayo_output.clear();
   }
-  const bool pose = HasCaptureEgoPose(FrameAt(state.cursor));
-  const char* button = job.Running() ? "Planning with Alpamayo…" : "Plan with Alpamayo";
-  SameLineIfFits(button);
-  ImGui::BeginDisabled(job.Running() || !pose);
-  const bool start = ImGui::Button(button);
-  ImGui::EndDisabled();
-  if (pose) ImGui::SetItemTooltip("Plan from the cameras and ego poses through the current frame.");
-  else if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("Alpamayo needs a synchronized ego pose at this frame.");
-  if (start) {
-    state.playing = false;
-    state.alpamayo_plan.reset();
-    state.alpamayo_status.clear();
-    try {
-      const auto index = state.scene->frames.at(state.cursor);
-      const auto input = PrepareAlpamayoInput(*state.base_scene->recording, index);
-      const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-      const auto directory = datasets.parent_path() / "alpamayo" /
-                             (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
-      fs::create_directories(directory);
-      const auto request = directory / "request.json";
-      const auto output = directory / "result.json";
-      lidar_viewer::settings::AtomicWriteText(request, input.dump() + "\n");
+}
+
+void StartAlpamayo(const fs::path& datasets)
+{
+  state.playing = false;
+  if (ActiveSceneToolLabel()) state.playback_panel.reset();
+  state.alpamayo_plan.reset();
+  state.alpamayo_status.clear();
+  try {
+    const auto index = state.scene->frames.at(state.cursor);
+    const auto input = PrepareAlpamayoInput(*state.base_scene->recording, index);
+    const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+    const auto directory = datasets.parent_path() / "alpamayo" /
+                           (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+    fs::create_directories(directory);
+    const auto request = directory / "request.json";
+    const auto output = directory / "result.json";
+    lidar_viewer::settings::AtomicWriteText(request, input.dump() + "\n");
 #ifdef _WIN32
-      const auto* configured = _wgetenv(L"PERCEPTION_ALPAMAYO_PYTHON");
+    const auto* configured = _wgetenv(L"PERCEPTION_ALPAMAYO_PYTHON");
 #else
-      const auto* configured = std::getenv("PERCEPTION_ALPAMAYO_PYTHON");
+    const auto* configured = std::getenv("PERCEPTION_ALPAMAYO_PYTHON");
 #endif
-      const auto python = configured && *configured ? fs::path(configured) : PythonExecutable();
-      job.StartCommand({python.u8string(), "-u", (ToolsDirectory() / "alpamayo_plan.py").u8string(),
-                        request.u8string(), output.u8string()}, directory / "run.log");
-      state.alpamayo_output = output;
-    } catch (const std::exception& error) {
-      state.alpamayo_status = error.what();
-    }
+    const auto python = configured && *configured ? fs::path(configured) : PythonExecutable();
+    state.alpamayo.StartCommand({python.u8string(), "-u", (ToolsDirectory() / "alpamayo_plan.py").u8string(),
+                                request.u8string(), output.u8string()}, directory / "run.log");
+    state.alpamayo_output = output;
+  } catch (const std::exception& error) {
+    state.alpamayo_status = error.what();
   }
 }
 
-void DrawPerceptionCanvas(const fs::path& datasets)
+void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
 {
   const auto& scene = *state.scene;
   const auto index = scene.frames.at(state.cursor);
   if (state.sensors.IsScene3D() && !state.alpamayo_status.empty())
     ImGui::TextWrapped("%s", state.alpamayo_status.c_str());
   const bool reviewing = state.playback_panel == PlaybackPanel::Review;
-  const bool saved = InspectingSavedAnalysis();
-  if (saved) ReadSavedAnalysisResults();
-  else if (!reviewing && state.live_active && !state.live_result && state.live.HasFrame(index))
+  const bool checked = reviewing && state.checked_result.has_value();
+  if (!checked && state.live_active && !state.live_result && state.live.HasFrame(index))
     state.live_result = state.live.Frame(FrameAt(state.cursor), index);
-  const auto* prediction = reviewing ? (saved && state.result ? &*state.result : nullptr)
-                                     : (state.live_result ? &*state.live_result : nullptr);
-  const bool use_reference = reviewing && state.show_reference;
+  const bool saved = !checked && !state.live_result && InspectingSavedAnalysis();
+  if (saved) ReadSavedAnalysisResults();
+  const auto* prediction = checked ? &*state.checked_result
+                         : state.live_result ? &*state.live_result
+                         : saved && state.result ? &*state.result : nullptr;
+  const bool use_reference = reviewing && (state.show_reference || (checked && !state.check_reference.empty()));
   if (scene.official_labels && use_reference && !state.reference_checked) {
     state.reference_checked = true;
     const auto labels = LocalSessionLabels(*state.base_scene->recording);
@@ -1585,13 +1756,20 @@ void DrawPerceptionCanvas(const fs::path& datasets)
     (saved || state.playback_panel == PlaybackPanel::Review || state.playback_panel == PlaybackPanel::Analysis ||
      state.playback_panel == PlaybackPanel::ViewOptions);
   if (road_review) state.road.UpdateFrame(scene, state.cursor, state.sensors.Channel());
+  std::vector<ReviewBox> case_reference;
+  const auto* reference = use_reference && state.reference ? &*state.reference : nullptr;
+  if (reference && checked && !state.show_reference) {
+    std::copy_if(reference->begin(), reference->end(), std::back_inserter(case_reference),
+                 [](const auto& box) { return box.id == state.check_reference; });
+    reference = &case_reference;
+  }
   state.sensors.Draw(*scene.recording, index, prediction,
-                     state.selected, use_reference && state.reference ? &*state.reference : nullptr,
+                     state.selected, reference,
                      saved && state.comparison_result ? &*state.comparison_result : nullptr,
                      datasets.empty() ? fs::path{} : datasets.parent_path() / "point-cloud-crops",
                      road_review ? state.road.Layer() : nullptr,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
-                     state.alpamayo_plan ? &*state.alpamayo_plan : nullptr);
+                     state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only);
   if (const auto pick = state.sensors.TakeRoadPick()) {
     state.playing = false;
     state.road.Pick(pick);
@@ -1633,11 +1811,28 @@ void DrawPerceptionBody(const fs::path& datasets)
     DrawPerceptionCanvas(datasets);
     return;
   }
-  switch (*state.playback_panel) {
-    case PlaybackPanel::Map: DrawSceneMap(); return;
-    case PlaybackPanel::Calibration: DrawCalibration(datasets); return;
-    case PlaybackPanel::Evaluation: DrawEvaluation(datasets); return;
+  struct EndChild { ~EndChild() { ImGui::EndChild(); } };
+  const auto area = ImGui::GetContentRegionAvail();
+  if (ActiveSceneToolLabel()) {
+    const bool beside = area.x >= 900.f;
+    const float width = std::clamp(area.x * .29f, 270.f, 425.f);
+    {
+      const auto size = beside ? ImVec2{width, 0.f} : ImVec2{0.f, std::min(310.f, area.y * .46f)};
+      const bool visible = ImGui::BeginChild("##ToolSensorContext", size);
+      EndChild end;
+      if (visible) DrawPerceptionCanvas(datasets, true);
+    }
+    if (beside) ImGui::SameLine();
+    const bool visible = ImGui::BeginChild("##SceneToolBody", {0.f, 0.f}, ImGuiChildFlags_Borders);
+    EndChild end;
+    if (!visible) return;
+    switch (*state.playback_panel) {
+    case PlaybackPanel::Map: DrawSceneMap(); break;
+    case PlaybackPanel::Calibration: DrawCalibration(datasets); break;
+    case PlaybackPanel::Evaluation: DrawEvaluation(datasets); break;
     default: break;
+    }
+    return;
   }
   const auto draw_panel = [&] {
     switch (*state.playback_panel) {
@@ -1647,8 +1842,6 @@ void DrawPerceptionBody(const fs::path& datasets)
       default: break;
     }
   };
-  struct EndChild { ~EndChild() { ImGui::EndChild(); } };
-  const auto area = ImGui::GetContentRegionAvail();
   const float panel_width = std::clamp(area.x * .27f, 315.f, 390.f);
   const float view_width = area.x - panel_width - ImGui::GetStyle().ItemSpacing.x;
   if (view_width >= 800.f) {
@@ -1755,8 +1948,9 @@ void DrawTrackStrip(const DrivingTrackHistory& track, int frames)
 void DrawPlaybackTransport()
 {
   const auto& scene = *state.scene;
+  const bool can_play = !ActiveSceneToolLabel();
   if (scene.frames.size() == 1) {
-    if (CanRunLiveInference(scene) && state.analyze_on_play) {
+    if (can_play && CanRunLiveInference(scene) && state.analyze_on_play) {
       if (PrimaryAction(state.playing ? "Pause" : "Infer frame")) TogglePlayback(true);
       return;
     }
@@ -1767,11 +1961,13 @@ void DrawPlaybackTransport()
   const bool available = CanRunLiveInference(scene);
   const bool keyboard = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                         !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive();
-  if (PrimaryAction(state.playing ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
-    TogglePlayback(available);
-  ImGui::SetItemTooltip(available && state.analyze_on_play ? "Play the recorded sensors with fresh inference (Space)" :
-                                                          "Play the recorded sensors (Space)");
-  SameLineIfFits("Prev");
+  if (can_play) {
+    if (PrimaryAction(state.playing ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
+      TogglePlayback(available);
+    ImGui::SetItemTooltip(available && state.analyze_on_play ? "Play the recorded sensors with fresh inference (Space)" :
+                                                            "Play the recorded sensors (Space)");
+    SameLineIfFits("Prev");
+  }
   ImGui::BeginDisabled(state.cursor == 0);
   if (ImGui::Button("Prev") || (state.cursor > 0 && keyboard && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) {
     SetPosition(state.cursor - 1); state.playing = false;
@@ -1784,13 +1980,15 @@ void DrawPlaybackTransport()
     SetPosition(state.cursor + 1); state.playing = false;
   }
   ImGui::EndDisabled();
-  SameLineIfFits("Playback speed");
-  ImGui::SetNextItemWidth(70.f);
-  if (ImGui::BeginCombo("##PlaybackRate", state.rate == .5f ? "0.5x" : state.rate == 1.f ? "1x" : "2x")) {
-    if (ImGui::Selectable("0.5x", state.rate == .5f)) state.rate = .5f;
-    if (ImGui::Selectable("1x", state.rate == 1.f)) state.rate = 1.f;
-    if (ImGui::Selectable("2x", state.rate == 2.f)) state.rate = 2.f;
-    ImGui::EndCombo();
+  if (can_play) {
+    SameLineIfFits("Playback speed");
+    ImGui::SetNextItemWidth(70.f);
+    if (ImGui::BeginCombo("##PlaybackRate", state.rate == .5f ? "0.5x" : state.rate == 1.f ? "1x" : "2x")) {
+      if (ImGui::Selectable("0.5x", state.rate == .5f)) state.rate = .5f;
+      if (ImGui::Selectable("1x", state.rate == 1.f)) state.rate = 1.f;
+      if (ImGui::Selectable("2x", state.rate == 2.f)) state.rate = 2.f;
+      ImGui::EndCombo();
+    }
   }
   const auto* history = state.history.Find(InspectingSavedAnalysis() && state.replay.Complete() ? state.replay.Directory() : fs::path{},
                                            scene, state.selected);
@@ -1910,7 +2108,7 @@ void StartModelComparison(const fs::path& datasets, ComparisonScope scope = Comp
 
 void ChooseRecordingButton()
 {
-  if (PrimaryAction("Choose recording")) state.open_tab = Tab::Library;
+  if (PrimaryAction("Choose recording")) state.open_tab = Tab::Recordings;
 }
 
 void PollEvaluation()
@@ -2465,6 +2663,8 @@ void DrawCalibration(const fs::path& datasets)
       auto selected = SceneWithCalibration(base, choice->profile);
       state.replay.Select(selected, datasets.parent_path() / "driving-perception", state.model);
       state.road.Reset();
+      ClearDetectionChecks();
+      state.live_scene_manifest.clear();
       state.scene = std::move(selected);
       state.calibration.Select(choice->profile);
       state.comparison = nullptr;
@@ -2481,14 +2681,7 @@ void DrawCalibration(const fs::path& datasets)
   ImGui::TableNextColumn();
   ImGui::PushID("Calibration preview");
   ImGui::SeparatorText("LiDAR projection");
-  int frame_number = static_cast<int>(state.cursor + 1);
-  const auto count = static_cast<int>(base.frames.size());
-  const auto format = "Frame %d / " + std::to_string(count);
-  ImGui::SetNextItemWidth(std::min(340.f, ImGui::GetContentRegionAvail().x));
-  if (ImGui::SliderInt("##CalibrationFrame", &frame_number, 1, count, format.c_str(), ImGuiSliderFlags_AlwaysClamp))
-    SetPosition(static_cast<std::size_t>(frame_number - 1));
   if (state.calibration.Active()) {
-    SameLineIfFits("Show source calibration");
     ImGui::Checkbox("Show source calibration", &state.preview_source_calibration);
   }
   const bool source = state.calibration.Active() && state.preview_source_calibration;
@@ -2544,7 +2737,7 @@ void OpenDrivingLibrary()
 {
   OpenDrivingStudio();
   state.video_review = false;
-  state.open_tab = Tab::Library;
+  state.open_tab = Tab::Recordings;
 }
 
 void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const PreparedSession>& active, std::size_t active_frame)
@@ -2557,6 +2750,8 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     const bool analyzing = state.replay.Running();
     state.replay.Poll();
     state.live.Poll();
+    PollDetectionChecks();
+    PollAlpamayo();
     if (analyzing && !state.replay.Running()) {
       state.evaluation_fresh = false;
       if (state.model_before_comparison) {
@@ -2607,17 +2802,17 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
             DrawPerceptionToolbar(datasets);
             const auto& style = ImGui::GetStyle();
             const float transport_rows = state.scene->frames.size() == 1 ? 1.f :
-                                         ImGui::GetContentRegionAvail().x < 300.f ? 3.f : 2.f;
+                                         !ActiveSceneToolLabel() && ImGui::GetContentRegionAvail().x < 300.f ? 3.f : 2.f;
             const float transport_height = transport_rows * ImGui::GetFrameHeightWithSpacing() + style.WindowPadding.y * 2.f;
             struct EndChild { ~EndChild() { ImGui::EndChild(); } };
             const auto* tool = ActiveSceneToolLabel();
             {
               const auto child_id = tool ? std::string("##PerceptionTool") + tool : "##PerceptionBody";
-              const bool visible = ImGui::BeginChild(child_id.c_str(), {0.f, tool ? 0.f : -transport_height - style.ItemSpacing.y});
+              const bool visible = ImGui::BeginChild(child_id.c_str(), {0.f, -transport_height - style.ItemSpacing.y});
               EndChild end;
               if (visible) DrawPerceptionBody(datasets);
             }
-            if (!tool && !ActiveSceneToolLabel()) {
+            {
               const bool visible = ImGui::BeginChild("##PlaybackTransport", {0.f, transport_height}, ImGuiChildFlags_Borders);
               EndChild end;
               if (visible) DrawPlaybackTransport();
@@ -2626,7 +2821,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
         } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
         ImGui::EndTabItem();
       }
-      if (ImGui::BeginTabItem("Library", nullptr, flags(Tab::Library))) {
+      if (ImGui::BeginTabItem("Recordings", nullptr, flags(Tab::Recordings))) {
         try { DrawCatalog(datasets, active); }
         catch (const std::exception& problem) { state.error = problem.what(); }
         ImGui::EndTabItem();
@@ -2655,6 +2850,7 @@ void ReleaseDrivingStudio()
   state.acquisition.Cancel();
   state.evaluator.Cancel();
   state.event_finder.Cancel();
+  ClearDetectionChecks();
   state.pedestrian_proposer.Cancel();
   if (state.model_setup) state.model_setup->Cancel();
 }

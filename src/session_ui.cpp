@@ -983,7 +983,7 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
   };
   const std::vector<CatalogSection> sections{
     {"Recordings & sensors", {
-      {"Dataset library", "Add, filter and replay local or public recordings in Driving", available, OpenDrivingLibrary},
+      {"Recordings", "Add, filter and open camera and LiDAR recordings", available, OpenDrivingLibrary},
       {"Camera viewer", "Open camera imagery, stereo and RGB-D with vision model controls", available,
         [] { OpenStudioView(StudioView::Camera); }},
       {"Point cloud viewer", "Scan alignment, ground segmentation, clustering, detection, tracking and ROI export", available,

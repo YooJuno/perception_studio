@@ -379,7 +379,7 @@ void DrawStudioNavigation(StudioView)
       ReturnToNativeWorkspace();
       OpenDrivingStudio();
     }
-    ImGui::SetItemTooltip("Return to Library and Scene");
+    ImGui::SetItemTooltip("Return to Scene and Recordings");
   }
   const char* tool_label = width >= unit * 48.f ? "Tools    Ctrl+K" : "Tools";
   const float tool_width = ImGui::CalcTextSize(tool_label).x + 2.f * ImGui::GetStyle().FramePadding.x;

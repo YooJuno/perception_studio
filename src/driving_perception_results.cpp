@@ -822,6 +822,11 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
   return result;
 }
 
+DrivingFrameResult ReadDrivingFrameResult(const fs::path& run, const SessionFrame& frame, std::size_t index, bool live)
+{
+  return ReadResult(run, frame.scene, frame, index, live);
+}
+
 std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame& frame, std::size_t index) const
 {
   if (!HasFrame(index)) return {};
