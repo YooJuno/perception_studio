@@ -17,7 +17,7 @@ from tools.driving_evaluation import gather, model_regressions
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
-from tools.driving_fusion_ab import frame_matches, overlap_fraction, strata
+from tools.driving_fusion_ab import SWEEP_MODELS, compare, frame_matches, overlap_fraction, strata
 from tools.driving_inference_cache import InferenceCache
 from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
                                       fuse, pedestrian_label_gaps, permitted_frames, read_calibrated_camera)
@@ -29,6 +29,31 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_sweep_comparison_tracks_transitions_and_unpaired_false_positives(self):
+        baseline, candidate = SWEEP_MODELS
+        target = dict(id="person", kind="pedestrian", xy=[5., 0.])
+        def prediction(ident, x):
+            return dict(id=ident, kind="pedestrian", xy=[x, 0.])
+
+        frames = [(i, dict(frame=str(i), timestamp_domain="sensor", cameras=[])) for i in range(2)]
+        rows = [dict(index=0, timestamp_ns=0, ego=[0., 0.], gt=[target],
+                     **{baseline: [prediction(11, 5.)], candidate: [prediction(21, 5.)]}),
+                dict(index=1, timestamp_ns=1, ego=[0., 0.], gt=[target],
+                     **{baseline: [prediction(11, 5.), prediction(12, 25.)],
+                        candidate: [prediction(22, 5.), prediction(23, 24.5), prediction(24, 16.)]})]
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            for i, _ in frames:
+                (root / str(i)).mkdir()
+                (root / str(i) / "scene.json").write_text('{"boxes":[]}', encoding="utf-8")
+            result = compare(dict(frames=rows), frames, root, root / "frames.jsonl", SWEEP_MODELS)
+        extra, switch = result["changes"]
+        self.assertEqual((extra["event"], extra["outcome"], extra["candidate_track"]), ("false_positive", "sweeps_only", 24))
+        self.assertEqual((switch["event"], switch["baseline_track"], switch["candidate_previous_track"],
+                          switch["candidate_track"]), ("id_switch", 11, 21, 22))
+        self.assertEqual(result["metrics"][candidate]["id_switches"], 1)
+        self.assertEqual(result["metrics"][candidate]["false_positives"], 2)
+
     def test_fusion_ab_keeps_track_ids_separate_and_measures_only_nearer_overlap(self):
         gt = [dict(id="person", kind="pedestrian", xy=[3., 1.])]
         lidar_prior, lidar_last, fusion_prior, fusion_last = {}, {}, {}, {}

@@ -915,8 +915,10 @@ nlohmann::json ReadDrivingSweepComparison(const fs::path& path, const DrivingSce
     entry["directory"] = run.u8string();
   }
   for (const auto& row : report.at("changes")) {
+    const auto event = row.value("event", "detection");
     if (!row.at("scene_frame").is_number_unsigned() || row.at("scene_frame") < 1 ||
         row.at("scene_frame") > scene.frames.size() || !row.at("kind").is_string() ||
+        (event != "detection" && event != "false_positive" && event != "id_switch") ||
         (row.at("outcome") != "single_only" && row.at("outcome") != "sweeps_only") ||
         (!row.at("lidar_points").is_null() && !row.at("lidar_points").is_number_unsigned()))
       throw std::runtime_error("Invalid detection change in the sweep comparison.");

@@ -157,7 +157,7 @@ struct State {
   nlohmann::json sweep_report;
   std::string sweep_reference;
   std::optional<DrivingFrameResult> sweep_baseline;
-  bool show_sweep_losses{};
+  int sweep_filter{};
   fs::path check_report, check_run, live_scene_manifest;
   std::string live_scene_id, check_status, case_status;
   std::optional<std::vector<DetectionIncident>> detection_incidents;
@@ -1687,9 +1687,13 @@ void InspectSweepChange(const nlohmann::json& item)
   };
   const auto selected_track = track_id("candidate_track");
   const auto baseline_track = track_id("baseline_track");
-  const auto track = std::find_if(candidate->objects.begin(), candidate->objects.end(),
-                                  [&](const auto& object) { return object.box.id == selected_track; });
-  if (track != candidate->objects.end()) target = &track->box;
+  const auto match = [](const DrivingFrameResult& result, std::string_view id) -> const ReviewBox* {
+    const auto track = std::find_if(result.objects.begin(), result.objects.end(),
+                                    [&](const auto& object) { return object.box.id == id; });
+    return track == result.objects.end() ? nullptr : &track->box;
+  };
+  if (const auto* track = match(*candidate, selected_track)) target = track;
+  else if (!target) target = match(*baseline, baseline_track);
   const auto* camera = target ? ProjectedCamera(frame, *target, state.sensors.Channel()) : nullptr;
   const auto keep_match = [](DrivingFrameResult& result, const std::string& id) {
     result.objects.erase(std::remove_if(result.objects.begin(), result.objects.end(), [&](const auto& object) {
@@ -1707,6 +1711,14 @@ void InspectSweepChange(const nlohmann::json& item)
   state.checked_result = std::move(candidate);
   state.reference = std::move(labels);
   state.reference_checked = true;
+  if (item.value("event", "detection") == "id_switch") {
+    const auto line = [&](const char* name, const char* prior, const std::string& current) {
+      const auto old = track_id(prior);
+      return old.empty() ? std::string{} : std::string(name) + " #" + old + " → #" + current;
+    };
+    state.case_status = line("Single scan", "baseline_previous_track", baseline_track) +
+                        line("Sweeps", "candidate_previous_track", selected_track);
+  }
 }
 
 void DrawSweepReview(const fs::path& datasets)
@@ -1715,6 +1727,7 @@ void DrawSweepReview(const fs::path& datasets)
     try {
       auto report = ReadDrivingSweepComparison(path, *state.scene);
       ClearDetectionCase();
+      state.sweep_filter = 0;
       state.sweep_report = std::move(report);
     } catch (const std::exception& error) {
       state.error = error.what();
@@ -1762,12 +1775,22 @@ void DrawSweepReview(const fs::path& datasets)
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("Load a report from two causal runs on this recording.");
   if (state.sweep_report.is_null()) return;
-  ImGui::Checkbox("Show regressions", &state.show_sweep_losses);
+  constexpr const char* filters[]{"Recovered detections", "New misses", "New false positives",
+                                   "Removed false positives", "New ID changes", "Removed ID changes"};
+  constexpr const char* events[]{"detection", "detection", "false_positive",
+                                  "false_positive", "id_switch", "id_switch"};
+  ImGui::SetNextItemWidth(-1.f);
+  if (ImGui::Combo("##SweepChangeFilter", &state.sweep_filter, filters, IM_ARRAYSIZE(filters))) ClearDetectionCase();
   ImGui::TextDisabled("Blue: sweeps · Purple: single scan · Amber: label");
-  const auto* outcome = state.show_sweep_losses ? "single_only" : "sweeps_only";
+  if (state.sweep_baseline && !state.case_status.empty()) ImGui::TextUnformatted(state.case_status.c_str());
+  const auto* event = events[state.sweep_filter];
+  const auto* outcome = state.sweep_filter % 2 ? "single_only" : "sweeps_only";
+  const auto visible = [&](const auto& item) {
+    return item.value("event", "detection") == event && item.at("outcome") == outcome;
+  };
   const auto& changes = state.sweep_report.at("changes");
-  if (std::none_of(changes.begin(), changes.end(), [&](const auto& item) { return item.at("outcome") == outcome; })) {
-    ImGui::TextDisabled("No changed detections for this filter.");
+  if (std::none_of(changes.begin(), changes.end(), visible)) {
+    ImGui::TextDisabled("No cases for this filter.");
     return;
   }
   if (!ImGui::BeginTable("##SweepChanges", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, 156.f})) return;
@@ -1778,7 +1801,7 @@ void DrawSweepReview(const fs::path& datasets)
   ImGui::TableHeadersRow();
   for (std::size_t i = 0; i < changes.size(); ++i) {
     const auto& item = changes[i];
-    if (item.at("outcome") != outcome) continue;
+    if (!visible(item)) continue;
     ImGui::PushID(static_cast<int>(i));
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
