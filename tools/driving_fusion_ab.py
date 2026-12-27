@@ -8,20 +8,23 @@ from typing import NamedTuple
 
 import cv2
 import numpy as np
+from scipy.spatial import cKDTree
 
 if __package__:
     from .camera_cuboid_projection import image_box, project_image_box
     from .driving_classes import reference_class
     from .driving_evaluation import gather, observation_metadata, read_json, recording_frames, reference_directory
-    from .driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera
+    from .driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera, read_points
     from .perception_data import box_corners
+    from .static_scene import points_inside_boxes
     from .surround_metrics import match_centers
 else:
     from camera_cuboid_projection import image_box, project_image_box
     from driving_classes import reference_class
     from driving_evaluation import gather, observation_metadata, read_json, recording_frames, reference_directory
-    from driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera
+    from driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera, read_points
     from perception_data import box_corners
+    from static_scene import points_inside_boxes
     from surround_metrics import match_centers
 
 
@@ -169,7 +172,29 @@ def nearby_unscored_label(xy, labels):
     return nearby
 
 
-def comparison_cases(pair, location, targets, projected, returns, ego, scored, unscored):
+def reference_returns(sensor, manifest, targets, labels, metadata):
+    """Score sparse reference observations even when the dataset omits return counts."""
+    counts = {target["id"]: metadata.get((sensor["frame"], target["id"]), {}).get("lidar_points") for target in targets}
+    sources = {identity: "dataset" for identity, count in counts.items() if count is not None}
+    missing = [box for box in labels if box["id"] in counts and counts[box["id"]] is None]
+    cloud = sensor.get("cloud") or sensor.get("lidar")
+    if not missing or not cloud:
+        return counts, sources
+    try:
+        points = read_points(dict(sensor, cloud=manifest.parent / cloud))
+    except (OSError, ValueError, KeyError):
+        return counts, sources
+    index = cKDTree(points)
+    for box in missing:
+        radius = np.linalg.norm(box["size"]) * .5
+        sample = points[index.query_ball_point(box["center"], radius)]
+        geometry = dict(center_m=box["center"], size_m=box["size"], orientation_xyzw=box["orientation_xyzw"])
+        counts[box["id"]] = int(np.count_nonzero(points_inside_boxes(sample, [geometry], 0.)))
+        sources[box["id"]] = "scan"
+    return counts, sources
+
+
+def comparison_cases(pair, location, targets, evidence, ego, scored, unscored):
     baseline, candidate = scored
     baseline_only, candidate_only = PAIR_OUTCOMES[pair]
     matches_a, switches_a, predictions_a = baseline
@@ -184,7 +209,7 @@ def comparison_cases(pair, location, targets, projected, returns, ego, scored, u
         identity = target["id"]
         track_a, track_b = matches_a.get(identity), matches_b.get(identity)
         data = dict(**location, reference_id=identity, kind=target["kind"], distance_m=dist(ego, target["xy"]),
-                    lidar_points=returns[identity], **projected.get(identity, {}))
+                    **evidence[identity])
         if (track_a is None) != (track_b is None):
             tracks = dict(lidar_track=track_a, fusion_track=track_b) if pair == MODELS else dict(
                 baseline_track=track_a, candidate_track=track_b)
@@ -213,14 +238,18 @@ def compare(data, frames, labels, manifest, pair=MODELS):
     baseline_only, candidate_only = PAIR_OUTCOMES[pair]
     breakdown = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
     changes, measured_changes = [], []
+    returns_coverage = Counter(dataset=0, scan=0, unknown=0)
     for row in data["frames"]:
         index = row["index"]
         sensor = raw_by_index[index]
         token = sensor["frame"]
         targets = [obj for obj in row["gt"] if dist(row["ego"], obj["xy"]) <= RADIUS_M]
-        returns_by_target = {obj["id"]: metadata.get((token, obj["id"]), {}).get("lidar_points") for obj in targets}
+        label_boxes = read_json(labels / token / "scene.json")["boxes"]
+        returns, sources = reference_returns(sensor, manifest, targets, label_boxes, metadata)
+        returns_coverage.update(sources.values())
+        returns_coverage["unknown"] += len(targets) - len(sources)
         sparse_targets = {obj["id"] for obj in targets if obj["kind"] == "pedestrian" and
-                          1 <= (returns_by_target[obj["id"]] or 0) <= 3}
+                          1 <= (returns[obj["id"]] or 0) <= 3}
         location = dict(frame_index=index, scene_frame=positions[index], frame=token, timestamp_ns=row["timestamp_ns"])
         displayed, current = [], []
         for model in pair:
@@ -240,14 +269,14 @@ def compare(data, frames, labels, manifest, pair=MODELS):
                                            false_positives=len(measured) - len(seen), id_switches=measured_switches,
                                            sparse_pedestrian_observations=len(sparse_targets),
                                            sparse_pedestrian_misses=len(sparse_targets - seen.keys()))
-        label_boxes = read_json(labels / token / "scene.json")["boxes"]
         cameras = calibrated_views(sensor, manifest, sensor["timestamp_domain"], live=True)
         projected = visible_projections(label_boxes, cameras, {target["id"] for target in targets})
+        evidence = {identity: dict(lidar_points=count, lidar_points_source=sources.get(identity),
+                                   **projected.get(identity, {})) for identity, count in returns.items()}
         unscored = unscored_label_cases(sensor, label_boxes) if label_boxes and pair != MODELS else []
-        changes.extend(comparison_cases(pair, location, targets, projected, returns_by_target, row["ego"], displayed, unscored))
+        changes.extend(comparison_cases(pair, location, targets, evidence, row["ego"], displayed, unscored))
         if pair != MODELS:
-            measured_changes.extend(comparison_cases(pair, location, targets, projected, returns_by_target,
-                                                     row["ego"], current, unscored))
+            measured_changes.extend(comparison_cases(pair, location, targets, evidence, row["ego"], current, unscored))
         for target in targets:
             identity = target["id"]
             baseline = displayed[0].matches.get(identity)
@@ -256,14 +285,14 @@ def compare(data, frames, labels, manifest, pair=MODELS):
                 outcome = candidate_only if fusion is not None else "both_missed"
             else:
                 outcome = "both_detected" if fusion is not None else baseline_only
-            returns = returns_by_target[identity]
             view = projected.get(identity, {})
             overlap = view.get("nearer_overlap")
             distance = dist(row["ego"], target["xy"])
-            for dimension, bucket in strata(distance, returns, overlap).items():
+            for dimension, bucket in strata(distance, returns[identity], overlap).items():
                 for population in ("all", target["kind"]):
                     breakdown[population][dimension][bucket][outcome] += 1
-    report = dict(metrics=metrics, measured_metrics=measured_metrics, breakdown=breakdown, changes=changes)
+    report = dict(metrics=metrics, measured_metrics=measured_metrics, breakdown=breakdown, changes=changes,
+                  reference_lidar_count_sources=returns_coverage)
     if pair != MODELS:
         report["measured_changes"] = measured_changes
     return report

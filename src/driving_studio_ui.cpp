@@ -1817,7 +1817,7 @@ void DrawSweepReview(const fs::path& datasets)
   if (!ImGui::BeginTable("##SweepChanges", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, 156.f})) return;
   ImGui::TableSetupColumn("Frame");
   ImGui::TableSetupColumn("Class");
-  ImGui::TableSetupColumn("Label returns");
+  ImGui::TableSetupColumn("LiDAR returns");
   ImGui::TableSetupScrollFreeze(0, 1);
   ImGui::TableHeadersRow();
   for (std::size_t i = 0; i < changes.size(); ++i) {
@@ -1842,8 +1842,13 @@ void DrawSweepReview(const fs::path& datasets)
       ImGui::TextDisabled("Unscored");
       ImGui::SetItemTooltip("%s · %.2f m between centers", nearby.at("class_name").get_ref<const std::string&>().c_str(),
                             nearby.at("distance_m").get<double>());
-    } else if (item.at("lidar_points").is_null()) ImGui::TextDisabled("—");
-    else ImGui::Text("%zu", item.at("lidar_points").get<std::size_t>());
+    } else if (item.at("lidar_points").is_null()) {
+      ImGui::TextDisabled("—");
+    } else {
+      const bool from_scan = item.contains("lidar_points_source") && item.at("lidar_points_source") == "scan";
+      ImGui::Text("%zu%s", item.at("lidar_points").get<std::size_t>(), from_scan ? " scan" : "");
+      if (from_scan) ImGui::SetItemTooltip("Current scan returns inside the official 3D box.");
+    }
     ImGui::PopID();
   }
   ImGui::EndTable();

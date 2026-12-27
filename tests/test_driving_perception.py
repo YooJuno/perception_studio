@@ -18,7 +18,7 @@ from tools.driving_evaluation import gather, model_regressions
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
-from tools.driving_fusion_ab import SWEEP_MODELS, compare, frame_matches, overlap_fraction, strata
+from tools.driving_fusion_ab import SWEEP_MODELS, compare, frame_matches, overlap_fraction, reference_returns, strata
 from tools.driving_inference_cache import InferenceCache
 from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
                                       fuse, infer_camera_inputs, pedestrian_label_gaps, permitted_frames,
@@ -147,6 +147,19 @@ class DrivingPerceptionTests(unittest.TestCase):
         self.assertAlmostEqual(first["unscored_label"]["distance_m"], .1)
         self.assertNotIn("unscored_label", second)
         self.assertEqual(result["measured_metrics"][candidate]["false_positives"], 2)
+
+    def test_reference_return_fallback_counts_current_points_in_the_oriented_box(self):
+        yaw = np.sqrt(.5)
+        box = dict(id="person", center=[5., 0., 0.], size=[4., 1., 2.], orientation_xyzw=[0., 0., yaw, yaw])
+        sensor = dict(frame="capture", dataset="boreas-objects-v1", cloud="scan.bin")
+        points = np.array([[5., 1.4, .1, 0.], [5., -1.4, .1, 0.], [5.8, .4, .2, 0.], [5., 1., 1.2, 0.]], dtype="<f4")
+        known = {("capture", "car"): {"lidar_points": 0}}
+        with TemporaryDirectory() as folder:
+            manifest = Path(folder) / "frames.jsonl"
+            points.tofile(manifest.parent / sensor["cloud"])
+            counts, sources = reference_returns(sensor, manifest, [box, {"id": "car"}], [box], known)
+        self.assertEqual(counts, {"person": 2, "car": 0})
+        self.assertEqual(sources, {"person": "scan", "car": "dataset"})
 
     def test_fusion_ab_keeps_track_ids_separate_and_measures_only_nearer_overlap(self):
         gt = [dict(id="person", kind="pedestrian", xy=[3., 1.])]
