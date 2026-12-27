@@ -120,7 +120,8 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   if (model == DrivingCameraModel::PedestrianMasks) {
     for (const auto* source : {"driving_mask_fusion.py", "driving_rfdetr.py", "pedestrian_mask_detection.py",
                                "pedestrian_depth_detection.py", "pedestrian_sparse_depth.py", "pedestrian_label_recovery.py",
-                               "fusion_sweeps.py", "fusion_visibility.py", "driving_frustum.py", "surround_depth.py"})
+                               "fusion_sweeps.py", "fusion_visibility.py", "driving_frustum.py", "surround_depth.py",
+                               "nuscenes_detection.py"})
       append(ToolsDirectory() / source);
     append(scene.recording->manifest.parent_path() / "import.json");
   }

@@ -1,4 +1,5 @@
 from copy import deepcopy
+import json
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
@@ -17,6 +18,47 @@ def person(x=12., score=.9):
 
 
 class SweepTests(unittest.TestCase):
+    def test_causal_history_resolves_only_current_and_linked_earlier_files(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            tables = root / "v1.0-mini"
+            tables.mkdir()
+            manifest = root / "frames.jsonl"
+            manifest.write_text("\n".join(json.dumps(dict(scene="scene", sample_token=token, timestamp_ns=stamp))
+                                           for token, stamp in (("start", 1_000_000), ("now", 101_000_000),
+                                                                ("later", 201_000_000))), encoding="utf-8")
+            captures = [("start", "start", 1000, True, "", "prior"),
+                        ("prior", "now", 51000, False, "start", "now"),
+                        ("now", "now", 101000, True, "prior", "future"),
+                        ("future", "later", 151000, False, "now", "later"),
+                        ("later", "later", 201000, True, "future", "")]
+            rows = [dict(token=name, sample_token=sample, timestamp=stamp, is_key_frame=key, prev=prev, next=next_,
+                         ego_pose_token=name, calibrated_sensor_token="lidar", filename=f"{name}.bin")
+                    for name, sample, stamp, key, prev, next_ in captures]
+            poses = [dict(token=name, timestamp=stamp, rotation=[1, 0, 0, 0], translation=[index, 0, 0])
+                     for index, (name, _, stamp, *_) in enumerate(captures)]
+            (tables / "sample_data.json").write_text(json.dumps(rows), encoding="utf-8")
+            (tables / "ego_pose.json").write_text(json.dumps(poses), encoding="utf-8")
+            (tables / "sensor.json").write_text(json.dumps([dict(token="top", channel="LIDAR_TOP")]), encoding="utf-8")
+            mount = dict(token="lidar", sensor_token="top", rotation=[1, 0, 0, 0], translation=[0, 0, 2])
+            (tables / "calibrated_sensor.json").write_text(json.dumps([mount]), encoding="utf-8")
+            for name in ("start", "prior", "now"):
+                (root / f"{name}.bin").touch()
+            with patch.object(sweeps, "read_import_source", return_value=(root, "v1.0-mini")):
+                history = sweeps.RecordedPastSweeps(manifest, "scene", count=4, max_age_ns=220_000_000)
+            pose = np.eye(4)
+            pose[:3, 3] = [2., 0., 2.]
+            frame = dict(frame="now", sample_token="now", scene="scene", timestamp_ns=101_000_000,
+                         cloud=root / "now.bin", world_from_lidar=pose)
+            prior, = history.for_frame(frame)
+            self.assertEqual(prior.path, root / "prior.bin")
+            self.assertEqual(prior.age_ns, 50_000_000)
+            np.testing.assert_allclose(prior.align(np.array([[3., 1., 0.]])), [[2., 1., 0.]])
+
+            history.rows["now"]["prev"] = "future"
+            with self.assertRaisesRegex(ValueError, "Invalid preceding LiDAR sweep link"):
+                history.for_frame(frame)
+
     def test_supplement_preserves_decisions_and_cannot_spawn_pedestrians(self):
         original = [dict(car(5.), id="current"), dict(car(12., .2), id="weak")]
         saved = deepcopy(original)

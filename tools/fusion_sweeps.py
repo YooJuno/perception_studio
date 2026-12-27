@@ -2,6 +2,7 @@
 from collections import deque
 from dataclasses import dataclass
 from hashlib import file_digest
+import json
 from math import dist
 from pathlib import Path
 import sys
@@ -13,7 +14,7 @@ if __package__:
     from .driving_inference_cache import source_revision
     from .fusion_association import bev_iou
     from .fusion_scores import category, rescore
-    from .nuscenes_detection import read_scene
+    from .nuscenes_detection import read_import_source, read_scene
     from .perception_data import nusc, nusc_transform, rigid_transform
     from .processing_queue import stable_hash
 else:
@@ -21,7 +22,7 @@ else:
     from driving_inference_cache import source_revision
     from fusion_association import bev_iou
     from fusion_scores import category, rescore
-    from nuscenes_detection import read_scene
+    from nuscenes_detection import read_import_source, read_scene
     from perception_data import nusc, nusc_transform, rigid_transform
     from processing_queue import stable_hash
 
@@ -37,13 +38,72 @@ class PreviousSweep:
         return points @ transform[:3, :3].T + transform[:3, 3]
 
 
+SWEEP_TABLES = {"sensor", "calibrated_sensor", "sample_data", "ego_pose"}
+
+
+def lidar_world_pose(row, poses, mounts):
+    pose = poses[row["ego_pose_token"]]
+    if pose["timestamp"] != row["timestamp"]:
+        raise ValueError("LiDAR and ego pose have different timestamps.")
+    return rigid_transform((nusc_transform(pose) @ nusc_transform(mounts[row["calibrated_sensor_token"]])).tolist())
+
+
+class RecordedPastSweeps:
+    """Index LiDAR metadata once and resolve sensor files for the permitted frame on demand."""
+
+    def __init__(self, manifest, scene, *, count, max_age_ns):
+        self.root, release = read_import_source(manifest.parent, required_tables=SWEEP_TABLES)
+        self.scene = scene
+        self.count = count
+        self.max_age_ns = max_age_ns
+        tables = self.root / release
+        with manifest.open(encoding="utf-8") as stream:
+            rows = (json.loads(line) for line in stream)
+            samples = {row["sample_token"]: row["timestamp_ns"] for row in rows if row["scene"] == scene}
+        self.first_stamp = min(samples.values())
+        sensors = {row["token"] for row in nusc._records(tables / "sensor.json") if row["channel"] == "LIDAR_TOP"}
+        self.mounts = nusc._index((row for row in nusc._records(tables / "calibrated_sensor.json")
+                                   if row["sensor_token"] in sensors), "token", "LIDAR_TOP calibration")
+        self.rows = nusc._index(
+            (row for row in nusc._records(tables / "sample_data.json")
+             if row["sample_token"] in samples and row["calibrated_sensor_token"] in self.mounts),
+            "token", "recorded LiDAR scans")
+        needed = {row["ego_pose_token"] for row in self.rows.values()}
+        self.poses = nusc._index((row for row in nusc._records(tables / "ego_pose.json") if row["token"] in needed),
+                                 "token", "ego_pose")
+
+    def for_frame(self, frame):
+        row = self.rows.get(frame["frame"])
+        if (frame["scene"] != self.scene or row is None or not row["is_key_frame"] or
+                frame["sample_token"] != row["sample_token"] or frame["timestamp_ns"] != row["timestamp"] * 1000):
+            raise ValueError("The recorded keyframe does not match the source LiDAR capture.")
+        pose = lidar_world_pose(row, self.poses, self.mounts)
+        if (frame["cloud"].resolve() != nusc._blob(self.root, row["filename"]).resolve() or
+                not np.allclose(frame["world_from_lidar"], pose, atol=1.e-5, rtol=0.)):
+            raise ValueError("The recorded keyframe does not match the source LiDAR pose or file.")
+        previous = []
+        for _ in range(self.count):
+            candidate = self.rows.get(row.get("prev"))
+            if candidate is None or candidate["is_key_frame"]:
+                break
+            stamp = candidate["timestamp"] * 1000
+            age = frame["timestamp_ns"] - stamp
+            if stamp < self.first_stamp or age > self.max_age_ns:
+                break
+            if candidate["timestamp"] >= row["timestamp"] or candidate.get("next") != row["token"]:
+                raise ValueError("Invalid preceding LiDAR sweep link.")
+            previous.append(PreviousSweep(nusc._blob(self.root, candidate["filename"]), age,
+                                          np.linalg.solve(pose, lidar_world_pose(candidate, self.poses, self.mounts))))
+            row = candidate
+        return previous
+
+
 def preceding_sweeps(manifest, frames, *, count, max_age_ns):
     """Resolve nearby linked non-keyframe scans, newest first, in each keyframe's LiDAR coordinates."""
     if not frames or manifest.name != "frames.jsonl" or frames[0]["dataset"] != "nuscenes":
         raise ValueError("Previous scans need the original imported nuScenes recording.")
     scene = frames[0]["scene"]
-    required = {"sensor", "calibrated_sensor", "sample_data", "ego_pose"}
-    root, release, recording = read_scene(manifest.parent, scene, required_tables=required)
+    root, release, recording = read_scene(manifest.parent, scene, required_tables=SWEEP_TABLES)
     if [f["frame"] for f in frames] != [f["frame"] for f in recording[:len(frames)]]:
         raise ValueError("The selected frames differ from the imported LiDAR sequence.")
     tables = root / release
@@ -53,10 +113,7 @@ def preceding_sweeps(manifest, frames, *, count, max_age_ns):
                         "token", "ego_pose")
 
     def world(row):
-        pose = poses[row["ego_pose_token"]]
-        if pose["timestamp"] != row["timestamp"]:
-            raise ValueError("LiDAR and ego pose have different timestamps.")
-        return rigid_transform((nusc_transform(pose) @ nusc_transform(mounts[row["calibrated_sensor_token"]])).tolist())
+        return lidar_world_pose(row, poses, mounts)
 
     history = []
     recent = deque(maxlen=count)

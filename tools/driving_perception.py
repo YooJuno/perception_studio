@@ -555,7 +555,7 @@ def run(args):
     frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
     sweeps = None
     mask_model = mask_recovery = None
-    mask_history = {}
+    mask_history = None
     if args.camera_model == "temporal_yolox_s":
         if __package__:
             from .driving_pedestrian_sweeps import PedestrianSweeps
@@ -566,18 +566,16 @@ def run(args):
         if __package__:
             from .driving_mask_fusion import MAX_AGE_NS, MAX_SWEEPS, PedestrianMaskRecovery
             from .driving_rfdetr import RfDetrPedestrians, weights_path
-            from .fusion_sweeps import preceding_sweeps, scan_sources as mask_scan_sources
+            from .fusion_sweeps import RecordedPastSweeps, scan_sources as mask_scan_sources
         else:
             from driving_mask_fusion import MAX_AGE_NS, MAX_SWEEPS, PedestrianMaskRecovery
             from driving_rfdetr import RfDetrPedestrians, weights_path
-            from fusion_sweeps import preceding_sweeps, scan_sources as mask_scan_sources
+            from fusion_sweeps import RecordedPastSweeps, scan_sources as mask_scan_sources
         weights = args.rf_detr_weights or weights_path(args.detector_config.parent)
         mask_model = RfDetrPedestrians(weights, threads=1)
         mask_recovery = PedestrianMaskRecovery()
         if first["dataset"] == "nuscenes" and (args.recording.parent / "import.json").is_file():
-            sequence = list(recording_frames(args.recording, args.scene, live=True))
-            linked = preceding_sweeps(args.recording, sequence, count=MAX_SWEEPS, max_age_ns=MAX_AGE_NS)
-            mask_history = {row["index"]: scans for row, scans in zip(sequence, linked, strict=True)}
+            mask_history = RecordedPastSweeps(args.recording, args.scene, count=MAX_SWEEPS, max_age_ns=MAX_AGE_NS)
     segmenter = camera_silhouette if args.camera_model == "yolox_mask_frustum" else None
     buffered = []
     pedestrian_gaps = []
@@ -675,7 +673,9 @@ def run(args):
                     if mask_recovery is not None:
                         views = [dict(camera, detections=masks) for camera, _, _, masks, _ in detected]
                         mask_hits += sum(hit for _, _, _, _, hit in detected)
-                        linked = mask_history.get(frame["index"], ()) if any(view["detections"] for view in views) else ()
+                        linked = ()
+                        if mask_history is not None and any(view["detections"] for view in views):
+                            linked = mask_history.for_frame(frame)
                         for sweep in linked:
                             if sweep.path not in mask_inputs:
                                 mask_inputs[sweep.path] = (sweep, mask_scan_sources((sweep,))[0])

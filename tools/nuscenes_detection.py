@@ -22,8 +22,7 @@ from benchmark_perception import DEFAULT_TRACKING, DETECTORS, run_backend
 from nuscenes_benchmark_metrics import CANDIDATE_MIN, evaluate_objects
 
 
-def read_scene(recording, scene, *, required_tables=None):
-    manifest = recording / "frames.jsonl"
+def read_import_source(recording, *, required_tables=None):
     source = json.loads((recording / "import.json").read_text(encoding="utf-8"))
     if source.get("type") != "NuScenesImport":
         raise ValueError("Open a recording from Import nuScenes folder")
@@ -44,7 +43,12 @@ def read_scene(recording, scene, *, required_tables=None):
         verified.add(name)
     if required_tables is not None and verified != set(required_tables):
         raise ValueError("The import does not identify every required scan and pose table")
+    return root, release
 
+
+def read_scene(recording, scene, *, required_tables=None):
+    manifest = recording / "frames.jsonl"
+    root, release = read_import_source(recording, required_tables=required_tables)
     frames = []
     with manifest.open(encoding="utf-8") as stream:
         for line in stream:
