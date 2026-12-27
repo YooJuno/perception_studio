@@ -204,8 +204,13 @@ struct DrivingCameraAlignment {
   double horizontal{}, vertical{}, iou{};
 };
 
+struct DrivingPipelineTiming {
+  double sensor_ms{}, camera_ms{}, fusion_tracking_ms{}, mask_max_ms{};
+};
+
 struct DrivingFrameResult {
   std::map<std::string, DrivingCameraAlignment> alignment;
+  std::optional<DrivingPipelineTiming> timing;
   bool review_alignment{};
   std::vector<DrivingObject> objects, review_candidates;
   std::vector<PedestrianDetection> pedestrians;

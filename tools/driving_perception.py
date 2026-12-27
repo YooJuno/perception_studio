@@ -321,6 +321,7 @@ class CameraInference(NamedTuple):
     masks: list | None = None
     masks_cached: bool = False
     image: np.ndarray | None = None
+    mask_ms: float = 0.
 
 
 def infer_camera_inputs(camera, cache, camera_key, detector, masks):
@@ -331,6 +332,7 @@ def infer_camera_inputs(camera, cache, camera_key, detector, masks):
         return CameraInference(camera, detections, hit)
 
     image = None
+    mask_ms = 0.
 
     def pixels():
         nonlocal image
@@ -338,10 +340,17 @@ def infer_camera_inputs(camera, cache, camera_key, detector, masks):
             image = read_calibrated_camera(camera)
         return image
 
+    def infer_masks():
+        nonlocal mask_ms
+        decoded = pixels()
+        started = perf_counter()
+        result = masks(camera, image=decoded)
+        mask_ms = (perf_counter() - started) * 1000.
+        return result
+
     detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), lambda: detector(camera, image=pixels()))
-    people, mask_hit = cache.get("camera", path, dict(masks.identity, image_size=size),
-                                 lambda: masks(camera, image=pixels()))
-    return CameraInference(camera, detections, hit, people, mask_hit, image)
+    people, mask_hit = cache.get("camera", path, dict(masks.identity, image_size=size), infer_masks)
+    return CameraInference(camera, detections, hit, people, mask_hit, image, mask_ms)
 
 
 def describe_pedestrian_boxes(boxes, camera_inputs):
@@ -675,8 +684,11 @@ def run(args, *, alter_cameras=None):
                 available = frame["cameras"] if infer_camera else []
                 if alter_cameras is not None:
                     available = alter_cameras(revision + args.playback_start, available)
+                camera_started = perf_counter()
                 detected = [result for result in pool.map(infer_image, available) if result is not None]
+                camera_ms = (perf_counter() - camera_started) * 1000. if available else 0.
                 raw, lidar_hit = prediction.result()
+                sensor_ms = (perf_counter() - started) * 1000.
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
                 cameras = [result.camera for result in detected]
@@ -728,12 +740,13 @@ def run(args, *, alter_cameras=None):
                 image_hits = sum(result.cached for result in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
+                processing_ms = (perf_counter() - started) * 1000.
                 frame_data = dict(type="DrivingPerceptionFrame", schema_version=1, scene=args.scene, frame=frame["frame"],
                                   timestamp_ns=frame["timestamp_ns"], frame_index=frame["index"], objects=objects,
                                   lidar_points=raw["point_count"], camera_views=len(cameras),
                                   camera_views_skipped=len(available) - len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
-                                  processing_ms=(perf_counter() - started) * 1000., live_inference=live)
+                                  processing_ms=processing_ms, live_inference=live)
                 if previous:
                     frame_data.update(previous_scan_ns=previous.age_ns, pair_cached=pair_hit, pair_ms=pair["model_ms"])
                     frame_data["lidar_ms"] += pair["model_ms"]
@@ -741,6 +754,9 @@ def run(args, *, alter_cameras=None):
                     frame_data["alignment"] = alignment
                 if mask_recovery is not None:
                     frame_data["mask_scan_ages_ns"] = mask_scan_ages
+                    frame_data["pipeline_timing"] = dict(sensor_ms=sensor_ms, camera_ms=camera_ms,
+                                                         fusion_tracking_ms=processing_ms - sensor_ms,
+                                                         mask_max_ms=max((item.mask_ms for item in detected), default=0.))
                 if offline:
                     buffered.append((frame_data, people))
                 else:

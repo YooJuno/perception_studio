@@ -1308,6 +1308,17 @@ void DrawAnalysisPanel(const fs::path& datasets)
     ImGui::TextDisabled("%.0f ms  ·  %zu cameras  ·  %zu LiDAR points", frame.processing_ms, frame.camera_views, frame.lidar_points);
     ImGui::SetItemTooltip("Cached sensor outputs: LiDAR %s · %zu camera views", frame.lidar_cached ? "yes" : "no",
                           frame.camera_cache_hits);
+    if (frame.timing) {
+      const auto& timing = *frame.timing;
+      ImGui::TextDisabled("Sensors %.0f ms  ·  Fusion + tracking %.0f ms", timing.sensor_ms, timing.fusion_tracking_ms);
+      ImGui::SetItemTooltip("Time spent waiting for camera and LiDAR together, followed by fusion and tracking.\n"
+                            "Camera and LiDAR can run in parallel.");
+      if (frame.camera_views) {
+        ImGui::TextDisabled("Camera batch %.0f ms", timing.camera_ms);
+        if (timing.mask_max_ms > 0.)
+          ImGui::SetItemTooltip("Slowest RF-DETR camera pass in this batch: %.0f ms.", timing.mask_max_ms);
+      }
+    }
     if (frame.previous_scan_ms > 0.)
       ImGui::TextDisabled("Prior scan %.1f ms", frame.previous_scan_ms);
   }

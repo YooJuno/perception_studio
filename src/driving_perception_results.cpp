@@ -440,6 +440,12 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     result.pair_cached = data.at("pair_cached").get<bool>();
   }
   result.processing_ms = Number(data, "processing_ms", 0, 1.e8);
+  if (const auto timing = data.find("pipeline_timing"); timing != data.end()) {
+    result.timing = DrivingPipelineTiming{Number(*timing, "sensor_ms", 0., result.processing_ms),
+                                          Number(*timing, "camera_ms", 0., result.processing_ms),
+                                          Number(*timing, "fusion_tracking_ms", 0., result.processing_ms),
+                                          Number(*timing, "mask_max_ms", 0., result.processing_ms)};
+  }
   if (data.contains("alignment")) {
     const auto& stats = data.at("alignment");
     result.review_alignment = stats.at("review").get<bool>();
