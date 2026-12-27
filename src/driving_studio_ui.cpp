@@ -1681,12 +1681,23 @@ void InspectSweepChange(const nlohmann::json& item)
                                     [&](const auto& box) { return box.id == reference_id; });
     if (label != labels->end()) target = &*label;
   }
-  const auto& track_id = item.at("candidate_track");
-  const auto selected_track = track_id.is_null() ? std::string{} : std::to_string(track_id.get<std::uint64_t>());
+  const auto track_id = [&](const char* key) {
+    const auto& id = item.at(key);
+    return id.is_null() ? std::string{} : std::to_string(id.get<std::uint64_t>());
+  };
+  const auto selected_track = track_id("candidate_track");
+  const auto baseline_track = track_id("baseline_track");
   const auto track = std::find_if(candidate->objects.begin(), candidate->objects.end(),
                                   [&](const auto& object) { return object.box.id == selected_track; });
   if (track != candidate->objects.end()) target = &track->box;
   const auto* camera = target ? ProjectedCamera(frame, *target, state.sensors.Channel()) : nullptr;
+  const auto keep_match = [](DrivingFrameResult& result, const std::string& id) {
+    result.objects.erase(std::remove_if(result.objects.begin(), result.objects.end(), [&](const auto& object) {
+      return object.box.id != id;
+    }), result.objects.end());
+  };
+  keep_match(*baseline, baseline_track);
+  keep_match(*candidate, selected_track);
   state.playing = false;
   SetPosition(position, camera ? std::string_view(camera->channel) : std::string_view{});
   state.selected = selected_track;
@@ -1752,7 +1763,7 @@ void DrawSweepReview(const fs::path& datasets)
   ImGui::SetItemTooltip("Load a report from two causal runs on this recording.");
   if (state.sweep_report.is_null()) return;
   ImGui::Checkbox("Show regressions", &state.show_sweep_losses);
-  ImGui::TextDisabled("Blue: sweeps · Purple: single scan");
+  ImGui::TextDisabled("Blue: sweeps · Purple: single scan · Amber: label");
   const auto* outcome = state.show_sweep_losses ? "single_only" : "sweeps_only";
   const auto& changes = state.sweep_report.at("changes");
   if (std::none_of(changes.begin(), changes.end(), [&](const auto& item) { return item.at("outcome") == outcome; })) {
