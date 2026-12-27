@@ -5,7 +5,7 @@ from unittest.mock import Mock, patch
 import numpy as np
 from scipy.spatial import cKDTree
 
-from tools.driving_mask_fusion import PedestrianMaskRecovery
+from tools.driving_mask_fusion import PedestrianMaskRecovery, planar_depth_rejections
 from tools.driving_pedestrian_sweeps import (
     Observation, PedestrianSweeps, Sweep, TrackAnchor, match_history, motion_fit, track_proposal,
 )
@@ -43,6 +43,15 @@ class PedestrianSweepTests(unittest.TestCase):
             recovery.recover(frame, np.empty((0, 3)), [], [], [dict(detections=[{}])],
                              [SimpleNamespace(age_ns=-1)], read_points)
         read_points.assert_not_called()
+
+    def test_mask_depth_background_rejection_needs_sides_and_earlier_scans(self):
+        candidate = dict(center=[9., 0., 1.], camera_evidence=[{"camera": "front"}], depth_review={"current_returns": 2})
+        wall = np.array([[8.8, y, z] for y in np.linspace(-1., 1., 12) for z in (.5, .75, 1., 1.25, 1.5)])
+        compact = wall[np.abs(wall[:, 1]) < .4]
+        confirmed = dict(candidate, camera_evidence=[{"camera": "front"}, {"camera": "left"}])
+        self.assertEqual(planar_depth_rejections([wall] * 3, [candidate, confirmed]), {id(candidate)})
+        self.assertFalse(planar_depth_rejections([wall] * 2, [candidate]))
+        self.assertFalse(planar_depth_rejections([compact] * 3, [candidate]))
 
     def test_mask_recovery_aligns_only_recent_processed_scans(self):
         recovery = PedestrianMaskRecovery()
