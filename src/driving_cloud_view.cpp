@@ -19,6 +19,14 @@ constexpr auto UniformColor = IM_COL32(165, 197, 220, 210);
 constexpr auto TextColor = IM_COL32(168, 195, 214, 255);
 constexpr std::size_t SampleLimit = 20000;
 
+bool ViewButton(const char* label, bool active)
+{
+  if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+  const bool clicked = ImGui::Button(label);
+  if (active) ImGui::PopStyleColor();
+  return clicked;
+}
+
 ImU32 Turbo(double fraction)
 {
   static const auto colors = [] {
@@ -159,11 +167,11 @@ void DrivingCloudView::UpdateSamples(const PreviewScan& scan, const Eigen::Matri
   samples_.clear();
   if (!scan) return;
   std::optional<lidar_viewer::PreparedRoi> mask;
-  if (cropped_) {
+  if (cropped_ && !selecting_) {
     if (ceiling_ - floor_ < .001f) return;
     mask.emplace(CropRegions(), CropCoordinates(ego));
   }
-  const std::size_t stride = cropped_ ? 1 : std::max<std::size_t>(1, (scan->size() + SampleLimit-1)/SampleLimit);
+  const std::size_t stride = mask ? 1 : std::max<std::size_t>(1, (scan->size() + SampleLimit-1)/SampleLimit);
   samples_.reserve(std::min(scan->size(), SampleLimit));
   for (std::size_t i = 0; i < scan->size(); i += stride) {
     const auto& p = scan->at(i);
@@ -202,26 +210,34 @@ ImU32 DrivingCloudView::PointColor(const Sample& sample) const
   return UniformColor;
 }
 
-void DrivingCloudView::DrawInspection()
+bool DrivingCloudView::DrawInspectButton()
 {
-  ImGui::TextUnformatted("Ground (Fast grid)");
-  ImGui::SetNextItemWidth(-1.f);
-  if (ImGui::Combo("##GroundMode", &ground_mode_, "All points\0Highlight ground\0Ground only\0Above ground\0"))
-    ground_error_.clear();
-  if (ground_mode_ != AllPoints) {
-    if (!ground_error_.empty()) ImGui::TextWrapped("%s", ground_error_.c_str());
-    else if (ground_job_.valid()) ImGui::TextDisabled("Separating ground…");
+  const bool clicked = ViewButton("Inspect", inspect_points_);
+  if (clicked) {
+    inspect_points_ = !inspect_points_;
+    inspected_.reset();
+    if (inspect_points_ && selecting_) {
+      selecting_ = false;
+      drag_start_.reset();
+      samples_dirty_ = true;
+    }
   }
-  if (ImGui::Checkbox("Inspect points", &inspect_points_)) inspected_.reset();
+  ImGui::SetItemTooltip("Click a point to read its original LiDAR coordinates and intensity.");
+  return clicked && inspect_points_;
+}
+
+void DrivingCloudView::DrawPointReadout() const
+{
   if (!inspect_points_) return;
   if (!inspected_ || !source_) {
     ImGui::TextDisabled("Click a point in the cloud.");
+    ImGui::Dummy({0.f, ImGui::GetTextLineHeight()});
     return;
   }
   const auto& p = (*source_)[*inspected_];
-  ImGui::Text("Point %zu (LiDAR frame)", *inspected_);
-  ImGui::Text("X %.3f   Y %.3f   Z %.3f m", p.x, p.y, p.z);
-  ImGui::Text("Intensity %.3f", p.intensity);
+  ImGui::TextDisabled("X %.3f  Y %.3f  Z %.3f m", p.x, p.y, p.z);
+  ImGui::SetItemTooltip("Point %zu in the LiDAR frame", *inspected_);
+  ImGui::TextDisabled("Intensity %.3f", p.intensity);
 }
 
 void DrivingCloudView::MarkPoint(ImDrawList& draw, const Sample& sample, ImVec2 pixel, bool picking,
@@ -263,78 +279,123 @@ void DrivingCloudView::SaveCrop(const SessionFrame& frame, std::size_t index, co
 
 void DrivingCloudView::DrawModes()
 {
-  const auto mode = [&](const char* name, bool selected) {
-    if (selected) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-    const bool pressed = ImGui::Button(name);
-    if (selected) ImGui::PopStyleColor();
-    return pressed;
-  };
-  if (mode("2D",!spatial_)) spatial_ = false;
+  if (ViewButton("2D", !spatial_)) spatial_ = false;
   ImGui::SameLine();
-  if (mode("3D",spatial_)) {
+  if (ViewButton("3D", spatial_)) {
     spatial_ = true;
+    samples_dirty_ |= selecting_;
     selecting_ = false;
     drag_start_.reset();
   }
   ImGui::SetItemTooltip("Rotate the original point cloud with left drag. Right drag pans. Scroll to zoom.");
+}
+
+void DrivingCloudView::DrawViewControls(bool camera_rgb_available, bool loading)
+{
+  const auto color = [&] {
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::Combo("##PointColor", &color_mode_, camera_rgb_available ? "Uniform\0Intensity\0Height\0Camera RGB\0"
+                                                                  : "Uniform\0Intensity\0Height\0");
+    if (color_mode_ == Intensity) ImGui::SetItemTooltip("Return intensity normalized within the current scan.");
+  };
+  const auto ground = [&] {
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::Combo("##GroundMode", &ground_mode_, "All points\0Highlight ground\0Ground only\0Above ground\0"))
+      ground_error_.clear();
+    ImGui::SetItemTooltip("Classify the current scan with Fast grid.");
+  };
+  if (ImGui::GetContentRegionAvail().x >= 235.f) {
+    if (ImGui::BeginTable("##CloudViewControls", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn(); ImGui::TextDisabled("Color by");
+      ImGui::TableNextColumn(); ImGui::TextDisabled("Ground");
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn(); color();
+      ImGui::TableNextColumn(); ground();
+      ImGui::EndTable();
+    }
+  } else {
+    ImGui::TextDisabled("Color by");
+    color();
+    ImGui::TextDisabled("Ground");
+    ground();
+  }
+  if (ground_mode_ != AllPoints) {
+    if (!ground_error_.empty()) ImGui::TextWrapped("%s", ground_error_.c_str());
+    else if (ground_job_.valid()) ImGui::TextDisabled("Separating ground…");
+  }
+  if (color_mode_ == Height) {
+    ImGui::SetNextItemWidth(std::min(160.f, ImGui::GetContentRegionAvail().x * .55f));
+    ImGui::DragFloatRange2("Height range", &height_min_, &height_max_, .05f, -60.f, 60.f, "%.1f m", "%.1f m");
+  }
+  if (UsesCameraRgb()) {
+    ImGui::Checkbox("Matched only", &matched_only_);
+    ImGui::SetItemTooltip("Hide unmatched points. Colors come from all calibrated camera images in this frame.");
+    if (loading) ImGui::TextDisabled("Matching camera pixels…");
+    else if (camera_colors_ && camera_colors_->decoded) {
+      SameLineIfFits("000000 / 000000");
+      ImGui::TextDisabled("%zu / %zu", camera_colors_->matched, camera_colors_->pixels.size());
+      ImGui::SetItemTooltip("LiDAR returns matched to camera pixels.");
+    } else ImGui::TextDisabled("No calibrated camera image");
+  }
+  ImGui::SetNextItemWidth(std::min(160.f, ImGui::GetContentRegionAvail().x * .55f));
+  ImGui::SliderFloat("Point size", &point_size_, 1.f, 5.f, "%.1f px");
   if (spatial_ && orbit_.Changed()) {
     SameLineIfFits("Reset view");
     if (ImGui::Button("Reset view")) orbit_.Reset();
   }
 }
 
-void DrivingCloudView::DrawAppearance(bool camera_rgb_available, bool loading)
+bool DrivingCloudView::DrawCropButton(bool ready)
 {
-  ImGui::TextUnformatted("Color by");
-  ImGui::SetNextItemWidth(-1.f);
-  ImGui::Combo("##PointColor", &color_mode_, camera_rgb_available ? "Uniform\0Intensity\0Height\0Camera RGB\0"
-                                                                : "Uniform\0Intensity\0Height\0");
-  if (color_mode_ == Intensity) ImGui::SetItemTooltip("Return intensity normalized within the current scan.");
-  if (color_mode_ == Height) {
-    ImGui::TextUnformatted("Height range");
-    ImGui::SetNextItemWidth(-1.f);
-    ImGui::DragFloatRange2("##ColorHeight", &height_min_, &height_max_, .05f, -60.f, 60.f, "%.1f m", "%.1f m");
+  ImGui::BeginDisabled(!ready && !selecting_);
+  const bool clicked = ViewButton("Crop", selecting_ || cropped_);
+  if (clicked) {
+    selecting_ = !selecting_;
+    samples_dirty_ = true;
+    if (selecting_) {
+      spatial_ = false;
+      inspect_points_ = false;
+      inspected_.reset();
+    }
+    drag_start_.reset();
   }
-  if (UsesCameraRgb()) {
-    if (loading) ImGui::TextDisabled("Matching camera pixels…");
-    else if (camera_colors_ && camera_colors_->decoded)
-      ImGui::TextDisabled("%zu / %zu matched", camera_colors_->matched, camera_colors_->pixels.size());
-    else ImGui::TextDisabled("No calibrated camera image");
-    ImGui::Checkbox("Matched points only", &matched_only_);
-    ImGui::SetItemTooltip("Hide unmatched points. Colors come from all calibrated camera images in this frame.");
-  }
-  ImGui::TextUnformatted("Point size");
-  ImGui::SetNextItemWidth(-1.f);
-  ImGui::SliderFloat("##PointSize", &point_size_, 1.f, 5.f, "%.1f px");
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip(selecting_ ? "Cancel drawing" : cropped_ ? "Draw a new crop in 2D" : "Drag out a crop in 2D");
+  return clicked && selecting_;
 }
 
 void DrivingCloudView::DrawCropControls(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
                                       const PreviewScan& scan, const std::filesystem::path& export_root)
 {
-  ImGui::BeginDisabled(!scan);
-  if (ImGui::Button(selecting_ ? "Cancel crop" : cropped_ ? "Redraw crop" : "Draw crop")) {
-    selecting_ = !selecting_;
-    spatial_ = false;
-    drag_start_.reset();
-  }
-  ImGui::EndDisabled();
-  if (selecting_) ImGui::TextWrapped("Drag a rectangle in the 2D LiDAR view.");
-  if (cropped_) {
-    ImGui::TextUnformatted("Crop height");
-    ImGui::SetNextItemWidth(-1.f);
-    if (ImGui::DragFloatRange2("##CropHeight", &floor_, &ceiling_, .05f, -60.f, 60.f, "%.2f m", "%.2f m"))
+  if (selecting_) ImGui::TextDisabled("Drag a rectangle in the point cloud.");
+  if (cropped_ && !selecting_) {
+    ImGui::SetNextItemWidth(std::min(170.f, ImGui::GetContentRegionAvail().x * .55f));
+    if (ImGui::DragFloatRange2("Crop height", &floor_, &ceiling_, .05f, -60.f, 60.f, "%.2f m", "%.2f m"))
       samples_dirty_ = true;
-    if (ImGui::SmallButton("Clear")) { cropped_ = false; samples_dirty_ = true; }
   }
   UpdateSamples(scan,ego);
-  if (cropped_) {
+  if (cropped_ && !selecting_) {
     ImGui::BeginDisabled(samples_.empty() || export_root.empty() || export_.valid() || ceiling_<=floor_);
     if (ImGui::SmallButton("Save crop")) SaveCrop(frame,index,ego,export_root);
     if (!export_root.empty()) ImGui::SetItemTooltip("Save source-coordinate PCD, NPY and metadata in %s",
                                                     export_root.u8string().c_str());
     ImGui::EndDisabled();
-    SameLineIfFits("000000 points");
-    if (scan) ImGui::TextDisabled("%zu points",samples_.size());
+    SameLineIfFits("Clear crop");
+    if (ImGui::SmallButton("Clear crop")) {
+      cropped_ = selecting_ = false;
+      drag_start_.reset();
+      samples_dirty_ = true;
+      if (!export_.valid()) {
+        status_.clear();
+        exported_path_.clear();
+      }
+      UpdateSamples(scan, ego);
+    }
+    if (scan && cropped_) {
+      SameLineIfFits("000000 points");
+      ImGui::TextDisabled("%zu points",samples_.size());
+    }
   }
   if (!status_.empty()) {
     ImGui::TextWrapped("%s", status_.c_str());
@@ -402,7 +463,8 @@ bool DrivingCloudView::DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVe
 
 void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double ground, const DrivingFrameResult* prediction,
                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-                             std::string& selected, std::string_view object_class, const DetectionCaseFocus* focus)
+                             const DrivingFrameResult* scan_detections, std::string& selected,
+                             std::string_view object_class, const DetectionCaseFocus* focus)
 {
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x < 3.f || area.y < 3.f) return;
@@ -478,6 +540,9 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
       if (distance < nearest) { nearest = distance; selected = box.id; }
     }
   };
+  if (scan_detections && scan_detections != prediction) {
+    for (const auto& object : scan_detections->objects) box_at(object.box, ScanDetectionColor, false);
+  }
   const ReviewBox* case_reference = nullptr;
   if (reference) for (const auto& box : *reference) {
     if (focus && box.id == focus->reference) case_reference = &box;
@@ -487,7 +552,8 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
   if (prediction) for (const auto& obj : prediction->objects) {
     if (focus && obj.box.id == focus->track) case_track = &obj.box;
     else if (object_class.empty() || obj.box.label == object_class)
-      box_at(obj.box, obj.box.id == selected ? IM_COL32(242,245,249,255) : IM_COL32(112,194,253,240), true);
+      box_at(obj.box, obj.box.id == selected ? IM_COL32(242,245,249,255) :
+              prediction == scan_detections ? ScanDetectionColor : IM_COL32(112,194,253,240), true);
   }
   if (comparison) for (const auto& obj : comparison->objects)
     if (object_class.empty() || obj.box.label == object_class)
@@ -522,8 +588,11 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
     Outline(draw,view,corners,CropColor);
   }
   if (!source_) draw.AddText({low.x+10.f,low.y+9.f},TextColor,"No LiDAR scan loaded");
-  else if (high.x - low.x > 300.f)
-    draw.AddText({low.x+10.f,low.y+9.f},TextColor,"Drag to orbit  ·  Right drag to pan  ·  Scroll to zoom");
+  else {
+    const char* hint = "Drag rotate · Right drag pan · Wheel zoom";
+    if (area.x < ImGui::CalcTextSize(hint).x + 20.f) hint = "Drag to rotate";
+    draw.AddText({low.x + 10.f, low.y + 9.f}, TextColor, hint);
+  }
   draw.PopClipRect();
 }
 }

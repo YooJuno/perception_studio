@@ -52,7 +52,7 @@ private:
   std::size_t road_pick_{};
   int layout_ = SplitLayout;
   bool has_camera_{true}, has_lidar_{true};
-  bool tools_open_{}, camera_gallery_{};
+  bool camera_tools_open_{}, lidar_view_open_{}, camera_gallery_{};
   std::optional<float> split_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
   DrivingCloudView cloud_view_;
@@ -72,13 +72,15 @@ private:
                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
                   const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
   void DrawCameraGallery(const SessionFrame& frame);
-  void DrawToolSidebar(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root);
+  void DrawCameraToolSidebar(const SessionFrame& frame);
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
   void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                               const SessionCamera* source_camera, const ImagePlacement& placement);
-  void DrawMap(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected,
+  void DrawMap(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-               const RoadObservation* road, double ground);
+               const RoadObservation* road, double ground, const std::filesystem::path& export_root);
+  void DrawLidarDetectionButton();
+  void DrawLidarDetectionStatus(const DrivingFrameResult* detections);
   const DrivingFrameResult* DetectLidar(const SessionFrame& frame);
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;

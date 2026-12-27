@@ -63,7 +63,8 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 | 작업 | 열기 |
 | --- | --- |
-| 이미지 처리, 점군 색상·크기·지면 구분, 점 좌표 확인, LiDAR 검출, Crop | **Sensor tools** |
+| 영상 처리 | **Camera tools** |
+| 점군 색상·크기·지면 구분, 점 좌표 확인, LiDAR 검출, Crop | **LiDAR 패널의 View / Inspect / Crop / Detect** |
 | 모델 선택, 객체·도로 분석, 재생 시 자동 분석 | **Analysis** |
 | 공식 3D 주석, 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Labels & checks** |
 | 도로 오버레이, 센서 세부 정보 | **Scene tools → View options** |
@@ -77,11 +78,11 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 선택한 분석이나 라벨 패널 버튼을 다시 누르면 패널이 닫힌다. 매핑·보정·평가에서도 하단 타임라인으로 같은 녹화의 프레임을 고르고, **Close tool**을 누르면 선택한 프레임의 카메라·LiDAR 화면이 열린다. 분할 화면에서 객체를 선택하면 목록이 열리고, **Scene tools → View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 
-카메라 선택 메뉴의 **All cameras**에서 현재 프레임에 저장된 영상들을 한꺼번에 본다. 영상 비율과 패널 크기에 따라 타일이 배치된다. 타일을 클릭하면 해당 카메라 영상이 열린다. **Sensor tools → Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 검수한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
+카메라 선택 메뉴의 **All cameras**에서 현재 프레임에 저장된 영상들을 한꺼번에 본다. 영상 비율과 패널 크기에 따라 타일이 배치된다. 타일을 클릭하면 해당 카메라 영상이 열린다. **Camera tools → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 검수한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
 
-**Sensor tools → LiDAR → Color by**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 선택한다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. **Draw crop**을 선택하고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. **3D**에서 같은 영역을 회전해 검수하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
+LiDAR 패널의 **View → Color by**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 선택한다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. **Crop**을 누르고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. **3D**에서 같은 영역을 회전해 검수하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
 
-**3D** 점군은 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며 휠로 확대한다. **Sensor tools → LiDAR → Inspect**에서 Fast grid로 지면을 강조하거나 지면과 지면 위 점을 따로 본다. **Inspect points**를 켜고 점을 클릭하면 원본 LiDAR 좌표와 반사강도가 표시된다. **LiDAR-only detections**는 현재 점군을 CenterPoint Tiny로 처리해 분석 결과가 없는 프레임에 3D 박스를 표시한다. 보정된 녹화에서는 검출기 좌표 변환을 사용하며, 개별 스캔의 박스는 프레임 단위 검출이다.
+**3D** 점군은 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며 휠로 확대한다. **View → Ground**에서 Fast grid로 지면을 강조하거나 지면과 지면 위 점을 따로 본다. **Inspect**를 켜고 점을 클릭하면 원본 LiDAR 좌표와 반사 강도가 표시된다. **Detect**는 현재 스캔을 CenterPoint Tiny로 처리해 녹색 박스를 겹쳐 그린다. 검수 중에는 기존 비교 박스와 함께 볼 수 있다. 보정된 녹화에서는 검출기 좌표 변환을 사용한다.
 
 | 공개 녹화 | 검증한 범위 |
 | --- | --- |
