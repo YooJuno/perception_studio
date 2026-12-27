@@ -3,6 +3,7 @@ from hashlib import sha256
 from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -23,6 +24,7 @@ from tools.driving_perception import (CameraImageError, SceneTracker, calibrated
                                       fuse, infer_camera_inputs, pedestrian_label_gaps, permitted_frames,
                                       read_calibrated_camera)
 from tools.perception_data import align_kitti_captures
+from tools.surround_filter import break_pedestrian_ties
 
 
 def box(center, score=.55):
@@ -30,6 +32,15 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_pedestrian_appearance_only_adjusts_plausible_motion_ties(self):
+        red, blue = np.eye(2)
+        track = SimpleNamespace(kind="person", appearance=(red,))
+        detections = [dict(appearance=(blue,)), dict(appearance=(red,)), dict(appearance=(red,))]
+        costs = np.array([[0., .18, 2.]])
+        break_pedestrian_ties(costs, [track], detections)
+        self.assertLess(costs[0, 1], costs[0, 0])
+        self.assertEqual(costs[0, 2], 2.)
+
     def test_camera_detectors_share_pixels_and_cache_their_own_outputs(self):
         with TemporaryDirectory() as folder:
             image_path = Path(folder) / "frame.jpg"
@@ -41,11 +52,15 @@ class DrivingPerceptionTests(unittest.TestCase):
             cache = InferenceCache(Path(folder) / "cache")
             with patch("tools.driving_perception.read_calibrated_camera", return_value=image) as read:
                 result = infer_camera_inputs(frame, cache, {"model": "base"}, primary, masks)
-                self.assertEqual(result[1:], (["object"], False, ["person mask"], False))
+                self.assertEqual((result.detections, result.cached, result.masks, result.masks_cached),
+                                 (["object"], False, ["person mask"], False))
+                self.assertIs(result.image, image)
                 read.assert_called_once_with(frame)
                 self.assertIs(primary.call_args.kwargs["image"], masks.call_args.kwargs["image"])
                 again = infer_camera_inputs(frame, cache, {"model": "base"}, primary, masks)
-                self.assertEqual(again[1:], (["object"], True, ["person mask"], True))
+                self.assertEqual((again.detections, again.cached, again.masks, again.masks_cached),
+                                 (["object"], True, ["person mask"], True))
+                self.assertIsNone(again.image)
                 self.assertEqual(read.call_count, 1)
 
     def test_sparse_sweeps_preserve_measured_tracks_without_extending_coasting(self):

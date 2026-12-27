@@ -13,6 +13,7 @@ import subprocess
 import sys
 from threading import local
 from time import perf_counter, sleep
+from typing import NamedTuple
 
 import cv2
 import numpy as np
@@ -26,7 +27,8 @@ if __package__:
     from .fusion_comparison import records, sensor_path
     from .fusion_moving_surface import firing_offsets
     from .perception_data import _rotation_quaternion, driving_ego_pose, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
-    from .surround_filter import Tracker
+    from .surround_appearance import PEDESTRIAN_CAMERA_IOU, PEDESTRIAN_CAMERA_SCORE, pedestrian_signatures
+    from .surround_filter import PEDESTRIAN_APPEARANCE_WEIGHT, PEDESTRIAN_MOTION_MARGIN, Tracker
 else:
     from camera_cuboid_projection import image_box
     from driving_classes import CLASSES
@@ -36,7 +38,8 @@ else:
     from fusion_comparison import records, sensor_path
     from fusion_moving_surface import firing_offsets
     from perception_data import _rotation_quaternion, driving_ego_pose, rigid_transform, rotation_xyzw, vehicle_box_contains_ego_xy
-    from surround_filter import Tracker
+    from surround_appearance import PEDESTRIAN_CAMERA_IOU, PEDESTRIAN_CAMERA_SCORE, pedestrian_signatures
+    from surround_filter import PEDESTRIAN_APPEARANCE_WEIGHT, PEDESTRIAN_MOTION_MARGIN, Tracker
 
 from studio_core import read_image
 
@@ -311,12 +314,21 @@ def camera_detector(model, *, adaptive=False):
                        opencv=cv2.__version__)
 
 
+class CameraInference(NamedTuple):
+    camera: dict
+    detections: list
+    cached: bool
+    masks: list | None = None
+    masks_cached: bool = False
+    image: np.ndarray | None = None
+
+
 def infer_camera_inputs(camera, cache, camera_key, detector, masks):
     path = camera["image"]
     size = camera["image_size"]
     if masks is None:
         detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), lambda: detector(camera))
-        return camera, detections, hit, None, False
+        return CameraInference(camera, detections, hit)
 
     image = None
 
@@ -329,7 +341,17 @@ def infer_camera_inputs(camera, cache, camera_key, detector, masks):
     detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), lambda: detector(camera, image=pixels()))
     people, mask_hit = cache.get("camera", path, dict(masks.identity, image_size=size),
                                  lambda: masks(camera, image=pixels()))
-    return camera, detections, hit, people, mask_hit
+    return CameraInference(camera, detections, hit, people, mask_hit, image)
+
+
+def describe_pedestrian_boxes(boxes, camera_inputs):
+    by_channel = {result.camera["camera_id"]: result for result in camera_inputs}
+
+    def read(camera):
+        result = by_channel[camera["camera_id"]]
+        return result.image if result.image is not None else read_calibrated_camera(camera)
+
+    return pedestrian_signatures(boxes, {channel: result.camera for channel, result in by_channel.items()}, read)
 
 
 def camera_silhouette(camera):
@@ -447,12 +469,12 @@ def pedestrian_label_gaps(cameras, pedestrians, objects):
 
 
 class SceneTracker:
-    def __init__(self, first_timestamp):
+    def __init__(self, first_timestamp, *, pedestrian_tiebreak=False):
         self.first_timestamp = first_timestamp
-        self.tracker = Tracker(turning=True)
+        self.tracker = Tracker(turning=True, pedestrian_tiebreak=pedestrian_tiebreak)
         self.geometry = {}
 
-    def update(self, frame, boxes):
+    def update(self, frame, boxes, *, appearance=None):
         now = (frame["timestamp_ns"] - self.first_timestamp) * 1.e-9
         world_from_lidar = frame["world_from_lidar"]
         lidar_from_world = np.linalg.inv(world_from_lidar)
@@ -466,6 +488,8 @@ class SceneTracker:
                 sigma *= 2.
             measurement = dict(kind=kind, xy=center[:2], views=[], observation_id=index,
                                sigma=sigma, tentative_birth=box["camera_recovered"])
+            if appearance is not None:
+                measurement["appearance"] = appearance[index]
             if kind in ("car", "truck", "bus") and not box.get("frustum"):
                 forward = world_from_lidar[:2, :3] @ rotation_xyzw(box["orientation_xyzw"])[:, 0]
                 length = np.linalg.norm(forward)
@@ -556,6 +580,7 @@ def run(args):
     sweeps = None
     mask_model = mask_recovery = None
     mask_history = None
+    appearance_settings = None
     if args.camera_model == "temporal_yolox_s":
         if __package__:
             from .driving_pedestrian_sweeps import PedestrianSweeps
@@ -574,6 +599,9 @@ def run(args):
         weights = args.rf_detr_weights or weights_path(args.detector_config.parent)
         mask_model = RfDetrPedestrians(weights, threads=1)
         mask_recovery = PedestrianMaskRecovery()
+        appearance_settings = dict(method="hsv_histogram", motion_margin=PEDESTRIAN_MOTION_MARGIN,
+                                   weight=PEDESTRIAN_APPEARANCE_WEIGHT, camera_score=PEDESTRIAN_CAMERA_SCORE,
+                                   camera_iou=PEDESTRIAN_CAMERA_IOU)
         if first["dataset"] == "nuscenes" and (args.recording.parent / "import.json").is_file():
             mask_history = RecordedPastSweeps(args.recording, args.scene, count=MAX_SWEEPS, max_age_ns=MAX_AGE_NS)
     segmenter = camera_silhouette if args.camera_model == "yolox_mask_frustum" else None
@@ -634,7 +662,7 @@ def run(args):
         tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline,
                                        two_sweeps=two_sweeps, detail=detail, vehicle_appearance=vehicle_appearance)
     else:
-        tracker = SceneTracker(first["timestamp_ns"])
+        tracker = SceneTracker(first["timestamp_ns"], pedestrian_tiebreak=use_pedestrian_masks)
     try:
         with ThreadPoolExecutor(max_workers=args.camera_workers + 1) as pool:
             for revision, frame in enumerate(frames, 1):
@@ -645,8 +673,8 @@ def run(args):
                 raw, lidar_hit = prediction.result()
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
-                cameras = [camera for camera, _, _, _, _ in detected]
-                observations = [value for _, value, _, _, _ in detected]
+                cameras = [result.camera for result in detected]
+                observations = [result.detections for result in detected]
                 people = [camera_pedestrians(camera, detections)
                           for camera, detections in zip(cameras, observations, strict=True)]
                 previous = history[revision - 1] if two_sweeps else None
@@ -665,14 +693,15 @@ def run(args):
                                              point_offsets=offsets)
                 else:
                     fused = fuse(boxes, cameras, observations)
+                    appearance = None
                     if frustum:
                         fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations,
                                               segmenter=segmenter, inspect=True)
                     if sweeps is not None:
                         fused = sweeps.supplement(frame, read_points(frame), fused, cameras, people)
                     if mask_recovery is not None:
-                        views = [dict(camera, detections=masks) for camera, _, _, masks, _ in detected]
-                        mask_hits += sum(hit for _, _, _, _, hit in detected)
+                        views = [dict(result.camera, detections=result.masks) for result in detected]
+                        mask_hits += sum(result.masks_cached for result in detected)
                         linked = ()
                         if mask_history is not None and any(view["detections"] for view in views):
                             linked = mask_history.for_frame(frame)
@@ -682,10 +711,11 @@ def run(args):
                         recovered, mask_scan_ages = mask_recovery.recover(
                             frame, read_points(frame), fused, boxes, views, linked, read_points)
                         fused += recovered
-                    objects = tracker.update(frame, fused)
+                        appearance = describe_pedestrian_boxes(fused, detected)
+                    objects = tracker.update(frame, fused, appearance=appearance)
                     if sweeps is not None:
                         sweeps.observe_tracks(frame, objects)
-                image_hits = sum(hit for _, _, hit, _, _ in detected)
+                image_hits = sum(result.cached for result in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
                 frame_data = dict(type="DrivingPerceptionFrame", schema_version=1, scene=args.scene, frame=frame["frame"],
@@ -749,6 +779,7 @@ def run(args):
                                                       causal_pedestrian_sweeps=sweeps is not None,
                                                       pedestrian_mask_model=mask_model.identity if use_pedestrian_masks else None,
                                                       pedestrian_mask_additions=mask_recovery.counts if use_pedestrian_masks else None,
+                                                      pedestrian_appearance=appearance_settings,
                                                       mask_cache_hits=mask_hits,
                                                       mask_scan_inputs=[source for _, source in mask_inputs.values()],
                                                       frustum_segmentation="grabcut" if segmenter is not None else None,

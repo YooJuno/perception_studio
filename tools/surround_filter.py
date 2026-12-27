@@ -12,6 +12,24 @@ else:
     from surround_appearance import association_cost
 
 
+PEDESTRIAN_MOTION_MARGIN = .20
+PEDESTRIAN_APPEARANCE_WEIGHT = 3.
+
+
+def break_pedestrian_ties(costs, tracks, measurements):
+    if not costs.size:
+        return
+    close_in_row = costs - costs.min(axis=1)[:, None] <= PEDESTRIAN_MOTION_MARGIN
+    close_in_column = costs - costs.min(axis=0)[None, :] <= PEDESTRIAN_MOTION_MARGIN
+    competing = ((close_in_row & (close_in_row.sum(axis=1)[:, None] > 1)) |
+                 (close_in_column & (close_in_column.sum(axis=0)[None, :] > 1)))
+    for i, j in zip(*np.nonzero((costs < 1.e6) & competing)):
+        track = tracks[i]
+        if track.kind == "person" and track.appearance:
+            costs[i, j] += association_cost(track.appearance, measurements[j].get("appearance"),
+                                            weight=PEDESTRIAN_APPEARANCE_WEIGHT)
+
+
 def motion(state, dt):
     """Exact planar propagation and its Jacobian in Cartesian velocity coordinates."""
     x = state.copy()
@@ -155,11 +173,12 @@ class Track:
 
 
 class Tracker:
-    def __init__(self, turning, stop_mode=False):
+    def __init__(self, turning, stop_mode=False, *, pedestrian_tiebreak=False):
         if stop_mode and turning:
             raise ValueError("Stop mode requires the linear filter")
         self.stop_mode = stop_mode
         self.turning = turning
+        self.pedestrian_tiebreak = pedestrian_tiebreak
         self.live = []
         self.next_id = 1
         self.last = None
@@ -182,8 +201,10 @@ class Tracker:
                 d2 = delta @ np.linalg.solve(cov, delta)
                 if d2 <= 9.21:
                     costs[i, j] = d2 + np.linalg.slogdet(cov)[1]
-                    if t.appearance:
+                    if t.appearance and not self.pedestrian_tiebreak:
                         costs[i, j] += association_cost(t.appearance, obj.get("appearance"))
+        if self.pedestrian_tiebreak:
+            break_pedestrian_ties(costs, self.live, measurements)
         used = set()
         for i, j in zip(*linear_sum_assignment(costs)):
             if costs[i, j] < 1.e6:
