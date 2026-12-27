@@ -108,6 +108,12 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 **Play**에서 기본으로 켜진 **Live inference on play**는 현재 LiDAR 스캔과 그 시각까지 들어온 카메라로 다시 추론한다. 현재 결과가 표시된 뒤 다음 프레임을 처리한다. 모델이 느리면 녹화 재생도 느려진다. 타임라인을 건너뛴 뒤 재생하면 옮긴 프레임에서 추적을 다시 시작한다. **Analysis → Saved analysis → Analyze recording**과 **Evaluation**에서는 녹화 단위로 분석한다. 결과는 **Labels & checks**를 열면 **Saved analysis**로 표시된다. **Cold runs**는 평가 시 카메라와 LiDAR를 다시 추론한다.
 
+**Analysis**에서 **Fused + pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
+
+두 모델로 같은 녹화를 처음부터 끝까지 **Live inference on play**로 재생한다. **Labels & checks → Detection failures → Sweep comparison → Compare completed runs**를 누르고, 행을 클릭해 같은 프레임에서 두 결과를 대조한다. **Show regressions**로 단일 스캔에서만 검출된 사례를 확인한다. 공식 주석은 이 비교 단계에서 사용한다. 명령줄에서 `tools/driving_fusion_ab.py RECORDING --scene SCENE --baseline SINGLE_RUN --candidate SWEEP_RUN --output COMPARISON`으로 생성한 `report.json`도 **Open sweep comparison…**으로 열 수 있다.
+
+Argoverse 2의 서로 다른 두 녹화에서 공식 라벨과 비교했다. 30m 이내에서 첫 녹화(156프레임)의 보행자 검출은 5건 늘고 1건 줄었다. 전체 오검출은 1,649건에서 1,651건으로 늘었고 ID 변경은 55건이었다. 공식 반사점이 1–3개인 보행자 관측 134건 중 74건을 두 방식 모두 놓쳤다. 두 번째 녹화(157프레임)에서는 두 방식의 검출·오검출·ID 변경 집계가 같았고 반사점 1–3개 보행자 관측은 3건이었다.
+
 시각 오프셋은 녹화된 카메라 타임스탬프에 더한다. 적용된 시각의 자차 자세를 보간해 LiDAR 기준 시각과의 상대 변환을 계산한다. 기록된 자차 자세의 시간 범위를 벗어난 영상은 해당 프레임의 융합에서 제외하고 보정 화면에 건수를 표시한다. 프로필은 원본 녹화, 씬, 카메라 보정 ID별로 저장한다.
 
 **Calibration → Measure alignment**에서 영상 위의 LiDAR 점을 우클릭하고, 사진에서 같은 지점을 다시 우클릭한다. 예를 들어 정차 중 찍은 타깃의 모서리처럼 두 센서에서 식별할 수 있는 지점을 고른다. 영상 원본 좌표에서 투영점과 표시한 지점 사이의 거리와 가로·세로 오차를 픽셀로 표시한다. 동일한 LiDAR 점에 대해 장착 변환만 적용한 값도 볼 수 있다. 보정 프로필과 원본이 같은 영상 파일과 해상도를 쓸 때는 원본 보정의 오차도 함께 표시한다.

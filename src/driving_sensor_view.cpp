@@ -16,6 +16,7 @@
 #include <cmath>
 #include <cstdio>
 #include <limits>
+#include <numeric>
 #include <utility>
 
 namespace perception {
@@ -1155,6 +1156,20 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   const bool native = !detection_focus_ && !prediction && lidar_detector_;
   if (native) prediction = DetectLidar(frame);
   auto& picked = native ? lidar_selection_ : selected;
+  if (prediction) {
+    const std::string_view id = detection_focus_ ? std::string_view(detection_focus_->track) : std::string_view(picked);
+    const auto object = std::find_if(prediction->objects.begin(), prediction->objects.end(),
+                                    [&](const auto& candidate) { return candidate.box.id == id; });
+    if (object != prediction->objects.end() && !object->sweep_evidence.empty()) {
+      const auto& sweeps = object->sweep_evidence;
+      const auto past = std::accumulate(sweeps.begin() + 1, sweeps.end(), std::size_t{0},
+                                       [](std::size_t count, const auto& sweep) { return count + sweep.count; });
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(SweepReturnColor(0.)), "Current %zu", sweeps.front().count);
+      SameLineIfFits("Earlier 000 returns");
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(SweepReturnColor(1.)), "Earlier %zu", past);
+      ImGui::SetItemTooltip("Motion-aligned returns from %zu earlier scans. The cloud shows a sample from each scan.", sweeps.size() - 1);
+    }
+  }
   if (cloud_view_.Is3D()) {
     cloud_view_.Draw3D(ego, range_, ground, prediction, reference, comparison, picked,
                       native ? std::string_view{} : std::string_view(object_class_),
@@ -1385,6 +1400,12 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       if (object.velocity && focused) {
         const auto [vx, vy] = *object.velocity;
         draw->AddLine(p, screen(x + vx, y + vy), Selected, 2.f);
+      }
+      if (focused) for (const auto& sweep : object.sweep_evidence) for (const auto& value : sweep.points) {
+        const Eigen::Vector4d point = ego * Eigen::Vector4d(value[0], value[1], value[2], 1.);
+        if (visible(point.x(), point.y()))
+          draw->AddCircleFilled(screen(point.x(), point.y()), sweep.age_ms == 0. ? 3.8f : 2.8f,
+                                SweepReturnColor(sweep.age_ms), 12);
       }
       if (focused) draw->AddText({p.x + 6, p.y - 10}, Selected, native ? object.box.label.c_str() : object.box.id.c_str());
     }

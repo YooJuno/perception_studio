@@ -13,7 +13,7 @@
 
 namespace perception {
 enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, MaskFrustum, TransFusion,
-                                AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini };
+                                AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini, PedestrianSweeps };
 constexpr bool UsesTwoSweeps(DrivingCameraModel model)
 {
   return model == DrivingCameraModel::TwoSweepMini || model == DrivingCameraModel::DetailMini;
@@ -105,6 +105,12 @@ struct DrivingFrustumEvidence {
   std::vector<std::array<double, 2>> selected, rejected;
 };
 
+struct DrivingSweepEvidence {
+  double age_ms{};
+  std::size_t count{};
+  std::vector<std::array<double, 3>> points;
+};
+
 struct DrivingProjectedVehicleCrop {
   std::array<double, 4> bounds;
   std::size_t returns{};
@@ -185,6 +191,7 @@ struct DrivingObject {
   std::vector<std::array<double, 2>> trail;
   std::vector<FusionCameraEvidence> evidence;
   std::vector<DrivingFrustumEvidence> frustum_evidence;
+  std::vector<DrivingSweepEvidence> sweep_evidence;
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{}, repair_returns{}, detail_returns{};
   double pair_separation{};
@@ -209,6 +216,9 @@ struct DrivingFrameResult {
 
 std::optional<DrivingFrameResult> ReadDrivingFrameResult(const std::filesystem::path& run, const SessionFrame& frame,
                                                         std::size_t index, bool live);
+nlohmann::json ReadDrivingSweepComparison(const std::filesystem::path& report, const DrivingSceneData& scene);
+std::array<std::filesystem::path, 2> FindDrivingSweepRuns(const std::filesystem::path& root,
+                                                         const DrivingSceneData& scene);
 
 struct DetectionCaseFocus {
   std::string track, reference;

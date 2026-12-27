@@ -19,7 +19,8 @@ else:
 
 
 MODELS = {"detail_mini": "Two-scan + detail (Mini)", "two_sweep_mini": "Two-scan offline (Mini)", "offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)",
-          "adaptive_vehicle_mini": "Vehicle re-ID (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint", "nanodet": "NanoDet + CenterPoint",
+          "adaptive_vehicle_mini": "Vehicle re-ID (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint",
+          "temporal_yolox_s": "Fused + pedestrian sweeps", "nanodet": "NanoDet + CenterPoint",
           "yolox_frustum": "Fused + LiDAR frustums", "yolox_mask_frustum": "Fused + masked frustums",
           "transfusion_yolox_s": "YOLOX-s + TransFusion"}
 RANGES_M = (15, 30, 50)

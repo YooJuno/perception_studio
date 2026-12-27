@@ -8,6 +8,10 @@
 #include <future>
 
 namespace perception {
+inline ImU32 SweepReturnColor(double age_ms) {
+  return age_ms == 0. ? IM_COL32(72, 248, 236, 255) : IM_COL32(255, 186, 79, 255);
+}
+
 class DrivingCloudView {
 public:
   void Reset();

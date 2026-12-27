@@ -498,6 +498,22 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
     const std::string caption = "#" + case_track->id;
     box_at(*case_track, IM_COL32(130,192,255,255), false, 2.8f, caption.c_str());
   }
+  if (prediction) {
+    const std::string_view id = focus ? std::string_view(focus->track) : std::string_view(selected);
+    const auto object = std::find_if(prediction->objects.begin(), prediction->objects.end(),
+                                    [&](const auto& candidate) { return candidate.box.id == id; });
+    if (object != prediction->objects.end()) {
+      for (const auto& sweep : object->sweep_evidence) for (const auto& p : sweep.points) {
+        const Eigen::Vector3d point = (ego * Eigen::Vector4d(p[0], p[1], p[2], 1.)).head<3>();
+        if (!Contains(point)) continue;
+        const auto camera = view.Camera(point);
+        if (camera.z() < DrivingPerspective::Near) continue;
+        const auto pixel = view.Screen(camera);
+        if (Within(pixel, low, high))
+          draw.AddCircleFilled(pixel, sweep.age_ms == 0. ? 3.8f : 2.8f, SweepReturnColor(sweep.age_ms), 12);
+      }
+    }
+  }
   if (cropped_) {
     std::array<Eigen::Vector3d,8> corners;
     for (unsigned i = 0; i < corners.size(); ++i)

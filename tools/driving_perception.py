@@ -92,8 +92,8 @@ def recording_frames(manifest, scene, *, start=0, live=False):
         yield raw
 
 
-def load_recording(manifest, scene):
-    frames = list(recording_frames(manifest, scene))
+def load_recording(manifest, scene, *, causal_cameras=False):
+    frames = list(recording_frames(manifest, scene, live=causal_cameras))
     if not frames or not any(frame["cameras"] for frame in frames):
         raise ValueError("Choose a scene with synchronized, calibrated camera and LiDAR frames.")
     return frames
@@ -474,7 +474,7 @@ class SceneTracker:
             horizontal = ego_from_world[:2, :2]
             covariance = horizontal @ np.array([[var_x, xy], [xy, var_y]]) @ horizontal.T
             trail = [ego_from_world[:3, :3] @ (*xy, z) + ego_from_world[:3, 3] for xy in track["trail"]]
-            result.append(dict(box, id=str(ident), center=local_center.tolist(),
+            output = dict(box, id=str(ident), center=local_center.tolist(),
                                orientation_xyzw=_rotation_quaternion(lidar_from_world[:3, :3] @ rotation),
                                camera_evidence=[] if track["coasting"] else box["camera_evidence"],
                                coasting=track["coasting"], ego_xy=ego[:2].tolist(), range_m=float(np.linalg.norm(ego[:2])),
@@ -482,7 +482,10 @@ class SceneTracker:
                                velocity_ego=velocity[:2].tolist() if track["hits"] >= 3 and now-first >= .25 else None,
                                position_covariance_ego=[float(covariance[0, 0]), float(covariance[0, 1]), float(covariance[1, 1])],
                                position_covariance_world=track["position_covariance"],
-                               trail_ego=[point[:2].tolist() for point in trail]))
+                               trail_ego=[point[:2].tolist() for point in trail])
+            if track["coasting"]:
+                output.pop("sweep_support", None)
+            result.append(output)
         self.geometry = alive
         return sorted(result, key=lambda box: (box["range_m"], int(box["id"])))
 
@@ -503,7 +506,7 @@ def run(args):
         frames = chain((first,), allowed)
         frame_count = args.limit
     else:
-        frames = load_recording(args.recording, args.scene)
+        frames = load_recording(args.recording, args.scene, causal_cameras=args.camera_model == "temporal_yolox_s")
         if args.limit:
             frames = frames[:args.limit]
         first = frames[0]
@@ -520,6 +523,13 @@ def run(args):
     vehicle_appearance = args.camera_model == "adaptive_vehicle_mini"
     adaptive = offline or vehicle_appearance or args.camera_model == "adaptive_mini"
     frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
+    sweeps = None
+    if args.camera_model == "temporal_yolox_s":
+        if __package__:
+            from .driving_pedestrian_sweeps import PedestrianSweeps
+        else:
+            from driving_pedestrian_sweeps import PedestrianSweeps
+        sweeps = PedestrianSweeps()
     segmenter = camera_silhouette if args.camera_model == "yolox_mask_frustum" else None
     buffered = []
     pedestrian_gaps = []
@@ -539,7 +549,7 @@ def run(args):
     cache = InferenceCache(args.inference_cache)
     lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, args.lidar_threads,
                            lidar_model, minimum, cache)
-    camera_name = "yolox_s" if adaptive or frustum or args.camera_model == "transfusion_yolox_s" else args.camera_model
+    camera_name = "yolox_s" if adaptive or frustum or sweeps is not None or lidar_model == "transfusion" else args.camera_model
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
     provider = None
     lidar_hits = camera_hits = pair_hits = 0
@@ -610,7 +620,11 @@ def run(args):
                     if frustum:
                         fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations,
                                               segmenter=segmenter, inspect=True)
+                    if sweeps is not None:
+                        fused = sweeps.supplement(frame, read_points(frame), fused, cameras, people)
                     objects = tracker.update(frame, fused)
+                    if sweeps is not None:
+                        sweeps.observe_tracks(frame, objects)
                 image_hits = sum(hit for _, _, hit in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
@@ -667,6 +681,7 @@ def run(args):
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
                                                       camera_score=None if adaptive else CAMERA_SCORE,
+                                                      causal_pedestrian_sweeps=sweeps is not None,
                                                       frustum_segmentation="grabcut" if segmenter is not None else None,
                                                       offline_refinement=refinement,
                                                       vehicle_links=tracker.tracker.vehicle_memory.recovered if vehicle_appearance else None,
@@ -683,7 +698,7 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
+    parser.add_argument("--camera-model", choices=("yolox_s", "temporal_yolox_s", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
                                                    "transfusion_yolox_s", "adaptive_mini", "adaptive_vehicle_mini", "offline_mini",
                                                    "two_sweep_mini", "detail_mini"), default="yolox_s")
     parser.add_argument("--inference-cache", type=Path)

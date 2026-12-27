@@ -1,0 +1,73 @@
+import unittest
+from unittest.mock import patch
+
+import numpy as np
+from scipy.spatial import cKDTree
+
+from tools.driving_pedestrian_sweeps import (
+    Observation, PedestrianSweeps, Sweep, TrackAnchor, match_history, motion_fit, track_proposal,
+)
+
+
+def observation(x, *, score=.83):
+    return Observation("front", (50., 40., 80., 145.), score, np.array([x, 0., 1.]),
+                       np.array([[x - .15, 0., .65], [x + .15, 0., 1.37]]), 1.68, 0.)
+
+
+class PedestrianSweepTests(unittest.TestCase):
+    def test_ego_pose_and_track_motion_align_earlier_returns(self):
+        fusion = PedestrianSweeps()
+        for index, x in enumerate((8.8, 8.9, 9.0)):
+            pose = np.eye(4)
+            pose[0, 3] = index * .25
+            frame = dict(index=index, timestamp_ns=(index + 1) * 100_000_000,
+                         world_from_lidar=pose, detector_from_lidar=np.eye(4))
+            with patch("tools.driving_pedestrian_sweeps.scene_observations", return_value=(observation(x),)):
+                proposals = fusion.supplement(frame, np.empty((0, 3)), [], [], [])
+            if index < 2:
+                self.assertFalse(proposals)
+        proposal, = proposals
+        self.assertEqual(proposal["lidar_returns"], 2)
+        self.assertEqual([s["frame_index"] for s in proposal["sweep_support"]], [2, 0, 1])
+        self.assertEqual([s["age_ms"] for s in proposal["sweep_support"]], [0., 200., 100.])
+        np.testing.assert_allclose(proposal["center"], [8.5, 0., 1.])
+        for sweep in proposal["sweep_support"]:
+            np.testing.assert_allclose(sweep["points"], [[8.35, 0., .65], [8.65, 0., 1.37]])
+
+    def test_future_and_fast_inconsistent_returns_do_not_support_a_proposal(self):
+        current = observation(9.)
+        history = [Sweep(6, 600_000_000, (observation(7.),)),
+                   Sweep(8, 800_000_000, (observation(8.91),)),
+                   Sweep(9, 900_000_000, (observation(8.89),)),
+                   Sweep(11, 1_100_000_000, (observation(9.),))]
+        matched = match_history(current, history, 1_000_000_000)
+        self.assertEqual([sweep.index for sweep, _, _ in matched], [8, 9])
+        self.assertIsNone(motion_fit(current, matched[:1]))
+        inconsistent = [(matched[0][0], .2, observation(9.6)), matched[1]]
+        self.assertIsNone(motion_fit(current, inconsistent))
+
+    def test_discontinuous_input_discards_earlier_sweeps(self):
+        fusion = PedestrianSweeps()
+        with patch("tools.driving_pedestrian_sweeps.scene_observations", return_value=(observation(9.),)):
+            for index, timestamp in enumerate((100_000_000, 200_000_000, 850_000_000)):
+                frame = dict(index=index, timestamp_ns=timestamp, world_from_lidar=np.eye(4),
+                             detector_from_lidar=np.eye(4))
+                self.assertFalse(fusion.supplement(frame, np.empty((0, 3)), [], [], []))
+        self.assertEqual([sweep.index for sweep in fusion.history], [2])
+
+    def test_track_recovery_needs_current_points_and_two_measured_sweeps(self):
+        def scan(index, rows):
+            points = np.array(rows).reshape(-1, 3)
+            return Sweep(index, index * 100_000_000, (), points, cKDTree(points[:, :2]))
+
+        anchor = TrackAnchor(900_000_000, 800_000_000, np.array([8.9, 0., 1.]),
+                             np.array([1., 0.]), 1.7, 0., .82, 2)
+        history = [scan(8, [[8.8, 0., .65], [8.8, 0., 1.25]]),
+                   scan(9, [[8.9, 0., .65], [8.9, 0., 1.25]])]
+        current = scan(10, [[9., 0., 1.]])
+        proposal = track_proposal(anchor, current, history, np.eye(4))
+        self.assertEqual(proposal["lidar_returns"], 1)
+        self.assertEqual([s["frame_index"] for s in proposal["sweep_support"]], [10, 8, 9])
+        np.testing.assert_allclose(proposal["center"], [9., 0., 1.])
+        self.assertIsNone(track_proposal(anchor, scan(10, []), history, np.eye(4)))
+        self.assertIsNone(track_proposal(anchor, current, history[:1], np.eye(4)))

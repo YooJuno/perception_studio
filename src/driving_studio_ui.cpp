@@ -57,7 +57,8 @@ bool InComparison(DrivingCameraModel model, ComparisonScope scope)
   return true;
 }
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
-                                   DrivingCameraModel::Frustum, DrivingCameraModel::MaskFrustum, DrivingCameraModel::AdaptiveMini,
+                                   DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::Frustum,
+                                   DrivingCameraModel::MaskFrustum, DrivingCameraModel::AdaptiveMini,
                                    DrivingCameraModel::VehicleMini,
                                    DrivingCameraModel::OfflineMini, DrivingCameraModel::TwoSweepMini,
                                    DrivingCameraModel::DetailMini, DrivingCameraModel::TransFusion};
@@ -150,6 +151,13 @@ struct State {
   lidar_viewer::TrainingJob evaluator;
   lidar_viewer::TrainingJob event_finder;
   lidar_viewer::TrainingJob detection_checks;
+  lidar_viewer::TrainingJob sweep_comparison;
+  lidar_viewer::FileDialog sweep_report_picker;
+  fs::path sweep_output;
+  nlohmann::json sweep_report;
+  std::string sweep_reference;
+  std::optional<DrivingFrameResult> sweep_baseline;
+  bool show_sweep_losses{};
   fs::path check_report, check_run, live_scene_manifest;
   std::string live_scene_id, check_status, case_status;
   std::optional<std::vector<DetectionIncident>> detection_incidents;
@@ -294,10 +302,12 @@ void ClearAlpamayo()
 
 void ClearDetectionCase()
 {
-  if (state.selected_incident) state.selected.clear();
+  if (state.selected_incident || state.sweep_baseline) state.selected.clear();
   state.selected_incident.reset();
   state.checked_result.reset();
   state.case_status.clear();
+  state.sweep_reference.clear();
+  state.sweep_baseline.reset();
   state.sensors.ClearDetectionFocus();
 }
 
@@ -329,6 +339,10 @@ void ClearDetectionChecks()
   state.check_status.clear();
   ClearDetectionCase();
   state.detection_incidents.reset();
+  state.sweep_comparison.Cancel();
+  state.sweep_output.clear();
+  state.sweep_report_picker.Cancel();
+  state.sweep_report = nullptr;
 }
 
 std::optional<std::vector<ReviewBox>> ReadSceneReference(const SessionFrame& frame)
@@ -1225,13 +1239,15 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
           ImGui::SetTooltip("Uses the previous LiDAR scan and later frames to refine offline tracks.");
         } else if (model == DrivingCameraModel::OfflineMini && ImGui::IsItemHovered()) {
           ImGui::SetTooltip("Refines tracks after the entire nuScenes scene is analyzed.");
+        } else if (model == DrivingCameraModel::PedestrianSweeps) {
+          ImGui::SetItemTooltip("Check sparse pedestrian candidates against motion-aligned returns from recent LiDAR scans.");
         }
       }
     };
     ImGui::SeparatorText("LiDAR");
     choose({DrivingCameraModel::LidarOnly});
     ImGui::SeparatorText("Camera + LiDAR");
-    choose({DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet, DrivingCameraModel::Frustum,
+    choose({DrivingCameraModel::YoloX, DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::NanoDet, DrivingCameraModel::Frustum,
             DrivingCameraModel::MaskFrustum, DrivingCameraModel::TransFusion});
     ImGui::SeparatorText("nuScenes presets");
     choose({DrivingCameraModel::AdaptiveMini, DrivingCameraModel::VehicleMini, DrivingCameraModel::OfflineMini,
@@ -1640,6 +1656,139 @@ void DrawDetectionChecks(const fs::path& datasets)
   ImGui::EndTable();
 }
 
+void InspectSweepChange(const nlohmann::json& item)
+{
+  const auto index = item.at("frame_index").get<std::size_t>();
+  const auto& frames = state.scene->frames;
+  const auto found = std::lower_bound(frames.begin(), frames.end(), index);
+  if (found == frames.end() || *found != index) throw std::runtime_error("The comparison frame is outside this scene.");
+  const auto position = std::size_t(found - frames.begin());
+  const auto& frame = FrameAt(position);
+  if (item.at("frame") != frame.token || !frame.timestamp_ns || item.at("timestamp_ns") != *frame.timestamp_ns)
+    throw std::runtime_error("The comparison frame does not match this recording.");
+  const auto& models = state.sweep_report.at("models");
+  const auto result = [&](const char* key) {
+    return ReadDrivingFrameResult(fs::u8path(models.at(key).at("directory").get<std::string>()), frame, index, true);
+  };
+  auto baseline = result("yolox_s");
+  auto candidate = result("temporal_yolox_s");
+  if (!baseline || !candidate) throw std::runtime_error("One of the paired frame results is unavailable.");
+  auto labels = ReadSceneReference(frame);
+  const auto reference_id = item.at("reference_id").get<std::string>();
+  const ReviewBox* target = nullptr;
+  if (labels) {
+    const auto label = std::find_if(labels->begin(), labels->end(),
+                                    [&](const auto& box) { return box.id == reference_id; });
+    if (label != labels->end()) target = &*label;
+  }
+  const auto& track_id = item.at("candidate_track");
+  const auto selected_track = track_id.is_null() ? std::string{} : std::to_string(track_id.get<std::uint64_t>());
+  const auto track = std::find_if(candidate->objects.begin(), candidate->objects.end(),
+                                  [&](const auto& object) { return object.box.id == selected_track; });
+  if (track != candidate->objects.end()) target = &track->box;
+  const auto* camera = target ? ProjectedCamera(frame, *target, state.sensors.Channel()) : nullptr;
+  state.playing = false;
+  SetPosition(position, camera ? std::string_view(camera->channel) : std::string_view{});
+  state.selected = selected_track;
+  state.sensors.FocusDetectionCase({selected_track, reference_id});
+  state.sweep_reference = reference_id;
+  state.sweep_baseline = std::move(baseline);
+  state.checked_result = std::move(candidate);
+  state.reference = std::move(labels);
+  state.reference_checked = true;
+}
+
+void DrawSweepReview(const fs::path& datasets)
+{
+  const auto load = [&](const fs::path& path) {
+    try {
+      auto report = ReadDrivingSweepComparison(path, *state.scene);
+      ClearDetectionCase();
+      state.sweep_report = std::move(report);
+    } catch (const std::exception& error) {
+      state.error = error.what();
+    }
+  };
+  state.sweep_comparison.Poll();
+  if (!state.sweep_output.empty() && !state.sweep_comparison.Running()) {
+    const auto output = std::exchange(state.sweep_output, {});
+    if (state.sweep_comparison.ExitCode() == 0) load(output / "report.json");
+    else {
+      const auto log = state.sweep_comparison.LogTail(1024);
+      state.error = log.empty() ? "Unable to compare the two runs." : log;
+    }
+  }
+  if (const auto chosen = state.sweep_report_picker.Poll()) {
+    if (!chosen->error.empty()) state.error = chosen->error;
+    else if (!chosen->path.empty()) load(chosen->path);
+  }
+  ImGui::BeginDisabled(!state.scene->official_labels || datasets.empty() || state.sweep_comparison.Running()
+                       || state.sweep_report_picker.Active());
+  if (ImGui::SmallButton(state.sweep_comparison.Running() ? "Comparing runs…" : "Compare completed runs")) {
+    try {
+      const auto runs = FindDrivingSweepRuns(datasets.parent_path() / "live-perception", *state.scene);
+      if (runs[0].empty() || runs[1].empty())
+        throw std::runtime_error("Play from frame 1 to the end with YOLOX-s + CenterPoint and Fused + pedestrian sweeps.");
+      const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+      const auto folder = datasets.parent_path() / "detection-checks" /
+        (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+      fs::create_directories(folder);
+      const auto output = folder / "sweep-comparison";
+      state.sweep_comparison.StartCommand({PythonExecutable().u8string(), "-u",
+          (ToolsDirectory() / "driving_fusion_ab.py").u8string(), state.scene->recording->manifest.u8string(),
+          "--scene", state.scene->scene, "--baseline", runs[0].u8string(), "--candidate", runs[1].u8string(),
+          "--output", output.u8string()}, folder / "run.log");
+      state.sweep_output = output;
+    } catch (const std::exception& error) {
+      state.error = error.what();
+    }
+  }
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Compare the last full live playback of each model on this recording.");
+  SameLineIfFits("Open sweep comparison…");
+  ImGui::BeginDisabled(state.sweep_report_picker.Active() || state.sweep_comparison.Running());
+  if (ImGui::SmallButton("Open sweep comparison…")) state.sweep_report_picker.OpenFile(datasets.parent_path());
+  ImGui::EndDisabled();
+  ImGui::SetItemTooltip("Load a report from two causal runs on this recording.");
+  if (state.sweep_report.is_null()) return;
+  ImGui::Checkbox("Show regressions", &state.show_sweep_losses);
+  ImGui::TextDisabled("Blue: sweeps · Purple: single scan");
+  const auto* outcome = state.show_sweep_losses ? "single_only" : "sweeps_only";
+  const auto& changes = state.sweep_report.at("changes");
+  if (std::none_of(changes.begin(), changes.end(), [&](const auto& item) { return item.at("outcome") == outcome; })) {
+    ImGui::TextDisabled("No changed detections for this filter.");
+    return;
+  }
+  if (!ImGui::BeginTable("##SweepChanges", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, 156.f})) return;
+  ImGui::TableSetupColumn("Frame");
+  ImGui::TableSetupColumn("Class");
+  ImGui::TableSetupColumn("Label returns");
+  ImGui::TableSetupScrollFreeze(0, 1);
+  ImGui::TableHeadersRow();
+  for (std::size_t i = 0; i < changes.size(); ++i) {
+    const auto& item = changes[i];
+    if (item.at("outcome") != outcome) continue;
+    ImGui::PushID(static_cast<int>(i));
+    ImGui::TableNextRow();
+    ImGui::TableNextColumn();
+    const auto label = std::to_string(item.at("scene_frame").get<std::size_t>());
+    if (ImGui::Selectable(label.c_str(), false, ImGuiSelectableFlags_SpanAllColumns)) {
+      try {
+        InspectSweepChange(item);
+      } catch (const std::exception& error) {
+        state.error = error.what();
+      }
+    }
+    ImGui::TableNextColumn();
+    ImGui::TextUnformatted(item.at("kind").get_ref<const std::string&>().c_str());
+    ImGui::TableNextColumn();
+    if (item.at("lidar_points").is_null()) ImGui::TextDisabled("—");
+    else ImGui::Text("%zu", item.at("lidar_points").get<std::size_t>());
+    ImGui::PopID();
+  }
+  ImGui::EndTable();
+}
+
 void DrawReviewPanel(const fs::path& datasets)
 {
   const auto index = state.base_scene->frames.at(state.cursor);
@@ -1672,6 +1821,10 @@ void DrawReviewPanel(const fs::path& datasets)
   }
   if (ImGui::CollapsingHeader("Detection failures")) {
     DrawDetectionChecks(datasets);
+    if (ImGui::TreeNode("Sweep comparison")) {
+      DrawSweepReview(datasets);
+      ImGui::TreePop();
+    }
     if (ImGui::TreeNode("Saved findings")) {
       DrawSceneFindings(datasets);
       ImGui::TreePop();
@@ -1792,7 +1945,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
     ImGui::TextDisabled("Planning with Alpamayo…");
   }
   if (state.playback_panel == PlaybackPanel::Review && state.checked_result) {
-    const char* status = state.checking_live ? "Checked live result" : "Checked saved result";
+    const char* status = state.sweep_baseline ? "Sweep comparison" : state.checking_live ? "Checked live result" : "Checked saved result";
     SameLineIfFits(status);
     ImGui::TextDisabled("%s", status);
   } else if (InspectingSavedAnalysis() && state.replay.Count() && !(state.live_active && state.live_result)) {
@@ -1876,7 +2029,8 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   if (state.sensors.IsScene3D() && !state.alpamayo_status.empty())
     ImGui::TextWrapped("%s", state.alpamayo_status.c_str());
   const bool reviewing = state.playback_panel == PlaybackPanel::Review;
-  const bool checked = reviewing && state.selected_incident.has_value();
+  const bool comparing_sweeps = reviewing && state.sweep_baseline.has_value();
+  const bool checked = reviewing && (state.selected_incident.has_value() || comparing_sweeps);
   if (!checked && state.live_active && !state.live_result && state.live.HasFrame(index))
     state.live_result = state.live.Frame(FrameAt(state.cursor), index);
   const bool saved = !checked && !state.live_result && InspectingSavedAnalysis();
@@ -1884,7 +2038,7 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   const auto* prediction = checked ? (state.checked_result ? &*state.checked_result : nullptr)
                          : state.live_result ? &*state.live_result
                          : saved && state.result ? &*state.result : nullptr;
-  const std::string_view reference_id = checked
+  const std::string_view reference_id = comparing_sweeps ? state.sweep_reference : checked
     ? state.detection_incidents->at(*state.selected_incident).At(state.cursor).reference : std::string_view{};
   const bool use_reference = reviewing && (state.show_reference || !reference_id.empty());
   if (use_reference && !state.reference_checked) {
@@ -1904,7 +2058,8 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   }
   state.sensors.Draw(*scene.recording, index, prediction,
                      state.selected, reference,
-                     saved && state.comparison_result ? &*state.comparison_result : nullptr,
+                     comparing_sweeps ? &*state.sweep_baseline :
+                       saved && state.comparison_result ? &*state.comparison_result : nullptr,
                      datasets.empty() ? fs::path{} : datasets.parent_path() / "point-cloud-crops",
                      road_review ? state.road.Layer() : nullptr,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,

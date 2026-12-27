@@ -1,4 +1,4 @@
-"""Compare fresh, causal LiDAR-only and camera–LiDAR outputs on identical sensor frames."""
+"""Compare fresh, causal fusion variants on identical sensor frames."""
 
 import argparse
 from collections import Counter, defaultdict
@@ -23,13 +23,18 @@ else:
 
 
 MODELS = ("none", "yolox_s")
+SWEEP_MODELS = ("yolox_s", "temporal_yolox_s")
+PAIR_TITLES = {MODELS: ("LiDAR only", "Camera + LiDAR"),
+               SWEEP_MODELS: ("Single-scan fusion", "Fusion + pedestrian sweeps")}
+PAIR_OUTCOMES = {MODELS: ("lidar_only", "fusion_only"), SWEEP_MODELS: ("single_only", "sweeps_only")}
 RADIUS_M = 30.
 
 
 def verify_pair(baseline, fusion):
     receipts = [read_json(run / "report.json") for run in (baseline, fusion)]
-    if tuple(r["camera_model"] for r in receipts) != MODELS:
-        raise ValueError("Choose CenterPoint-only and YOLOX-s + CenterPoint runs in that order.")
+    pair = tuple(r["camera_model"] for r in receipts)
+    if pair not in PAIR_TITLES:
+        raise ValueError("Choose LiDAR-only → fusion or single-scan fusion → fusion with pedestrian sweeps.")
     for receipt in receipts:
         if receipt.get("live_inference") is not True or any(receipt.get(key) != 0
                 for key in ("lidar_cache_hits", "camera_cache_hits", "pair_cache_hits")):
@@ -38,6 +43,10 @@ def verify_pair(baseline, fusion):
                 "camera_offset_limit_ms"):
         if receipts[0][key] != receipts[1][key]:
             raise ValueError(f"The comparison changes {key} as well as camera fusion.")
+    if pair == SWEEP_MODELS and (receipts[0]["camera"] != receipts[1]["camera"] or
+                                 receipts[0].get("causal_pedestrian_sweeps", False) or
+                                 receipts[1].get("causal_pedestrian_sweeps") is not True):
+        raise ValueError("The sweep comparison needs identical camera weights and a causal sweep candidate.")
     return receipts
 
 
@@ -109,13 +118,14 @@ def frame_matches(targets, predictions, prior, last):
     return matches, switches
 
 
-def compare(data, frames, labels, manifest):
+def compare(data, frames, labels, manifest, pair=MODELS):
     metadata = observation_metadata(labels / "tracklets.jsonl")
     raw_by_index = dict(frames)
     positions = {index: position for position, (index, _) in enumerate(frames, start=1)}
-    previous = {model: {} for model in MODELS}
-    last = {model: {} for model in MODELS}
-    metrics = {model: Counter(matched=0, missed=0, false_positives=0, id_switches=0) for model in MODELS}
+    previous = {model: {} for model in pair}
+    last = {model: {} for model in pair}
+    metrics = {model: Counter(matched=0, missed=0, false_positives=0, id_switches=0) for model in pair}
+    baseline_only, candidate_only = PAIR_OUTCOMES[pair]
     breakdown = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
     changes = []
     for row in data["frames"]:
@@ -124,7 +134,7 @@ def compare(data, frames, labels, manifest):
         token = sensor["frame"]
         targets = [obj for obj in row["gt"] if dist(row["ego"], obj["xy"]) <= RADIUS_M]
         matched = {}
-        for model in MODELS:
+        for model in pair:
             predictions = [obj for obj in row[model] if dist(row["ego"], obj["xy"]) <= RADIUS_M]
             matches, switches = frame_matches(targets, predictions, previous[model], last[model])
             matched[model] = matches
@@ -135,12 +145,12 @@ def compare(data, frames, labels, manifest):
         projected = visible_projections(label_boxes, cameras, {target["id"] for target in targets})
         for target in targets:
             identity = target["id"]
-            baseline = matched["none"].get(identity)
-            fusion = matched["yolox_s"].get(identity)
+            baseline = matched[pair[0]].get(identity)
+            fusion = matched[pair[1]].get(identity)
             if baseline is None:
-                outcome = "fusion_only" if fusion is not None else "both_missed"
+                outcome = candidate_only if fusion is not None else "both_missed"
             else:
-                outcome = "both_detected" if fusion is not None else "lidar_only"
+                outcome = "both_detected" if fusion is not None else baseline_only
             returns = metadata.get((token, identity), {}).get("lidar_points")
             view = projected.get(identity, {})
             overlap = view.get("nearer_overlap")
@@ -148,10 +158,12 @@ def compare(data, frames, labels, manifest):
             for dimension, bucket in strata(distance, returns, overlap).items():
                 for population in ("all", target["kind"]):
                     breakdown[population][dimension][bucket][outcome] += 1
-            if outcome in ("fusion_only", "lidar_only"):
+            if outcome in (candidate_only, baseline_only):
+                tracks = dict(lidar_track=baseline, fusion_track=fusion) if pair == MODELS else dict(
+                    baseline_track=baseline, candidate_track=fusion)
                 changes.append(dict(frame_index=index, scene_frame=positions[index], frame=token, timestamp_ns=row["timestamp_ns"],
-                                    reference_id=identity, kind=target["kind"], outcome=outcome, lidar_track=baseline,
-                                    fusion_track=fusion, distance_m=distance, lidar_points=returns, **view))
+                                    reference_id=identity, kind=target["kind"], outcome=outcome,
+                                    distance_m=distance, lidar_points=returns, **tracks, **view))
     return dict(metrics=metrics, breakdown=breakdown, changes=changes)
 
 
@@ -183,8 +195,10 @@ def render_case(case, frames, manifest, runs, destination):
         cv2.rectangle(panel, a, b, color, weight, cv2.LINE_AA)
 
     panels = []
-    for model, title, track in zip(MODELS, ("LiDAR only", "Camera + LiDAR"),
-                                   (case["lidar_track"], case["fusion_track"]), strict=True):
+    pair = tuple(runs)
+    tracks = ((case["lidar_track"], case["fusion_track"]) if pair == MODELS
+              else (case["baseline_track"], case["candidate_track"]))
+    for model, title, track in zip(pair, PAIR_TITLES[pair], tracks, strict=True):
         panel = np.full((panel_height + header + 37, panel_width, 3), (30, 24, 21), dtype=np.uint8)
         content = panel[header:header + panel_height]
         content[:] = base
@@ -218,28 +232,38 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("manifest", type=Path)
     parser.add_argument("--scene", required=True)
-    parser.add_argument("--lidar", required=True, type=Path)
-    parser.add_argument("--fusion", required=True, type=Path)
+    parser.add_argument("--baseline", "--lidar", required=True, type=Path)
+    parser.add_argument("--candidate", "--fusion", required=True, type=Path)
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
     try:
         manifest = args.manifest.resolve(strict=True)
-        runs = dict(zip(MODELS, (args.lidar.resolve(strict=True), args.fusion.resolve(strict=True)), strict=True))
-        lidar, fusion = verify_pair(*runs.values())
+        baseline, candidate = (args.baseline.resolve(strict=True), args.candidate.resolve(strict=True))
+        lidar, fusion = verify_pair(baseline, candidate)
+        pair = lidar["camera_model"], fusion["camera_model"]
+        runs = dict(zip(pair, (baseline, candidate), strict=True))
         data = gather(manifest, args.scene, runs.values())
         frames, digest = recording_frames(manifest, args.scene)
         labels = reference_directory(manifest, args.scene, data["dataset"], digest)
-        report = compare(data, frames, labels, manifest)
-        camera_views = Counter(read_json(args.fusion / "frames" / f"{index}.json")["camera_views"] for index, _ in frames)
-        report.update(scene=args.scene, dataset=data["dataset"], manifest_sha256=digest, reference_sha256=data["reference_sha256"],
+        report = compare(data, frames, labels, manifest, pair)
+        if pair == SWEEP_MODELS:
+            report["changes"].sort(key=lambda item: (
+                item["kind"] != "pedestrian",
+                not (item["lidar_points"] is not None and 1 <= item["lidar_points"] <= 3),
+                item["scene_frame"],
+            ))
+        camera_views = Counter(read_json(candidate / "frames" / f"{index}.json")["camera_views"] for index, _ in frames)
+        report.update(type="DrivingFusionComparison", schema_version=1, scene=args.scene, dataset=data["dataset"],
+                      manifest_sha256=digest, reference_sha256=data["reference_sha256"],
                       reference_frames=data["reference_frames"], lidar_weights_sha256=lidar["lidar_weights_sha256"],
                       radius_m=RADIUS_M, matching_gate_m=data["gate_m"], camera=fusion["camera"], models=data["models"],
+                      baseline_model=pair[0], candidate_model=pair[1],
                       camera_views_per_frame=camera_views,
                       overlap_proxy="Largest overlap fraction with one nearer official cuboid in the largest eligible camera projection")
         args.output.mkdir(parents=True)
         report["examples"] = {}
         captures = dict(frames)
-        for kind in ("fusion_only", "lidar_only"):
+        for kind in reversed(PAIR_OUTCOMES[pair]):
             candidates = [item for item in report["changes"] if item["outcome"] == kind and "camera" in item]
             candidates.sort(key=lambda item: (item["kind"] == "pedestrian",
                             item["lidar_points"] is not None and 1 <= item["lidar_points"] <= 3, item["projected_area"]),
