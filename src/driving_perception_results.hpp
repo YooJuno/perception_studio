@@ -106,6 +106,10 @@ struct DrivingFrustumEvidence {
   std::vector<std::array<double, 2>> selected, rejected;
 };
 
+struct DrivingMaskDepthEvidence {
+  std::size_t current{}, earlier{}, earlier_scans{}, surface_rays{}, through_rays{};
+};
+
 struct DrivingSweepEvidence {
   double age_ms{};
   std::size_t count{};
@@ -192,6 +196,7 @@ struct DrivingObject {
   std::vector<std::array<double, 2>> trail;
   std::vector<FusionCameraEvidence> evidence;
   std::vector<DrivingFrustumEvidence> frustum_evidence;
+  std::optional<DrivingMaskDepthEvidence> mask_depth;
   std::vector<DrivingSweepEvidence> sweep_evidence;
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{}, repair_returns{}, detail_returns{};

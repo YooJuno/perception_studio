@@ -139,7 +139,17 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.detail_returns) return "Detail";
   if (object.previous_sweep) return "Two scans";
   if (object.sparse_probability) return "Sparse";
+  if (object.mask_depth) return "Mask depth";
   return object.frustum ? "Frustum" : object.evidence.empty() ? "LiDAR" : "Fused";
+}
+
+void DrawMaskDepthEvidence(const DrivingMaskDepthEvidence& depth)
+{
+  if (depth.earlier_scans)
+    ImGui::TextDisabled("LiDAR %zu current · %zu from %zu earlier scans", depth.current, depth.earlier, depth.earlier_scans);
+  else ImGui::TextDisabled("LiDAR %zu current", depth.current);
+  ImGui::SetItemTooltip("Current LiDAR rays: %zu hit the surface · %zu passed through the box.",
+                        depth.surface_rays, depth.through_rays);
 }
 
 ImU32 EvidenceColor(const DrivingObject& object)
@@ -749,6 +759,14 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       else ImGui::TextDisabled("Box offset  ·  Too few observations");
       ImGui::SetItemTooltip("Projected LiDAR center minus camera detection center over the last five scans.\n"
                             "Positive values point right or down. Timing and detection errors also affect the offset.");
+    }
+    if (details_ && detection_focus_ && !detection_focus_->track.empty()) {
+      const auto focused = std::find_if(prediction->objects.begin(), prediction->objects.end(),
+                                        [&](const auto& item) { return item.box.id == detection_focus_->track; });
+      if (focused != prediction->objects.end() && focused->mask_depth &&
+          std::any_of(focused->evidence.begin(), focused->evidence.end(),
+                      [&](const auto& hit) { return hit.channel == camera.channel; }))
+        DrawMaskDepthEvidence(*focused->mask_depth);
     }
   }
   if (reload && controls && !details_ && !mount_only_) Select(frame);
@@ -1757,9 +1775,11 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
                             "Rays near the edges are excluded. A blocked ray cannot rule out an object.");
     }
     if (details_) {
+      if (object.mask_depth) DrawMaskDepthEvidence(*object.mask_depth);
       for (const auto& support : object.frustum_evidence) {
         if (support.channel != shown_channel_) continue;
         const char* method = support.method == "mask" ? "Mask + 3D cluster" :
+                             support.method == "sparse_mask" ? "Mask + earlier LiDAR" :
                              support.method == "box_fallback" ? "Box fallback" : "Box frustum";
         ImGui::TextDisabled("%s  ·  %zu kept  ·  %zu excluded", method, support.selected_count, support.rejected_count);
         ImGui::SetItemTooltip("Sampled returns in the camera view. Cyan is kept and gray is excluded.\n"
@@ -1783,6 +1803,9 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
         if (object.sparse_probability)
           ImGui::SetItemTooltip("Camera %.0f%% · %zu LiDAR returns · sparse recovery score %.2f",
                                 hit.confidence * 100., object.frustum_returns, *object.sparse_probability);
+        else if (object.mask_depth)
+          ImGui::SetItemTooltip("Camera %.0f%% · %zu current LiDAR returns · %zu earlier",
+                                hit.confidence * 100., object.mask_depth->current, object.mask_depth->earlier);
         else if (object.frustum) ImGui::SetItemTooltip("Camera confidence %.0f%% · estimated 3D extent from %zu LiDAR returns",
                                                 hit.confidence * 100., object.frustum_returns);
         else ImGui::SetItemTooltip("Camera confidence %.0f%% · projected IoU %.2f", hit.confidence * 100., hit.overlap);
@@ -1843,6 +1866,9 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("Updated using the current and previous scans. Ray counts use only the current scan.");
     else if (object.sparse_probability)
       ImGui::SetItemTooltip("Camera-guided recovery from %zu LiDAR returns. Select to inspect the rays.", object.frustum_returns);
+    else if (object.mask_depth)
+      ImGui::SetItemTooltip("Mask-guided depth from %zu current LiDAR returns. Select to inspect the sensor support.",
+                            object.mask_depth->current);
     ImGui::PopID();
   }
   ImGui::EndTable();

@@ -617,6 +617,21 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     }
     track.frustum = row.value("frustum", false);
     track.frustum_returns = row.value("lidar_returns", std::size_t{0});
+    if (!track.coasting && row.value("depth_hypothesis", false) && row.contains("depth_review")) {
+      const auto& depth = row.at("depth_review");
+      const auto current = count_returns(depth.at("current_returns"));
+      const auto& aligned = depth.at("aligned_returns");
+      const auto& scans = depth.at("sweeps");
+      const auto& surface = depth.at("surface_rays");
+      const auto& through = depth.at("through_rays");
+      if (!track.frustum || !track.recovered || track.box.label != "pedestrian" || !scans.is_number_unsigned() ||
+          scans < 1 || scans > 5 || !aligned.is_number_unsigned() || aligned < current || aligned > 20'000'000 ||
+          !surface.is_number_unsigned() || surface > result.lidar_points ||
+          !through.is_number_unsigned() || through > result.lidar_points)
+        throw std::runtime_error("Invalid mask depth evidence.");
+      track.mask_depth = DrivingMaskDepthEvidence{current, aligned.get<std::size_t>() - current,
+          scans.get<std::size_t>() - 1, surface.get<std::size_t>(), through.get<std::size_t>()};
+    }
     if (row.contains("sweep_support")) {
       const auto& sweeps = row.at("sweep_support");
       if (filtered || track.coasting || !track.frustum || !track.recovered || track.box.label != "pedestrian" ||

@@ -1361,6 +1361,7 @@ void InspectMaskFault(const FailureCase& item, const SavedComparison& comparison
   DetectionCaseFocus focus;
   auto labels = ReadSceneReference(frame);
   const ReviewBox* target = nullptr;
+  std::string channel(state.sensors.Channel());
   if (!fault.missed_objects.empty() && labels) {
     focus.reference = fault.missed_objects.front();
     const auto label = std::find_if(labels->begin(), labels->end(), [&](const auto& box) { return box.id == focus.reference; });
@@ -1372,9 +1373,17 @@ void InspectMaskFault(const FailureCase& item, const SavedComparison& comparison
     if (object == changed->objects.end()) throw std::runtime_error("The new false detection is missing from the fault result.");
     target = &object->box;
     focus.track = id;
+    if (!object->evidence.empty()) {
+      const auto& source = object->evidence.front().channel;
+      if (std::any_of(frame.cameras.begin(), frame.cameras.end(), [&](const auto& camera) {
+            return camera.channel == source && HasDrivingCameraImage(camera);
+          })) {
+        channel = source;
+        target = nullptr;
+      }
+    }
   }
-  const auto* camera = target ? ProjectedCamera(frame, *target, state.sensors.Channel()) : nullptr;
-  const auto channel = camera ? camera->channel : std::string(state.sensors.Channel());
+  if (const auto* camera = target ? ProjectedCamera(frame, *target, channel) : nullptr) channel = camera->channel;
   SetPosition(position, channel);
   state.checked_result = std::move(changed);
   state.sweep_baseline = std::move(baseline);
