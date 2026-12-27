@@ -457,14 +457,20 @@ class SceneTracker:
         for track in tracks:
             ident = track["id"]
             if track["coasting"]:
-                last, box, z, rotation, first = self.geometry[ident]
+                last_direct, box, z, rotation, first = self.geometry[ident]
             else:
                 box = boxes[track["observation_id"]]
                 z = world_from_lidar[2, :3] @ box["center"] + world_from_lidar[2, 3]
                 rotation = world_from_lidar[:3, :3] @ rotation_xyzw(box["orientation_xyzw"])
-                last, first = now, self.geometry[ident][4] if ident in self.geometry else now
-            alive[ident] = last, box, z, rotation, first
-            if now - last > .55:
+                history = self.geometry.get(ident)
+                first = history[4] if history else now
+                last_direct = history[0] if history else None
+                weak_sweep = (box.get("sweep_support") and not box["camera_evidence"] and box["lidar_returns"] < 3)
+                if not weak_sweep:
+                    last_direct = now
+            alive[ident] = last_direct, box, z, rotation, first
+            # A sweep update with one or two current returns needs camera evidence to renew coasting.
+            if track["coasting"] and (last_direct is None or now - last_direct > .55):
                 continue
             center = (*track["xy"], z)
             local_center = lidar_from_world[:3, :3] @ center + lidar_from_world[:3, 3]

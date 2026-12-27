@@ -29,6 +29,41 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_sparse_sweeps_preserve_measured_tracks_without_extending_coasting(self):
+        tracker = SceneTracker(0)
+        direct = dict(box([10., 0., 0.]), camera_recovered=False, camera_evidence=[])
+        recovered = dict(direct, camera_recovered=True, lidar_returns=1, sweep_support=[dict(frame_index=4)])
+        def advance(millis, boxes):
+            return tracker.update(dict(timestamp_ns=millis * 1_000_000, world_from_lidar=np.eye(4),
+                                       world_from_ego=np.eye(4)), boxes)
+
+        original, = advance(0, [direct])
+        advance(100, [direct])
+        measured, = advance(500, [recovered])
+        self.assertEqual(measured["id"], original["id"])
+        self.assertIn("sweep_support", measured)
+        coast, = advance(600, [])
+        self.assertTrue(coast["coasting"])
+        self.assertNotIn("sweep_support", coast)
+        self.assertEqual(advance(700, []), [])
+        returned, = advance(800, [direct])
+        self.assertEqual(returned["id"], original["id"])
+
+    def test_current_camera_or_three_returns_renew_sweep_coasting(self):
+        direct = dict(box([10., 0., 0.]), camera_recovered=False, camera_evidence=[])
+        cases = ((1, [dict(camera="front")]), (3, []))
+        for count, evidence in cases:
+            with self.subTest(returns=count):
+                tracker = SceneTracker(0)
+                recovered = dict(direct, camera_recovered=True, lidar_returns=count, camera_evidence=evidence,
+                                 sweep_support=[dict(frame_index=3)])
+                for millis, boxes in ((0, [direct]), (100, [direct]), (500, [recovered])):
+                    tracker.update(dict(timestamp_ns=millis * 1_000_000, world_from_lidar=np.eye(4),
+                                        world_from_ego=np.eye(4)), boxes)
+                coast, = tracker.update(dict(timestamp_ns=700_000_000, world_from_lidar=np.eye(4),
+                                             world_from_ego=np.eye(4)), [])
+                self.assertTrue(coast["coasting"])
+
     def test_sweep_comparison_tracks_transitions_and_unpaired_false_positives(self):
         baseline, candidate = SWEEP_MODELS
         target = dict(id="person", kind="pedestrian", xy=[5., 0.])

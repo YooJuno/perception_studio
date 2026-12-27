@@ -108,7 +108,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 **Play**에서 기본으로 켜진 **Live inference on play**는 현재 LiDAR 스캔과 그 시각까지 들어온 카메라로 다시 추론한다. 현재 결과가 표시된 뒤 다음 프레임을 처리한다. 모델이 느리면 녹화 재생도 느려진다. 타임라인을 건너뛴 뒤 재생하면 옮긴 프레임에서 추적을 다시 시작한다. **Analysis → Saved analysis → Analyze recording**과 **Evaluation**에서는 녹화 단위로 분석한다. 결과는 **Labels & checks**를 열면 **Saved analysis**로 표시된다. **Cold runs**는 평가 시 카메라와 LiDAR를 다시 추론한다.
 
-**Analysis**에서 **Fused + pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
+**Analysis**에서 **Fused + pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 카메라 근거 없이 현재 반사점이 1–2개인 누적 스캔 보완은 위치에 반영된다. 센서 관측이 끊긴 뒤 예측 박스를 표시하는 시간은 마지막 카메라 근거나 현재 반사점 3개 이상을 확보한 갱신을 기준으로 계산한다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
 
 두 모델로 같은 녹화를 처음부터 끝까지 **Live inference on play**로 재생한다. **Labels & checks → Detection failures → Sweep comparison → Compare completed runs**를 누른다. 검출이 달라진 사례, 새로 생기거나 사라진 오검출, 추적 ID 변화 중 보고 싶은 항목을 선택한다. 행을 클릭하면 같은 프레임에서 두 결과와 추적 ID를 확인할 수 있다. 공식 주석은 이 비교 단계에서 사용한다. 명령줄에서 `tools/driving_fusion_ab.py RECORDING --scene SCENE --baseline SINGLE_RUN --candidate SWEEP_RUN --output COMPARISON`으로 생성한 `report.json`도 **Open sweep comparison…**으로 열 수 있다.
 
