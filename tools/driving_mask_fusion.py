@@ -8,13 +8,13 @@ if __package__:
     from .driving_frustum import obstacle_returns
     from .pedestrian_depth_detection import recover_missed_depths
     from .pedestrian_label_recovery import ObstacleSweep
-    from .pedestrian_mask_detection import nearby, new_pedestrians
+    from .pedestrian_mask_detection import MaskGeometry, nearby, new_pedestrians
     from .pedestrian_sparse_depth import recover_sparse_depths
 else:
     from driving_frustum import obstacle_returns
     from pedestrian_depth_detection import recover_missed_depths
     from pedestrian_label_recovery import ObstacleSweep
-    from pedestrian_mask_detection import nearby, new_pedestrians
+    from pedestrian_mask_detection import MaskGeometry, nearby, new_pedestrians
     from pedestrian_sparse_depth import recover_sparse_depths
 
 
@@ -56,12 +56,16 @@ class PedestrianMaskRecovery:
         def separate(box):
             return all(not nearby(box["center"], other) for other in fixed)
 
-        masks = [box for box in new_pedestrians(frame, points, fused, views, inspect=True) if separate(box)]
-        depth = recover_missed_depths(frame, points, fused + masks, native, views, sweeps=scans, inspect=True)
+        geometry = MaskGeometry(points, scans)
+        masked = new_pedestrians(frame, points, fused, views, inspect=True, geometry=geometry)
+        masks = [box for box in masked if separate(box)]
+        depth = recover_missed_depths(frame, points, fused + masks, native, views, sweeps=scans, inspect=True,
+                                     geometry=geometry)
         foreground = [box for box in depth if not box["occluded_depth"] and
                       box["confidence"] >= MIN_RECOVERY_SCORE and separate(box)]
-        sparse = [box for box in recover_sparse_depths(frame, points, fused + masks + foreground, views, scans,
-                                                      inspect=True) if box["confidence"] >= MIN_RECOVERY_SCORE]
+        recovered = recover_sparse_depths(frame, points, fused + masks + foreground, views, scans,
+                                          inspect=True, geometry=geometry)
+        sparse = [box for box in recovered if box["confidence"] >= MIN_RECOVERY_SCORE]
         self.counts.update(mask=len(masks), foreground=len(foreground), sparse=len(sparse))
         result = [dict(box, frustum=True) for box in masks + foreground + sparse]
         return result, [sweep.age_ns for sweep in scans[1:]]

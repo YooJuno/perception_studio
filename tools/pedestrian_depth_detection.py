@@ -179,7 +179,7 @@ def select_hypothesis(fits):
     return best
 
 
-def recover_missed_depths(frame, points, baseline, raw_boxes, views, *, sweeps=(), inspect=False):
+def recover_missed_depths(frame, points, baseline, raw_boxes, views, *, sweeps=(), inspect=False, geometry=None):
     """Search masks without a current-frame CenterPoint proposal near the fitted depth."""
     fixed = [box for box in baseline if box["class_name"] == "pedestrian" and box["confidence"] >= .35]
     native = [box for box in raw_boxes if box["class_name"] == "pedestrian"]
@@ -187,15 +187,18 @@ def recover_missed_depths(frame, points, baseline, raw_boxes, views, *, sweeps=(
         scan, aligned, floors = sweeps[0].points, sweeps[0].upright, sweeps[0].floors
     else:
         scan, aligned, floors = obstacle_returns(points, frame["detector_from_lidar"])
-    visibility = SweepVisibility(points, np.eye(4))
+    visibility = SweepVisibility(points, np.eye(4)) if geometry is None else geometry.visibility
     candidates = []
     for camera in views:
         detections = [row for row in camera["detections"] if row["confidence"] >= .45]
         if not detections:
             continue
         covered = [rect for box in fixed if (rect := image_box(box, camera)) is not None]
-        pixels = project(scan, camera, with_indices=True)
-        previous = [project(sweep.points, camera, with_indices=True) for sweep in sweeps[1:]]
+        if geometry is None:
+            pixels = project(scan, camera, with_indices=True)
+            previous = [project(sweep.points, camera, with_indices=True) for sweep in sweeps[1:]]
+        else:
+            pixels, *previous = geometry.project(camera)
         for detection in detections:
             bounds = detection["bbox_xyxy"]
             if any(overlap(rect, bounds) >= .55 for rect in covered):

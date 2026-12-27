@@ -98,13 +98,13 @@ def recent_surface(measured, prior, floor, height):
     return (returns, vertical_span) if vertical_span >= max(.45, .28 * height) else None
 
 
-def recover_sparse_depths(frame, points, baseline, views, sweeps, *, inspect=False):
+def recover_sparse_depths(frame, points, baseline, views, sweeps, *, inspect=False, geometry=None):
     if len(sweeps) < 3:
         return []
     pose = frame["detector_from_lidar"]
     upright = points @ pose[:3, :3].T + pose[:3, 3]
     ground = LocalGround(upright)
-    visibility = SweepVisibility(points, np.eye(4))
+    visibility = SweepVisibility(points, np.eye(4)) if geometry is None else geometry.visibility
     fixed = [box for box in baseline if box["class_name"] == "pedestrian"]
     candidates = []
     for camera in views:
@@ -116,7 +116,8 @@ def recover_sparse_depths(frame, points, baseline, views, sweeps, *, inspect=Fal
             continue
         covered = [rect for box in fixed if (rect := image_box(box, camera)) is not None]
         pixels = project(points, camera, with_indices=True)
-        previous = [project(sweep.points, camera, with_indices=True) for sweep in sweeps[1:]]
+        previous = ([project(sweep.points, camera, with_indices=True) for sweep in sweeps[1:]]
+                    if geometry is None else geometry.project(camera)[1:])
         for detection in detections:
             bounds = detection["bbox_xyxy"]
             if any(overlap(rect, bounds) >= .55 for rect in covered):
@@ -137,10 +138,10 @@ def recover_sparse_depths(frame, points, baseline, views, sweeps, *, inspect=Fal
             for mode in mode_depths:
                 if foreground_occludes(foreground[body], bounds, float(np.median(mode[:, 2]))):
                     continue
-                geometry = sparse_geometry(frame, camera, bounds, mode, upright, ground)
-                if geometry is None:
+                fit_geometry = sparse_geometry(frame, camera, bounds, mode, upright, ground)
+                if fit_geometry is None:
                     continue
-                box, measured, floor, foot_error = geometry
+                box, measured, floor, foot_error = fit_geometry
                 ego = frame["ego_from_lidar"]
                 distance = np.linalg.norm(ego[:2, :3] @ box["center"] + ego[:2, 3])
                 if not 8. <= distance <= 30. or any(nearby(box["center"], peer) for peer in fixed):

@@ -9,6 +9,8 @@ from tools.driving_mask_fusion import PedestrianMaskRecovery
 from tools.driving_pedestrian_sweeps import (
     Observation, PedestrianSweeps, Sweep, TrackAnchor, match_history, motion_fit, track_proposal,
 )
+from tools.pedestrian_label_recovery import ObstacleSweep
+from tools.pedestrian_mask_detection import MaskGeometry
 
 
 def observation(x, *, score=.83):
@@ -17,6 +19,22 @@ def observation(x, *, score=.83):
 
 
 class PedestrianSweepTests(unittest.TestCase):
+    def test_mask_geometry_projects_each_sweep_once_per_camera(self):
+        points = np.array([[2., 3., 4.]])
+        earlier = np.array([[1., 3., 4.]])
+        sweeps = [ObstacleSweep(0, points, points, np.zeros(1)),
+                  ObstacleSweep(50_000_000, earlier, earlier, np.zeros(1))]
+        geometry = MaskGeometry(points, sweeps)
+        front = dict(camera_id="front", T_camera_source=np.eye(4), K=np.eye(3), image_size=(10, 10))
+        transform = np.eye(4)
+        transform[0, 3] = 1.
+        left = dict(front, camera_id="left", T_camera_source=transform)
+
+        projected = geometry.project(front)
+        self.assertIs(geometry.project(front), projected)
+        np.testing.assert_allclose(projected, [[[.5, .75, 4., 0.]], [[.25, .75, 4., 0.]]])
+        np.testing.assert_allclose(geometry.project(left), [[[.75, .75, 4., 0.]], [[.5, .75, 4., 0.]]])
+
     def test_mask_recovery_rejects_a_future_link_before_reading_it(self):
         recovery = PedestrianMaskRecovery()
         read_points = Mock()

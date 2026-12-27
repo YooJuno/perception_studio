@@ -20,6 +20,21 @@ else:
     from surround_depth import project
 
 
+class MaskGeometry:
+    """Share current LiDAR visibility and calibrated obstacle projections within a frame."""
+
+    def __init__(self, points, sweeps):
+        self.sweeps = sweeps
+        self.visibility = SweepVisibility(points, np.eye(4))
+        self._projections = {}
+
+    def project(self, camera):
+        channel = camera["camera_id"]
+        if channel not in self._projections:
+            self._projections[channel] = tuple(project(sweep.points, camera, with_indices=True) for sweep in self.sweeps)
+        return self._projections[channel]
+
+
 def mask_returns(projected, detection, camera):
     bounds = np.asarray(detection["bbox_xyxy"])
     xy = projected[:, :2]
@@ -98,14 +113,19 @@ def crop_recoveries(view, native, detections, scan, visibility, *, inspect):
         yield dict(native, confidence=score, camera_recovered=True, camera_evidence=[hit], mask_crop=True), support
 
 
-def new_pedestrians(frame, points, baseline, views, *, alternate=(), crops=(), inspect=False):
+def new_pedestrians(frame, points, baseline, views, *, alternate=(), crops=(), inspect=False, geometry=None):
     """Only add detections measured in the current scan; preserve existing strong boxes."""
     fixed = [box for box in baseline if box["class_name"] == "pedestrian" and box["confidence"] >= .35]
     native = [box for box in alternate if box["class_name"] == "pedestrian" and box["confidence"] >= .35 and
               not box.get("frustum")]
     transform = frame["detector_from_lidar"]
-    scan, upright, floors = obstacle_returns(points, transform)
-    visibility = SweepVisibility(points, np.eye(4))
+    if geometry is None:
+        scan, upright, floors = obstacle_returns(points, transform)
+        visibility = SweepVisibility(points, np.eye(4))
+    else:
+        current = geometry.sweeps[0]
+        scan, upright, floors = current.points, current.upright, current.floors
+        visibility = geometry.visibility
     candidates = [proposal for view, native_box, detections in crops
                   for proposal in crop_recoveries(view, native_box, detections, scan, visibility, inspect=inspect)]
     for view in views:
@@ -114,7 +134,7 @@ def new_pedestrians(frame, points, baseline, views, *, alternate=(), crops=(), i
             continue
         existing = [rectangle for box in fixed if (rectangle := image_box(box, view)) is not None]
         projected_native = [(box, rectangle) for box in native if (rectangle := image_box(box, view)) is not None]
-        pixels = project(scan, view, with_indices=True)
+        pixels = project(scan, view, with_indices=True) if geometry is None else geometry.project(view)[0]
         for detection in detections:
             bounds = detection["bbox_xyxy"]
             if any(overlap(rectangle, bounds) >= .55 for rectangle in existing):
