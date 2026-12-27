@@ -498,6 +498,7 @@ class SceneTracker:
 
 def run(args):
     live = args.playback_permits is not None
+    use_pedestrian_masks = args.camera_model == "rfdetr_causal"
     pedestrian_detail = args.camera_model == "detail_mini"
     two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
     offline = two_sweeps or args.camera_model == "offline_mini"
@@ -512,7 +513,8 @@ def run(args):
         frames = chain((first,), allowed)
         frame_count = args.limit
     else:
-        frames = load_recording(args.recording, args.scene, causal_cameras=args.camera_model == "temporal_yolox_s")
+        frames = load_recording(args.recording, args.scene,
+                                causal_cameras=use_pedestrian_masks or args.camera_model == "temporal_yolox_s")
         if args.limit:
             frames = frames[:args.limit]
         first = frames[0]
@@ -530,12 +532,30 @@ def run(args):
     adaptive = offline or vehicle_appearance or args.camera_model == "adaptive_mini"
     frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
     sweeps = None
+    mask_model = mask_recovery = None
+    mask_history = {}
     if args.camera_model == "temporal_yolox_s":
         if __package__:
             from .driving_pedestrian_sweeps import PedestrianSweeps
         else:
             from driving_pedestrian_sweeps import PedestrianSweeps
         sweeps = PedestrianSweeps()
+    if use_pedestrian_masks:
+        if __package__:
+            from .driving_mask_fusion import MAX_AGE_NS, MAX_SWEEPS, PedestrianMaskRecovery
+            from .driving_rfdetr import RfDetrPedestrians, weights_path
+            from .fusion_sweeps import preceding_sweeps, scan_sources as mask_scan_sources
+        else:
+            from driving_mask_fusion import MAX_AGE_NS, MAX_SWEEPS, PedestrianMaskRecovery
+            from driving_rfdetr import RfDetrPedestrians, weights_path
+            from fusion_sweeps import preceding_sweeps, scan_sources as mask_scan_sources
+        weights = args.rf_detr_weights or weights_path(args.detector_config.parent)
+        mask_model = RfDetrPedestrians(weights, threads=1)
+        mask_recovery = PedestrianMaskRecovery()
+        if first["dataset"] == "nuscenes" and (args.recording.parent / "import.json").is_file():
+            sequence = list(recording_frames(args.recording, args.scene, live=True))
+            linked = preceding_sweeps(args.recording, sequence, count=MAX_SWEEPS, max_age_ns=MAX_AGE_NS)
+            mask_history = {row["index"]: scans for row, scans in zip(sequence, linked, strict=True)}
     segmenter = camera_silhouette if args.camera_model == "yolox_mask_frustum" else None
     buffered = []
     pedestrian_gaps = []
@@ -555,10 +575,13 @@ def run(args):
     cache = InferenceCache(args.inference_cache)
     lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, args.lidar_threads,
                            lidar_model, minimum, cache)
-    camera_name = "yolox_s" if adaptive or frustum or sweeps is not None or lidar_model == "transfusion" else args.camera_model
+    camera_name = ("yolox_s" if adaptive or frustum or sweeps is not None or use_pedestrian_masks
+                   or lidar_model == "transfusion" else args.camera_model)
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
     provider = None
     lidar_hits = camera_hits = pair_hits = 0
+    mask_hits = 0
+    mask_inputs = {}
 
     def infer_image(camera):
         try:
@@ -570,6 +593,11 @@ def run(args):
                 raise
             print(f"Skipping {camera['camera_id']}: {error}", flush=True)
             return None
+
+    def infer_mask(camera):
+        detections, hit = cache.get("camera", camera["image"], dict(mask_model.identity, image_size=camera["image_size"]),
+                                    lambda: mask_model(camera))
+        return dict(camera, detections=detections), hit
 
     def collect_gaps(frame, images, people, objects):
         gaps = pedestrian_label_gaps(images, people, objects)
@@ -610,6 +638,7 @@ def run(args):
                           for camera, detections in zip(cameras, observations, strict=True)]
                 previous = history[revision - 1] if two_sweeps else None
                 paired = []
+                mask_scan_ages = []
                 if previous:
                     pair, pair_hit = lidar.infer(frame, revision + frame_count, previous)
                     pair_hits += pair_hit
@@ -628,6 +657,17 @@ def run(args):
                                               segmenter=segmenter, inspect=True)
                     if sweeps is not None:
                         fused = sweeps.supplement(frame, read_points(frame), fused, cameras, people)
+                    if mask_recovery is not None:
+                        detections = list(pool.map(infer_mask, cameras))
+                        views = [view for view, _ in detections]
+                        mask_hits += sum(hit for _, hit in detections)
+                        linked = mask_history.get(frame["index"], ()) if any(view["detections"] for view in views) else ()
+                        for sweep in linked:
+                            if sweep.path not in mask_inputs:
+                                mask_inputs[sweep.path] = (sweep, mask_scan_sources((sweep,))[0])
+                        recovered, mask_scan_ages = mask_recovery.recover(
+                            frame, read_points(frame), fused, boxes, views, linked, read_points)
+                        fused += recovered
                     objects = tracker.update(frame, fused)
                     if sweeps is not None:
                         sweeps.observe_tracks(frame, objects)
@@ -645,6 +685,8 @@ def run(args):
                     frame_data["lidar_ms"] += pair["model_ms"]
                 if adaptive:
                     frame_data["alignment"] = tracker.alignment
+                if mask_recovery is not None:
+                    frame_data["mask_scan_ages_ns"] = mask_scan_ages
                 if offline:
                     buffered.append((frame_data, people))
                 else:
@@ -674,6 +716,9 @@ def run(args):
                 raise ValueError("The recording manifest changed during analysis.")
         if two_sweeps and scan_sources(history) != pair_sources:
             raise ValueError("A previous LiDAR sweep changed during analysis.")
+        if mask_inputs and mask_scan_sources([sweep for sweep, _ in mask_inputs.values()]) != [
+                source for _, source in mask_inputs.values()]:
+            raise ValueError("A LiDAR sweep used by RF-DETR changed during analysis.")
         if infer_camera is not None:
             atomic_json(args.output / "pedestrian-label-gaps.json", dict(type="DrivingPedestrianLabelGaps", schema_version=1,
                 scene=args.scene, manifest_sha256=manifest_hash, camera_model=args.camera_model, rows=pedestrian_gaps))
@@ -688,6 +733,10 @@ def run(args):
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
                                                       camera_score=None if adaptive else CAMERA_SCORE,
                                                       causal_pedestrian_sweeps=sweeps is not None,
+                                                      pedestrian_mask_model=mask_model.identity if use_pedestrian_masks else None,
+                                                      pedestrian_mask_additions=mask_recovery.counts if use_pedestrian_masks else None,
+                                                      mask_cache_hits=mask_hits,
+                                                      mask_scan_inputs=[source for _, source in mask_inputs.values()],
                                                       frustum_segmentation="grabcut" if segmenter is not None else None,
                                                       offline_refinement=refinement,
                                                       vehicle_links=tracker.tracker.vehicle_memory.recovered if vehicle_appearance else None,
@@ -704,9 +753,10 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "temporal_yolox_s", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
+    parser.add_argument("--camera-model", choices=("yolox_s", "temporal_yolox_s", "rfdetr_causal", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
                                                    "transfusion_yolox_s", "adaptive_mini", "adaptive_vehicle_mini", "offline_mini",
                                                    "two_sweep_mini", "detail_mini"), default="yolox_s")
+    parser.add_argument("--rf-detr-weights", type=Path)
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)

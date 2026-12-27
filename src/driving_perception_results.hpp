@@ -13,7 +13,8 @@
 
 namespace perception {
 enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, MaskFrustum, TransFusion,
-                                AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini, PedestrianSweeps };
+                                AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini, PedestrianSweeps,
+                                PedestrianMasks };
 constexpr bool UsesTwoSweeps(DrivingCameraModel model)
 {
   return model == DrivingCameraModel::TwoSweepMini || model == DrivingCameraModel::DetailMini;
@@ -218,7 +219,7 @@ std::optional<DrivingFrameResult> ReadDrivingFrameResult(const std::filesystem::
                                                         std::size_t index, bool live);
 nlohmann::json ReadDrivingSweepComparison(const std::filesystem::path& report, const DrivingSceneData& scene);
 std::array<std::filesystem::path, 2> FindDrivingSweepRuns(const std::filesystem::path& root,
-                                                         const DrivingSceneData& scene);
+                                                         const DrivingSceneData& scene, DrivingCameraModel candidate);
 
 struct DetectionCaseFocus {
   std::string track, reference;

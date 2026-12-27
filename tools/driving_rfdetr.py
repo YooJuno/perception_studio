@@ -1,11 +1,15 @@
 """Run the pinned COCO RF-DETR Seg Nano ONNX export on calibrated still images."""
 
 import base64
-from hashlib import file_digest
+from hashlib import file_digest, sha256
+from pathlib import Path
+from tempfile import NamedTemporaryFile
+from urllib.request import urlopen
 
 import cv2
 import numpy as np
 from scipy.special import expit
+from studio_core import read_image
 
 
 MODEL_URL = ("https://huggingface.co/10sai-studio/rf-detr-seg-nano-onnx/resolve/"
@@ -17,9 +21,36 @@ MASK_SIZE = 78
 IMAGE_SCORE = .30
 
 
+def weights_path(directory):
+    path = Path(directory) / "rfdetr-seg-nano.onnx"
+    if path.is_file():
+        return path
+    path.parent.mkdir(parents=True, exist_ok=True)
+    print("Preparing RF-DETR Seg Nano…", flush=True)
+    with NamedTemporaryFile(dir=path.parent, suffix=".partial", delete=False) as temporary:
+        pending = Path(temporary.name)
+    try:
+        digest = sha256()
+        remaining = MODEL_SIZE
+        with urlopen(MODEL_URL, timeout=45) as source, pending.open("wb") as output:
+            while remaining and (chunk := source.read(min(1024 * 1024, remaining))):
+                output.write(chunk)
+                digest.update(chunk)
+                remaining -= len(chunk)
+            if remaining or source.read(1) or digest.hexdigest() != MODEL_HASH:
+                raise ValueError("The downloaded RF-DETR model does not match the pinned export.")
+        pending.replace(path)
+    finally:
+        pending.unlink(missing_ok=True)
+    return path
+
+
 class RfDetrPedestrians:
     def __init__(self, weights, *, threads=2):
-        import onnxruntime as ort
+        try:
+            import onnxruntime as ort
+        except ImportError as error:
+            raise RuntimeError("RF-DETR needs the CPU runtime from tools/requirements/road-cpu.txt.") from error
 
         if weights.stat().st_size != MODEL_SIZE:
             raise ValueError("RF-DETR Seg Nano has an unexpected model size.")
@@ -36,7 +67,7 @@ class RfDetrPedestrians:
 
     def __call__(self, camera, crop=None):
         width, height = camera["image_size"]
-        image = cv2.imread(str(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        image = read_image(Path(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         if image is None or image.shape[:2] != (height, width):
             raise ValueError(f"Camera image size differs from calibration: {camera['image'].name}")
         if crop is not None:

@@ -57,7 +57,7 @@ bool InComparison(DrivingCameraModel model, ComparisonScope scope)
   return true;
 }
 constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
-                                   DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::Frustum,
+                                   DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::PedestrianMasks, DrivingCameraModel::Frustum,
                                    DrivingCameraModel::MaskFrustum, DrivingCameraModel::AdaptiveMini,
                                    DrivingCameraModel::VehicleMini,
                                    DrivingCameraModel::OfflineMini, DrivingCameraModel::TwoSweepMini,
@@ -1241,13 +1241,16 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
           ImGui::SetTooltip("Refines tracks after the entire nuScenes scene is analyzed.");
         } else if (model == DrivingCameraModel::PedestrianSweeps) {
           ImGui::SetItemTooltip("Check sparse pedestrian candidates against motion-aligned returns from recent LiDAR scans.");
+        } else if (model == DrivingCameraModel::PedestrianMasks) {
+          ImGui::SetItemTooltip("Check missed pedestrians with RF-DETR masks, current LiDAR and available earlier scans.");
         }
       }
     };
     ImGui::SeparatorText("LiDAR");
     choose({DrivingCameraModel::LidarOnly});
     ImGui::SeparatorText("Camera + LiDAR");
-    choose({DrivingCameraModel::YoloX, DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::NanoDet, DrivingCameraModel::Frustum,
+    choose({DrivingCameraModel::YoloX, DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::PedestrianMasks,
+            DrivingCameraModel::NanoDet, DrivingCameraModel::Frustum,
             DrivingCameraModel::MaskFrustum, DrivingCameraModel::TransFusion});
     ImGui::SeparatorText("nuScenes presets");
     choose({DrivingCameraModel::AdaptiveMini, DrivingCameraModel::VehicleMini, DrivingCameraModel::OfflineMini,
@@ -1667,11 +1670,13 @@ void InspectSweepChange(const nlohmann::json& item)
   if (item.at("frame") != frame.token || !frame.timestamp_ns || item.at("timestamp_ns") != *frame.timestamp_ns)
     throw std::runtime_error("The comparison frame does not match this recording.");
   const auto& models = state.sweep_report.at("models");
+  const auto& candidate_model = state.sweep_report.at("candidate_model").get_ref<const std::string&>();
+  const bool masks = candidate_model == "rfdetr_causal";
   const auto result = [&](const char* key) {
     return ReadDrivingFrameResult(fs::u8path(models.at(key).at("directory").get<std::string>()), frame, index, true);
   };
   auto baseline = result("yolox_s");
-  auto candidate = result("temporal_yolox_s");
+  auto candidate = result(candidate_model.c_str());
   if (!baseline || !candidate) throw std::runtime_error("One of the paired frame results is unavailable.");
   auto labels = ReadSceneReference(frame);
   const auto reference_id = item.at("reference_id").get<std::string>();
@@ -1717,7 +1722,7 @@ void InspectSweepChange(const nlohmann::json& item)
       return old.empty() ? std::string{} : std::string(name) + " #" + old + " → #" + current;
     };
     state.case_status = line("Single scan", "baseline_previous_track", baseline_track) +
-                        line("Sweeps", "candidate_previous_track", selected_track);
+                        line(masks ? "RF-DETR" : "Sweeps", "candidate_previous_track", selected_track);
   } else if (item.value("coasting", false)) {
     state.case_status = "Track prediction carried forward from an earlier measurement.";
   }
@@ -1752,9 +1757,11 @@ void DrawSweepReview(const fs::path& datasets)
                        || state.sweep_report_picker.Active());
   if (ImGui::SmallButton(state.sweep_comparison.Running() ? "Comparing runs…" : "Compare completed runs")) {
     try {
-      const auto runs = FindDrivingSweepRuns(datasets.parent_path() / "live-perception", *state.scene);
+      const auto model = state.model == DrivingCameraModel::PedestrianMasks ? state.model : DrivingCameraModel::PedestrianSweeps;
+      const auto runs = FindDrivingSweepRuns(datasets.parent_path() / "live-perception", *state.scene, model);
       if (runs[0].empty() || runs[1].empty())
-        throw std::runtime_error("Play from frame 1 to the end with YOLOX-s + CenterPoint and Fused + pedestrian sweeps.");
+        throw std::runtime_error(std::string("Play from frame 1 to the end with YOLOX-s + CenterPoint and ") +
+                                 DrivingCameraModelLabel(model) + ".");
       const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
       const auto folder = datasets.parent_path() / "detection-checks" /
         (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
@@ -1770,10 +1777,10 @@ void DrawSweepReview(const fs::path& datasets)
     }
   }
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Compare the last full live playback of each model on this recording.");
-  SameLineIfFits("Open sweep comparison…");
+  ImGui::SetItemTooltip("Compare single-scan fusion with the selected pedestrian recovery model.");
+  SameLineIfFits("Open comparison…");
   ImGui::BeginDisabled(state.sweep_report_picker.Active() || state.sweep_comparison.Running());
-  if (ImGui::SmallButton("Open sweep comparison…")) state.sweep_report_picker.OpenFile(datasets.parent_path());
+  if (ImGui::SmallButton("Open comparison…")) state.sweep_report_picker.OpenFile(datasets.parent_path());
   ImGui::EndDisabled();
   ImGui::SetItemTooltip("Load a report from two causal runs on this recording.");
   if (state.sweep_report.is_null()) return;
@@ -1783,10 +1790,11 @@ void DrawSweepReview(const fs::path& datasets)
                                   "false_positive", "id_switch", "id_switch"};
   ImGui::SetNextItemWidth(-1.f);
   if (ImGui::Combo("##SweepChangeFilter", &state.sweep_filter, filters, IM_ARRAYSIZE(filters))) ClearDetectionCase();
-  ImGui::TextDisabled("Blue: sweeps · Purple: single scan · Amber: label");
+  const bool masks = state.sweep_report.at("candidate_model") == "rfdetr_causal";
+  ImGui::TextDisabled("Blue: %s · Purple: single scan · Amber: label", masks ? "RF-DETR" : "sweeps");
   if (state.sweep_baseline && !state.case_status.empty()) ImGui::TextUnformatted(state.case_status.c_str());
   const auto* event = events[state.sweep_filter];
-  const auto* outcome = state.sweep_filter % 2 ? "single_only" : "sweeps_only";
+  const auto* outcome = state.sweep_filter % 2 ? "single_only" : masks ? "masks_only" : "sweeps_only";
   const auto visible = [&](const auto& item) {
     return item.value("event", "detection") == event && item.at("outcome") == outcome;
   };
@@ -1857,7 +1865,7 @@ void DrawReviewPanel(const fs::path& datasets)
   }
   if (ImGui::CollapsingHeader("Detection failures")) {
     DrawDetectionChecks(datasets);
-    if (ImGui::TreeNode("Sweep comparison")) {
+    if (ImGui::TreeNode("Pedestrian comparison")) {
       DrawSweepReview(datasets);
       ImGui::TreePop();
     }
@@ -1981,7 +1989,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
     ImGui::TextDisabled("Planning with Alpamayo…");
   }
   if (state.playback_panel == PlaybackPanel::Review && state.checked_result) {
-    const char* status = state.sweep_baseline ? "Sweep comparison" : state.checking_live ? "Checked live result" : "Checked saved result";
+    const char* status = state.sweep_baseline ? "Pedestrian comparison" : state.checking_live ? "Checked live result" : "Checked saved result";
     SameLineIfFits(status);
     ImGui::TextDisabled("%s", status);
   } else if (InspectingSavedAnalysis() && state.replay.Count() && !(state.live_active && state.live_result)) {
@@ -2451,7 +2459,7 @@ void RunModelComparison(const fs::path& datasets)
   for (const auto model : DrivingModels) {
     if (!InComparison(model, state.comparison_scope)) continue;
     if (!SupportsDrivingModel(*state.scene, model) || (model == DrivingCameraModel::TransFusion && !state.include_transfusion)) continue;
-    if (model == DrivingCameraModel::DetailMini && state.model != model) continue;
+    if ((model == DrivingCameraModel::DetailMini || model == DrivingCameraModel::PedestrianMasks) && state.model != model) continue;
     if (model == DrivingCameraModel::VehicleMini && state.comparison_scope == ComparisonScope::All && state.model != model) continue;
     if (state.cold_comparison || !state.completed_models.count(model)) state.comparison_queue.push_back(model);
   }

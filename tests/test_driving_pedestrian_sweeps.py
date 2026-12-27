@@ -1,9 +1,11 @@
 import unittest
-from unittest.mock import patch
+from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import numpy as np
 from scipy.spatial import cKDTree
 
+from tools.driving_mask_fusion import PedestrianMaskRecovery
 from tools.driving_pedestrian_sweeps import (
     Observation, PedestrianSweeps, Sweep, TrackAnchor, match_history, motion_fit, track_proposal,
 )
@@ -15,6 +17,41 @@ def observation(x, *, score=.83):
 
 
 class PedestrianSweepTests(unittest.TestCase):
+    def test_mask_recovery_rejects_a_future_link_before_reading_it(self):
+        recovery = PedestrianMaskRecovery()
+        read_points = Mock()
+        frame = dict(timestamp_ns=100_000_000, world_from_lidar=np.eye(4), detector_from_lidar=np.eye(4))
+        with self.assertRaisesRegex(ValueError, "earlier LiDAR sweep"):
+            recovery.recover(frame, np.empty((0, 3)), [], [], [dict(detections=[{}])],
+                             [SimpleNamespace(age_ns=-1)], read_points)
+        read_points.assert_not_called()
+
+    def test_mask_recovery_aligns_only_recent_processed_scans(self):
+        recovery = PedestrianMaskRecovery()
+        points = np.array([[10., 1., 1.]])
+        old = dict(timestamp_ns=100_000_000, world_from_lidar=np.eye(4), detector_from_lidar=np.eye(4))
+        recovery.recover(old, points, [], [], [], [], Mock())
+        pose = np.eye(4)
+        pose[0, 3] = 1
+        recorded_scans = []
+        def hypotheses(*args, sweeps, **kwargs):
+            recorded_scans.append(sweeps)
+            return []
+        with (
+            patch("tools.driving_mask_fusion.obstacle_returns",
+                  side_effect=lambda scan, _: (scan, scan, np.zeros(len(scan)))),
+            patch("tools.driving_mask_fusion.new_pedestrians", return_value=[]),
+            patch("tools.driving_mask_fusion.recover_missed_depths", side_effect=hypotheses),
+            patch("tools.driving_mask_fusion.recover_sparse_depths", return_value=[]),
+        ):
+            current = dict(old, timestamp_ns=200_000_000, world_from_lidar=pose)
+            _, ages = recovery.recover(current, points, [], [], [dict(detections=[{}])], [], Mock())
+            later = dict(current, timestamp_ns=500_000_000)
+            _, later_ages = recovery.recover(later, points, [], [], [dict(detections=[{}])], [], Mock())
+        self.assertEqual(ages, [100_000_000])
+        self.assertEqual(later_ages, [])
+        np.testing.assert_allclose(recorded_scans[0][1].points, [[9., 1., 1.]])
+
     def test_ego_pose_and_track_motion_align_earlier_returns(self):
         fusion = PedestrianSweeps()
         for index, x in enumerate((8.8, 8.9, 9.0)):

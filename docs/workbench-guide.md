@@ -110,11 +110,13 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 **Analysis**에서 **Fused + pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 누적 스캔 보완으로 예측 박스의 표시 시간을 연장하려면 현재 반사점 3개 이상이나 카메라 근거가 필요하다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
 
-두 모델로 같은 녹화를 처음부터 끝까지 **Live inference on play**로 재생한다. **Labels & checks → Detection failures → Sweep comparison → Compare completed runs**를 누른다. 검출이 달라진 사례, 새로 생기거나 사라진 오검출, 추적 ID 변화 중 보고 싶은 항목을 선택한다. 행을 클릭하면 같은 프레임에서 두 결과와 추적 ID를 확인할 수 있다. 공식 주석은 이 비교 단계에서 사용한다. 명령줄에서 `tools/driving_fusion_ab.py RECORDING --scene SCENE --baseline SINGLE_RUN --candidate SWEEP_RUN --output COMPARISON`으로 생성한 `report.json`도 **Open sweep comparison…**으로 열 수 있다.
+**Fusion + RF-DETR pedestrian masks**는 현재 카메라에서 보행자 마스크를 추론하고 그 안에 투영된 LiDAR 점으로 누락된 3D 박스를 보완한다. 이전 스캔이 있으면 최대 220ms 이내의 점을 보정해 깊이 후보를 확인한다. 원본 nuScenes 녹화에서는 이전 비키프레임 스캔도 입력으로 사용한다. Studio Python에 ONNX Runtime을 설치하면 첫 실행에서 RF-DETR Seg Nano 모델 파일을 받는다. 소스 빌드에서는 `.venv/bin/python -m pip install -r tools/requirements/road-cpu.txt`로 CPU 런타임을 설치할 수 있다.
+
+**YOLOX-s + CenterPoint**와 비교할 보행자 모델로 같은 녹화를 처음부터 끝까지 **Live inference on play**로 재생한다. 비교할 모델을 선택한 상태에서 **Labels & checks → Detection failures → Pedestrian comparison → Compare completed runs**를 누른다. 검출이 달라진 사례, 새로 생기거나 사라진 오검출, 추적 ID 변화 중 보고 싶은 항목을 선택한다. 행을 클릭하면 같은 프레임에서 두 결과와 추적 ID를 확인할 수 있다. 공식 주석은 이 비교 단계에서 사용한다. 명령줄에서 `tools/driving_fusion_ab.py RECORDING --scene SCENE --baseline SINGLE_RUN --candidate RECOVERY_RUN --output COMPARISON`으로 생성한 `report.json`도 **Open comparison…**으로 열 수 있다.
 
 이전 관측에서 이어진 예측 박스는 사례를 열었을 때 표시한다. 비교 보고서의 `metrics`는 화면에 표시되는 전체 박스, `measured_metrics`는 해당 프레임에서 관측한 박스로 집계한다.
 
-Argoverse 2의 서로 다른 두 녹화에서 공식 라벨과 비교했다. 30m 이내에서 첫 녹화(156프레임)의 보행자 검출은 5건 늘고 1건 줄었다. 전체 오검출은 1,649건에서 1,651건으로 늘었고 ID 변경은 55건이었다. 공식 반사점이 1–3개인 보행자 관측 134건 중 74건을 두 방식 모두 놓쳤다. 두 번째 녹화(157프레임)에서는 두 방식의 검출·오검출·ID 변경 집계가 같았고 반사점 1–3개 보행자 관측은 3건이었다.
+Argoverse 2의 첫 녹화(156프레임)를 다시 추론해 30m 이내의 공식 라벨과 비교했다. 예측 박스를 포함한 전체 미검출은 596건에서 592건으로 줄었다. 두 방식 모두 오검출은 1,649건, ID 변경은 55건이었다. 공식 반사점이 1–3개인 보행자 관측 134건의 직접 검출은 두 방식 모두 21건이었다. nuScenes의 별도 녹화 39프레임에서는 두 방식 모두 반사점 1–3개 보행자 관측 221건의 직접 검출이 0건이었다.
 
 시각 오프셋은 녹화된 카메라 타임스탬프에 더한다. 적용된 시각의 자차 자세를 보간해 LiDAR 기준 시각과의 상대 변환을 계산한다. 기록된 자차 자세의 시간 범위를 벗어난 영상은 해당 프레임의 융합에서 제외하고 보정 화면에 건수를 표시한다. 프로필은 원본 녹화, 씬, 카메라 보정 ID별로 저장한다.
 

@@ -117,6 +117,13 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     for (const auto* source : {"driving_pedestrian_sweeps.py", "driving_frustum.py", "surround_depth.py"})
       append(ToolsDirectory() / source);
   }
+  if (model == DrivingCameraModel::PedestrianMasks) {
+    for (const auto* source : {"driving_mask_fusion.py", "driving_rfdetr.py", "pedestrian_mask_detection.py",
+                               "pedestrian_depth_detection.py", "pedestrian_sparse_depth.py", "pedestrian_label_recovery.py",
+                               "fusion_sweeps.py", "fusion_visibility.py", "driving_frustum.py", "surround_depth.py"})
+      append(ToolsDirectory() / source);
+    append(scene.recording->manifest.parent_path() / "import.json");
+  }
   if (model == DrivingCameraModel::VehicleMini) {
     append(ToolsDirectory() / "fusion_vehicle_links.py");
     append(ToolsDirectory() / "fusion_vehicle_signature.py");
@@ -179,6 +186,7 @@ std::string LastLine(std::string log)
 
 const char* DrivingCameraModelID(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::PedestrianMasks) return "rfdetr_causal";
   if (model == DrivingCameraModel::PedestrianSweeps) return "temporal_yolox_s";
   if (model == DrivingCameraModel::DetailMini) return "detail_mini";
   if (UsesTwoSweeps(model)) return "two_sweep_mini";
@@ -194,6 +202,7 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
 
 const char* DrivingCameraModelLabel(DrivingCameraModel model)
 {
+  if (model == DrivingCameraModel::PedestrianMasks) return "Fusion + RF-DETR pedestrian masks";
   if (model == DrivingCameraModel::PedestrianSweeps) return "Fused + pedestrian sweeps";
   if (model == DrivingCameraModel::DetailMini) return "Two-scan + detail (Mini)";
   if (UsesTwoSweeps(model)) return "Two-scan offline (Mini)";
@@ -332,17 +341,21 @@ bool DrivingPerceptionRun::VerifyCompletion(const fs::path& folder) const
   if (!IsFile(path)) return false;
   try {
     const auto report = ReadFile(path, 1024 * 1024);
-    if (UsesTwoSweeps(model_)) {
-      const auto& sources = report.at("scan_pairs");
-      if (!sources.is_array() || sources.empty() || sources.size() >= indexes_.size()) return false;
-      const auto metadata = ReadFile(manifest_.parent_path() / "import.json", 1024 * 1024);
-      const auto root = fs::canonical(fs::u8path(metadata.at("source").at("dataset").get<std::string>()));
-      for (const auto& source : sources) {
-        const auto scan = fs::canonical(fs::u8path(source.at("path").get<std::string>()));
-        const auto relative = scan.lexically_relative(root);
-        if (relative.empty() || *relative.begin() == ".." || scan.extension() != ".bin" || !IsFile(scan) ||
-            fs::file_size(scan) > 80'000'000 || source.at("size") != fs::file_size(scan) ||
-            source.at("sha256") != Fingerprint(scan)) return false;
+    if (UsesTwoSweeps(model_) || model_ == DrivingCameraModel::PedestrianMasks) {
+      const bool mask = model_ == DrivingCameraModel::PedestrianMasks;
+      const auto& sources = report.at(mask ? "mask_scan_inputs" : "scan_pairs");
+      if (!sources.is_array() || (mask ? sources.size() > 4 * indexes_.size()
+                                       : sources.empty() || sources.size() >= indexes_.size())) return false;
+      if (!sources.empty()) {
+        const auto metadata = ReadFile(manifest_.parent_path() / "import.json", 1024 * 1024);
+        const auto root = fs::canonical(fs::u8path(metadata.at("source").at("dataset").get<std::string>()));
+        for (const auto& source : sources) {
+          const auto scan = fs::canonical(fs::u8path(source.at("path").get<std::string>()));
+          const auto relative = scan.lexically_relative(root);
+          if (relative.empty() || *relative.begin() == ".." || scan.extension() != ".bin" || !IsFile(scan) ||
+              fs::file_size(scan) > 80'000'000 || source.at("size") != fs::file_size(scan) ||
+              source.at("sha256") != Fingerprint(scan)) return false;
+        }
       }
     }
     return report.at("type") == "DrivingPerception" && report.at("schema_version") == 1 &&
@@ -411,6 +424,15 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
   if (live && (!result.live_inference || result.lidar_cached || result.camera_cache_hits))
     throw std::runtime_error("Live inference must return freshly computed sensor detections.");
   if (result.camera_cache_hits > result.camera_views) throw std::runtime_error("Invalid cached camera count.");
+  if (const auto ages = data.find("mask_scan_ages_ns"); ages != data.end()) {
+    if (!ages->is_array() || ages->size() > 4) throw std::runtime_error("Invalid mask sweep history.");
+    std::int64_t previous{};
+    for (const auto& age : *ages) {
+      if (!age.is_number_unsigned() || age > 220'000'000 || age <= previous)
+        throw std::runtime_error("Mask sweep history must use ordered earlier scans.");
+      previous = age.get<std::int64_t>();
+    }
+  }
   result.lidar_ms = Number(data, "lidar_ms", 0, 1.e8);
   if (data.contains("previous_scan_ns")) {
     result.previous_scan_ms = Number(data, "previous_scan_ns", 1, 1.e8) / 1.e6;
@@ -692,7 +714,9 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       const auto method = support.at("method").get<std::string>();
       const auto& used = support.at("selected_count");
       const auto& excluded = support.at("rejected_count");
-      if (!track.frustum || filtered || (method != "mask" && method != "box" && method != "box_fallback") ||
+      const bool sparse_mask = method == "sparse_mask" && track.box.label == "pedestrian" &&
+                               row.value("depth_route", "") == "sparse";
+      if (!track.frustum || filtered || (method != "mask" && method != "box" && method != "box_fallback" && !sparse_mask) ||
           !used.is_number_unsigned() || used < 1 || used > result.lidar_points ||
           !excluded.is_number_unsigned() || excluded > result.lidar_points - used.get<std::size_t>())
         throw std::runtime_error("Invalid frustum return counts.");
@@ -864,7 +888,7 @@ std::optional<DrivingFrameResult> ReadDrivingFrameResult(const fs::path& run, co
   return ReadResult(run, frame.scene, frame, index, live);
 }
 
-std::array<fs::path, 2> FindDrivingSweepRuns(const fs::path& root, const DrivingSceneData& scene)
+std::array<fs::path, 2> FindDrivingSweepRuns(const fs::path& root, const DrivingSceneData& scene, DrivingCameraModel candidate)
 {
   const auto digest = Fingerprint(scene.recording->manifest);
   std::array<fs::path, 2> runs;
@@ -881,7 +905,7 @@ std::array<fs::path, 2> FindDrivingSweepRuns(const fs::path& root, const Driving
           receipt.at("scene") != scene.scene || receipt.at("manifest_sha256") != digest ||
           receipt.at("frames") != scene.frames.size() || receipt.at("live_inference") != true) continue;
       const auto& model = receipt.at("camera_model");
-      if (model != "yolox_s" && model != "temporal_yolox_s") continue;
+      if (model != "yolox_s" && model != DrivingCameraModelID(candidate)) continue;
       const auto index = model == "yolox_s" ? 0u : 1u;
       if (runs[index].empty() || modified > stamps[index]) {
         runs[index] = run;
@@ -898,12 +922,14 @@ nlohmann::json ReadDrivingSweepComparison(const fs::path& path, const DrivingSce
 {
   auto report = ReadFile(path, 16 * 1024 * 1024);
   const auto digest = Fingerprint(scene.recording->manifest);
+  const auto candidate = report.at("candidate_model").get<std::string>();
+  const bool masks = candidate == "rfdetr_causal";
   if (report.at("type") != "DrivingFusionComparison" || report.at("schema_version") != 1 ||
       report.at("scene") != scene.scene || report.at("manifest_sha256") != digest ||
-      report.at("baseline_model") != "yolox_s" || report.at("candidate_model") != "temporal_yolox_s" ||
+      report.at("baseline_model") != "yolox_s" || (!masks && candidate != "temporal_yolox_s") ||
       !report.at("changes").is_array())
-    throw std::runtime_error("Choose a pedestrian sweep comparison for the open recording and calibration.");
-  for (const auto* model : {"yolox_s", "temporal_yolox_s"}) {
+    throw std::runtime_error("Choose a pedestrian comparison for the open recording and calibration.");
+  for (const auto* model : {"yolox_s", candidate.c_str()}) {
     auto& entry = report.at("models").at(model);
     const auto run = fs::canonical(fs::u8path(entry.at("directory").get<std::string>()));
     const auto receipt = ReadFile(run / "report.json", 1024 * 1024);
@@ -919,7 +945,7 @@ nlohmann::json ReadDrivingSweepComparison(const fs::path& path, const DrivingSce
     if (!row.at("scene_frame").is_number_unsigned() || row.at("scene_frame") < 1 ||
         row.at("scene_frame") > scene.frames.size() || !row.at("kind").is_string() ||
         (event != "detection" && event != "false_positive" && event != "id_switch") ||
-        (row.at("outcome") != "single_only" && row.at("outcome") != "sweeps_only") ||
+        (row.at("outcome") != "single_only" && row.at("outcome") != (masks ? "masks_only" : "sweeps_only")) ||
         (row.contains("coasting") && !row.at("coasting").is_boolean()) ||
         (!row.at("lidar_points").is_null() && !row.at("lidar_points").is_number_unsigned()))
       throw std::runtime_error("Invalid detection change in the sweep comparison.");

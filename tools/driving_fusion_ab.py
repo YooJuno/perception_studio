@@ -24,9 +24,12 @@ else:
 
 MODELS = ("none", "yolox_s")
 SWEEP_MODELS = ("yolox_s", "temporal_yolox_s")
+MASK_MODELS = ("yolox_s", "rfdetr_causal")
 PAIR_TITLES = {MODELS: ("LiDAR only", "Camera + LiDAR"),
-               SWEEP_MODELS: ("Single-scan fusion", "Fusion + pedestrian sweeps")}
-PAIR_OUTCOMES = {MODELS: ("lidar_only", "fusion_only"), SWEEP_MODELS: ("single_only", "sweeps_only")}
+               SWEEP_MODELS: ("Single-scan fusion", "Fusion + pedestrian sweeps"),
+               MASK_MODELS: ("Single-scan fusion", "Fusion + RF-DETR masks")}
+PAIR_OUTCOMES = {MODELS: ("lidar_only", "fusion_only"), SWEEP_MODELS: ("single_only", "sweeps_only"),
+                 MASK_MODELS: ("single_only", "masks_only")}
 RADIUS_M = 30.
 
 
@@ -34,11 +37,13 @@ def verify_pair(baseline, fusion):
     receipts = [read_json(run / "report.json") for run in (baseline, fusion)]
     pair = tuple(r["camera_model"] for r in receipts)
     if pair not in PAIR_TITLES:
-        raise ValueError("Choose LiDAR-only → fusion or single-scan fusion → fusion with pedestrian sweeps.")
+        raise ValueError("Choose LiDAR-only → fusion or single-scan fusion → a pedestrian recovery model.")
     for receipt in receipts:
         if receipt.get("live_inference") is not True or any(receipt.get(key) != 0
                 for key in ("lidar_cache_hits", "camera_cache_hits", "pair_cache_hits")):
             raise ValueError("Use fresh causal runs for both models.")
+        if receipt.get("mask_cache_hits", 0) != 0:
+            raise ValueError("Use freshly inferred RF-DETR masks for this comparison.")
     for key in ("lidar", "lidar_weights_sha256", "provider", "minimum_lidar_score", "recovery_lidar_score",
                 "camera_offset_limit_ms"):
         if receipts[0][key] != receipts[1][key]:
@@ -47,6 +52,9 @@ def verify_pair(baseline, fusion):
                                  receipts[0].get("causal_pedestrian_sweeps", False) or
                                  receipts[1].get("causal_pedestrian_sweeps") is not True):
         raise ValueError("The sweep comparison needs identical camera weights and a causal sweep candidate.")
+    if pair == MASK_MODELS and (receipts[0]["camera"] != receipts[1]["camera"] or
+                                not receipts[1].get("pedestrian_mask_model")):
+        raise ValueError("The mask comparison needs identical baseline camera weights and the RF-DETR receipt.")
     return receipts
 
 
@@ -120,12 +128,12 @@ def frame_matches(targets, predictions, prior, last, *, switched_from=None):
     return matches, len(switches)
 
 
-def differing_false_positives(baseline, candidate):
+def differing_false_positives(baseline, candidate, baseline_only, candidate_only):
     """Associate remaining false positives with same-class center matching between runs."""
     _, _, paired = match_centers(baseline, candidate)
     for predictions, used, outcome, track in (
-            (baseline, {i for i, _ in paired}, "single_only", "baseline_track"),
-            (candidate, {j for _, j in paired}, "sweeps_only", "candidate_track")):
+            (baseline, {i for i, _ in paired}, baseline_only, "baseline_track"),
+            (candidate, {j for _, j in paired}, candidate_only, "candidate_track")):
         for i, prediction in enumerate(predictions):
             if i not in used:
                 tracks = dict(baseline_track=None, candidate_track=None)
@@ -168,7 +176,7 @@ def compare(data, frames, labels, manifest, pair=MODELS):
                                              switched_from=switched_from[model])
             matched[model] = matches
             predictions_by_id[model] = {obj["id"]: obj for obj in predictions}
-            if pair == SWEEP_MODELS:
+            if pair != MODELS:
                 ids = set(matches.values())
                 extras[model] = [obj for obj in predictions if obj["id"] not in ids]
             metrics[model].update(matched=len(matches), missed=len(targets) - len(matches),
@@ -182,8 +190,8 @@ def compare(data, frames, labels, manifest, pair=MODELS):
         label_boxes = read_json(labels / token / "scene.json")["boxes"]
         cameras = calibrated_views(sensor, manifest, sensor["timestamp_domain"], live=True)
         projected = visible_projections(label_boxes, cameras, {target["id"] for target in targets})
-        if pair == SWEEP_MODELS:
-            for change, xy in differing_false_positives(extras[pair[0]], extras[pair[1]]):
+        if pair != MODELS:
+            for change, xy in differing_false_positives(extras[pair[0]], extras[pair[1]], baseline_only, candidate_only):
                 changes.append(dict(change, **location, distance_m=dist(row["ego"], xy)))
         for target in targets:
             identity = target["id"]
@@ -208,7 +216,7 @@ def compare(data, frames, labels, manifest, pair=MODELS):
                                     reference_id=identity, kind=target["kind"], outcome=outcome,
                                     distance_m=distance, lidar_points=returns,
                                     coasting=predictions_by_id[model][track].get("coasting", False), **tracks, **view))
-            if pair == SWEEP_MODELS:
+            if pair != MODELS:
                 before_baseline = switched_from[pair[0]].get(identity)
                 before_candidate = switched_from[pair[1]].get(identity)
                 if (before_baseline is None) != (before_candidate is None):
@@ -299,7 +307,7 @@ def main():
         frames, digest = recording_frames(manifest, args.scene)
         labels = reference_directory(manifest, args.scene, data["dataset"], digest)
         report = compare(data, frames, labels, manifest, pair)
-        if pair == SWEEP_MODELS:
+        if pair != MODELS:
             report["changes"].sort(key=lambda item: (
                 item["kind"] != "pedestrian",
                 not (item["lidar_points"] is not None and 1 <= item["lidar_points"] <= 3),
