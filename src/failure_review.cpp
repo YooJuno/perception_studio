@@ -132,7 +132,7 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     const auto& capture = session->frames.at(frame);
     const auto mode = row.at("mode").get<std::string>();
     const auto kind = row.at("kind").get<std::string>();
-    const auto counts = ReadSensorFaultCounts(row);
+    const auto counts = ReadSensorFaultCounts(row, pipeline == "driving_masks");
     const auto& timestamp = row.at("timestamp_ns");
     const bool optional_mode = pipeline == "adaptive" &&
         ((mode == "lidar_dropout" && report.value("lidar_dropout", false)) ||
@@ -155,6 +155,8 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     comparison.resolved = counts.resolved;
     if (issue == FailureKind::Missed)
       comparison.missed_objects.assign(counts.new_ids.begin(), counts.new_ids.end());
+    if (issue == FailureKind::FalsePositive && counts.resolved)
+      comparison.false_detections.assign(counts.new_ids.begin(), counts.new_ids.end());
     if (const auto detections = row.find("added_false_detections"); detections != row.end()) {
       if (mode != "ground_recovery" || issue != FailureKind::FalsePositive || !detections->is_array() ||
           detections->empty() || detections->size() > counts.fault)
@@ -170,7 +172,7 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
     }
     if (const auto detections = row.find("false_detection_ids"); detections != row.end()) {
       if (issue != FailureKind::FalsePositive || !detections->is_array() || detections->size() != counts.fault ||
-          !comparison.added_false_detections.empty())
+          !comparison.added_false_detections.empty() || !comparison.false_detections.empty())
         throw std::runtime_error("Invalid false detection references.");
       std::set<std::string> ids;
       for (const auto& value : *detections) {
@@ -223,7 +225,7 @@ std::vector<FailureCase> ReadSensorFaultCases(const Json& report, const std::str
 }
 }
 
-SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row)
+SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row, bool match_false_detections)
 {
   SensorFaultCounts counts{Count(row.at("normal")), Count(row.at("fault")), 0, {}, {}};
   if (!row.contains("introduced") && !row.contains("resolved")) {
@@ -235,15 +237,15 @@ SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row)
   counts.resolved = Count(row.at("resolved"));
   if (!counts.introduced || counts.introduced > counts.fault || *counts.resolved > counts.normal ||
       counts.fault - counts.introduced != counts.normal - *counts.resolved ||
-      row.at("kind") == "false_positive")
+      (!match_false_detections && row.at("kind") == "false_positive"))
     throw std::runtime_error("Invalid object-level regression counts.");
   const auto& ids = row.at("new_ids");
   if (!ids.is_array() || ids.size() != counts.introduced)
-    throw std::runtime_error("Missing reference object IDs for a regression.");
+    throw std::runtime_error("Missing object IDs for a regression.");
   for (const auto& entry : ids) {
     const auto& id = entry.get_ref<const std::string&>();
     if (id.empty() || !counts.new_ids.insert(id).second)
-      throw std::runtime_error("Invalid reference object ID in a regression.");
+      throw std::runtime_error("Invalid object ID in a regression.");
   }
   return counts;
 }

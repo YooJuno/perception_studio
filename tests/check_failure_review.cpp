@@ -321,6 +321,15 @@ void CheckSensorFaultReports(const fs::path& root)
   Require(driving.cases.size() == 1 && driving.comparisons[0].pipeline == "driving_masks" &&
           driving.cases[0].sensor_fault && !driving.cases[0].sensor_fault->yaw_excluded,
           "Expected causal Scene fault findings with the yaw-perturbed camera retained.");
+  driving_fault["cases"][0].erase("false_detection_ids");
+  driving_fault["cases"][0].update(Json{{"normal", 2}, {"fault", 2}, {"introduced", 1}, {"resolved", 1},
+                                       {"new_ids", Json::array({"16"})}});
+  Write(report, driving_fault.dump());
+  const auto changed_detections = ReadFailureQueue(cache);
+  Require(changed_detections.cases.size() == 1 && changed_detections.cases[0].count == 1 &&
+          changed_detections.cases[0].sensor_fault->resolved == 1 &&
+          changed_detections.cases[0].sensor_fault->false_detections == std::vector<std::string>{"16"},
+          "Expected the new detection to open even when the number of false positives stays the same.");
   Write(report, data.dump());
   Write(manifest, content + "\n");
   const auto stale = ReadFailureQueue(cache);

@@ -7,7 +7,7 @@ from unittest.mock import patch
 import numpy as np
 
 from tools import sensor_fault_ab as ab
-from tools.driving_mask_faults import MeasuredReview, replay_fault
+from tools.driving_mask_faults import MeasuredReview, false_positive_case, replay_fault
 
 
 CAMERA_TRANSFORM = [[0, -1, 0, 0], [0, 0, -1, 1.5], [1, 0, 0, 0], [0, 0, 0, 1]]
@@ -66,6 +66,16 @@ class SensorFaultABTests(unittest.TestCase):
         after = tracker.step(dict(frame="after"), later, truth)
         self.assertEqual(missed["missed"], {"pedestrian"})
         self.assertEqual(after["id_switch"], {"pedestrian": "before"})
+
+    def test_false_positive_cases_match_geometry_across_independent_track_ids(self):
+        frame = dict(frame="capture", timestamp_ns=21)
+        original = [dict(id=5, kind="pedestrian", xy=[9., 0.]), dict(id=6, kind="car", xy=[15., 0.])]
+        moved_id = dict(original[0], id=10, xy=[9.2, 0.])
+        substituted = dict(original[1], xy=[20., 0.])
+        self.assertIsNone(false_positive_case(frame, "yaw", original, [moved_id, original[1]]))
+        finding = false_positive_case(frame, "yaw", original, [moved_id, substituted])
+        self.assertEqual((finding["normal"], finding["fault"], finding["introduced"], finding["resolved"]), (2, 2, 1, 1))
+        self.assertEqual(finding["new_ids"], ["6"])
 
     def test_full_replay_compares_misses_and_post_dropout_id_change(self):
         with tempfile.TemporaryDirectory() as folder:

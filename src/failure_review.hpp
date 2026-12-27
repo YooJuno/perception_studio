@@ -67,7 +67,7 @@ struct FailureQueue {
 };
 
 const char* FailureKindLabel(FailureKind kind);
-SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row);
+SensorFaultCounts ReadSensorFaultCounts(const nlohmann::json& row, bool match_false_detections = false);
 FailureQueue ReadFailureQueue(const std::filesystem::path& cache);
 nlohmann::json ReadSavedComparison(const SavedComparison& comparison);
 FailureStatus ReadFailureStatus(const std::filesystem::path& directory, const FailureCase& item);

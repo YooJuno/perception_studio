@@ -1358,24 +1358,32 @@ void InspectMaskFault(const FailureCase& item, const SavedComparison& comparison
   auto baseline = ReadDrivingFrameResult(inputs / "normal", frame, index, false);
   auto changed = ReadDrivingFrameResult(inputs / fault.mode, frame, index, false);
   if (!baseline || !changed) throw std::runtime_error("One of the sensor fault results is unavailable.");
-  std::string reference_id;
+  DetectionCaseFocus focus;
   auto labels = ReadSceneReference(frame);
   const ReviewBox* target = nullptr;
   if (!fault.missed_objects.empty() && labels) {
-    reference_id = fault.missed_objects.front();
-    const auto label = std::find_if(labels->begin(), labels->end(), [&](const auto& box) { return box.id == reference_id; });
+    focus.reference = fault.missed_objects.front();
+    const auto label = std::find_if(labels->begin(), labels->end(), [&](const auto& box) { return box.id == focus.reference; });
     if (label != labels->end()) target = &*label;
+  } else if (fault.resolved && !fault.false_detections.empty()) {
+    const auto& id = fault.false_detections.front();
+    const auto object = std::find_if(changed->objects.begin(), changed->objects.end(),
+                                     [&](const auto& row) { return row.box.id == id && !row.coasting; });
+    if (object == changed->objects.end()) throw std::runtime_error("The new false detection is missing from the fault result.");
+    target = &object->box;
+    focus.track = id;
   }
   const auto* camera = target ? ProjectedCamera(frame, *target, state.sensors.Channel()) : nullptr;
   const auto channel = camera ? camera->channel : std::string(state.sensors.Channel());
   SetPosition(position, channel);
   state.checked_result = std::move(changed);
   state.sweep_baseline = std::move(baseline);
-  state.sweep_reference = reference_id;
+  state.sweep_reference = focus.reference;
   state.reference = std::move(labels);
   state.reference_checked = true;
   state.sensor_fault_case = true;
-  state.sensors.FocusDetectionCase({{}, reference_id});
+  state.selected = focus.track;
+  state.sensors.FocusDetectionCase(std::move(focus));
 }
 
 void DrawSceneFindings(const fs::path& datasets)

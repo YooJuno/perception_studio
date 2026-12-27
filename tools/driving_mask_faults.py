@@ -14,12 +14,14 @@ if __package__:
     from .driving_fusion_ab import RADIUS_M, frame_matches
     from .research_results import scene_payload
     from .sensor_fault_ab import fault_frame, regression_case
+    from .surround_metrics import match_centers
 else:
     import driving_perception as perception
     from driving_evaluation import gather, read_json
     from driving_fusion_ab import RADIUS_M, frame_matches
     from research_results import scene_payload
     from sensor_fault_ab import fault_frame, regression_case
+    from surround_metrics import match_centers
 
 from studio_scene_io import save_scene
 
@@ -52,11 +54,23 @@ class MeasuredReview:
         matched, _ = frame_matches(truth, predictions, self.prior, self.last_track, switched_from=switched)
         claimed = set(matched.values())
         events = dict(missed={obj["id"] for obj in truth} - matched.keys(),
-                      false_positive={str(obj["id"]) for obj in predictions if obj["id"] not in claimed},
+                      false_positive=[obj for obj in predictions if obj["id"] not in claimed],
                       id_switch={obj: self.last_frame[obj] for obj in switched})
         self.totals.update({kind: len(values) for kind, values in events.items()})
         self.last_frame.update({obj: frame["frame"] for obj in matched})
         return events
+
+
+def false_positive_case(frame, mode, baseline, actual):
+    """Track IDs are local to each pass. Match the unmatched boxes by spatial position."""
+    _, _, pairs = match_centers(baseline, actual)
+    existing = {affected for _, affected in pairs}
+    introduced = [str(obj["id"]) for index, obj in enumerate(actual) if index not in existing]
+    if introduced:
+        return dict(frame=frame["frame"], timestamp_ns=frame["timestamp_ns"], mode=mode, kind="false_positive",
+                    normal=len(baseline), fault=len(actual), introduced=len(introduced),
+                    resolved=len(baseline) - len(pairs), new_ids=introduced)
+    return None
 
 
 def export_preview(folder, frame, prediction):
@@ -89,10 +103,12 @@ def score_runs(manifest, scene, frames, folder):
             export_preview(folder / f"{mode}-detections", frame, prediction)
         for mode in ("dropout", "yaw"):
             for kind, actual in scores[mode].items():
-                case = regression_case(frame, mode, kind, scores["normal"][kind], actual)
+                baseline = scores["normal"][kind]
+                if kind == "false_positive":
+                    case = false_positive_case(frame, mode, baseline, actual)
+                else:
+                    case = regression_case(frame, mode, kind, baseline, actual)
                 if case is not None:
-                    if kind == "false_positive":
-                        case["false_detection_ids"] = sorted(actual)
                     cases.append(case)
     return {mode: review.totals for mode, review in reviews.items()}, cases
 
