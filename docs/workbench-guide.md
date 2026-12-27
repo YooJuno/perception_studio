@@ -73,6 +73,8 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 사건을 선택하면 그 구간을 타임라인에 표시하고 첫 프레임에서 대상이 크게 투영되는 카메라를 연다. 모델 박스는 파란색, 공식 주석은 노란색으로 강조한다. **Start / End**로 구간의 시작과 끝을, **Before / After**로 구간 전후를 확인한다. 한 프레임에만 발생한 사건은 **Failure frame**으로 돌아간다. 구간 안에서 타임라인을 움직이면 선택한 객체를 유지한다. **Saved findings**에서 이전 A/B 검수 상태를 이어간다.
 
+동일한 녹화를 새로 추론한 CenterPoint 단독과 YOLOX-s + CenterPoint의 결과 폴더는 `tools/driving_fusion_ab.py`로 비교할 수 있다. `MANIFEST --scene SCENE --lidar LIDAR_RESULT --fusion FUSION_RESULT --output OUTPUT`을 전달하면 30 m 이내의 추적 결과를 거리, 공식 LiDAR 반사점 수, 카메라 투영 겹침으로 나눠 `report.json`에 저장한다. 한쪽에서만 검출된 사례의 같은 카메라 프레임도 나란히 저장한다. 카메라 투영 겹침은 더 가까운 공식 3D 박스 중 가장 크게 겹친 박스의 비율로 계산한 가림 추정치다.
+
 선택한 분석이나 라벨 패널 버튼을 다시 누르면 패널이 닫힌다. 매핑·보정·평가에서도 하단 타임라인으로 같은 녹화의 프레임을 고르고, **Close tool**을 누르면 선택한 프레임의 카메라·LiDAR 화면이 열린다. 분할 화면에서 객체를 선택하면 목록이 열리고, **Scene tools → View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 
 카메라 선택 메뉴의 **All cameras**에서 현재 프레임에 저장된 영상들을 한꺼번에 본다. 영상 비율과 패널 크기에 따라 타일이 배치된다. 타일을 클릭하면 해당 카메라 영상이 열린다. **Sensor tools → Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 검수한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.

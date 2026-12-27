@@ -1,0 +1,258 @@
+"""Compare fresh, causal LiDAR-only and camera–LiDAR outputs on identical sensor frames."""
+
+import argparse
+from collections import Counter, defaultdict
+from math import dist
+from pathlib import Path
+
+import cv2
+import numpy as np
+
+if __package__:
+    from .camera_cuboid_projection import image_box, project_image_box
+    from .driving_evaluation import gather, observation_metadata, read_json, recording_frames, reference_directory
+    from .driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera
+    from .perception_data import box_corners
+    from .surround_metrics import match_centers
+else:
+    from camera_cuboid_projection import image_box, project_image_box
+    from driving_evaluation import gather, observation_metadata, read_json, recording_frames, reference_directory
+    from driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera
+    from perception_data import box_corners
+    from surround_metrics import match_centers
+
+
+MODELS = ("none", "yolox_s")
+RADIUS_M = 30.
+
+
+def verify_pair(baseline, fusion):
+    receipts = [read_json(run / "report.json") for run in (baseline, fusion)]
+    if tuple(r["camera_model"] for r in receipts) != MODELS:
+        raise ValueError("Choose CenterPoint-only and YOLOX-s + CenterPoint runs in that order.")
+    for receipt in receipts:
+        if receipt.get("live_inference") is not True or any(receipt.get(key) != 0
+                for key in ("lidar_cache_hits", "camera_cache_hits", "pair_cache_hits")):
+            raise ValueError("Use fresh causal runs for both models.")
+    for key in ("lidar", "lidar_weights_sha256", "provider", "minimum_lidar_score", "recovery_lidar_score",
+                "camera_offset_limit_ms"):
+        if receipts[0][key] != receipts[1][key]:
+            raise ValueError(f"The comparison changes {key} as well as camera fusion.")
+    return receipts
+
+
+def overlap_fraction(bounds, depth, rectangles, depths):
+    closer = rectangles[depths < depth - .5]
+    if not len(closer):
+        return 0.
+    intersection = np.maximum(0., np.minimum(bounds[2:], closer[:, 2:]) - np.maximum(bounds[:2], closer[:, :2]))
+    return float(np.max(np.prod(intersection, axis=1)) / np.prod(bounds[2:] - bounds[:2]))
+
+
+def visible_projections(boxes, cameras, targets):
+    geometry = [(obj["id"], obj["center"], box_corners(obj)) for obj in boxes]
+    views = {}
+    for camera in cameras:
+        projected = []
+        transform = np.asarray(camera["T_camera_source"])
+        for identity, center, corners in geometry:
+            bounds = project_image_box(corners, camera)
+            if bounds is not None:
+                depth = float(transform[2, :3] @ center + transform[2, 3])
+                projected.append((identity, bounds, depth))
+        if not projected:
+            continue
+        rectangles = np.asarray([bounds for _, bounds, _ in projected])
+        depths = np.asarray([depth for _, _, depth in projected])
+        for identity, bounds, depth in projected:
+            if identity not in targets:
+                continue
+            area = float(np.prod(bounds[2:] - bounds[:2]) / np.prod(camera["image_size"]))
+            if identity in views and area <= views[identity]["projected_area"]:
+                continue
+            views[identity] = dict(camera=camera["camera_id"], projected_area=area, bounds=bounds.tolist(),
+                                   nearer_overlap=overlap_fraction(bounds, depth, rectangles, depths))
+    return views
+
+
+def strata(distance, lidar_points, nearer_overlap):
+    if lidar_points is None:
+        density = "Unknown"
+    elif lidar_points == 0:
+        density = "0 returns"
+    elif lidar_points <= 3:
+        density = "1–3 returns"
+    elif lidar_points <= 10:
+        density = "4–10 returns"
+    else:
+        density = "11+ returns"
+    if nearer_overlap is None:
+        overlap = "No eligible projection"
+    elif nearer_overlap >= .5:
+        overlap = "50%+ overlap"
+    elif nearer_overlap >= .1:
+        overlap = "10–<50% overlap"
+    else:
+        overlap = "<10% overlap"
+    return {"total": "Within 30 m", "distance": "0–<15 m" if distance < 15. else "15–30 m",
+            "lidar_returns": density, "camera_box_overlap": overlap}
+
+
+def frame_matches(targets, predictions, prior, last):
+    _, _, pairs = match_centers(targets, predictions, prior)
+    matches = {targets[i]["id"]: predictions[j]["id"] for i, j in pairs}
+    switches = sum(key in last and last[key] != identity for key, identity in matches.items())
+    if targets and predictions:
+        prior.clear()
+        prior.update(matches)
+    last.update(matches)
+    return matches, switches
+
+
+def compare(data, frames, labels, manifest):
+    metadata = observation_metadata(labels / "tracklets.jsonl")
+    raw_by_index = dict(frames)
+    positions = {index: position for position, (index, _) in enumerate(frames, start=1)}
+    previous = {model: {} for model in MODELS}
+    last = {model: {} for model in MODELS}
+    metrics = {model: Counter(matched=0, missed=0, false_positives=0, id_switches=0) for model in MODELS}
+    breakdown = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
+    changes = []
+    for row in data["frames"]:
+        index = row["index"]
+        sensor = raw_by_index[index]
+        token = sensor["frame"]
+        targets = [obj for obj in row["gt"] if dist(row["ego"], obj["xy"]) <= RADIUS_M]
+        matched = {}
+        for model in MODELS:
+            predictions = [obj for obj in row[model] if dist(row["ego"], obj["xy"]) <= RADIUS_M]
+            matches, switches = frame_matches(targets, predictions, previous[model], last[model])
+            matched[model] = matches
+            metrics[model].update(matched=len(matches), missed=len(targets) - len(matches),
+                                  false_positives=len(predictions) - len(matches), id_switches=switches)
+        label_boxes = read_json(labels / token / "scene.json")["boxes"]
+        cameras = calibrated_views(sensor, manifest, sensor["timestamp_domain"], live=True)
+        projected = visible_projections(label_boxes, cameras, {target["id"] for target in targets})
+        for target in targets:
+            identity = target["id"]
+            baseline = matched["none"].get(identity)
+            fusion = matched["yolox_s"].get(identity)
+            if baseline is None:
+                outcome = "fusion_only" if fusion is not None else "both_missed"
+            else:
+                outcome = "both_detected" if fusion is not None else "lidar_only"
+            returns = metadata.get((token, identity), {}).get("lidar_points")
+            view = projected.get(identity, {})
+            overlap = view.get("nearer_overlap")
+            distance = dist(row["ego"], target["xy"])
+            for dimension, bucket in strata(distance, returns, overlap).items():
+                for population in ("all", target["kind"]):
+                    breakdown[population][dimension][bucket][outcome] += 1
+            if outcome in ("fusion_only", "lidar_only"):
+                changes.append(dict(frame_index=index, scene_frame=positions[index], frame=token, timestamp_ns=row["timestamp_ns"],
+                                    reference_id=identity, kind=target["kind"], outcome=outcome, lidar_track=baseline,
+                                    fusion_track=fusion, distance_m=distance, lidar_points=returns, **view))
+    return dict(metrics=metrics, breakdown=breakdown, changes=changes)
+
+
+def render_case(case, frames, manifest, runs, destination):
+    frame = frames[case["frame_index"]]
+    cameras = calibrated_views(frame, manifest, frame["timestamp_domain"], live=True)
+    camera = next(v for v in cameras if v["camera_id"] == case["camera"])
+    try:
+        image = read_calibrated_camera(camera)
+    except CameraImageError:
+        return False
+    height, width = image.shape[:2]
+    left, top, right, bottom = case["bounds"]
+    center_x, center_y = (left + right) * .5, (top + bottom) * .5
+    crop_width = min(width, max(240., (right - left) * 4, (bottom - top) * 5))
+    crop_height = min(height, crop_width * .625)
+    x0 = int(np.clip(center_x - crop_width * .5, 0, width - crop_width))
+    y0 = int(np.clip(center_y - crop_height * .5, 0, height - crop_height))
+    crop = image[y0:y0 + int(crop_height), x0:x0 + int(crop_width)]
+    panel_width, panel_height = 640, 400
+    header = 48
+    base = cv2.resize(crop, (panel_width, panel_height), interpolation=cv2.INTER_LINEAR)
+    reference_color, model_color = (70, 210, 255), (255, 188, 107)
+
+    def outline(panel, bounds, color, weight):
+        scale_x, scale_y = panel_width / crop.shape[1], panel_height / crop.shape[0]
+        a = (round((bounds[0] - x0) * scale_x), round((bounds[1] - y0) * scale_y))
+        b = (round((bounds[2] - x0) * scale_x), round((bounds[3] - y0) * scale_y))
+        cv2.rectangle(panel, a, b, color, weight, cv2.LINE_AA)
+
+    panels = []
+    for model, title, track in zip(MODELS, ("LiDAR only", "Camera + LiDAR"),
+                                   (case["lidar_track"], case["fusion_track"]), strict=True):
+        panel = np.full((panel_height + header + 37, panel_width, 3), (30, 24, 21), dtype=np.uint8)
+        content = panel[header:header + panel_height]
+        content[:] = base
+        outline(content, case["bounds"], reference_color, 5)
+        status = "No matched box"
+        if track is not None:
+            decoded = read_json(runs[model] / "frames" / f"{case['frame_index']}.json")
+            predicted = next(o for o in decoded["objects"] if int(o["id"]) == track)
+            bounds = image_box(predicted, camera)
+            if bounds is None:
+                return False
+            outline(content, bounds, model_color, 2)
+            status = f"Track #{track}"
+        cv2.putText(panel, title, (16, 32), cv2.FONT_HERSHEY_SIMPLEX, .75, (244, 239, 229), 2, cv2.LINE_AA)
+        capture = f"Frame {case['scene_frame']} | {case['camera']}"
+        capture_width = cv2.getTextSize(capture, cv2.FONT_HERSHEY_SIMPLEX, .49, 1)[0][0]
+        cv2.putText(panel, capture, (panel_width - capture_width - 16, 31), cv2.FONT_HERSHEY_SIMPLEX, .49,
+                    (200, 196, 184), 1, cv2.LINE_AA)
+        cv2.putText(panel, status, (16, header + panel_height + 24), cv2.FONT_HERSHEY_SIMPLEX, .54,
+                    model_color if track is not None else (220, 214, 207), 1, cv2.LINE_AA)
+        cv2.putText(panel, "Official 3D annotation", (panel_width - 222, header + panel_height + 24),
+                    cv2.FONT_HERSHEY_SIMPLEX, .52, reference_color, 1, cv2.LINE_AA)
+        panels.append(panel)
+    gutter = np.full((panels[0].shape[0], 6, 3), (60, 52, 46), dtype=np.uint8)
+    if not cv2.imwrite(str(destination), np.hstack((panels[0], gutter, panels[1]))):
+        raise OSError(f"Could not write comparison image: {destination}")
+    return True
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("manifest", type=Path)
+    parser.add_argument("--scene", required=True)
+    parser.add_argument("--lidar", required=True, type=Path)
+    parser.add_argument("--fusion", required=True, type=Path)
+    parser.add_argument("--output", required=True, type=Path)
+    args = parser.parse_args()
+    try:
+        manifest = args.manifest.resolve(strict=True)
+        runs = dict(zip(MODELS, (args.lidar.resolve(strict=True), args.fusion.resolve(strict=True)), strict=True))
+        lidar, fusion = verify_pair(*runs.values())
+        data = gather(manifest, args.scene, runs.values())
+        frames, digest = recording_frames(manifest, args.scene)
+        labels = reference_directory(manifest, args.scene, data["dataset"], digest)
+        report = compare(data, frames, labels, manifest)
+        camera_views = Counter(read_json(args.fusion / "frames" / f"{index}.json")["camera_views"] for index, _ in frames)
+        report.update(scene=args.scene, dataset=data["dataset"], manifest_sha256=digest, reference_sha256=data["reference_sha256"],
+                      reference_frames=data["reference_frames"], lidar_weights_sha256=lidar["lidar_weights_sha256"],
+                      radius_m=RADIUS_M, matching_gate_m=data["gate_m"], camera=fusion["camera"], models=data["models"],
+                      camera_views_per_frame=camera_views,
+                      overlap_proxy="Largest overlap fraction with one nearer official cuboid in the largest eligible camera projection")
+        args.output.mkdir(parents=True)
+        report["examples"] = {}
+        captures = dict(frames)
+        for kind in ("fusion_only", "lidar_only"):
+            candidates = [item for item in report["changes"] if item["outcome"] == kind and "camera" in item]
+            candidates.sort(key=lambda item: (item["kind"] == "pedestrian",
+                            item["lidar_points"] is not None and 1 <= item["lidar_points"] <= 3, item["projected_area"]),
+                            reverse=True)
+            for candidate in candidates:
+                output = args.output / f"{kind}.png"
+                if render_case(candidate, captures, manifest, runs, output):
+                    report["examples"][kind] = dict(candidate, image=output.name)
+                    break
+        atomic_json(args.output / "report.json", report)
+    except (KeyError, OSError, ValueError) as error:
+        parser.exit(1, f"Driving fusion comparison: {error}\n")
+
+
+if __name__ == "__main__":
+    main()

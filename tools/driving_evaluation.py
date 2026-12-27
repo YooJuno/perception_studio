@@ -33,8 +33,8 @@ def read_json(path):
     return json.loads(path.read_text(encoding="utf-8"))
 
 
-def observation_support(source):
-    counts = {}
+def observation_metadata(source):
+    annotations = {}
     if source.is_file():
         with source.open(encoding="utf-8") as stream:
             for line in stream:
@@ -43,9 +43,14 @@ def observation_support(source):
                     raise ValueError("Expected original dataset tracks.")
                 for observation in track["observations"]:
                     info = observation.get("dataset_annotation", {})
-                    if "lidar_points" in info:
-                        counts[observation["frame"], track["track_id"]] = info["lidar_points"] + info.get("radar_points", 0)
-    return counts
+                    if info:
+                        annotations.setdefault((observation["frame"], track["track_id"]), {}).update(info)
+    return annotations
+
+
+def observation_support(source):
+    return {key: info["lidar_points"] + info.get("radar_points", 0)
+            for key, info in observation_metadata(source).items() if "lidar_points" in info}
 
 
 def reference_labels(path, frame, counts, world_pose, digest):
@@ -124,6 +129,22 @@ def completed_run(folder, frames, scene, input_hash):
     return receipt, sha256(raw)
 
 
+def reference_directory(manifest, scene, dataset, input_hash):
+    if Path(scene).name != scene or scene in (".", ".."):
+        raise ValueError("Expected a single scene identifier for reference labels.")
+    label_root = manifest.parent
+    profile = manifest.parent / "calibration.json"
+    if profile.is_file():
+        receipt = read_json(profile)
+        base = Path(receipt["base_manifest"]).resolve(strict=True)
+        if (receipt["type"] != "DrivingCalibration" or receipt["schema_version"] != 1 or receipt["scene"] != scene
+                or receipt["dataset"] != dataset or receipt["manifest_sha256"] != input_hash
+                or sha256(base.read_bytes()).hexdigest() != receipt["base_sha256"]):
+            raise ValueError("The calibration profile does not belong to this recording and label set.")
+        label_root = base.parent
+    return label_root / "labels" / scene
+
+
 def gather(manifest, scene, folders):
     frames, input_hash = recording_frames(manifest, scene)
     models = {}
@@ -137,19 +158,7 @@ def gather(manifest, scene, folders):
         run_digests[model] = digest
     if not models:
         raise ValueError("Run at least one perception model before evaluating.")
-    if Path(scene).name != scene or scene in (".", ".."):
-        raise ValueError("Expected a single scene identifier for reference labels.")
-    label_root = manifest.parent
-    profile = manifest.parent / "calibration.json"
-    if profile.is_file():
-        receipt = read_json(profile)
-        base = Path(receipt["base_manifest"]).resolve(strict=True)
-        if (receipt["type"] != "DrivingCalibration" or receipt["schema_version"] != 1 or receipt["scene"] != scene
-                or receipt["dataset"] != frames[0][1]["dataset"] or receipt["manifest_sha256"] != input_hash
-                or sha256(base.read_bytes()).hexdigest() != receipt["base_sha256"]):
-            raise ValueError("The calibration profile does not belong to this recording and label set.")
-        label_root = base.parent
-    labels = label_root / "labels" / scene
+    labels = reference_directory(manifest, scene, frames[0][1]["dataset"], input_hash)
     support = observation_support(labels / "tracklets.jsonl")
     scored = []
     timings = {model: [] for model in models}

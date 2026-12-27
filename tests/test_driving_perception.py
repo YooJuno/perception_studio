@@ -17,6 +17,7 @@ from tools.driving_evaluation import gather, model_regressions
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
+from tools.driving_fusion_ab import frame_matches, overlap_fraction, strata
 from tools.driving_inference_cache import InferenceCache
 from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
                                       fuse, pedestrian_label_gaps, permitted_frames, read_calibrated_camera)
@@ -28,6 +29,24 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_fusion_ab_keeps_track_ids_separate_and_measures_only_nearer_overlap(self):
+        gt = [dict(id="person", kind="pedestrian", xy=[3., 1.])]
+        lidar_prior, lidar_last, fusion_prior, fusion_last = {}, {}, {}, {}
+        lidar = [dict(id=21, kind="pedestrian", xy=[3., 1.])]
+        fused = [dict(id=38, kind="pedestrian", xy=[3., 1.])]
+        self.assertEqual(frame_matches(gt, lidar, lidar_prior, lidar_last), ({"person": 21}, 0))
+        self.assertEqual(frame_matches(gt, fused, fusion_prior, fusion_last), ({"person": 38}, 0))
+        self.assertEqual(frame_matches(gt, [], lidar_prior, lidar_last), ({}, 0))
+        self.assertEqual(frame_matches(gt, fused, fusion_prior, fusion_last), ({"person": 38}, 0))
+
+        bounds = np.array([0., 0., 10., 10.])
+        nearer_half = [5., 0., 10., 10.]
+        cover = overlap_fraction(bounds, 10., np.array([nearer_half, bounds]), np.array([8., 12.]))
+        self.assertEqual(cover, .5)
+        self.assertEqual(strata(15., 3, cover), {"total": "Within 30 m", "distance": "15–30 m",
+                         "lidar_returns": "1–3 returns", "camera_box_overlap": "50%+ overlap"})
+        self.assertEqual(strata(10., None, None)["camera_box_overlap"], "No eligible projection")
+
     def test_detection_case_context_uses_adjacent_scene_matches(self):
         with TemporaryDirectory() as directory:
             root = Path(directory)
