@@ -1718,6 +1718,8 @@ void InspectSweepChange(const nlohmann::json& item)
     };
     state.case_status = line("Single scan", "baseline_previous_track", baseline_track) +
                         line("Sweeps", "candidate_previous_track", selected_track);
+  } else if (item.value("coasting", false)) {
+    state.case_status = "Track prediction carried forward from an earlier measurement.";
   }
 }
 

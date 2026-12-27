@@ -72,10 +72,11 @@ class DrivingPerceptionTests(unittest.TestCase):
 
         frames = [(i, dict(frame=str(i), timestamp_domain="sensor", cameras=[])) for i in range(2)]
         rows = [dict(index=0, timestamp_ns=0, ego=[0., 0.], gt=[target],
-                     **{baseline: [prediction(11, 5.)], candidate: [prediction(21, 5.)]}),
+                     **{baseline: [prediction(11, 5.)], candidate: [dict(prediction(21, 5.), coasting=True)]}),
                 dict(index=1, timestamp_ns=1, ego=[0., 0.], gt=[target],
                      **{baseline: [prediction(11, 5.), prediction(12, 25.)],
-                        candidate: [prediction(22, 5.), prediction(23, 24.5), prediction(24, 16.)]})]
+                        candidate: [prediction(22, 5.), prediction(23, 24.5),
+                                    dict(prediction(24, 16.), coasting=True)]})]
         with TemporaryDirectory() as folder:
             root = Path(folder)
             for i, _ in frames:
@@ -84,10 +85,14 @@ class DrivingPerceptionTests(unittest.TestCase):
             result = compare(dict(frames=rows), frames, root, root / "frames.jsonl", SWEEP_MODELS)
         extra, switch = result["changes"]
         self.assertEqual((extra["event"], extra["outcome"], extra["candidate_track"]), ("false_positive", "sweeps_only", 24))
+        self.assertTrue(extra["coasting"])
         self.assertEqual((switch["event"], switch["baseline_track"], switch["candidate_previous_track"],
                           switch["candidate_track"]), ("id_switch", 11, 21, 22))
         self.assertEqual(result["metrics"][candidate]["id_switches"], 1)
         self.assertEqual(result["metrics"][candidate]["false_positives"], 2)
+        self.assertEqual(result["measured_metrics"][candidate]["missed"], 1)
+        self.assertEqual(result["measured_metrics"][candidate]["id_switches"], 0)
+        self.assertEqual(result["measured_metrics"][candidate]["false_positives"], 1)
 
     def test_fusion_ab_keeps_track_ids_separate_and_measures_only_nearer_overlap(self):
         gt = [dict(id="person", kind="pedestrian", xy=[3., 1.])]
