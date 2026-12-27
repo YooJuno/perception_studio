@@ -1,13 +1,20 @@
 import json
 import unittest
 
-from tools.fusion_alignment import AlignmentMonitor, correspondences
+from tools.fusion_alignment import AlignmentMonitor, correspondences, vehicle_correspondences
 from tools.fusion_replay import alignment_traces
 from tools.sensor_fault_ab import fault_frame
 from test_fusion_replay import camera, car
 
 
 class AlignmentTests(unittest.TestCase):
+    def test_vehicle_anchors_use_raw_camera_boxes_and_skip_weak_detections(self):
+        view = camera(0)
+        raw = [dict(detection, bbox_xyxy=list(detection["bbox_xyxy"])) for detection in view["detections"]]
+        self.assertAlmostEqual(vehicle_correspondences([car()], [view], [raw])["CAM_FRONT"][0][0], 0.)
+        self.assertEqual(vehicle_correspondences([car(score=.49)], [view], [raw]), {"CAM_FRONT": []})
+        self.assertEqual(vehicle_correspondences([car()], [view], [[dict(raw[0], confidence=.49)]]), {"CAM_FRONT": []})
+
     def test_uses_only_detections_and_reports_both_directions(self):
         f = dict(cameras=[camera(0)])
         inputs = [car(), car()]

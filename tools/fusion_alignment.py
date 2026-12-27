@@ -17,6 +17,8 @@ else:
 
 CATEGORIES = ("car", "truck", "bus", "pedestrian")
 WINDOW = 5
+VEHICLE_ANCHORS = ("car", "truck", "bus")
+VEHICLE_ANCHOR_SCORE = .50
 
 
 def camera_matches(camera, boxes, corners):
@@ -38,18 +40,19 @@ def camera_matches(camera, boxes, corners):
     if not len(valid):
         return {}
     bounds = np.column_stack((pixels.min(axis=1), pixels.max(axis=1)))
+    image_bounds = [np.asarray(obj["bbox_xyxy"]) for obj in images]
     scores = np.zeros((len(valid), len(images)))
     for i, index in enumerate(valid):
         for j, obj in enumerate(images):
             if category(boxes[index]) == category(obj):
-                scores[i, j] = overlap(bounds[i], obj["bbox_xyxy"])
+                scores[i, j] = overlap(bounds[i], image_bounds[j])
     samples = {}
     for i, j in zip(*linear_sum_assignment(scores, maximize=True)):
         index = valid[i]
         if scores[i, j] < .15 or xyz[index, :, 2].mean() <= 5.:
             continue
         projected = bounds[i]
-        image = np.asarray(images[j]["bbox_xyxy"])
+        image = image_bounds[j]
         size = image[2:] - image[:2]
         if (size < 4.).any() or (image[:2] < 2.).any() or (image[2:] >= np.asarray(camera["image_size"]) - 2.).any():
             continue
@@ -71,6 +74,15 @@ def matched_observations(boxes, cameras):
 
 def correspondences(boxes, cameras):
     return {channel: list(matches.values()) for channel, matches in matched_observations(boxes, cameras).items()}
+
+
+def vehicle_correspondences(boxes, cameras, detections):
+    """Measure alignment using independent, high-confidence vehicle detections."""
+    anchors = [box for box in boxes if category(box) in VEHICLE_ANCHORS and box["confidence"] >= VEHICLE_ANCHOR_SCORE]
+    views = [dict(camera, detections=[obj for obj in rows if category(obj) in VEHICLE_ANCHORS
+                                     and obj["confidence"] >= VEHICLE_ANCHOR_SCORE])
+             for camera, rows in zip(cameras, detections, strict=True)]
+    return correspondences(anchors, views)
 
 
 def compare_matches(nominal, altered, camera_log):

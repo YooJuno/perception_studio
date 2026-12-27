@@ -580,6 +580,7 @@ def run(args):
     sweeps = None
     mask_model = mask_recovery = None
     mask_history = None
+    mask_alignment = None
     appearance_settings = None
     if args.camera_model == "temporal_yolox_s":
         if __package__:
@@ -591,14 +592,17 @@ def run(args):
         if __package__:
             from .driving_mask_fusion import MAX_AGE_NS, MAX_SWEEPS, PedestrianMaskRecovery
             from .driving_rfdetr import RfDetrPedestrians, weights_path
+            from .fusion_alignment import AlignmentMonitor, vehicle_correspondences
             from .fusion_sweeps import RecordedPastSweeps, scan_sources as mask_scan_sources
         else:
             from driving_mask_fusion import MAX_AGE_NS, MAX_SWEEPS, PedestrianMaskRecovery
             from driving_rfdetr import RfDetrPedestrians, weights_path
+            from fusion_alignment import AlignmentMonitor, vehicle_correspondences
             from fusion_sweeps import RecordedPastSweeps, scan_sources as mask_scan_sources
         weights = args.rf_detr_weights or weights_path(args.detector_config.parent)
         mask_model = RfDetrPedestrians(weights, threads=1)
         mask_recovery = PedestrianMaskRecovery()
+        mask_alignment = AlignmentMonitor()
         appearance_settings = dict(method="hsv_histogram", motion_margin=PEDESTRIAN_MOTION_MARGIN,
                                    weight=PEDESTRIAN_APPEARANCE_WEIGHT, camera_score=PEDESTRIAN_CAMERA_SCORE,
                                    camera_iou=PEDESTRIAN_CAMERA_IOU)
@@ -680,6 +684,7 @@ def run(args):
                 previous = history[revision - 1] if two_sweeps else None
                 paired = []
                 mask_scan_ages = []
+                alignment = None
                 if previous:
                     pair, pair_hit = lidar.infer(frame, revision + frame_count, previous)
                     pair_hits += pair_hit
@@ -691,6 +696,7 @@ def run(args):
                         points, offsets = read_points(frame), None
                     objects = tracker.update(frame, boxes, cameras, observations, points, paired=paired,
                                              point_offsets=offsets)
+                    alignment = tracker.alignment
                 else:
                     fused = fuse(boxes, cameras, observations)
                     appearance = None
@@ -700,6 +706,8 @@ def run(args):
                     if sweeps is not None:
                         fused = sweeps.supplement(frame, read_points(frame), fused, cameras, people)
                     if mask_recovery is not None:
+                        pairs = vehicle_correspondences(boxes, cameras, observations)
+                        alignment = mask_alignment.update(frame["timestamp_ns"], pairs)
                         views = [dict(result.camera, detections=result.masks) for result in detected]
                         mask_hits += sum(result.masks_cached for result in detected)
                         linked = ()
@@ -727,8 +735,8 @@ def run(args):
                 if previous:
                     frame_data.update(previous_scan_ns=previous.age_ns, pair_cached=pair_hit, pair_ms=pair["model_ms"])
                     frame_data["lidar_ms"] += pair["model_ms"]
-                if adaptive:
-                    frame_data["alignment"] = tracker.alignment
+                if alignment is not None:
+                    frame_data["alignment"] = alignment
                 if mask_recovery is not None:
                     frame_data["mask_scan_ages_ns"] = mask_scan_ages
                 if offline:
