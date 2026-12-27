@@ -112,6 +112,26 @@ class DrivingPerceptionTests(unittest.TestCase):
         self.assertEqual(result["measured_metrics"][candidate]["missed"], 1)
         self.assertEqual(result["measured_metrics"][candidate]["id_switches"], 0)
         self.assertEqual(result["measured_metrics"][candidate]["false_positives"], 1)
+        missed, = result["measured_changes"]
+        self.assertEqual((missed["outcome"], missed["baseline_track"], missed["candidate_track"]), ("single_only", 11, None))
+
+    def test_sweep_comparison_marks_nearby_unscored_labels_without_reclassifying_false_positives(self):
+        baseline, candidate = SWEEP_MODELS
+        frame = dict(frame="stamp", timestamp_domain="sensor", dataset="nuscenes", cameras=[], world_from_lidar=np.eye(4))
+        label = dict(id="scooter", class_name="human.pedestrian.personal_mobility", center=[5., 0., 0.],
+                     size=[1., 1., 1.], orientation_xyzw=[0., 0., 0., 1.])
+        detections = [dict(id=1, kind="pedestrian", xy=[5.1, 0.]), dict(id=2, kind="pedestrian", xy=[15., 0.])]
+        row = dict(index=0, timestamp_ns=0, ego=[0., 0.], gt=[], **{baseline: [], candidate: detections})
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            (root / "stamp").mkdir()
+            (root / "stamp/scene.json").write_text(json.dumps(dict(boxes=[label])), encoding="utf-8")
+            result = compare(dict(frames=[row]), [(0, frame)], root, root / "frames.jsonl", SWEEP_MODELS)
+        first, second = result["measured_changes"]
+        self.assertEqual(first["unscored_label"]["id"], "scooter")
+        self.assertAlmostEqual(first["unscored_label"]["distance_m"], .1)
+        self.assertNotIn("unscored_label", second)
+        self.assertEqual(result["measured_metrics"][candidate]["false_positives"], 2)
 
     def test_fusion_ab_keeps_track_ids_separate_and_measures_only_nearer_overlap(self):
         gt = [dict(id="person", kind="pedestrian", xy=[3., 1.])]

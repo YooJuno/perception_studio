@@ -158,6 +158,7 @@ struct State {
   std::string sweep_reference;
   std::optional<DrivingFrameResult> sweep_baseline;
   int sweep_filter{};
+  bool sweep_measured_only{};
   fs::path check_report, check_run, live_scene_manifest;
   std::string live_scene_id, check_status, case_status;
   std::optional<std::vector<DetectionIncident>> detection_incidents;
@@ -1679,7 +1680,8 @@ void InspectSweepChange(const nlohmann::json& item)
   auto candidate = result(candidate_model.c_str());
   if (!baseline || !candidate) throw std::runtime_error("One of the paired frame results is unavailable.");
   auto labels = ReadSceneReference(frame);
-  const auto reference_id = item.at("reference_id").get<std::string>();
+  const auto* unscored = item.contains("unscored_label") ? &item.at("unscored_label") : nullptr;
+  const auto reference_id = unscored ? unscored->at("id").get<std::string>() : item.at("reference_id").get<std::string>();
   const ReviewBox* target = nullptr;
   if (labels) {
     const auto label = std::find_if(labels->begin(), labels->end(),
@@ -1726,6 +1728,10 @@ void InspectSweepChange(const nlohmann::json& item)
   } else if (item.value("coasting", false)) {
     state.case_status = "Predicted from past observations.";
   }
+  if (unscored) {
+    if (!state.case_status.empty()) state.case_status += " ";
+    state.case_status += "Nearby unscored label · " + unscored->at("class_name").get<std::string>();
+  }
 }
 
 void DrawSweepReview(const fs::path& datasets)
@@ -1735,6 +1741,7 @@ void DrawSweepReview(const fs::path& datasets)
       auto report = ReadDrivingSweepComparison(path, *state.scene);
       ClearDetectionCase();
       state.sweep_filter = 0;
+      state.sweep_measured_only = false;
       state.sweep_report = std::move(report);
     } catch (const std::exception& error) {
       state.error = error.what();
@@ -1790,6 +1797,10 @@ void DrawSweepReview(const fs::path& datasets)
                                   "false_positive", "id_switch", "id_switch"};
   ImGui::SetNextItemWidth(-1.f);
   if (ImGui::Combo("##SweepChangeFilter", &state.sweep_filter, filters, IM_ARRAYSIZE(filters))) ClearDetectionCase();
+  if (state.sweep_report.contains("measured_changes")) {
+    if (ImGui::Checkbox("Measured only", &state.sweep_measured_only)) ClearDetectionCase();
+    ImGui::SetItemTooltip("Compare tracks with a current sensor update in this frame.");
+  }
   const bool masks = state.sweep_report.at("candidate_model") == "rfdetr_causal";
   ImGui::TextDisabled("Blue %s · Purple baseline · Amber label", masks ? "RF-DETR" : "sweeps");
   if (state.sweep_baseline && !state.case_status.empty()) ImGui::TextWrapped("%s", state.case_status.c_str());
@@ -1798,7 +1809,7 @@ void DrawSweepReview(const fs::path& datasets)
   const auto visible = [&](const auto& item) {
     return item.value("event", "detection") == event && item.at("outcome") == outcome;
   };
-  const auto& changes = state.sweep_report.at("changes");
+  const auto& changes = state.sweep_report.at(state.sweep_measured_only ? "measured_changes" : "changes");
   if (std::none_of(changes.begin(), changes.end(), visible)) {
     ImGui::TextDisabled("No cases for this filter.");
     return;
@@ -1826,7 +1837,12 @@ void DrawSweepReview(const fs::path& datasets)
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(item.at("kind").get_ref<const std::string&>().c_str());
     ImGui::TableNextColumn();
-    if (item.at("lidar_points").is_null()) ImGui::TextDisabled("—");
+    if (item.contains("unscored_label")) {
+      const auto& nearby = item.at("unscored_label");
+      ImGui::TextDisabled("Unscored");
+      ImGui::SetItemTooltip("%s · %.2f m between centers", nearby.at("class_name").get_ref<const std::string&>().c_str(),
+                            nearby.at("distance_m").get<double>());
+    } else if (item.at("lidar_points").is_null()) ImGui::TextDisabled("—");
     else ImGui::Text("%zu", item.at("lidar_points").get<std::size_t>());
     ImGui::PopID();
   }

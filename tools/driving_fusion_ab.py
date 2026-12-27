@@ -4,18 +4,21 @@ import argparse
 from collections import Counter, defaultdict
 from math import dist
 from pathlib import Path
+from typing import NamedTuple
 
 import cv2
 import numpy as np
 
 if __package__:
     from .camera_cuboid_projection import image_box, project_image_box
+    from .driving_classes import reference_class
     from .driving_evaluation import gather, observation_metadata, read_json, recording_frames, reference_directory
     from .driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera
     from .perception_data import box_corners
     from .surround_metrics import match_centers
 else:
     from camera_cuboid_projection import image_box, project_image_box
+    from driving_classes import reference_class
     from driving_evaluation import gather, observation_metadata, read_json, recording_frames, reference_directory
     from driving_perception import CameraImageError, atomic_json, calibrated_views, read_calibrated_camera
     from perception_data import box_corners
@@ -31,6 +34,12 @@ PAIR_TITLES = {MODELS: ("LiDAR only", "Camera + LiDAR"),
 PAIR_OUTCOMES = {MODELS: ("lidar_only", "fusion_only"), SWEEP_MODELS: ("single_only", "sweeps_only"),
                  MASK_MODELS: ("single_only", "masks_only")}
 RADIUS_M = 30.
+
+
+class FrameMatches(NamedTuple):
+    matches: dict
+    switches: dict
+    predictions: dict
 
 
 def verify_pair(baseline, fusion):
@@ -142,6 +151,54 @@ def differing_false_positives(baseline, candidate, baseline_only, candidate_only
                            lidar_points=None, coasting=prediction.get("coasting", False), **tracks), prediction["xy"]
 
 
+def unscored_label_cases(sensor, labels):
+    world = np.asarray(sensor["world_from_lidar"])
+    return [(box, world[:2, :3] @ box["center"] + world[:2, 3])
+            for box in labels if reference_class(sensor["dataset"], box["class_name"]) is None]
+
+
+def nearby_unscored_label(xy, labels):
+    # Close centers flag a possible taxonomy mismatch without changing the strict score.
+    closest_distance = .5
+    nearby = {}
+    for label, center in labels:
+        distance = dist(xy, center)
+        if distance <= closest_distance:
+            nearby = dict(unscored_label=dict(id=label["id"], class_name=label["class_name"], distance_m=distance))
+            closest_distance = distance
+    return nearby
+
+
+def comparison_cases(pair, location, targets, projected, returns, ego, scored, unscored):
+    baseline, candidate = scored
+    baseline_only, candidate_only = PAIR_OUTCOMES[pair]
+    matches_a, switches_a, predictions_a = baseline
+    matches_b, switches_b, predictions_b = candidate
+    if pair != MODELS:
+        matched_a, matched_b = set(matches_a.values()), set(matches_b.values())
+        extra_a = [obj for key, obj in predictions_a.items() if key not in matched_a]
+        extra_b = [obj for key, obj in predictions_b.items() if key not in matched_b]
+        for change, xy in differing_false_positives(extra_a, extra_b, baseline_only, candidate_only):
+            yield dict(change, **location, distance_m=dist(ego, xy), **nearby_unscored_label(xy, unscored))
+    for target in targets:
+        identity = target["id"]
+        track_a, track_b = matches_a.get(identity), matches_b.get(identity)
+        data = dict(**location, reference_id=identity, kind=target["kind"], distance_m=dist(ego, target["xy"]),
+                    lidar_points=returns[identity], **projected.get(identity, {}))
+        if (track_a is None) != (track_b is None):
+            tracks = dict(lidar_track=track_a, fusion_track=track_b) if pair == MODELS else dict(
+                baseline_track=track_a, candidate_track=track_b)
+            predictions, track, outcome = ((predictions_b, track_b, candidate_only) if track_a is None else
+                                           (predictions_a, track_a, baseline_only))
+            yield dict(data, outcome=outcome, coasting=predictions[track].get("coasting", False), **tracks)
+        if pair != MODELS:
+            before_a, before_b = switches_a.get(identity), switches_b.get(identity)
+            if (before_a is None) != (before_b is None):
+                yield dict(data, event="id_switch", outcome=candidate_only if before_a is None else baseline_only,
+                           baseline_track=track_a, candidate_track=track_b,
+                           baseline_previous_track=before_a, candidate_previous_track=before_b)
+
+
 def compare(data, frames, labels, manifest, pair=MODELS):
     metadata = observation_metadata(labels / "tracklets.jsonl")
     raw_by_index = dict(frames)
@@ -155,7 +212,7 @@ def compare(data, frames, labels, manifest, pair=MODELS):
                                        sparse_pedestrian_observations=0, sparse_pedestrian_misses=0) for model in pair}
     baseline_only, candidate_only = PAIR_OUTCOMES[pair]
     breakdown = defaultdict(lambda: defaultdict(lambda: defaultdict(Counter)))
-    changes = []
+    changes, measured_changes = [], []
     for row in data["frames"]:
         index = row["index"]
         sensor = raw_by_index[index]
@@ -165,24 +222,20 @@ def compare(data, frames, labels, manifest, pair=MODELS):
         sparse_targets = {obj["id"] for obj in targets if obj["kind"] == "pedestrian" and
                           1 <= (returns_by_target[obj["id"]] or 0) <= 3}
         location = dict(frame_index=index, scene_frame=positions[index], frame=token, timestamp_ns=row["timestamp_ns"])
-        matched = {}
-        switched_from = {}
-        extras = {}
-        predictions_by_id = {}
+        displayed, current = [], []
         for model in pair:
             predictions = [obj for obj in row[model] if dist(row["ego"], obj["xy"]) <= RADIUS_M]
-            switched_from[model] = {}
+            switched_from = {}
             matches, switches = frame_matches(targets, predictions, previous[model], last[model],
-                                             switched_from=switched_from[model])
-            matched[model] = matches
-            predictions_by_id[model] = {obj["id"]: obj for obj in predictions}
-            if pair != MODELS:
-                ids = set(matches.values())
-                extras[model] = [obj for obj in predictions if obj["id"] not in ids]
+                                             switched_from=switched_from)
+            displayed.append(FrameMatches(matches, switched_from, {obj["id"]: obj for obj in predictions}))
             metrics[model].update(matched=len(matches), missed=len(targets) - len(matches),
                                   false_positives=len(predictions) - len(matches), id_switches=switches)
             measured = [obj for obj in predictions if not obj.get("coasting", False)]
-            seen, measured_switches = frame_matches(targets, measured, measured_previous[model], measured_last[model])
+            measured_from = {}
+            seen, measured_switches = frame_matches(targets, measured, measured_previous[model], measured_last[model],
+                                                     switched_from=measured_from)
+            current.append(FrameMatches(seen, measured_from, {obj["id"]: obj for obj in measured}))
             measured_metrics[model].update(matched=len(seen), missed=len(targets) - len(seen),
                                            false_positives=len(measured) - len(seen), id_switches=measured_switches,
                                            sparse_pedestrian_observations=len(sparse_targets),
@@ -190,13 +243,15 @@ def compare(data, frames, labels, manifest, pair=MODELS):
         label_boxes = read_json(labels / token / "scene.json")["boxes"]
         cameras = calibrated_views(sensor, manifest, sensor["timestamp_domain"], live=True)
         projected = visible_projections(label_boxes, cameras, {target["id"] for target in targets})
+        unscored = unscored_label_cases(sensor, label_boxes) if label_boxes and pair != MODELS else []
+        changes.extend(comparison_cases(pair, location, targets, projected, returns_by_target, row["ego"], displayed, unscored))
         if pair != MODELS:
-            for change, xy in differing_false_positives(extras[pair[0]], extras[pair[1]], baseline_only, candidate_only):
-                changes.append(dict(change, **location, distance_m=dist(row["ego"], xy)))
+            measured_changes.extend(comparison_cases(pair, location, targets, projected, returns_by_target,
+                                                     row["ego"], current, unscored))
         for target in targets:
             identity = target["id"]
-            baseline = matched[pair[0]].get(identity)
-            fusion = matched[pair[1]].get(identity)
+            baseline = displayed[0].matches.get(identity)
+            fusion = displayed[1].matches.get(identity)
             if baseline is None:
                 outcome = candidate_only if fusion is not None else "both_missed"
             else:
@@ -208,24 +263,10 @@ def compare(data, frames, labels, manifest, pair=MODELS):
             for dimension, bucket in strata(distance, returns, overlap).items():
                 for population in ("all", target["kind"]):
                     breakdown[population][dimension][bucket][outcome] += 1
-            if outcome in (candidate_only, baseline_only):
-                tracks = dict(lidar_track=baseline, fusion_track=fusion) if pair == MODELS else dict(
-                    baseline_track=baseline, candidate_track=fusion)
-                model, track = (pair[1], fusion) if outcome == candidate_only else (pair[0], baseline)
-                changes.append(dict(**location,
-                                    reference_id=identity, kind=target["kind"], outcome=outcome,
-                                    distance_m=distance, lidar_points=returns,
-                                    coasting=predictions_by_id[model][track].get("coasting", False), **tracks, **view))
-            if pair != MODELS:
-                before_baseline = switched_from[pair[0]].get(identity)
-                before_candidate = switched_from[pair[1]].get(identity)
-                if (before_baseline is None) != (before_candidate is None):
-                    changes.append(dict(**location, reference_id=identity, kind=target["kind"], event="id_switch",
-                                        outcome=candidate_only if before_baseline is None else baseline_only,
-                                        distance_m=distance, lidar_points=returns, baseline_track=baseline,
-                                        candidate_track=fusion, baseline_previous_track=before_baseline,
-                                        candidate_previous_track=before_candidate, **view))
-    return dict(metrics=metrics, measured_metrics=measured_metrics, breakdown=breakdown, changes=changes)
+    report = dict(metrics=metrics, measured_metrics=measured_metrics, breakdown=breakdown, changes=changes)
+    if pair != MODELS:
+        report["measured_changes"] = measured_changes
+    return report
 
 
 def render_case(case, frames, manifest, runs, destination):
@@ -308,11 +349,9 @@ def main():
         labels = reference_directory(manifest, args.scene, data["dataset"], digest)
         report = compare(data, frames, labels, manifest, pair)
         if pair != MODELS:
-            report["changes"].sort(key=lambda item: (
-                item["kind"] != "pedestrian",
-                not (item["lidar_points"] is not None and 1 <= item["lidar_points"] <= 3),
-                item["scene_frame"],
-            ))
+            for changes in (report["changes"], report["measured_changes"]):
+                changes.sort(key=lambda item: (item["kind"] != "pedestrian",
+                             not (item["lidar_points"] is not None and 1 <= item["lidar_points"] <= 3), item["scene_frame"]))
         camera_views = Counter(read_json(candidate / "frames" / f"{index}.json")["camera_views"] for index, _ in frames)
         report.update(type="DrivingFusionComparison", schema_version=1, scene=args.scene, dataset=data["dataset"],
                       manifest_sha256=digest, reference_sha256=data["reference_sha256"],

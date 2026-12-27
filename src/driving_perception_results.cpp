@@ -941,16 +941,27 @@ nlohmann::json ReadDrivingSweepComparison(const fs::path& path, const DrivingSce
       throw std::runtime_error("The comparison does not contain two causal runs from this recording.");
     entry["directory"] = run.u8string();
   }
-  for (const auto& row : report.at("changes")) {
-    const auto event = row.value("event", "detection");
-    if (!row.at("scene_frame").is_number_unsigned() || row.at("scene_frame") < 1 ||
-        row.at("scene_frame") > scene.frames.size() || !row.at("kind").is_string() ||
-        (event != "detection" && event != "false_positive" && event != "id_switch") ||
-        (row.at("outcome") != "single_only" && row.at("outcome") != (masks ? "masks_only" : "sweeps_only")) ||
-        (row.contains("coasting") && !row.at("coasting").is_boolean()) ||
-        (!row.at("lidar_points").is_null() && !row.at("lidar_points").is_number_unsigned()))
-      throw std::runtime_error("Invalid detection change in the sweep comparison.");
-  }
+  const auto check_changes = [&](const nlohmann::json& changes) {
+    if (!changes.is_array()) throw std::runtime_error("Invalid detection changes in the sweep comparison.");
+    for (const auto& row : changes) {
+      const auto event = row.value("event", "detection");
+      if (!row.at("scene_frame").is_number_unsigned() || row.at("scene_frame") < 1 ||
+          row.at("scene_frame") > scene.frames.size() || !row.at("kind").is_string() ||
+          (event != "detection" && event != "false_positive" && event != "id_switch") ||
+          (row.at("outcome") != "single_only" && row.at("outcome") != (masks ? "masks_only" : "sweeps_only")) ||
+          (row.contains("coasting") && !row.at("coasting").is_boolean()) ||
+          (!row.at("lidar_points").is_null() && !row.at("lidar_points").is_number_unsigned()))
+        throw std::runtime_error("Invalid detection change in the sweep comparison.");
+      if (row.contains("unscored_label")) {
+        const auto& label = row.at("unscored_label");
+        if (event != "false_positive" || !label.at("id").is_string() || !label.at("class_name").is_string() ||
+            !label.at("distance_m").is_number() || label.at("distance_m") < 0. || label.at("distance_m") > .5)
+          throw std::runtime_error("Invalid nearby label in the sweep comparison.");
+      }
+    }
+  };
+  check_changes(report.at("changes"));
+  if (report.contains("measured_changes")) check_changes(report.at("measured_changes"));
   return report;
 }
 

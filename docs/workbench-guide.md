@@ -114,7 +114,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 **YOLOX-s + CenterPoint**와 비교할 보행자 모델로 같은 녹화를 처음부터 끝까지 **Live inference on play**로 재생한다. 비교할 모델을 선택한 상태에서 **Labels & checks → Detection failures → Pedestrian comparison → Compare completed runs**를 누른다. 검출이 달라진 사례, 새로 생기거나 사라진 오검출, 추적 ID 변화 중 보고 싶은 항목을 선택한다. 행을 클릭하면 같은 프레임에서 두 결과와 추적 ID를 확인할 수 있다. 공식 주석은 이 비교 단계에서 사용한다. 명령줄에서 `tools/driving_fusion_ab.py RECORDING --scene SCENE --baseline SINGLE_RUN --candidate RECOVERY_RUN --output COMPARISON`으로 생성한 `report.json`도 **Open comparison…**으로 열 수 있다.
 
-이전 관측에서 이어진 예측 박스는 사례를 열었을 때 표시한다. 비교 보고서의 `metrics`는 화면에 표시되는 전체 박스, `measured_metrics`는 해당 프레임에서 관측한 박스로 집계한다.
+**Measured only**를 켜면 현재 프레임에서 관측한 박스만으로 다시 매칭한 사례를 볼 수 있다. 오검출 행에 **Unscored**가 표시되면 0.5m 이내에 평가 대상 클래스에서 제외된 공식 주석이 있다. 해당 행을 열어 박스와 주석을 대조한다. 비교 보고서의 `metrics`는 화면에 표시되는 전체 박스, `measured_metrics`는 해당 프레임에서 관측한 박스로 집계한다.
 
 Argoverse 2의 첫 녹화(156프레임)를 다시 추론해 30m 이내의 공식 라벨과 비교했다. 예측 박스를 포함한 전체 미검출은 596건에서 592건으로 줄었다. 두 방식 모두 오검출은 1,649건, ID 변경은 55건이었다. 공식 반사점이 1–3개인 보행자 관측 134건의 직접 검출은 두 방식 모두 21건이었다. nuScenes의 별도 녹화 39프레임에서는 두 방식 모두 반사점 1–3개 보행자 관측 221건의 직접 검출이 0건이었다.
 
