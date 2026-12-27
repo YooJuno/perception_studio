@@ -822,8 +822,10 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
   return result;
 }
 
-DrivingFrameResult ReadDrivingFrameResult(const fs::path& run, const SessionFrame& frame, std::size_t index, bool live)
+std::optional<DrivingFrameResult> ReadDrivingFrameResult(const fs::path& run, const SessionFrame& frame,
+                                                        std::size_t index, bool live)
 {
+  if (!IsFile(FrameFile(run, index))) return {};
   return ReadResult(run, frame.scene, frame, index, live);
 }
 

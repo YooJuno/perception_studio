@@ -69,7 +69,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 | 도로 오버레이, 센서 세부 정보 | **Scene tools → View options** |
 | 카메라·LiDAR 보정과 모델 평가 | **Scene tools** |
 
-공식 3D 주석이 있는 녹화에서 모델을 실행한 뒤 **Labels & checks → Detection failures → Find detection failures**를 누른다. 30 m 안에서 클래스가 같고 중심 거리가 2 m 이내인 박스를 매칭해 미검출·오검출·ID 변경을 찾는다. 케이스 행을 누르면 현재 Scene의 카메라와 LiDAR가 그 프레임으로 이동한다. **Saved findings**에서 이전 A/B 검수 상태를 이어간다.
+공식 3D 주석이 있는 녹화에서 모델을 실행한 뒤 **Labels & checks → Detection failures → Find detection failures**를 누른다. 30 m 안에서 클래스가 같고 중심 거리가 2 m 이내인 박스를 매칭해 미검출·오검출·ID 변경을 찾는다. 케이스 행을 누르면 현재 Scene에서 대상이 크게 투영되는 카메라를 열고, 모델 박스는 파란색, 공식 주석은 노란색으로 강조한다. **Before / Failure frame / After**로 직전·직후 프레임의 같은 객체를 확인한다. ID가 바뀌면 해당 프레임에서 공식 주석과 매칭된 ID를 표시한다. **Saved findings**에서 이전 A/B 검수 상태를 이어간다.
 
 선택한 분석이나 라벨 패널 버튼을 다시 누르면 패널이 닫힌다. 매핑·보정·평가에서도 하단 타임라인으로 같은 녹화의 프레임을 고르고, **Close tool**을 누르면 선택한 프레임의 카메라·LiDAR 화면이 열린다. 분할 화면에서 객체를 선택하면 목록이 열리고, **Scene tools → View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 

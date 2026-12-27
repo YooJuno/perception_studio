@@ -207,8 +207,12 @@ struct DrivingFrameResult {
   double previous_scan_ms{};
 };
 
-DrivingFrameResult ReadDrivingFrameResult(const std::filesystem::path& run, const SessionFrame& frame,
-                                         std::size_t index, bool live);
+std::optional<DrivingFrameResult> ReadDrivingFrameResult(const std::filesystem::path& run, const SessionFrame& frame,
+                                                        std::size_t index, bool live);
+
+struct DetectionCaseFocus {
+  std::string track, reference;
+};
 
 inline constexpr char kPedestrianLabelGaps[] = "pedestrian-label-gaps.json";
 

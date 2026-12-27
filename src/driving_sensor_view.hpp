@@ -24,6 +24,8 @@ public:
   void Poll();
   void SetRoadMap(const std::filesystem::path& file);
   void FocusReference(std::string_view id = {});
+  void FocusDetectionCase(DetectionCaseFocus focus);
+  void ClearDetectionFocus() { detection_focus_.reset(); }
   void FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap = nullptr);
   void ShowPedestrianProposal(const ReviewBox& box);
   bool HasSensorData() const { return texture_.handle || gallery_texture_.handle || scan_; }
@@ -82,6 +84,7 @@ private:
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;
   std::string reference_focus_;
+  std::optional<DetectionCaseFocus> detection_focus_;
   bool select_reference_view_{};
   std::optional<std::size_t> detail_index_;
   std::optional<DrivingPedestrianLabelGap> pedestrian_label_gap_;

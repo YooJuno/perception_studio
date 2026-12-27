@@ -25,6 +25,8 @@ constexpr ImU32 Caption = IM_COL32(171, 193, 207, 255);
 constexpr ImU32 Cyan = IM_COL32(86, 223, 207, 255);
 constexpr ImU32 Violet = IM_COL32(219, 155, 245, 245);
 constexpr ImU32 Amber = IM_COL32(255, 185, 85, 255);
+constexpr ImU32 CaseTrack = IM_COL32(130, 192, 255, 255);
+constexpr ImU32 CaseReference = IM_COL32(255, 201, 89, 255);
 using Perspective = DrivingPerspective;
 constexpr double Near = Perspective::Near;
 
@@ -444,7 +446,8 @@ void DrivingSceneView::Reset()
 void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position, const DrivingFrameResult* prediction,
                             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                             const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road,
-                            const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan)
+                            const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan,
+                            const DetectionCaseFocus* focus)
 {
   const auto& frame = session.frames.at(position);
   const bool has_ego = HasCaptureEgoPose(frame);
@@ -565,7 +568,7 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   if (prediction) {
     for (const auto& object : prediction->objects)
       if (!object.surface_review) if (auto actor = ToActor(object.box, transform, &object)) actors.push_back(*actor);
-  } else if (reference) {
+  } else if (reference && !focus) {
     for (const auto& box : *reference)
       if (auto actor = ToActor(box, transform, nullptr)) actors.push_back(*actor);
   }
@@ -586,12 +589,15 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     draw.AddConvexPolyFilled(face.points.data(), face.count, face.color);
     if (hovered && Inside(face, io.MousePos)) under_cursor = &actors[face.actor];
   }
-  if (prediction && reference) for (const auto& box : *reference)
-    if (const auto actor = ToActor(box, transform, nullptr)) Outline(draw, view, *actor, IM_COL32(221, 229, 239, 115), 1.f);
+  if ((prediction || focus) && reference) for (const auto& box : *reference) {
+    const bool case_box = focus && box.id == focus->reference;
+    if (const auto actor = ToActor(box, transform, nullptr))
+      Outline(draw, view, *actor, case_box ? CaseReference : IM_COL32(221, 229, 239, 115), case_box ? 4.8f : 1.f);
+  }
   if (comparison) for (const auto& object : comparison->objects)
     if (!object.surface_review) if (const auto actor = ToActor(object.box, transform, &object)) Outline(draw, view, *actor, Violet, 1.2f);
   if (road) RoadObjects(draw, view, *road, low, high, camera_image);
-  if (picked) {
+  if (picked && !focus) {
     if (under_cursor && under_cursor->box) {
       if (under_cursor->prediction) selected = under_cursor->box->id;
       else selected_reference_ = under_cursor->box->id;
@@ -601,10 +607,11 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     }
   }
   const auto active = std::find_if(actors.begin(), actors.end(), [&](const Actor& actor) {
+    if (focus) return actor.box && actor.prediction && actor.box->id == focus->track;
     return actor.box && (actor.prediction ? actor.box->id == selected : actor.box->id == selected_reference_);
   });
   if (active != actors.end()) {
-    Outline(draw, view, *active, Cyan, 1.6f);
+    Outline(draw, view, *active, focus ? CaseTrack : Cyan, focus ? 2.8f : 1.6f);
     if (!active->prediction || !active->prediction->heading_uncertain) {
       const Vec forward(std::cos(active->yaw), std::sin(active->yaw), 0.);
       const Vec left(-forward.y(), forward.x(), 0.);

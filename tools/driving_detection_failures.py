@@ -26,6 +26,8 @@ def find_failures(manifest, reference_manifest, scene, run, radius=30.):
     digest = sha256()
     previous_ids = {}
     last_ids = {}
+    matches_by_frame = {}
+    positions = {index: position for position, (index, _) in enumerate(frames)}
     for index, frame in frames:
         if f"{index}.json" not in available:
             previous_ids.clear()
@@ -44,6 +46,7 @@ def find_failures(manifest, reference_manifest, scene, run, radius=30.):
         refs = [obj for obj in refs if dist(origin, obj["xy"]) <= radius]
         predictions = [obj for obj in predictions if dist(origin, obj["xy"]) <= radius]
         _, _, matches = match_centers(refs, predictions, previous_ids)
+        matches_by_frame[index] = {refs[i]["id"]: str(predictions[j]["id"]) for i, j in matches}
         checked += 1
         matched_refs = {i for i, _ in matches}
         matched_preds = {j for _, j in matches}
@@ -66,6 +69,17 @@ def find_failures(manifest, reference_manifest, scene, run, radius=30.):
                                 "reference_id": ref["id"], "track_id": str(identity), "prior_id": str(earlier)})
             previous_ids[ref["id"]] = identity
             last_ids[ref["id"]] = identity
+    for entry in entries:
+        reference_id = entry.get("reference_id")
+        if reference_id is None:
+            continue
+        position = positions[entry["frame_index"]]
+        for offset, key in ((-1, "previous_frame_track_id"), (1, "next_frame_track_id")):
+            neighbor = position + offset
+            if 0 <= neighbor < len(frames):
+                track_id = matches_by_frame.get(frames[neighbor][0], {}).get(reference_id)
+                if track_id is not None:
+                    entry[key] = track_id
     return {"scene": scene, "checked_frames": checked, "radius_m": radius, "cases": entries}
 
 

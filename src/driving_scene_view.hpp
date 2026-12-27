@@ -7,6 +7,7 @@ namespace studio::render { struct Texture; }
 
 namespace perception {
 struct AlpamayoPlan;
+struct DetectionCaseFocus;
 struct DrivingFrameResult;
 struct DrivingRoadMap;
 struct ReviewBox;
@@ -18,7 +19,8 @@ public:
   void Draw(const PreparedSession& session, std::size_t position, const DrivingFrameResult* prediction,
             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road,
-            const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan);
+            const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan,
+            const DetectionCaseFocus* focus);
 
 private:
   DrivingOrbit orbit_;

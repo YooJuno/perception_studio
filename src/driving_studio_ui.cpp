@@ -13,6 +13,7 @@
 #include "track_review.hpp"
 #include "perception/runtime_paths.hpp"
 #include "perception/lidar_session.hpp"
+#include "review_camera_selection.hpp"
 
 #include <imgui.h>
 #include <lidar_viewer/config.hpp>
@@ -111,7 +112,7 @@ enum class DetectionCaseKind { All, FalsePositive, Missed, IdChange };
 struct DetectionCase {
   std::size_t position;
   DetectionCaseKind kind;
-  std::string label, reference, track, prior_track;
+  std::string label, reference, track, prior_track, previous_frame_track, next_frame_track;
 };
 
 struct State {
@@ -141,7 +142,7 @@ struct State {
   lidar_viewer::TrainingJob event_finder;
   lidar_viewer::TrainingJob detection_checks;
   fs::path check_report, check_run, live_scene_manifest;
-  std::string live_scene_id, check_status, check_reference;
+  std::string live_scene_id, check_status, case_status;
   std::optional<std::vector<DetectionCase>> detection_cases;
   int check_filter{};
   bool checking_live{};
@@ -282,6 +283,15 @@ void ClearAlpamayo()
   state.alpamayo_status.clear();
 }
 
+void ClearDetectionCase()
+{
+  if (state.selected_case) state.selected.clear();
+  state.selected_case.reset();
+  state.checked_result.reset();
+  state.case_status.clear();
+  state.sensors.ClearDetectionFocus();
+}
+
 void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancing = false)
 {
   if (cursor != state.cursor) ClearAlpamayo();
@@ -292,9 +302,7 @@ void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancin
   state.live_result.reset();
   state.reference.reset();
   state.reference_checked = false;
-  state.selected_case.reset();
-  state.checked_result.reset();
-  state.check_reference.clear();
+  ClearDetectionCase();
   state.sensors.FocusReference();
   state.pedestrian_labels.selected.reset();
   state.pedestrian_labels.proposal.reset();
@@ -310,10 +318,19 @@ void ClearDetectionChecks()
   state.check_report.clear();
   state.check_run.clear();
   state.check_status.clear();
-  state.check_reference.clear();
-  state.selected_case.reset();
-  state.checked_result.reset();
+  ClearDetectionCase();
   state.detection_cases.reset();
+}
+
+std::optional<std::vector<ReviewBox>> ReadSceneReference(const SessionFrame& frame)
+{
+  if (!state.scene->official_labels) return {};
+  const auto labels = LocalSessionLabels(*state.base_scene->recording);
+  if (labels.empty() || !fs::is_regular_file(SessionLabelDirectory(frame, labels) / "scene.json")) return {};
+  auto loaded = LoadLabelReview(frame, labels, false);
+  if (loaded.original.value("source", "") != "ground_truth" || !loaded.original.contains("provenance") ||
+      loaded.original.at("provenance").value("annotation_origin", "") != "dataset") return {};
+  return std::move(loaded.boxes);
 }
 
 DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::optional<DrivingCalibrationProfile>& profile)
@@ -862,9 +879,7 @@ void TogglePlayback(bool can_analyze)
   if (state.live_active && !state.live.Running() && !state.live.HasFrame(state.scene->frames.at(state.cursor)))
     StopLiveInference();
   if (state.playback_panel == PlaybackPanel::Review) state.playback_panel.reset();
-  state.selected_case.reset();
-  state.checked_result.reset();
-  state.check_reference.clear();
+  ClearDetectionCase();
   state.show_reference = false;
   state.selected.clear();
   state.playing = true;
@@ -1378,6 +1393,7 @@ void OpenSceneTool(PlaybackPanel tool)
 {
   state.playing = false;
   StopLiveInference();
+  ClearDetectionCase();
   state.playback_panel = tool;
 }
 
@@ -1406,7 +1422,8 @@ void PollDetectionChecks()
       const auto type = kind == "false_positive" ? DetectionCaseKind::FalsePositive
                        : kind == "missed" ? DetectionCaseKind::Missed : DetectionCaseKind::IdChange;
       cases.push_back({std::size_t(position - frames.begin()), type, value.at("class").get<std::string>(),
-                       value.value("reference_id", ""), value.value("track_id", ""), value.value("prior_id", "")});
+                       value.value("reference_id", ""), value.value("track_id", ""), value.value("prior_id", ""),
+                       value.value("previous_frame_track_id", ""), value.value("next_frame_track_id", "")});
     }
     state.check_status = count ? std::to_string(count) + " labeled frames checked · 30 m"
                                : "The available results have no matching labeled frames.";
@@ -1422,6 +1439,85 @@ const DrivingPerceptionRun* DetectionCheckSource()
   return nullptr;
 }
 
+void InspectDetectionCase(std::size_t number, std::size_t position)
+{
+  const auto& item = state.detection_cases->at(number);
+  const auto& frame = FrameAt(position);
+  const auto& track = item.reference.empty() || position == item.position ? item.track :
+                      position < item.position ? item.previous_frame_track : item.next_frame_track;
+  try {
+    auto prediction = ReadDrivingFrameResult(state.check_run, frame, state.scene->frames.at(position), state.checking_live);
+    auto labels = item.reference.empty() ? std::nullopt : ReadSceneReference(frame);
+    const ReviewBox* model = nullptr;
+    const ReviewBox* reference = nullptr;
+    if (prediction && !track.empty()) {
+      const auto found = std::find_if(prediction->objects.begin(), prediction->objects.end(),
+                                        [&](const auto& object) { return object.box.id == track; });
+      if (found != prediction->objects.end()) model = &found->box;
+    }
+    if (labels) {
+      const auto found = std::find_if(labels->begin(), labels->end(),
+                                        [&](const auto& box) { return box.id == item.reference; });
+      if (found != labels->end()) reference = &*found;
+    }
+    const auto* target = model ? model : reference;
+    const auto* camera = target ? ProjectedCamera(frame, *target, state.sensors.Channel()) : nullptr;
+    DetectionCaseFocus focus{model ? model->id : "", reference ? reference->id : ""};
+    state.playing = false;
+    SetPosition(position, camera ? std::string_view(camera->channel) : std::string_view{});
+    state.selected_case = number;
+    if (!prediction) state.case_status = "No model result for this frame";
+    else if (model) state.case_status = "Model track #" + focus.track + (reference ? " · dataset box" : "");
+    else if (reference) state.case_status = "Dataset box · no matched model track";
+    else state.case_status = "Target box unavailable";
+    if (target && !camera && !frame.cameras.empty()) state.case_status += " · no calibrated camera projection";
+    state.selected = focus.track;
+    state.sensors.FocusDetectionCase(std::move(focus));
+    state.checked_result = std::move(prediction);
+    state.reference = std::move(labels);
+    state.reference_checked = !item.reference.empty();
+  } catch (const std::exception& error) {
+    state.error = error.what();
+  }
+}
+
+void StepSceneFrame(std::size_t position)
+{
+  state.playing = false;
+  if (state.selected_case && state.playback_panel == PlaybackPanel::Review) {
+    const auto anchor = state.detection_cases->at(*state.selected_case).position;
+    const auto distance = std::max(anchor, position) - std::min(anchor, position);
+    if (distance <= 1) {
+      InspectDetectionCase(*state.selected_case, position);
+      return;
+    }
+  }
+  SetPosition(position);
+}
+
+void DrawDetectionCaseNavigation()
+{
+  if (!state.selected_case) return;
+  const auto selected = *state.selected_case;
+  const auto& item = state.detection_cases->at(selected);
+  const auto anchor = item.position;
+  ImGui::TextWrapped("%s · failure at frame %zu", item.label.c_str(), anchor + 1);
+  ImGui::BeginDisabled(anchor == 0 || state.cursor + 1 == anchor);
+  if (ImGui::SmallButton("Before")) InspectDetectionCase(selected, anchor - 1);
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::BeginDisabled(state.cursor == anchor);
+  if (ImGui::SmallButton("Failure frame")) InspectDetectionCase(selected, anchor);
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  ImGui::BeginDisabled(anchor + 1 >= state.scene->frames.size() || state.cursor == anchor + 1);
+  if (ImGui::SmallButton("After")) InspectDetectionCase(selected, anchor + 1);
+  ImGui::EndDisabled();
+  SameLineIfFits("Clear focus");
+  if (ImGui::SmallButton("Clear focus")) ClearDetectionCase();
+  if (!state.case_status.empty()) ImGui::TextWrapped("%s", state.case_status.c_str());
+}
+
 void DrawDetectionChecks(const fs::path& datasets)
 {
   const auto source = DetectionCheckSource();
@@ -1433,10 +1529,8 @@ void DrawDetectionChecks(const fs::path& datasets)
         (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
       fs::create_directories(folder);
       state.check_run = source->Directory();
+      ClearDetectionCase();
       state.detection_cases.reset();
-      state.selected_case.reset();
-      state.checked_result.reset();
-      state.check_reference.clear();
       state.checking_live = source == &state.live;
       state.check_status = state.checking_live ? "Checking live results…" : "Checking saved analysis…";
       const auto output = folder / "cases.json";
@@ -1452,10 +1546,10 @@ void DrawDetectionChecks(const fs::path& datasets)
   } else ImGui::TextWrapped("This recording needs official 3D labels to check detection failures.");
   if (!state.check_status.empty()) ImGui::TextWrapped("%s", state.check_status.c_str());
   if (!state.detection_cases) return;
+  DrawDetectionCaseNavigation();
   constexpr const char* labels[]{"All failures", "False positives", "Missed", "ID changes"};
   ImGui::SetNextItemWidth(-1.f);
   ImGui::Combo("##DetectionCaseFilter", &state.check_filter, labels, IM_ARRAYSIZE(labels));
-  const auto& frames = state.scene->frames;
   const auto& cases = *state.detection_cases;
   std::vector<std::size_t> visible;
   visible.reserve(cases.size());
@@ -1474,25 +1568,19 @@ void DrawDetectionChecks(const fs::path& datasets)
   clipper.Begin(static_cast<int>(visible.size()));
   while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
     const auto number = visible[row];
-    const auto& [position, type, label, reference, track, prior] = cases[number];
+    const auto& item = cases[number];
     ImGui::PushID(static_cast<int>(number));
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    const auto frame_label = std::to_string(position + 1);
-    if (ImGui::Selectable(frame_label.c_str(), state.selected_case == number, ImGuiSelectableFlags_SpanAllColumns)) {
-      state.playing = false;
-      SetPosition(position);
-      state.checked_result = ReadDrivingFrameResult(state.check_run, FrameAt(position), frames[position], state.checking_live);
-      state.selected_case = number;
-      state.check_reference = reference;
-      state.selected = track;
-      if (state.selected.empty() && !state.check_reference.empty()) state.sensors.FocusReference(state.check_reference);
-    }
-    if (type == DetectionCaseKind::IdChange) ImGui::SetItemTooltip("Track %s → %s", prior.c_str(), track.c_str());
+    const auto frame_label = std::to_string(item.position + 1);
+    if (ImGui::Selectable(frame_label.c_str(), state.selected_case == number, ImGuiSelectableFlags_SpanAllColumns))
+      InspectDetectionCase(number, item.position);
+    if (item.kind == DetectionCaseKind::IdChange)
+      ImGui::SetItemTooltip("Track %s → %s", item.prior_track.c_str(), item.track.c_str());
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(labels[static_cast<int>(type)]);
+    ImGui::TextUnformatted(labels[static_cast<int>(item.kind)]);
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(label.c_str());
+    ImGui::TextUnformatted(item.label.c_str());
     ImGui::PopID();
   }
   ImGui::EndTable();
@@ -1633,6 +1721,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
       SameLineIfFits(label);
       if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
       if (ImGui::Button(label)) {
+        ClearDetectionCase();
         if (active) state.playback_panel.reset();
         else {
           if (panel == PlaybackPanel::Review) state.playing = false;
@@ -1733,26 +1822,21 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   if (state.sensors.IsScene3D() && !state.alpamayo_status.empty())
     ImGui::TextWrapped("%s", state.alpamayo_status.c_str());
   const bool reviewing = state.playback_panel == PlaybackPanel::Review;
-  const bool checked = reviewing && state.checked_result.has_value();
+  const bool checked = reviewing && state.selected_case.has_value();
   if (!checked && state.live_active && !state.live_result && state.live.HasFrame(index))
     state.live_result = state.live.Frame(FrameAt(state.cursor), index);
   const bool saved = !checked && !state.live_result && InspectingSavedAnalysis();
   if (saved) ReadSavedAnalysisResults();
-  const auto* prediction = checked ? &*state.checked_result
+  const auto* prediction = checked ? (state.checked_result ? &*state.checked_result : nullptr)
                          : state.live_result ? &*state.live_result
                          : saved && state.result ? &*state.result : nullptr;
-  const bool use_reference = reviewing && (state.show_reference || (checked && !state.check_reference.empty()));
-  if (scene.official_labels && use_reference && !state.reference_checked) {
+  const std::string_view reference_id = checked ? state.detection_cases->at(*state.selected_case).reference : std::string_view{};
+  const bool use_reference = reviewing && (state.show_reference || !reference_id.empty());
+  if (use_reference && !state.reference_checked) {
     state.reference_checked = true;
-    const auto labels = LocalSessionLabels(*state.base_scene->recording);
-    const auto& frame = FrameAt(state.cursor);
-    if (!labels.empty() && fs::is_regular_file(SessionLabelDirectory(frame, labels) / "scene.json")) {
-      auto loaded = LoadLabelReview(frame, labels, false);
-      if (loaded.original.value("source", "") == "ground_truth" && loaded.original.contains("provenance") &&
-          loaded.original.at("provenance").value("annotation_origin", "") == "dataset") state.reference = std::move(loaded.boxes);
-    }
+    state.reference = ReadSceneReference(FrameAt(state.cursor));
   }
-  const bool road_review = !state.playing &&
+  const bool road_review = !checked && !state.playing &&
     (saved || state.playback_panel == PlaybackPanel::Review || state.playback_panel == PlaybackPanel::Analysis ||
      state.playback_panel == PlaybackPanel::ViewOptions);
   if (road_review) state.road.UpdateFrame(scene, state.cursor, state.sensors.Channel());
@@ -1760,8 +1844,8 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   const auto* reference = use_reference && state.reference ? &*state.reference : nullptr;
   if (reference && checked && !state.show_reference) {
     std::copy_if(reference->begin(), reference->end(), std::back_inserter(case_reference),
-                 [](const auto& box) { return box.id == state.check_reference; });
-    reference = &case_reference;
+                 [&](const auto& box) { return box.id == reference_id; });
+    reference = case_reference.empty() ? nullptr : &case_reference;
   }
   state.sensors.Draw(*scene.recording, index, prediction,
                      state.selected, reference,
@@ -1772,6 +1856,7 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
                      state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only);
   if (const auto pick = state.sensors.TakeRoadPick()) {
     state.playing = false;
+    ClearDetectionCase();
     state.road.Pick(pick);
     state.playback_panel = PlaybackPanel::Review;
     state.reveal_road_review = true;
@@ -1970,14 +2055,14 @@ void DrawPlaybackTransport()
   }
   ImGui::BeginDisabled(state.cursor == 0);
   if (ImGui::Button("Prev") || (state.cursor > 0 && keyboard && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) {
-    SetPosition(state.cursor - 1); state.playing = false;
+    StepSceneFrame(state.cursor - 1);
   }
   ImGui::EndDisabled();
   SameLineIfFits("Next");
   ImGui::BeginDisabled(state.cursor + 1 >= scene.frames.size());
   if (ImGui::Button("Next") ||
       (state.cursor + 1 < scene.frames.size() && keyboard && ImGui::IsKeyPressed(ImGuiKey_RightArrow))) {
-    SetPosition(state.cursor + 1); state.playing = false;
+    StepSceneFrame(state.cursor + 1);
   }
   ImGui::EndDisabled();
   if (can_play) {
@@ -1990,7 +2075,8 @@ void DrawPlaybackTransport()
       ImGui::EndCombo();
     }
   }
-  const auto* history = state.history.Find(InspectingSavedAnalysis() && state.replay.Complete() ? state.replay.Directory() : fs::path{},
+  const auto* history = state.history.Find(!state.selected_case && InspectingSavedAnalysis() && state.replay.Complete()
+                                             ? state.replay.Directory() : fs::path{},
                                            scene, state.selected);
   if (history) {
     if (keyboard && (ImGui::IsKeyPressed(ImGuiKey_LeftBracket) || ImGui::IsKeyPressed(ImGuiKey_RightBracket))) {

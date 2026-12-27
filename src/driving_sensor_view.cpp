@@ -27,6 +27,7 @@ constexpr ImU32 Filtered = IM_COL32(252, 146, 144, 255);
 constexpr ImU32 Selected = IM_COL32(130, 192, 255, 255);
 constexpr ImU32 Frustum = IM_COL32(194, 161, 255, 255);
 constexpr ImU32 Reference = IM_COL32(245, 248, 252, 150);
+constexpr ImU32 CaseReference = IM_COL32(255, 201, 89, 255);
 constexpr ImU32 DetailColor = IM_COL32(255, 187, 91, 255);
 constexpr ImU32 Comparison = IM_COL32(250, 111, 201, 245);
 
@@ -329,6 +330,7 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
 
 void DrivingSensorView::Reset()
 {
+  ClearDetectionFocus();
   scene_view_.Reset();
   cloud_view_.Reset();
   camera_tools_.Reset();
@@ -619,7 +621,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
                                    const RoadObservation* road, const SessionCamera* source_camera)
 {
   ProjectedView focus;
-  if (controls && !selected.empty() && prediction) {
+  if (controls && !detection_focus_ && !selected.empty() && prediction) {
     for (const auto& object : prediction->objects) if (object.box.id == selected) {
       focus = BestProjectedView(frame, object.box, shown_channel_);
       break;
@@ -923,9 +925,11 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       if (std::hypot(label.center[0], label.center[1]) > range_) continue;
       const auto projected = ProjectReviewBox(label, calibrated);
       if (!projected) continue;
-      const bool focused = !reference_focus_.empty() && label.id == reference_focus_;
+      const bool case_box = detection_focus_ && label.id == detection_focus_->reference;
+      const bool focused = case_box || (!reference_focus_.empty() && label.id == reference_focus_);
       for (const auto& edge : projected->edges)
-        draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), focused ? Selected : Reference, focused ? 2.8f : 1.f);
+        draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]),
+                      case_box ? CaseReference : focused ? Selected : Reference, case_box ? 4.8f : focused ? 2.8f : 1.f);
     }
   }
   if (gap) {
@@ -955,7 +959,11 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
         ComparisonEdge(*draw, screen(edge[0], edge[1]), screen(edge[2], edge[3]));
     }
   };
-  if (!prediction || !image_boxes_) { draw_comparison(); draw->PopClipRect(); return; }
+  if (!prediction || (!image_boxes_ && (!detection_focus_ || detection_focus_->track.empty()))) {
+    draw_comparison();
+    draw->PopClipRect();
+    return;
+  }
   if (focused_pair && detail_index_ && details_) {
     // Use the two measured image regions here. A 3D track can span both people.
     const auto outline = [&](const FusionCameraEvidence& hit, ImU32 color, const char* label,
@@ -978,10 +986,11 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
     return;
   }
   const auto mouse = ImGui::GetIO().MousePos;
-  const bool click = !road_pick_ && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  const bool click = !detection_focus_ && !road_pick_ && ImGui::IsItemHovered() &&
+                     ImGui::IsMouseClicked(ImGuiMouseButton_Left);
   std::vector<std::array<float, 4>> captions;
   const bool isolate = !follow_id_.empty() && !follow_context_;
-  if (details_ && !isolate && (object_class_.empty() || object_class_ == "pedestrian")) {
+  if (image_boxes_ && details_ && !isolate && (object_class_.empty() || object_class_ == "pedestrian")) {
     for (std::size_t i = 0; i < prediction->pedestrians.size(); ++i) {
       const auto& hit = prediction->pedestrians[i].evidence;
       if (hit.channel != shown_channel_) continue;
@@ -993,14 +1002,15 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const ReviewBox* pick = nullptr;
   double depth = std::numeric_limits<double>::infinity();
   for (const auto& object : prediction->objects) {
+    const bool case_box = detection_focus_ && object.box.id == detection_focus_->track;
     if (isolate && object.box.id != follow_id_) continue;
-    if (!object_class_.empty() && object.box.label != object_class_) continue;
+    if (!case_box && (!image_boxes_ || (!object_class_.empty() && object.box.label != object_class_))) continue;
     const auto projected = ProjectReviewBox(object.box, calibrated);
     if (!projected || projected->edges.empty()) continue;
-    const bool focused = object.box.id == selected;
+    const bool focused = case_box || object.box.id == selected;
     const auto color = focused && !object.surface_review ? Selected : EvidenceColor(object);
     for (const auto& edge : projected->edges)
-      draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), color, focused ? 2.6f : 1.5f);
+      draw->AddLine(screen(edge[0], edge[1]), screen(edge[2], edge[3]), color, focused ? 2.8f : 1.5f);
     const auto& bounds = projected->bounds;
     const auto first = screen(bounds[0], bounds[1]), last = screen(bounds[2], bounds[3]);
     if (click && Within(mouse, first, last)) {
@@ -1142,12 +1152,13 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
   const auto ego = EgoFromLidar(frame);
   cloud_view_.UpdateSamples(scan_, ego);
   cloud_view_.UpdateGround(ground);
-  const bool native = !prediction && lidar_detector_;
+  const bool native = !detection_focus_ && !prediction && lidar_detector_;
   if (native) prediction = DetectLidar(frame);
   auto& picked = native ? lidar_selection_ : selected;
   if (cloud_view_.Is3D()) {
     cloud_view_.Draw3D(ego, range_, ground, prediction, reference, comparison, picked,
-                      native ? std::string_view{} : std::string_view(object_class_));
+                      native ? std::string_view{} : std::string_view(object_class_),
+                      detection_focus_ ? &*detection_focus_ : nullptr);
     return;
   }
   const auto area = ImGui::GetContentRegionAvail();
@@ -1322,13 +1333,16 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
       const Eigen::Vector3d direction = ego.topLeftCorner<3,3>() * (rotation * Eigen::Vector3d::UnitX());
       const auto corners = footprint(point.x(), point.y(), std::atan2(direction.y(), direction.x()),
                                      label.size[0] * .5, label.size[1] * .5);
-      const bool focused = !reference_focus_.empty() && label.id == reference_focus_;
-      draw->AddPolyline(corners.data(), corners.size(), focused ? Selected : Reference, ImDrawFlags_Closed, focused ? 2.8f : 1.f);
+      const bool case_box = detection_focus_ && label.id == detection_focus_->reference;
+      const bool focused = case_box || (!reference_focus_.empty() && label.id == reference_focus_);
+      draw->AddPolyline(corners.data(), corners.size(), case_box ? CaseReference : focused ? Selected : Reference,
+                        ImDrawFlags_Closed, case_box ? 4.8f : focused ? 2.8f : 1.f);
     }
   }
   if (prediction) {
     const auto mouse = ImGui::GetIO().MousePos;
-    const bool click = !editing_crop && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+    const bool click = !detection_focus_ && !editing_crop && ImGui::IsItemHovered() &&
+                       ImGui::IsMouseClicked(ImGuiMouseButton_Left);
     if (details_ && (object_class_.empty() || object_class_ == "pedestrian")) {
       for (std::size_t i = 0; i < prediction->pedestrians.size(); ++i) {
         const auto& [x, y] = prediction->pedestrians[i].ego_xy;
@@ -1338,13 +1352,14 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const DrivingFrameRes
     }
     double best = 14.0;
     for (const auto& object : prediction->objects) {
-      if (!native && !object_class_.empty() && object.box.label != object_class_) continue;
+      const bool case_box = detection_focus_ && object.box.id == detection_focus_->track;
+      if (!case_box && !native && !object_class_.empty() && object.box.label != object_class_) continue;
       const auto& [x, y] = object.ego_xy;
       if (!visible(x, y)) continue;
       const auto p = screen(x, y);
       const auto distance = std::hypot(p.x - mouse.x, p.y - mouse.y);
       if (click && distance < best) { picked = object.box.id; best = distance; }
-      const bool focused = object.box.id == picked;
+      const bool focused = case_box || object.box.id == picked;
       const auto color = focused && !object.surface_review ? Selected : EvidenceColor(object);
       for (std::size_t i = 1; i < object.trail.size(); ++i) {
         const auto& a = object.trail[i - 1];
@@ -1897,6 +1912,15 @@ void DrivingSensorView::FocusReference(std::string_view id)
   select_reference_view_ = !id.empty();
 }
 
+void DrivingSensorView::FocusDetectionCase(DetectionCaseFocus focus)
+{
+  detection_focus_ = std::move(focus);
+  if (has_camera_ && has_lidar_ && (layout_ == CameraLayout || layout_ == LidarLayout)) layout_ = SplitLayout;
+  follow_id_.clear();
+  detail_index_.reset();
+  viewport_.Reset();
+}
+
 void DrivingSensorView::FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap)
 {
   if (pedestrian_label_gap_ || gap) viewport_.Reset();
@@ -1995,7 +2019,8 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
       const bool same_image = texture_.handle && road && road->channel == shown_channel_ && frame.scene == scene_ && frame.token == token_ &&
                               camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
       scene_view_.Draw(session, index, prediction, selected, reference, comparison,
-                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr, ground, plan);
+                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr, ground,
+                       plan, detection_focus_ ? &*detection_focus_ : nullptr);
     }
     ImGui::EndChild();
   };
@@ -2035,7 +2060,8 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     }
     return;
   }
-  const bool objects = prediction && (!wide || area.y > 260.f) && (keep_object_list_ || !selected.empty() || detail_index_);
+  const bool objects = !detection_focus_ && prediction && (!wide || area.y > 260.f) &&
+                       (keep_object_list_ || !selected.empty() || detail_index_);
   const float objects_height = !wide && objects ? 150.f : 0.f;
   const float stacked_height = std::max(145.f, (area.y - style.ItemSpacing.y -
                                                (objects ? objects_height + style.ItemSpacing.y : 0.f)) * .5f);

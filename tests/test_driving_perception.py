@@ -12,6 +12,7 @@ import numpy as np
 from tools.a2d2_recording import can_signals, ego_poses
 from tools.driving_benchmark import summarize, verify_suite
 from tools.driving_classes import reference_class
+from tools.driving_detection_failures import find_failures
 from tools.driving_evaluation import gather, model_regressions
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
@@ -27,6 +28,51 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_detection_case_context_uses_adjacent_scene_matches(self):
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            manifest = root / "frames.jsonl"
+            predictions = root / "run" / "frames"
+            predictions.mkdir(parents=True)
+            pose = np.eye(4).tolist()
+            scene_frames = {0: 17, 2: None, 4: 21, 5: 22, 7: None}
+            rows = []
+            for index in range(8):
+                token = f"scan-{index}"
+                scene = "drive" if index in scene_frames else "other-drive"
+                rows.append(dict(dataset="nuscenes", scene=scene, frame=token, timestamp_ns=index,
+                                 timestamp_domain="source", world_from_lidar=pose, world_from_ego=pose))
+                if index not in scene_frames:
+                    continue
+                labels = root / "labels" / scene / token
+                labels.mkdir(parents=True)
+                (labels / "scene.json").write_text(json.dumps(dict(
+                    type="SceneSnapshot", source="ground_truth", provenance={"annotation_origin": "dataset"},
+                    frame_id="lidar_flu", units="meters", scene_id=token, timestamp_ns=index, timestamp_domain="source",
+                    boxes=[dict(id="person", class_name="human.pedestrian.adult", center=[10, 0, 0]),
+                           dict(id="other-person", class_name="human.pedestrian.adult", center=[20, 0, 0])])))
+                if index == 7:
+                    continue
+                objects = [dict(id=99, class_name="pedestrian", center=[20, 0, 0], coasting=False)]
+                track_id = scene_frames[index]
+                if track_id is not None:
+                    objects.append(dict(id=track_id, class_name="pedestrian", center=[10, 0, 0], coasting=False))
+                (predictions / f"{index}.json").write_text(json.dumps(dict(
+                    type="DrivingPerceptionFrame", schema_version=1, scene=scene, frame=token, frame_index=index,
+                    timestamp_ns=index, objects=objects, processing_ms=1.)))
+            manifest.write_text("\n".join(map(json.dumps, rows)))
+            report = find_failures(manifest, manifest, "drive", predictions.parent)
+
+        self.assertEqual(report["checked_frames"], 4)
+        missed, switched_after_gap, switched = report["cases"]
+        self.assertEqual((missed["frame_index"], missed["kind"]), (2, "missed"))
+        self.assertEqual((missed["previous_frame_track_id"], missed["next_frame_track_id"]), ("17", "21"))
+        self.assertEqual(switched_after_gap["prior_id"], "17")
+        self.assertNotIn("previous_frame_track_id", switched_after_gap)
+        self.assertEqual(switched_after_gap["next_frame_track_id"], "22")
+        self.assertEqual(switched["previous_frame_track_id"], "21")
+        self.assertNotIn("next_frame_track_id", switched)
+
     def test_camera_loads_from_a_unicode_path_without_opencv_path_decoding(self):
         with TemporaryDirectory() as directory:
             folder = Path(directory) / "주행 녹화"

@@ -41,11 +41,12 @@ bool Within(ImVec2 p, ImVec2 a, ImVec2 b)
   return p.x >= a.x && p.x <= b.x && p.y >= a.y && p.y <= b.y;
 }
 
-void Outline(ImDrawList& draw, const DrivingPerspective& view, const std::array<Eigen::Vector3d,8>& corners, ImU32 tint)
+void Outline(ImDrawList& draw, const DrivingPerspective& view, const std::array<Eigen::Vector3d,8>& corners,
+             ImU32 tint, float weight = 1.4f)
 {
   for (unsigned i = 0; i < corners.size(); ++i)
     for (const unsigned bit : {1u, 2u, 4u})
-      if (!(i & bit)) view.Line(draw, corners[i], corners[i|bit], tint, 1.4f);
+      if (!(i & bit)) view.Line(draw, corners[i], corners[i|bit], tint, weight);
 }
 
 lidar_viewer::RoiCoordinateFrame CropCoordinates(const Eigen::Matrix4d& ego)
@@ -401,7 +402,7 @@ bool DrivingCloudView::DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVe
 
 void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double ground, const DrivingFrameResult* prediction,
                              const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-                             std::string& selected, std::string_view object_class)
+                             std::string& selected, std::string_view object_class, const DetectionCaseFocus* focus)
 {
   const auto area = ImGui::GetContentRegionAvail();
   if (area.x < 3.f || area.y < 3.f) return;
@@ -450,7 +451,7 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
   }
   if (pick_point) inspected_ = candidate;
   double nearest = 14.;
-  const auto box_at = [&](const ReviewBox& box, ImU32 color, bool pick) {
+  const auto box_at = [&](const ReviewBox& box, ImU32 color, bool pick, float weight = 1.4f, const char* caption = nullptr) {
     const auto& [x,y,z] = box.center;
     const Eigen::Vector3d center = (ego * Eigen::Vector4d(x,y,z,1.)).head<3>();
     if (!Contains(center) || (!cropped_ && center.head<2>().cwiseAbs().maxCoeff() > range)) return;
@@ -461,8 +462,15 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
     for (unsigned i = 0; i < corners.size(); ++i)
       corners[i] = center + rotation * Eigen::Vector3d((i&1 ? .5 : -.5)*a[0],(i&2 ? .5 : -.5)*a[1],
                                                       (i&4 ? .5 : -.5)*a[2]);
-    Outline(draw,view,corners,color);
-    if (pick && click && !inspect_points_) {
+    Outline(draw,view,corners,color,weight);
+    if (caption) {
+      const auto camera = view.Camera(center + Eigen::Vector3d(0., 0., a[2] * .5));
+      if (camera.z() >= DrivingPerspective::Near) {
+        const auto pixel = view.Screen(camera);
+        draw.AddText({pixel.x + 5.f, pixel.y - ImGui::GetTextLineHeight()}, color, caption);
+      }
+    }
+    if (pick && click && !inspect_points_ && !focus) {
       const auto camera = view.Camera(center);
       if (camera.z() < DrivingPerspective::Near) return;
       const auto p = view.Screen(camera), mouse = ImGui::GetIO().MousePos;
@@ -470,13 +478,26 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
       if (distance < nearest) { nearest = distance; selected = box.id; }
     }
   };
-  if (reference) for (const auto& box : *reference) box_at(box,IM_COL32(227,237,248,175),false);
-  if (prediction) for (const auto& obj : prediction->objects)
-    if (object_class.empty() || obj.box.label == object_class)
+  const ReviewBox* case_reference = nullptr;
+  if (reference) for (const auto& box : *reference) {
+    if (focus && box.id == focus->reference) case_reference = &box;
+    else box_at(box, IM_COL32(227,237,248,175), false);
+  }
+  const ReviewBox* case_track = nullptr;
+  if (prediction) for (const auto& obj : prediction->objects) {
+    if (focus && obj.box.id == focus->track) case_track = &obj.box;
+    else if (object_class.empty() || obj.box.label == object_class)
       box_at(obj.box, obj.box.id == selected ? IM_COL32(242,245,249,255) : IM_COL32(112,194,253,240), true);
+  }
   if (comparison) for (const auto& obj : comparison->objects)
     if (object_class.empty() || obj.box.label == object_class)
       box_at(obj.box,IM_COL32(231,154,244,220),false);
+  if (case_reference)
+    box_at(*case_reference, IM_COL32(255,201,89,255), false, 4.8f, case_track ? nullptr : "Dataset box");
+  if (case_track) {
+    const std::string caption = "#" + case_track->id;
+    box_at(*case_track, IM_COL32(130,192,255,255), false, 2.8f, caption.c_str());
+  }
   if (cropped_) {
     std::array<Eigen::Vector3d,8> corners;
     for (unsigned i = 0; i < corners.size(); ++i)
