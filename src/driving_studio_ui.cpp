@@ -1724,7 +1724,7 @@ void InspectSweepChange(const nlohmann::json& item)
     state.case_status = line("Single scan", "baseline_previous_track", baseline_track) +
                         line(masks ? "RF-DETR" : "Sweeps", "candidate_previous_track", selected_track);
   } else if (item.value("coasting", false)) {
-    state.case_status = "Track prediction carried forward from an earlier measurement.";
+    state.case_status = "Predicted from past observations.";
   }
 }
 
@@ -1791,8 +1791,8 @@ void DrawSweepReview(const fs::path& datasets)
   ImGui::SetNextItemWidth(-1.f);
   if (ImGui::Combo("##SweepChangeFilter", &state.sweep_filter, filters, IM_ARRAYSIZE(filters))) ClearDetectionCase();
   const bool masks = state.sweep_report.at("candidate_model") == "rfdetr_causal";
-  ImGui::TextDisabled("Blue: %s · Purple: single scan · Amber: label", masks ? "RF-DETR" : "sweeps");
-  if (state.sweep_baseline && !state.case_status.empty()) ImGui::TextUnformatted(state.case_status.c_str());
+  ImGui::TextDisabled("Blue %s · Purple baseline · Amber label", masks ? "RF-DETR" : "sweeps");
+  if (state.sweep_baseline && !state.case_status.empty()) ImGui::TextWrapped("%s", state.case_status.c_str());
   const auto* event = events[state.sweep_filter];
   const auto* outcome = state.sweep_filter % 2 ? "single_only" : masks ? "masks_only" : "sweeps_only";
   const auto visible = [&](const auto& item) {

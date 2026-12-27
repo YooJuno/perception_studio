@@ -4,7 +4,7 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
@@ -20,7 +20,8 @@ from tools.driving_frustum_mask import connected_returns, silhouette
 from tools.driving_fusion_ab import SWEEP_MODELS, compare, frame_matches, overlap_fraction, strata
 from tools.driving_inference_cache import InferenceCache
 from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
-                                      fuse, pedestrian_label_gaps, permitted_frames, read_calibrated_camera)
+                                      fuse, infer_camera_inputs, pedestrian_label_gaps, permitted_frames,
+                                      read_calibrated_camera)
 from tools.perception_data import align_kitti_captures
 
 
@@ -29,6 +30,24 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_camera_detectors_share_pixels_and_cache_their_own_outputs(self):
+        with TemporaryDirectory() as folder:
+            image_path = Path(folder) / "frame.jpg"
+            image_path.write_bytes(b"sensor fixture")
+            frame = dict(image=image_path, image_size=[4, 3])
+            image = np.zeros((3, 4, 3), dtype=np.uint8)
+            primary, masks = Mock(return_value=["object"]), Mock(return_value=["person mask"])
+            masks.identity = {"model": "mask"}
+            cache = InferenceCache(Path(folder) / "cache")
+            with patch("tools.driving_perception.read_calibrated_camera", return_value=image) as read:
+                result = infer_camera_inputs(frame, cache, {"model": "base"}, primary, masks)
+                self.assertEqual(result[1:], (["object"], False, ["person mask"], False))
+                read.assert_called_once_with(frame)
+                self.assertIs(primary.call_args.kwargs["image"], masks.call_args.kwargs["image"])
+                again = infer_camera_inputs(frame, cache, {"model": "base"}, primary, masks)
+                self.assertEqual(again[1:], (["object"], True, ["person mask"], True))
+                self.assertEqual(read.call_count, 1)
+
     def test_sparse_sweeps_preserve_measured_tracks_without_extending_coasting(self):
         tracker = SceneTracker(0)
         direct = dict(box([10., 0., 0.]), camera_recovered=False, camera_evidence=[])

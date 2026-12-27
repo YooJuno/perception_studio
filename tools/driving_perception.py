@@ -294,8 +294,9 @@ def camera_detector(model, *, adaptive=False):
     studio_models.install_model(model)
     state = local()
 
-    def infer(camera):
-        image = read_calibrated_camera(camera)
+    def infer(camera, image=None):
+        if image is None:
+            image = read_calibrated_camera(camera)
         if not hasattr(state, "model"):
             state.model = studio_models.get_model(model)
         detections, _ = state.model.predict(image)
@@ -308,6 +309,27 @@ def camera_detector(model, *, adaptive=False):
     artifact = studio_models.MODEL_REGISTRY[model]["artifacts"][0]
     return infer, dict(model=model, weights_sha256=artifact["sha256"], minimum_score=None if adaptive else CAMERA_SCORE,
                        opencv=cv2.__version__)
+
+
+def infer_camera_inputs(camera, cache, camera_key, detector, masks):
+    path = camera["image"]
+    size = camera["image_size"]
+    if masks is None:
+        detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), lambda: detector(camera))
+        return camera, detections, hit, None, False
+
+    image = None
+
+    def pixels():
+        nonlocal image
+        if image is None:
+            image = read_calibrated_camera(camera)
+        return image
+
+    detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), lambda: detector(camera, image=pixels()))
+    people, mask_hit = cache.get("camera", path, dict(masks.identity, image_size=size),
+                                 lambda: masks(camera, image=pixels()))
+    return camera, detections, hit, people, mask_hit
 
 
 def camera_silhouette(camera):
@@ -585,19 +607,12 @@ def run(args):
 
     def infer_image(camera):
         try:
-            detections, hit = cache.get("camera", camera["image"], dict(camera_key, image_size=camera["image_size"]),
-                                        lambda: infer_camera(camera))
-            return camera, detections, hit
+            return infer_camera_inputs(camera, cache, camera_key, infer_camera, mask_model)
         except CameraImageError as error:
             if not live:
                 raise
             print(f"Skipping {camera['camera_id']}: {error}", flush=True)
             return None
-
-    def infer_mask(camera):
-        detections, hit = cache.get("camera", camera["image"], dict(mask_model.identity, image_size=camera["image_size"]),
-                                    lambda: mask_model(camera))
-        return dict(camera, detections=detections), hit
 
     def collect_gaps(frame, images, people, objects):
         gaps = pedestrian_label_gaps(images, people, objects)
@@ -632,8 +647,8 @@ def run(args):
                 raw, lidar_hit = prediction.result()
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
-                cameras = [camera for camera, _, _ in detected]
-                observations = [value for _, value, _ in detected]
+                cameras = [camera for camera, _, _, _, _ in detected]
+                observations = [value for _, value, _, _, _ in detected]
                 people = [camera_pedestrians(camera, detections)
                           for camera, detections in zip(cameras, observations, strict=True)]
                 previous = history[revision - 1] if two_sweeps else None
@@ -658,9 +673,8 @@ def run(args):
                     if sweeps is not None:
                         fused = sweeps.supplement(frame, read_points(frame), fused, cameras, people)
                     if mask_recovery is not None:
-                        detections = list(pool.map(infer_mask, cameras))
-                        views = [view for view, _ in detections]
-                        mask_hits += sum(hit for _, hit in detections)
+                        views = [dict(camera, detections=masks) for camera, _, _, masks, _ in detected]
+                        mask_hits += sum(hit for _, _, _, _, hit in detected)
                         linked = mask_history.get(frame["index"], ()) if any(view["detections"] for view in views) else ()
                         for sweep in linked:
                             if sweep.path not in mask_inputs:
@@ -671,7 +685,7 @@ def run(args):
                     objects = tracker.update(frame, fused)
                     if sweeps is not None:
                         sweeps.observe_tracks(frame, objects)
-                image_hits = sum(hit for _, _, hit in detected)
+                image_hits = sum(hit for _, _, hit, _, _ in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
                 frame_data = dict(type="DrivingPerceptionFrame", schema_version=1, scene=args.scene, frame=frame["frame"],

@@ -1,5 +1,18 @@
 # Camera–LiDAR pedestrian detection
 
+## Scene에서 재생 추론
+
+**Analysis → Fusion + RF-DETR pedestrian masks**는 현재 카메라와 LiDAR에 마지막 220 ms 이내의 LiDAR 스캔을 더해 보행자를 검출하고 추적한다. 같은 모델 설정으로 두 녹화를 재추론했다. 자차 30m 이내에서 수평 중심 거리 2m로 매칭했고, 아래 표는 현재 센서 관측으로 갱신한 박스의 집계다.
+
+| nuScenes 녹화 | 반사점 1–3개 보행자 관측 | 직접 검출 | 전체 오검출 | ID 변경 |
+| --- | ---: | ---: | ---: | ---: |
+| `scene-0061` · 39프레임 | 221 | 0 → 6 | 24 → 24 | 5 → 3 |
+| `scene-0103` · 40프레임 | 105 | 2 → 5 | 20 → 20 | 12 → 9 |
+
+두 모델은 YOLOX-s·CenterPoint 가중치와 추적기를 공유한다. **Labels & checks → Detection failures → Pedestrian comparison**에서 같은 프레임의 두 결과와 공식 라벨을 대조한다. `scene-0061`의 20번째 프레임에서 반사점 2개인 보행자를 확인했다. [Scene에서 실행하고 비교하는 방법](workbench-guide.md)
+
+## 오프라인 검출 실험
+
 카메라 모델을 바꿨을 때의 효과와 LiDAR 검증에서 얻은 효과를 따로 비교한 오프라인 3D 검출 실험이다. 모든 방법에 같은 nuScenes 키프레임, 보정, CenterPoint tiny 출력을 사용했다. 추적 전 검출을 채점했다.
 
 | 방법 | 입력과 처리 |

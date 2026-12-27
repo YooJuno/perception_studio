@@ -65,9 +65,10 @@ class RfDetrPedestrians:
                              onnxruntime=ort.__version__, opencv=cv2.__version__, minimum_score=IMAGE_SCORE,
                              input_size=IMAGE_SIZE, mask_encoding="float16_le")
 
-    def __call__(self, camera, crop=None):
+    def __call__(self, camera, crop=None, *, image=None):
         width, height = camera["image_size"]
-        image = read_image(Path(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
+        if image is None:
+            image = read_image(Path(camera["image"]), cv2.IMREAD_COLOR | cv2.IMREAD_IGNORE_ORIENTATION)
         if image is None or image.shape[:2] != (height, width):
             raise ValueError(f"Camera image size differs from calibration: {camera['image'].name}")
         if crop is not None:
