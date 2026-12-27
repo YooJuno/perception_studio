@@ -12,7 +12,7 @@ import numpy as np
 from tools.a2d2_recording import can_signals, ego_poses
 from tools.driving_benchmark import summarize, verify_suite
 from tools.driving_classes import reference_class
-from tools.driving_detection_failures import find_failures
+from tools.driving_detection_failures import find_failures, group_incidents
 from tools.driving_evaluation import gather, model_regressions
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
@@ -72,6 +72,24 @@ class DrivingPerceptionTests(unittest.TestCase):
         self.assertEqual(switched_after_gap["next_frame_track_id"], "22")
         self.assertEqual(switched["previous_frame_track_id"], "21")
         self.assertNotIn("next_frame_track_id", switched)
+        self.assertEqual(report["incidents"], [{"case_indices": [0]}, {"case_indices": [1, 2]}])
+
+    def test_detection_incidents_split_when_a_failure_or_identity_changes(self):
+        def missed(frame, reference):
+            return dict(frame_index=frame, kind="missed", reference_id=reference, **{"class": "pedestrian"})
+
+        def false_positive(frame, track, label="pedestrian"):
+            return dict(frame_index=frame, kind="false_positive", track_id=track, **{"class": label})
+
+        entries = [missed(4, "a"), missed(4, "b"), false_positive(4, "a"),
+                   missed(6, "a"), false_positive(6, "a"), false_positive(6, "c"),
+                   missed(9, "a"), missed(9, "b"), false_positive(9, "a", "bicycle"),
+                   missed(13, "a"), false_positive(13, "a")]
+        # A result or label gap at scene position 3 must separate runs of failures.
+        positions = {4: 0, 6: 1, 9: 2, 11: 3, 13: 4}
+        incidents = group_incidents(entries, positions)
+        self.assertEqual([item["case_indices"] for item in incidents],
+                         [[0, 3, 6], [1], [2, 4], [5], [7], [8], [9], [10]])
 
     def test_camera_loads_from_a_unicode_path_without_opencv_path_decoding(self):
         with TemporaryDirectory() as directory:

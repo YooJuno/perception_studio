@@ -115,6 +115,15 @@ struct DetectionCase {
   std::string label, reference, track, prior_track, previous_frame_track, next_frame_track;
 };
 
+struct DetectionIncident {
+  std::vector<DetectionCase> frames;
+
+  std::size_t First() const { return frames.front().position; }
+  std::size_t Last() const { return frames.back().position; }
+  bool IncludesContext(std::size_t position) const { return position + 1 >= First() && position <= Last() + 1; }
+  const DetectionCase& At(std::size_t position) const { return frames[std::clamp(position, First(), Last()) - First()]; }
+};
+
 struct State {
   DrivingDataCatalog catalog;
   std::future<DrivingDataCatalog> scan;
@@ -143,10 +152,10 @@ struct State {
   lidar_viewer::TrainingJob detection_checks;
   fs::path check_report, check_run, live_scene_manifest;
   std::string live_scene_id, check_status, case_status;
-  std::optional<std::vector<DetectionCase>> detection_cases;
+  std::optional<std::vector<DetectionIncident>> detection_incidents;
   int check_filter{};
   bool checking_live{};
-  std::optional<std::size_t> selected_case;
+  std::optional<std::size_t> selected_incident;
   std::optional<DrivingFrameResult> checked_result;
   lidar_viewer::TrainingJob alpamayo;
   fs::path alpamayo_output;
@@ -285,8 +294,8 @@ void ClearAlpamayo()
 
 void ClearDetectionCase()
 {
-  if (state.selected_case) state.selected.clear();
-  state.selected_case.reset();
+  if (state.selected_incident) state.selected.clear();
+  state.selected_incident.reset();
   state.checked_result.reset();
   state.case_status.clear();
   state.sensors.ClearDetectionFocus();
@@ -319,7 +328,7 @@ void ClearDetectionChecks()
   state.check_run.clear();
   state.check_status.clear();
   ClearDetectionCase();
-  state.detection_cases.reset();
+  state.detection_incidents.reset();
 }
 
 std::optional<std::vector<ReviewBox>> ReadSceneReference(const SessionFrame& frame)
@@ -1417,7 +1426,8 @@ void PollDetectionChecks()
     for (const auto& value : payload.at("cases")) {
       const auto index = value.at("frame_index").get<std::size_t>();
       const auto position = std::lower_bound(frames.begin(), frames.end(), index);
-      if (position == frames.end() || *position != index) continue;
+      if (position == frames.end() || *position != index)
+        throw std::runtime_error("Detection failure does not belong to the open scene.");
       const auto kind = value.at("kind").get<std::string>();
       const auto type = kind == "false_positive" ? DetectionCaseKind::FalsePositive
                        : kind == "missed" ? DetectionCaseKind::Missed : DetectionCaseKind::IdChange;
@@ -1425,9 +1435,29 @@ void PollDetectionChecks()
                        value.value("reference_id", ""), value.value("track_id", ""), value.value("prior_id", ""),
                        value.value("previous_frame_track_id", ""), value.value("next_frame_track_id", "")});
     }
+    std::vector<DetectionIncident> incidents;
+    if (payload.contains("incidents")) {
+      std::vector<bool> grouped(cases.size());
+      for (const auto& item : payload.at("incidents")) {
+        auto& incident = incidents.emplace_back();
+        for (const auto& value : item.at("case_indices")) {
+          const auto index = value.get<std::size_t>();
+          const auto& next = cases.at(index);
+          if (grouped[index] || (!incident.frames.empty() && next.position != incident.Last() + 1))
+            throw std::runtime_error("Invalid detection incident frame range.");
+          grouped[index] = true;
+          incident.frames.push_back(std::move(cases[index]));
+        }
+        if (incident.frames.empty()) throw std::runtime_error("Detection incident has no frames.");
+      }
+      if (std::find(grouped.begin(), grouped.end(), false) != grouped.end())
+        throw std::runtime_error("Detection incidents are missing failure frames.");
+    } else {
+      for (auto& item : cases) incidents.emplace_back().frames.push_back(std::move(item));
+    }
     state.check_status = count ? std::to_string(count) + " labeled frames checked · 30 m"
                                : "The available results have no matching labeled frames.";
-    state.detection_cases = std::move(cases);
+    state.detection_incidents = std::move(incidents);
   } catch (const std::exception& error) { state.check_status = error.what(); }
 }
 
@@ -1439,9 +1469,9 @@ const DrivingPerceptionRun* DetectionCheckSource()
   return nullptr;
 }
 
-void InspectDetectionCase(std::size_t number, std::size_t position)
+void InspectDetectionIncident(std::size_t number, std::size_t position)
 {
-  const auto& item = state.detection_cases->at(number);
+  const auto& item = state.detection_incidents->at(number).At(position);
   const auto& frame = FrameAt(position);
   const auto& track = item.reference.empty() || position == item.position ? item.track :
                       position < item.position ? item.previous_frame_track : item.next_frame_track;
@@ -1465,8 +1495,10 @@ void InspectDetectionCase(std::size_t number, std::size_t position)
     DetectionCaseFocus focus{model ? model->id : "", reference ? reference->id : ""};
     state.playing = false;
     SetPosition(position, camera ? std::string_view(camera->channel) : std::string_view{});
-    state.selected_case = number;
+    state.selected_incident = number;
     if (!prediction) state.case_status = "No model result for this frame";
+    else if (model && item.kind == DetectionCaseKind::IdChange && position == item.position)
+      state.case_status = "Track #" + item.prior_track + " → #" + focus.track;
     else if (model) state.case_status = "Model track #" + focus.track + (reference ? " · dataset box" : "");
     else if (reference) state.case_status = "Dataset box · no matched model track";
     else state.case_status = "Target box unavailable";
@@ -1484,35 +1516,46 @@ void InspectDetectionCase(std::size_t number, std::size_t position)
 void StepSceneFrame(std::size_t position)
 {
   state.playing = false;
-  if (state.selected_case && state.playback_panel == PlaybackPanel::Review) {
-    const auto anchor = state.detection_cases->at(*state.selected_case).position;
-    const auto distance = std::max(anchor, position) - std::min(anchor, position);
-    if (distance <= 1) {
-      InspectDetectionCase(*state.selected_case, position);
+  if (state.selected_incident && state.playback_panel == PlaybackPanel::Review) {
+    const auto& incident = state.detection_incidents->at(*state.selected_incident);
+    if (incident.IncludesContext(position)) {
+      InspectDetectionIncident(*state.selected_incident, position);
       return;
     }
   }
   SetPosition(position);
 }
 
-void DrawDetectionCaseNavigation()
+std::string IncidentFrameLabel(const DetectionIncident& incident)
 {
-  if (!state.selected_case) return;
-  const auto selected = *state.selected_case;
-  const auto& item = state.detection_cases->at(selected);
-  const auto anchor = item.position;
-  ImGui::TextWrapped("%s · failure at frame %zu", item.label.c_str(), anchor + 1);
-  ImGui::BeginDisabled(anchor == 0 || state.cursor + 1 == anchor);
-  if (ImGui::SmallButton("Before")) InspectDetectionCase(selected, anchor - 1);
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  ImGui::BeginDisabled(state.cursor == anchor);
-  if (ImGui::SmallButton("Failure frame")) InspectDetectionCase(selected, anchor);
-  ImGui::EndDisabled();
-  ImGui::SameLine();
-  ImGui::BeginDisabled(anchor + 1 >= state.scene->frames.size() || state.cursor == anchor + 1);
-  if (ImGui::SmallButton("After")) InspectDetectionCase(selected, anchor + 1);
-  ImGui::EndDisabled();
+  auto label = std::to_string(incident.First() + 1);
+  if (incident.First() != incident.Last()) label += "–" + std::to_string(incident.Last() + 1);
+  return label;
+}
+
+void DrawDetectionIncidentNavigation()
+{
+  if (!state.selected_incident) return;
+  const auto selected = *state.selected_incident;
+  const auto& incident = state.detection_incidents->at(selected);
+  const auto first = incident.First(), last = incident.Last();
+  const bool multiple = first != last;
+  ImGui::TextWrapped("%s · %s %s", incident.frames.front().label.c_str(),
+                     multiple ? "frames" : "frame", IncidentFrameLabel(incident).c_str());
+  const auto jump = [&](const char* label, std::optional<std::size_t> target) {
+    ImGui::BeginDisabled(!target || *target == state.cursor);
+    if (ImGui::SmallButton(label) && target) InspectDetectionIncident(selected, *target);
+    ImGui::EndDisabled();
+  };
+  jump("Before", first ? std::optional<std::size_t>{first - 1} : std::nullopt);
+  SameLineIfFits(multiple ? "Start" : "Failure frame");
+  jump(multiple ? "Start" : "Failure frame", first);
+  if (multiple) {
+    SameLineIfFits("End");
+    jump("End", last);
+  }
+  SameLineIfFits("After");
+  jump("After", last + 1 < state.scene->frames.size() ? std::optional<std::size_t>{last + 1} : std::nullopt);
   SameLineIfFits("Clear focus");
   if (ImGui::SmallButton("Clear focus")) ClearDetectionCase();
   if (!state.case_status.empty()) ImGui::TextWrapped("%s", state.case_status.c_str());
@@ -1530,7 +1573,7 @@ void DrawDetectionChecks(const fs::path& datasets)
       fs::create_directories(folder);
       state.check_run = source->Directory();
       ClearDetectionCase();
-      state.detection_cases.reset();
+      state.detection_incidents.reset();
       state.checking_live = source == &state.live;
       state.check_status = state.checking_live ? "Checking live results…" : "Checking saved analysis…";
       const auto output = folder / "cases.json";
@@ -1542,24 +1585,32 @@ void DrawDetectionChecks(const fs::path& datasets)
     }
     ImGui::SetItemTooltip("Check available model results against official 3D annotations within 30 m.");
     ImGui::EndDisabled();
-    if (!source && !state.detection_cases) ImGui::TextWrapped("Play or analyze the recording first.");
+    if (!source && !state.detection_incidents) ImGui::TextWrapped("Play or analyze the recording first.");
   } else ImGui::TextWrapped("This recording needs official 3D labels to check detection failures.");
   if (!state.check_status.empty()) ImGui::TextWrapped("%s", state.check_status.c_str());
-  if (!state.detection_cases) return;
-  DrawDetectionCaseNavigation();
+  if (!state.detection_incidents) return;
+  DrawDetectionIncidentNavigation();
   constexpr const char* labels[]{"All failures", "False positives", "Missed", "ID changes"};
   ImGui::SetNextItemWidth(-1.f);
   ImGui::Combo("##DetectionCaseFilter", &state.check_filter, labels, IM_ARRAYSIZE(labels));
-  const auto& cases = *state.detection_cases;
+  const auto& incidents = *state.detection_incidents;
   std::vector<std::size_t> visible;
-  visible.reserve(cases.size());
-  for (std::size_t i = 0; i < cases.size(); ++i)
-    if (!state.check_filter || state.check_filter == static_cast<int>(cases[i].kind)) visible.push_back(i);
-  if (visible.empty()) { ImGui::TextDisabled("No cases for this filter."); return; }
-  ImGui::TextDisabled("%zu cases", visible.size());
+  visible.reserve(incidents.size());
+  std::size_t failures = 0;
+  for (std::size_t i = 0; i < incidents.size(); ++i) {
+    if (state.check_filter && state.check_filter != static_cast<int>(incidents[i].frames.front().kind)) continue;
+    visible.push_back(i);
+    failures += incidents[i].frames.size();
+  }
+  if (visible.empty()) { ImGui::TextDisabled("No incidents for this filter."); return; }
+  ImGui::TextDisabled("%zu %s · %zu frame %s", visible.size(), visible.size() == 1 ? "incident" : "incidents",
+                      failures, failures == 1 ? "failure" : "failures");
   const float height = ImGui::GetTextLineHeightWithSpacing() * 10.f;
   if (!ImGui::BeginTable("##DetectionCases", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, height})) return;
-  ImGui::TableSetupColumn("Frame", ImGuiTableColumnFlags_WidthFixed, 44.f);
+  const auto max_frame = std::to_string(state.scene->frames.size());
+  const auto frame_width = std::max(ImGui::CalcTextSize("Frames").x,
+                                    ImGui::CalcTextSize((max_frame + "–" + max_frame).c_str()).x + 4.f);
+  ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed, frame_width);
   ImGui::TableSetupColumn("Failure");
   ImGui::TableSetupColumn("Class");
   ImGui::TableSetupScrollFreeze(0, 1);
@@ -1568,14 +1619,17 @@ void DrawDetectionChecks(const fs::path& datasets)
   clipper.Begin(static_cast<int>(visible.size()));
   while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
     const auto number = visible[row];
-    const auto& item = cases[number];
+    const auto& incident = incidents[number];
+    const auto& item = incident.frames.front();
     ImGui::PushID(static_cast<int>(number));
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    const auto frame_label = std::to_string(item.position + 1);
-    if (ImGui::Selectable(frame_label.c_str(), state.selected_case == number, ImGuiSelectableFlags_SpanAllColumns))
-      InspectDetectionCase(number, item.position);
-    if (item.kind == DetectionCaseKind::IdChange)
+    const auto frame_label = IncidentFrameLabel(incident);
+    if (ImGui::Selectable(frame_label.c_str(), state.selected_incident == number, ImGuiSelectableFlags_SpanAllColumns))
+      InspectDetectionIncident(number, incident.First());
+    if (incident.frames.size() > 1)
+      ImGui::SetItemTooltip("%zu consecutive frames", incident.frames.size());
+    else if (item.kind == DetectionCaseKind::IdChange)
       ImGui::SetItemTooltip("Track %s → %s", item.prior_track.c_str(), item.track.c_str());
     ImGui::TableNextColumn();
     ImGui::TextUnformatted(labels[static_cast<int>(item.kind)]);
@@ -1822,7 +1876,7 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   if (state.sensors.IsScene3D() && !state.alpamayo_status.empty())
     ImGui::TextWrapped("%s", state.alpamayo_status.c_str());
   const bool reviewing = state.playback_panel == PlaybackPanel::Review;
-  const bool checked = reviewing && state.selected_case.has_value();
+  const bool checked = reviewing && state.selected_incident.has_value();
   if (!checked && state.live_active && !state.live_result && state.live.HasFrame(index))
     state.live_result = state.live.Frame(FrameAt(state.cursor), index);
   const bool saved = !checked && !state.live_result && InspectingSavedAnalysis();
@@ -1830,7 +1884,8 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   const auto* prediction = checked ? (state.checked_result ? &*state.checked_result : nullptr)
                          : state.live_result ? &*state.live_result
                          : saved && state.result ? &*state.result : nullptr;
-  const std::string_view reference_id = checked ? state.detection_cases->at(*state.selected_case).reference : std::string_view{};
+  const std::string_view reference_id = checked
+    ? state.detection_incidents->at(*state.selected_incident).At(state.cursor).reference : std::string_view{};
   const bool use_reference = reviewing && (state.show_reference || !reference_id.empty());
   if (use_reference && !state.reference_checked) {
     state.reference_checked = true;
@@ -1997,15 +2052,31 @@ void DrawGapNavigation(const DrivingTrackHistory& track)
   }
 }
 
-void DrawTrackStrip(const DrivingTrackHistory& track, int frames)
+struct TimelineFrameScale {
+  float left, right, bottom, origin, step;
+  std::size_t frames;
+
+  std::pair<float, float> Edges(std::size_t first, std::size_t last) const {
+    const float begin = first == 0 ? left : origin + (float(first) - .5f) * step;
+    const float end = last + 1 == frames ? right : origin + (float(last) + .5f) * step;
+    return {begin, end};
+  }
+};
+
+std::optional<TimelineFrameScale> GetTimelineFrameScale(int frames)
 {
   const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
   // Use the same grab centers as the integer frame slider.
   const float width = hi.x - lo.x - 4.f;
-  if (width <= 0.f || frames < 1) return;
+  if (width <= 0.f || frames < 1) return {};
   const auto grab = std::min(width, std::max(ImGui::GetStyle().GrabMinSize, width / frames));
   const float step = frames > 1 ? (width - grab) / (frames - 1) : 0.f;
   const float origin = lo.x + 2.f + grab * .5f;
+  return TimelineFrameScale{lo.x + 2.f, hi.x - 2.f, hi.y, origin, step, std::size_t(frames)};
+}
+
+void DrawTrackStrip(const DrivingTrackHistory& track, const TimelineFrameScale& scale)
+{
   const auto hover = ImGui::IsItemHovered();
   const float mouse = ImGui::GetIO().MousePos.x;
   auto* draw = ImGui::GetWindowDrawList();
@@ -2018,9 +2089,8 @@ void DrawTrackStrip(const DrivingTrackHistory& track, int frames)
       case TrackSample::Predicted: color = IM_COL32(151, 167, 189, 255); name = "Predicted or interpolated"; break;
       case TrackSample::Missing: color = IM_COL32(247, 100, 112, 255); name = "Missing from results"; break;
     }
-    const float x0 = interval.first == 0 ? lo.x + 2.f : origin + (float(interval.first) - .5f) * step;
-    const float x1 = interval.last + 1 == std::size_t(frames) ? hi.x - 2.f : origin + (float(interval.last) + .5f) * step;
-    draw->AddRectFilled({x0, hi.y - 5.f}, {x1, hi.y - 1.f}, color);
+    const auto [x0, x1] = scale.Edges(interval.first, interval.last);
+    draw->AddRectFilled({x0, scale.bottom - 5.f}, {x1, scale.bottom - 1.f}, color);
     if (hover && x0 <= mouse && mouse < x1) {
       if (interval.first == interval.last)
         ImGui::SetTooltip("#%s   %s   ·   Frame %zu", state.selected.c_str(), name, interval.first + 1);
@@ -2028,6 +2098,21 @@ void DrawTrackStrip(const DrivingTrackHistory& track, int frames)
         ImGui::SetTooltip("#%s   %s   ·   Frames %zu–%zu", state.selected.c_str(), name, interval.first + 1, interval.last + 1);
     }
   }
+}
+
+void DrawIncidentStrip(const DetectionIncident& incident, const TimelineFrameScale& scale)
+{
+  const auto [x0, x1] = scale.Edges(incident.First(), incident.Last());
+  const auto color = IM_COL32(255, 184, 91, 255);
+  const float bottom = scale.bottom - 1.f;
+  auto* draw = ImGui::GetWindowDrawList();
+  draw->AddRectFilled({x0, bottom - 4.f}, {x1, bottom}, color);
+  draw->AddLine({x0, bottom - 7.f}, {x0, bottom}, color, 2.f);
+  draw->AddLine({x1, bottom - 7.f}, {x1, bottom}, color, 2.f);
+  const float mouse = ImGui::GetIO().MousePos.x;
+  if (ImGui::IsItemHovered() && mouse >= x0 && mouse <= x1)
+    ImGui::SetTooltip("Selected incident · %s %s", incident.frames.size() == 1 ? "frame" : "frames",
+                      IncidentFrameLabel(incident).c_str());
 }
 
 void DrawPlaybackTransport()
@@ -2075,7 +2160,7 @@ void DrawPlaybackTransport()
       ImGui::EndCombo();
     }
   }
-  const auto* history = state.history.Find(!state.selected_case && InspectingSavedAnalysis() && state.replay.Complete()
+  const auto* history = state.history.Find(!state.selected_incident && InspectingSavedAnalysis() && state.replay.Complete()
                                              ? state.replay.Directory() : fs::path{},
                                            scene, state.selected);
   if (history) {
@@ -2101,11 +2186,13 @@ void DrawPlaybackTransport()
     label += time;
   }
   ImGui::SetNextItemWidth(-1.f);
-  if (ImGui::SliderInt("##DrivingTimeline", &position, 1, maximum, label.c_str(), ImGuiSliderFlags_AlwaysClamp)) {
-    SetPosition(static_cast<std::size_t>(position - 1));
-    state.playing = false;
+  if (ImGui::SliderInt("##DrivingTimeline", &position, 1, maximum, label.c_str(), ImGuiSliderFlags_AlwaysClamp))
+    StepSceneFrame(static_cast<std::size_t>(position - 1));
+  if (const auto scale = GetTimelineFrameScale(maximum)) {
+    if (history) DrawTrackStrip(*history, *scale);
+    if (state.selected_incident && state.playback_panel == PlaybackPanel::Review)
+      DrawIncidentStrip(state.detection_incidents->at(*state.selected_incident), *scale);
   }
-  if (history) DrawTrackStrip(*history, maximum);
 }
 
 void RefreshModels(const fs::path& datasets)

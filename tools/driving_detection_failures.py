@@ -16,6 +16,25 @@ else:
     from surround_metrics import match_centers
 
 
+def group_incidents(entries, positions):
+    """Group repeated errors for one object in consecutive frames of this scene."""
+    incidents = []
+    last_occurrence = {}
+    for index, entry in enumerate(entries):
+        position = positions[entry["frame_index"]]
+        object_id = entry["track_id"] if entry["kind"] == "false_positive" else entry["reference_id"]
+        key = entry["kind"], entry["class"], object_id
+        prior = last_occurrence.get(key)
+        if prior is not None and prior[0] + 1 == position:
+            case_indices = prior[1]
+        else:
+            case_indices = []
+            incidents.append({"case_indices": case_indices})
+        case_indices.append(index)
+        last_occurrence[key] = position, case_indices
+    return incidents
+
+
 def find_failures(manifest, reference_manifest, scene, run, radius=30.):
     frames, _ = recording_frames(manifest, scene)
     labels = reference_manifest.parent / "labels" / scene
@@ -80,7 +99,8 @@ def find_failures(manifest, reference_manifest, scene, run, radius=30.):
                 track_id = matches_by_frame.get(frames[neighbor][0], {}).get(reference_id)
                 if track_id is not None:
                     entry[key] = track_id
-    return {"scene": scene, "checked_frames": checked, "radius_m": radius, "cases": entries}
+    return {"scene": scene, "checked_frames": checked, "radius_m": radius, "cases": entries,
+            "incidents": group_incidents(entries, positions)}
 
 
 def main():
