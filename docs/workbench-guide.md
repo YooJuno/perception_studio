@@ -81,7 +81,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 선택한 분석이나 라벨 패널 버튼을 다시 누르면 패널이 닫힌다. 매핑·보정·평가에서도 하단 타임라인으로 같은 녹화의 프레임을 고르고, **Close tool**을 누르면 선택한 프레임의 카메라·LiDAR 화면이 열린다. 분할 화면에서 객체를 선택하면 목록이 열리고, **Scene tools → View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 
-**Checks** 오른쪽 패널의 **Failures**, **Labels**, **Compare**, **Road**에서 필요한 작업을 선택한다. 공식 3D 주석이 있는 녹화에서는 **Failures**가 먼저 표시된다.
+Scene 오른쪽 위의 **Checks**를 눌러 검수 패널을 열고 **Failures**, **Labels**, **Compare**, **Road**에서 필요한 작업을 선택한다. 공식 3D 주석이 있는 녹화에서는 **Failures**가 먼저 표시된다.
 
 Scene 왼쪽의 **Camera**나 **LiDAR** 탭을 누르면 도구가 펼쳐진다. 탭을 다시 누르거나 접기 화살표를 누르면 도구가 접힌다. 도구를 바꿔도 현재 프레임과 검수 패널을 유지한다. 카메라 선택 메뉴의 **All cameras**는 영상들을 타일로 표시한다. 타일을 눌러 한 영상을 연 뒤 **Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 확인한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
 

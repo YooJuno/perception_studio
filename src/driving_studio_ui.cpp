@@ -2179,7 +2179,7 @@ void DrawReviewPanel(const fs::path& datasets)
   if (reveal_findings) state.check_tab = CheckTab::Failures;
   if (std::exchange(state.reveal_road_review, false)) state.check_tab = CheckTab::Road;
   const auto& style = ImGui::GetStyle();
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {5.f, style.FramePadding.y});
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {4.f, style.FramePadding.y});
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {5.f, style.ItemSpacing.y});
   for (const auto& [tab, label] : {std::pair{CheckTab::Failures, "Failures"}, {CheckTab::Labels, "Labels"},
                                   {CheckTab::Compare, "Compare"}, {CheckTab::Road, "Road"}}) {
@@ -2270,9 +2270,21 @@ void DrawSceneTools(const fs::path& datasets)
   ImGui::EndPopup();
 }
 
+float SceneSidePanelWidth(float width)
+{
+  return std::clamp(width * .27f, 280.f, 390.f);
+}
+
+float SceneCanvasWidth(float width)
+{
+  return width - SceneSidePanelWidth(width) - ImGui::GetStyle().ItemSpacing.x;
+}
+
 void DrawPerceptionToolbar(const fs::path& datasets)
 {
   const auto& scene = *state.scene;
+  const auto origin = ImGui::GetCursorScreenPos();
+  const float row_width = ImGui::GetContentRegionAvail().x;
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(scene.title.c_str());
   ImGui::SetItemTooltip("%s · %s", scene.dataset.c_str(), scene.split.c_str());
@@ -2284,21 +2296,15 @@ void DrawPerceptionToolbar(const fs::path& datasets)
     if (ImGui::Button("Close tool")) state.playback_panel.reset();
   } else {
     state.sensors.DrawLayoutControls(FrameAt(state.cursor));
-    for (const auto& [panel, label] : {std::pair{PlaybackPanel::Analysis, "Analysis"},
-                                      {PlaybackPanel::Review, "Checks"}}) {
-      if (!scene.paired_frames && (panel == PlaybackPanel::Analysis || !scene.official_labels)) continue;
-      const bool active = panel == state.playback_panel;
-      SameLineIfFits(label);
+    if (scene.paired_frames) {
+      const bool active = state.playback_panel == PlaybackPanel::Analysis;
+      SameLineIfFits("Analysis");
       if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-      if (ImGui::Button(label)) {
+      if (ImGui::Button("Analysis")) {
         ClearDetectionCase();
         if (active) state.playback_panel.reset();
-        else {
-          if (panel == PlaybackPanel::Review) state.playing = false;
-          state.playback_panel = panel;
-        }
+        else state.playback_panel = PlaybackPanel::Analysis;
       }
-      if (panel == PlaybackPanel::Review) ImGui::SetItemTooltip("Inspect failures, labels, model comparisons and road observations.");
       if (active) ImGui::PopStyleColor();
     }
   }
@@ -2333,6 +2339,30 @@ void DrawPerceptionToolbar(const fs::path& datasets)
     SameLineIfFits("Installing model");
     ImGui::TextDisabled("Installing model…");
   }
+  if (ActiveSceneToolLabel() || (!scene.paired_frames && !scene.official_labels)) return;
+  const auto& style = ImGui::GetStyle();
+  const float right = origin.x + row_width;
+  const float button_width = ImGui::CalcTextSize("Checks").x + 2.f * style.FramePadding.x;
+  const float rightmost = std::max(origin.x, right - button_width);
+  const float panel_width = SceneSidePanelWidth(row_width);
+  const bool beside = SceneCanvasWidth(row_width) >= 730.f;
+  const float desired = beside ? right - panel_width : rightmost;
+  const float after = ImGui::GetItemRectMax().x + style.ItemSpacing.x;
+  const bool same_row = after <= rightmost;
+  if (same_row) ImGui::SameLine();
+  ImGui::SetCursorScreenPos({same_row ? std::max(desired, after) : desired, ImGui::GetCursorScreenPos().y});
+  const bool checking = state.playback_panel == PlaybackPanel::Review;
+  if (checking) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+  if (ImGui::Button("Checks")) {
+    ClearDetectionCase();
+    if (checking) state.playback_panel.reset();
+    else {
+      state.playing = false;
+      state.playback_panel = PlaybackPanel::Review;
+    }
+  }
+  if (checking) ImGui::PopStyleColor();
+  ImGui::SetItemTooltip("Open or close the checks panel for this recording.");
 }
 
 void PollAlpamayo()
@@ -2501,9 +2531,8 @@ void DrawPerceptionBody(const fs::path& datasets)
       default: break;
     }
   };
-  const float panel_width = std::clamp(area.x * .27f, 315.f, 390.f);
-  const float view_width = area.x - panel_width - ImGui::GetStyle().ItemSpacing.x;
-  if (view_width >= 800.f) {
+  const float view_width = SceneCanvasWidth(area.x);
+  if (view_width >= 730.f) {
     {
       const bool visible = ImGui::BeginChild("##PerceptionCanvas", {view_width, 0.f});
       EndChild end;
