@@ -1105,6 +1105,24 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   draw->PopClipRect();
 }
 
+void DrivingSensorView::UpdateGroundEstimate(const Eigen::Matrix4d& ego)
+{
+  if (ground_scan_ == scan_) return;
+  ground_scan_ = scan_;
+  ground_ = scan_ ? EstimateDrivingGround(*scan_, ego) : std::nullopt;
+}
+
+bool DrivingSensorView::PrepareLidarPlaybackFrame(const SessionFrame& frame, std::size_t index, double display_interval)
+{
+  if (!lidar_detector_ || !scan_ || layout_ == CameraLayout) return true;
+  const auto status = lidar_detector_->Status();
+  if (!status.configured || status.failed) return true;
+  UpdateGroundEstimate(EgoFromLidar(frame));
+  // Give the canvas time to show the just-completed result before changing scans.
+  if (DetectLidar(frame, index)) return ImGui::GetTime() - lidar_result_time_ >= display_interval;
+  return submitted_scan_ == scan_ && !lidar_detection_error_.empty();
+}
+
 const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& frame, std::size_t index)
 {
   if (!lidar_detector_ || !scan_ || !lidar_detector_->Status().ready) return nullptr;
@@ -1130,13 +1148,19 @@ const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& fra
       if (q.allFinite()) points->push_back({float(q.x()), float(q.y()), float(q.z()), p.intensity});
     }
     // Keep low-score candidates so class and confidence filters use the cached inference.
-    lidar_detector_->Submit(++detection_revision_, std::move(points), .10f, 0.f);
+    try {
+      lidar_detector_->Submit(++detection_revision_, std::move(points), .10f, 0.f);
+    } catch (const std::exception& error) {
+      lidar_detection_error_ = error.what();
+      return nullptr;
+    }
   }
   auto result = lidar_detector_->Poll();
   if (result && result->revision == detection_revision_) {
     lidar_detection_error_ = result->error;
     if (!result->error.empty()) return nullptr;
     raw_lidar_result_ = std::move(result);
+    lidar_result_time_ = ImGui::GetTime();
     lidar_result_.reset();
     if (lidar_tracking_.enabled) {
       if (!lidar_tracker_) lidar_tracker_ = std::make_unique<lidar_viewer::ObjectTracker>();
@@ -2104,7 +2128,7 @@ void DrivingSensorView::DrawLidarDetectionControls()
 {
   bool enabled = lidar_options_.enabled;
   if (ImGui::Checkbox("Model detection", &enabled)) RestartLidarDetector(enabled);
-  ImGui::SetItemTooltip("Run the selected model on the full current scan.");
+  ImGui::SetItemTooltip("Run on the full current scan. Playback waits for each LiDAR model result.");
   const auto model = std::find_if(SessionDetectorModels.begin(), SessionDetectorModels.end(), [&](const auto& item) {
     return item.id == lidar_options_.model;
   });
@@ -2302,10 +2326,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
   const bool visible = ImGui::BeginChild("##SceneSensorCanvas", {0.f, 0.f});
   struct EndChild { ~EndChild() { ImGui::EndChild(); } } end_canvas;
   if (!visible) return;
-  if (ground_scan_ != scan_) {
-    ground_scan_ = scan_;
-    ground_ = scan_ ? EstimateDrivingGround(*scan_, ego) : std::nullopt;
-  }
+  UpdateGroundEstimate(ego);
   const double ground = ground_.value_or(frame.detector_from_lidar ? ego(2, 3) - frame.detector_from_lidar->at(11) : 0.);
   const auto camera_pane = [&](float width, float height) {
     if (ImGui::BeginChild("##DrivingCamera", {width, height}, ImGuiChildFlags_Borders))

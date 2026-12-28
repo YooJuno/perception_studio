@@ -23,6 +23,7 @@
 #include <lidar_viewer/mapping_ui.hpp>
 #include <lidar_viewer/platform.hpp>
 #include <lidar_viewer/settings_io.hpp>
+#include <lidar_viewer/ui_icons.hpp>
 #include <algorithm>
 #include <cfloat>
 #include <chrono>
@@ -967,6 +968,8 @@ void UpdatePlayback(const fs::path& datasets)
   if (!live) state.sensors.Prefetch(FrameAt(next));
   const auto now = ImGui::GetTime();
   if (now < state.next_frame_time) return;
+  if (!state.sensors.PrepareLidarPlaybackFrame(FrameAt(state.cursor), state.scene->frames.at(state.cursor),
+                                               PlaybackInterval(state.cursor))) return;
   SetPosition(next, {}, true);
   if (next + 1 < state.scene->frames.size()) {
     state.next_frame_time = std::max(state.next_frame_time + PlaybackInterval(next), now);
@@ -2553,9 +2556,18 @@ void DrawPlaybackTransport()
 {
   const auto& scene = *state.scene;
   const bool can_play = !ActiveSceneToolLabel();
+  const float scale = ImGui::GetFontSize() / 16.f;
+  const auto play_button = [&](const char* label) {
+    const auto icon = state.playing ? lidar_viewer::UiIcon::Pause : lidar_viewer::UiIcon::Play;
+    ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+    const bool pressed = lidar_viewer::ActionButton("##ScenePlayPause", icon, label,
+                                                   {112.f * scale, ImGui::GetFrameHeight()}, scale);
+    ImGui::PopStyleColor();
+    return pressed;
+  };
   if (scene.frames.size() == 1) {
     if (can_play && CanRunLiveInference(scene) && state.analyze_on_play) {
-      if (PrimaryAction(state.playing ? "Pause" : "Infer frame")) TogglePlayback(true);
+      if (play_button(state.playing ? "Pause" : "Infer frame")) TogglePlayback(true);
       return;
     }
     ImGui::AlignTextToFramePadding();
@@ -2566,20 +2578,27 @@ void DrawPlaybackTransport()
   const bool keyboard = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
                         !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive();
   if (can_play) {
-    if (PrimaryAction(state.playing ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
+    if (play_button(state.playing ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
       TogglePlayback(available);
     ImGui::SetItemTooltip(available && state.analyze_on_play ? "Play the recorded sensors with fresh inference (Space)" :
                                                             "Play the recorded sensors (Space)");
     SameLineIfFits("Prev");
   }
   ImGui::BeginDisabled(state.cursor == 0);
-  if (ImGui::Button("Prev") || (state.cursor > 0 && keyboard && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) {
+  const auto step_button = [&](const char* id, lidar_viewer::UiIcon icon, const char* tip) {
+    const float size = ImGui::GetFrameHeight();
+    const bool pressed = lidar_viewer::ActionButton(id, icon, nullptr, {size, size}, scale);
+    ImGui::SetItemTooltip("%s", tip);
+    return pressed;
+  };
+  if (step_button("##ScenePrevious", lidar_viewer::UiIcon::Previous, "Previous frame (Left Arrow)") ||
+      (state.cursor > 0 && keyboard && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) {
     StepSceneFrame(state.cursor - 1);
   }
   ImGui::EndDisabled();
   SameLineIfFits("Next");
   ImGui::BeginDisabled(state.cursor + 1 >= scene.frames.size());
-  if (ImGui::Button("Next") ||
+  if (step_button("##SceneNext", lidar_viewer::UiIcon::Next, "Next frame (Right Arrow)") ||
       (state.cursor + 1 < scene.frames.size() && keyboard && ImGui::IsKeyPressed(ImGuiKey_RightArrow))) {
     StepSceneFrame(state.cursor + 1);
   }
@@ -2593,6 +2612,7 @@ void DrawPlaybackTransport()
       if (ImGui::Selectable("2x", state.rate == 2.f)) state.rate = 2.f;
       ImGui::EndCombo();
     }
+    ImGui::SetItemTooltip("Playback speed");
   }
   const auto* history = state.history.Find(!state.selected_incident && InspectingSavedAnalysis() && state.replay.Complete()
                                              ? state.replay.Directory() : fs::path{},

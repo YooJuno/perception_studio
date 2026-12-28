@@ -31,6 +31,7 @@ public:
   void ShowPedestrianProposal(const ReviewBox& box);
   bool HasSensorData() const { return texture_.handle || gallery_texture_.handle || scan_; }
   bool Loading() const { return request_.has_value(); }
+  bool PrepareLidarPlaybackFrame(const SessionFrame& frame, std::size_t index, double display_interval);
   std::string_view Channel() const { return shown_channel_; }
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
@@ -89,6 +90,7 @@ private:
                const RoadObservation* road, double ground);
   void RestartLidarDetector(bool enabled);
   void DrawLidarDetectionControls();
+  void UpdateGroundEstimate(const Eigen::Matrix4d& ego);
   const DrivingFrameResult* DetectLidar(const SessionFrame& frame, std::size_t index);
   enum class LidarTool { View, Ground, Objects };
   LidarTool lidar_tool_ = LidarTool::View;
@@ -127,6 +129,7 @@ private:
   std::string lidar_tracking_scene_;
   PreviewScan submitted_scan_;
   std::uint64_t detection_revision_{};
+  double lidar_result_time_{};
   Eigen::Matrix4d detector_from_scan_ = Eigen::Matrix4d::Identity();
   std::optional<lidar_viewer::DetectorResult> raw_lidar_result_;
   std::optional<DrivingFrameResult> lidar_result_;

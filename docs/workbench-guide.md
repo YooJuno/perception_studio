@@ -90,7 +90,7 @@ Scene 왼쪽의 **Camera**나 **LiDAR** 탭을 누르면 도구가 펼쳐진다.
 
 **Ground**에서 Fast grid, GSeg3D, Patchwork++, FugSeg, Grid, RANSAC, Patchwork, LineFit, TerraSeg Small 중 하나를 고른다. **Show**에서 지면 강조, 지면만, 장애물만을 적용하고 **Ground settings**에서 기준 높이와 알고리즘별 값을 조정한다. TerraSeg Small은 별도 모델과 지원 GPU가 필요하다.
 
-**Objects**에서 **Model detection**을 켜고 CenterPoint tiny·base·Sigma, AWML ShortRange, Autoware ShortRange v4.1 또는 TransFusion LiDAR를 고른다. 모델에 따라 가중치 설치가 필요하다. 녹색 박스는 현재 LiDAR 스캔의 추론 결과다. 클래스와 신뢰도 필터는 적용 후 별도 추론 없이 반영된다. **Tracking**에서 탐지 ID와 지나온 궤적을 표시한다. **Obstacle clusters**는 선택한 지면 분할로 분리된 장애물 점을 Euclidean 3D 또는 Projected XY로 묶는다. 거리와 높이 차이를 조정하고, 클러스터 색과 박스를 모델 결과 및 검수 박스와 함께 볼 수 있다.
+**Objects**에서 **Model detection**을 켜고 CenterPoint tiny·base·Sigma, AWML ShortRange, Autoware ShortRange v4.1 또는 TransFusion LiDAR를 고른다. 모델에 따라 가중치 설치가 필요하다. 녹색 박스는 현재 LiDAR 스캔의 추론 결과다. 재생 중에는 해당 스캔의 추론이 끝나면 다음 프레임으로 넘어간다. **Model settings**에서 클래스와 신뢰도 필터를 적용하거나 **Tracking**으로 탐지 ID와 지나온 궤적을 표시한다. **Obstacle clusters**는 선택한 지면 분할로 분리된 장애물 점을 Euclidean 3D 또는 Projected XY로 묶는다. **Cluster settings**에서 거리와 높이 차이를 조정하고 색과 박스 표시를 선택한다.
 
 | 공개 녹화 | 검증한 범위 |
 | --- | --- |
