@@ -44,6 +44,7 @@ public:
             const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false,
             DrivingLiveLidar* live = nullptr);
   void SetSensors(bool camera, bool lidar);
+  float PreferredDockedCanvasWidth() const;
   void DrawLayoutControls(const SessionFrame& frame);
   void DrawDetailControls();
   bool IsScene3D() const { return layout_ == SceneLayout; }
@@ -63,7 +64,7 @@ private:
   bool has_camera_{true}, has_lidar_{true};
   ToolTab tool_tab_ = ToolTab::Closed;
   bool camera_gallery_{};
-  std::optional<float> split_fraction_, context_fraction_;
+  std::optional<float> tools_fraction_, split_fraction_, stack_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
   DrivingCloudView cloud_view_;
   DrivingLidarImu imu_;

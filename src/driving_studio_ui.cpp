@@ -6,6 +6,7 @@
 #include "driving_calibration_ui.hpp"
 #include "driving_data_catalog.hpp"
 #include "driving_perception_results.hpp"
+#include "driving_pane_divider.hpp"
 #include "driving_sensor_view.hpp"
 #include "driving_live_lidar.hpp"
 #include "failure_review.hpp"
@@ -214,6 +215,7 @@ struct State {
   SensorFilter sensor_filter = SensorFilter::All;
   std::optional<Tab> open_tab;
   std::optional<PlaybackPanel> playback_panel;
+  std::optional<float> side_panel_fraction, bottom_panel_fraction;
   std::unique_ptr<lidar_viewer::MappingWorkspace> mapping;
   std::vector<FrameHandle> mapping_frames;
   std::vector<std::size_t> mapping_positions;
@@ -2195,6 +2197,11 @@ void DrawReviewPanel(const fs::path& datasets)
   }
   ImGui::PopStyleVar(2);
   ImGui::Separator();
+  const char* id = state.check_tab == CheckTab::Failures ? "##Failures" : state.check_tab == CheckTab::Labels ? "##Labels" :
+                   state.check_tab == CheckTab::Compare ? "##Comparisons" : "##Road";
+  const bool visible = ImGui::BeginChild(id, {0.f, 0.f});
+  struct EndChild { ~EndChild() { ImGui::EndChild(); } } end_checks;
+  if (!visible) return;
   switch (state.check_tab) {
     case CheckTab::Failures:
       DrawDetectionChecks(datasets);
@@ -2270,14 +2277,29 @@ void DrawSceneTools(const fs::path& datasets)
   ImGui::EndPopup();
 }
 
+constexpr float SceneSidePanelMinimum = 280.f;
+
+float SceneSideDividerWidth()
+{
+  return std::max(10.f, ImGui::GetStyle().ItemSpacing.x);
+}
+
+float SceneSidePanelMaximum(float width)
+{
+  return std::clamp(width - SceneSideDividerWidth() - state.sensors.PreferredDockedCanvasWidth(),
+                    SceneSidePanelMinimum, 450.f);
+}
+
 float SceneSidePanelWidth(float width)
 {
-  return std::clamp(width * .27f, 280.f, 390.f);
+  const float available = width - SceneSideDividerWidth();
+  return std::floor(std::clamp(available * state.side_panel_fraction.value_or(.24f), SceneSidePanelMinimum,
+                               SceneSidePanelMaximum(width)));
 }
 
 float SceneCanvasWidth(float width)
 {
-  return width - SceneSidePanelWidth(width) - ImGui::GetStyle().ItemSpacing.x;
+  return width - SceneSidePanelWidth(width) - SceneSideDividerWidth();
 }
 
 void DrawPerceptionToolbar(const fs::path& datasets)
@@ -2345,7 +2367,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
   const float button_width = ImGui::CalcTextSize("Checks").x + 2.f * style.FramePadding.x;
   const float rightmost = std::max(origin.x, right - button_width);
   const float panel_width = SceneSidePanelWidth(row_width);
-  const bool beside = SceneCanvasWidth(row_width) >= 730.f;
+  const bool beside = SceneCanvasWidth(row_width) >= state.sensors.PreferredDockedCanvasWidth();
   const float desired = beside ? right - panel_width : rightmost;
   const float after = ImGui::GetItemRectMax().x + style.ItemSpacing.x;
   const bool same_row = after <= rightmost;
@@ -2496,11 +2518,16 @@ void DrawEvaluation(const fs::path& datasets);
 
 void DrawPerceptionBody(const fs::path& datasets)
 {
+  struct EndChild { ~EndChild() { ImGui::EndChild(); } };
+  const auto draw_canvas = [&](ImVec2 size) {
+    const bool visible = ImGui::BeginChild("##PerceptionCanvas", size);
+    EndChild end;
+    if (visible) DrawPerceptionCanvas(datasets);
+  };
   if (!state.playback_panel) {
-    DrawPerceptionCanvas(datasets);
+    draw_canvas({0.f, 0.f});
     return;
   }
-  struct EndChild { ~EndChild() { ImGui::EndChild(); } };
   const auto area = ImGui::GetContentRegionAvail();
   if (ActiveSceneToolLabel()) {
     const bool beside = area.x >= 900.f;
@@ -2523,7 +2550,12 @@ void DrawPerceptionBody(const fs::path& datasets)
     }
     return;
   }
-  const auto draw_panel = [&] {
+  const auto draw_panel = [&](ImVec2 size) {
+    constexpr auto fixed_header = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
+    const auto flags = state.playback_panel == PlaybackPanel::Review ? fixed_header : ImGuiWindowFlags_None;
+    const bool visible = ImGui::BeginChild("##PerceptionTools", size, ImGuiChildFlags_Borders, flags);
+    EndChild end;
+    if (!visible) return;
     switch (*state.playback_panel) {
       case PlaybackPanel::Analysis: DrawAnalysisPanel(datasets); break;
       case PlaybackPanel::Review: DrawReviewPanel(datasets); break;
@@ -2531,24 +2563,26 @@ void DrawPerceptionBody(const fs::path& datasets)
       default: break;
     }
   };
+  const float divider = SceneSideDividerWidth();
   const float view_width = SceneCanvasWidth(area.x);
-  if (view_width >= 730.f) {
-    {
-      const bool visible = ImGui::BeginChild("##PerceptionCanvas", {view_width, 0.f});
-      EndChild end;
-      if (visible) DrawPerceptionCanvas(datasets);
-    }
-    ImGui::SameLine();
-    const bool visible = ImGui::BeginChild("##PerceptionTools", {0.f, 0.f}, ImGuiChildFlags_Borders);
-    EndChild end;
-    if (visible) draw_panel();
+  if (view_width >= state.sensors.PreferredDockedCanvasWidth()) {
+    draw_canvas({view_width, 0.f});
+    ImGui::SameLine(0.f, 0.f);
+    DrawPaneDivider("##SceneSideDivider", {divider, area.y}, PaneAxis::Width, SceneSidePanelWidth(area.x),
+                    area.x - divider, SceneSidePanelMinimum, SceneSidePanelMaximum(area.x), state.side_panel_fraction, true);
+    ImGui::SameLine(0.f, 0.f);
+    draw_panel({0.f, 0.f});
   } else {
-    {
-      const bool visible = ImGui::BeginChild("##PerceptionTools", {0.f, std::min(265.f, area.y * .43f)}, ImGuiChildFlags_Borders);
-      EndChild end;
-      if (visible) draw_panel();
-    }
-    DrawPerceptionCanvas(datasets);
+    constexpr float handle = 8.f;
+    const float available = std::max(2.f, area.y - handle - 2.f * ImGui::GetStyle().ItemSpacing.y);
+    const float maximum = std::min(340.f, available * .58f);
+    const float minimum = std::min(112.f, maximum);
+    const float panel_height = std::floor(std::clamp(available * state.bottom_panel_fraction.value_or(.25f),
+                                                     minimum, maximum));
+    draw_canvas({0.f, std::max(1.f, available - panel_height)});
+    DrawPaneDivider("##SceneBottomDivider", {area.x, handle}, PaneAxis::Height, panel_height, available,
+                    minimum, maximum, state.bottom_panel_fraction, true);
+    draw_panel({0.f, 0.f});
   }
 }
 
@@ -2663,7 +2697,7 @@ void DrawIncidentStrip(const DetectionIncident& incident, const TimelineFrameSca
                       IncidentFrameLabel(incident).c_str());
 }
 
-void DrawPlaybackTransport()
+void DrawPlaybackTransport(bool inline_timeline)
 {
   const auto& scene = *state.scene;
   const bool can_play = !ActiveSceneToolLabel();
@@ -2671,8 +2705,9 @@ void DrawPlaybackTransport()
   const auto play_button = [&](const char* label) {
     const auto icon = state.playing ? lidar_viewer::UiIcon::Pause : lidar_viewer::UiIcon::Play;
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+    const float width = std::max(76.f * scale, ImGui::CalcTextSize(label).x + 32.f * scale);
     const bool pressed = lidar_viewer::ActionButton("##ScenePlayPause", icon, label,
-                                                   {112.f * scale, ImGui::GetFrameHeight()}, scale);
+                                                   {width, ImGui::GetFrameHeight()}, scale);
     ImGui::PopStyleColor();
     return pressed;
   };
@@ -2716,7 +2751,7 @@ void DrawPlaybackTransport()
   ImGui::EndDisabled();
   if (can_play) {
     SameLineIfFits("Playback speed");
-    ImGui::SetNextItemWidth(70.f);
+    ImGui::SetNextItemWidth(69.f * scale);
     if (ImGui::BeginCombo("##PlaybackRate", state.rate == .5f ? "0.5x" : state.rate == 1.f ? "1x" : "2x")) {
       if (ImGui::Selectable("0.5x", state.rate == .5f)) state.rate = .5f;
       if (ImGui::Selectable("1x", state.rate == 1.f)) state.rate = 1.f;
@@ -2750,6 +2785,7 @@ void DrawPlaybackTransport()
     std::snprintf(time, sizeof(time), " · %.2f s", double(*current.timestamp_ns - *start.timestamp_ns) * 1.e-9);
     label += time;
   }
+  if (inline_timeline && !history) ImGui::SameLine();
   ImGui::SetNextItemWidth(-1.f);
   if (ImGui::SliderInt("##DrivingTimeline", &position, 1, maximum, label.c_str(), ImGuiSliderFlags_AlwaysClamp))
     StepSceneFrame(static_cast<std::size_t>(position - 1));
@@ -3531,6 +3567,10 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     }
   } catch (const std::exception& problem) { state.error = problem.what(); }
   if (BeginWorkspacePage("Driving perception")) {
+    const float scale = ImGui::GetFontSize() / 16.f;
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {7.f * scale, 4.f * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {8.f * scale, 6.f * scale});
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {10.f * scale, 8.f * scale});
     if (!state.error.empty()) ImGui::TextWrapped("%s", state.error.c_str());
     if (ImGui::BeginTabBar("##DrivingWorkflow", ImGuiTabBarFlags_DrawSelectedOverline)) {
       const auto tab = std::exchange(state.open_tab, {});
@@ -3561,8 +3601,10 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
             UpdatePlayback(datasets);
             DrawPerceptionToolbar(datasets);
             const auto& style = ImGui::GetStyle();
-            const float transport_rows = state.scene->frames.size() == 1 ? 1.f :
-                                         !ActiveSceneToolLabel() && ImGui::GetContentRegionAvail().x < 300.f ? 3.f : 2.f;
+            const float width = ImGui::GetContentRegionAvail().x;
+            const bool inline_timeline = state.selected.empty() && width >= 32.f * ImGui::GetFontSize();
+            const float transport_rows = state.scene->frames.size() == 1 || inline_timeline ? 1.f :
+                                         !ActiveSceneToolLabel() && width < 300.f ? 3.f : 2.f;
             const float transport_height = transport_rows * ImGui::GetFrameHeightWithSpacing() + style.WindowPadding.y * 2.f;
             struct EndChild { ~EndChild() { ImGui::EndChild(); } };
             const auto* tool = ActiveSceneToolLabel();
@@ -3575,7 +3617,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
             {
               const bool visible = ImGui::BeginChild("##PlaybackTransport", {0.f, transport_height}, ImGuiChildFlags_Borders);
               EndChild end;
-              if (visible) DrawPlaybackTransport();
+              if (visible) DrawPlaybackTransport(inline_timeline);
             }
           } else DrawSceneStart(datasets);
         } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
@@ -3589,6 +3631,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       }
       ImGui::EndTabBar();
     }
+    ImGui::PopStyleVar(3);
     EndWorkspacePage();
   } else state.playing = false;
 }
