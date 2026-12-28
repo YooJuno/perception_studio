@@ -7,6 +7,7 @@
 #include "lidar_viewer/obstacle_height.hpp"
 #include "lidar_viewer/panorama.hpp"
 #include "lidar_viewer/roi_export.hpp"
+#include "lidar_viewer/roi_editor.hpp"
 #include "lidar_viewer/terraseg.hpp"
 
 #include <future>
@@ -28,10 +29,9 @@ public:
   void DrawClusterControls();
   bool DrawInspectButton();
   void DrawPointReadout() const;
-  bool DrawCropButton(bool ready);
+  void DrawRoiControls(const SessionFrame& frame, std::size_t index, const PreviewScan& scan,
+                       const std::filesystem::path& export_root, bool live);
   void UpdateAnalysis(double ground);
-  void DrawCropControls(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
-                        const PreviewScan& scan, const std::filesystem::path& export_root);
   void UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego);
   void SetCameraColors(std::optional<CameraRgb> colors) { camera_colors_ = std::move(colors); }
   bool UsesCameraRgb() const { return color_mode_ == CameraColor; }
@@ -68,20 +68,28 @@ private:
   void PollAnalysis();
   void InvalidateAnalysis();
   bool Contains(const Eigen::Vector3d& point) const;
-  lidar_viewer::RoiSettings CropRegions() const;
+  bool Cropped() const { return roi_mask_ && roi_.enabled; }
+  void RefreshRoi();
+  void DrawRoiTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVec2 high, float factor);
+  void DrawRoi3D(ImDrawList& draw, const DrivingPerspective& view) const;
+  std::optional<std::pair<Eigen::Vector3d, double>> RoiFocus() const;
   ImU32 PointColor(const Sample& sample) const;
   void MarkPoint(ImDrawList& draw, const Sample& sample, ImVec2 pixel, bool picking,
                  double depth, double& nearest, double& front, std::optional<std::size_t>& candidate) const;
-  void SaveCrop(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
-                const std::filesystem::path& parent);
+  void SaveRoi(const SessionFrame& frame, std::size_t index, const std::filesystem::path& parent, bool live);
 
   DrivingOrbit orbit_;
   lidar_viewer::PanoramaView panorama_;
   bool panoramic_{};
-  bool spatial_{}, selecting_{}, cropped_{}, samples_dirty_{true};
-  std::optional<Eigen::Vector2d> drag_start_;
-  Eigen::Vector2d crop_low_, crop_high_;
-  float floor_{-2.f}, ceiling_{4.f};
+  bool spatial_{}, samples_dirty_{true};
+  enum class RoiTool { None, Draw, Move };
+  RoiTool roi_tool_ = RoiTool::None;
+  lidar_viewer::RoiSettings roi_{true, true, {}};
+  lidar_viewer::RoiHistory roi_history_;
+  std::optional<lidar_viewer::PreparedRoi> roi_mask_;
+  std::size_t selected_roi_{};
+  std::optional<Vec3> roi_drag_;
+  std::optional<lidar_viewer::RoiSettings> roi_before_edit_;
   float point_size_{1.5f}, height_min_{-1.f}, height_max_{4.f};
   int color_mode_ = Uniform;
   bool matched_only_{};
@@ -104,6 +112,7 @@ private:
   std::optional<CameraRgb> camera_colors_;
   PreviewScan source_;
   Eigen::Matrix4d ego_ = Eigen::Matrix4d::Identity();
+  Eigen::Matrix4d lidar_from_display_ = Eigen::Matrix4d::Identity();
   std::vector<Sample> samples_;
   std::future<lidar_viewer::RoiExportResult> export_;
   std::filesystem::path exported_path_;

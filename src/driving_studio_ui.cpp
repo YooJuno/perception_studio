@@ -7,6 +7,7 @@
 #include "driving_data_catalog.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_sensor_view.hpp"
+#include "driving_live_lidar.hpp"
 #include "failure_review.hpp"
 #include "driving_road_review.hpp"
 #include "driving_dashcam.hpp"
@@ -156,6 +157,9 @@ struct State {
   DrivingTrackReader history;
   DrivingRoadReview road;
   DrivingSensorView sensors, calibration_preview;
+  DrivingSensorView live_sensors;
+  DrivingLiveLidar lidar_input;
+  bool live_canvas_open{}, open_live_without_recording{};
   std::optional<std::tuple<fs::path, std::string, std::string>> calibration_preview_key;
   lidar_viewer::FileDialog picker;
   std::unique_ptr<lidar_viewer::DetectorSetup> model_setup;
@@ -395,6 +399,8 @@ DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::o
 
 void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size_t position = 0)
 {
+  if (state.lidar_input.Connected()) state.lidar_input.Disconnect();
+  state.open_live_without_recording = false;
   StopLiveInference();
   ClearDetectionChecks();
   state.live_scene_manifest.clear();
@@ -434,6 +440,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.error = std::move(error);
   state.sensors.Reset();
   state.sensors.SetSensors(scene.images != 0, scene.scans != 0);
+  state.sensors.UseImuRecording(scene.recording->manifest);
   state.sensors.SetRoadMap(state.scene->road_map);
   auto next = std::min(position, scene.frames.size() - 1);
   const auto playable = [](const SessionFrame& frame) {
@@ -698,6 +705,8 @@ void DrawSceneStart(const fs::path& datasets)
   ImGui::EndDisabled();
   SameLineIfFits("Public datasets");
   DrawPublicDatasets(datasets);
+  SameLineIfFits("Live LiDAR");
+  if (ImGui::Button("Live LiDAR")) state.open_live_without_recording = true;
   DrawRecordingDownload();
 }
 
@@ -2345,7 +2354,7 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
                      datasets.empty() ? fs::path{} : datasets.parent_path() / "point-cloud-crops",
                      road_review ? state.road.Layer() : nullptr,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
-                     state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only);
+                     state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only, &state.lidar_input);
   if (const auto pick = state.sensors.TakeRoadPick()) {
     state.playing = false;
     ClearDetectionCase();
@@ -3423,8 +3432,27 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       const auto flags = [&](Tab item) { return tab == item ? ImGuiTabItemFlags_SetSelected : ImGuiTabItemFlags_None; };
       if (ImGui::BeginTabItem("Scene", nullptr, flags(Tab::Scene))) {
         try {
-          if (!state.scene) OpenInitialScene(datasets);
-          if (state.scene) {
+          if (!state.scene && !state.open_live_without_recording) OpenInitialScene(datasets);
+          const bool connected = state.lidar_input.Connected();
+          const bool live = connected || (!state.scene && state.open_live_without_recording);
+          if (live && !state.live_canvas_open) {
+            state.playing = false;
+            StopLiveInference();
+            state.live_sensors.BeginLive();
+          } else if (!live && state.live_canvas_open) state.live_sensors.Reset();
+          state.live_canvas_open = live;
+          if (live) {
+            ImGui::AlignTextToFramePadding();
+            ImGui::TextUnformatted("Live LiDAR");
+            if (!connected) {
+              ImGui::SameLine();
+              if (ImGui::SmallButton("Choose recording")) state.open_live_without_recording = false;
+            }
+            const bool visible = ImGui::BeginChild("##LiveSceneSource", {0.f, 0.f});
+            if (visible) state.live_sensors.DrawLive(state.lidar_input, datasets.empty() ? fs::path{} :
+                                                    datasets.parent_path() / "point-cloud-crops");
+            ImGui::EndChild();
+          } else if (state.scene) {
             UpdatePlayback(datasets);
             DrawPerceptionToolbar(datasets);
             const auto& style = ImGui::GetStyle();
@@ -3466,6 +3494,9 @@ void ReleaseDrivingStudio()
   ReleaseDashcam();
   state.road.Reset();
   state.sensors.Reset();
+  state.lidar_input.Disconnect();
+  state.live_sensors.Reset();
+  state.live_canvas_open = state.open_live_without_recording = false;
   state.calibration_preview.Reset();
   state.sensors.SetRoadMap({});
   state.playing = false;

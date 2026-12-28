@@ -64,9 +64,10 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 | 작업 | 열기 |
 | --- | --- |
 | 영상 처리, 영상 위 LiDAR 점과 모델 박스 표시 | **왼쪽 Camera 탭** |
-| 점군 색상·크기, 점 좌표 확인, Crop | **왼쪽 LiDAR → View** |
+| 점군 색상·크기, 점 좌표 확인, 다중 ROI, IMU 레벨링 | **왼쪽 LiDAR → View** |
 | 지면 분할, 지면·장애물 표시, 장애물 높이 필터 | **왼쪽 LiDAR → Ground** |
 | LiDAR 모델 검출과 추적, 장애물 클러스터 | **왼쪽 LiDAR → Objects** |
+| Ethernet LiDAR, ROS 2 연결, 표시 일시정지와 원본 기록 | **왼쪽 Live** |
 | 모델 선택, 객체·도로 분석, 재생 시 자동 분석 | **Analysis** |
 | 공식 3D 주석, 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Labels & checks** |
 | 도로 오버레이, 센서 세부 정보 | **Scene tools → View options** |
@@ -84,7 +85,13 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 Scene 왼쪽의 **Camera**나 **LiDAR** 탭을 누르면 도구가 펼쳐진다. 탭을 다시 누르거나 접기 화살표를 누르면 도구가 접힌다. 도구를 바꿔도 현재 프레임과 검수 패널을 유지한다. 카메라 선택 메뉴의 **All cameras**는 영상들을 타일로 표시한다. 타일을 눌러 한 영상을 연 뒤 **Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 확인한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
 
-왼쪽 **LiDAR → View**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 고른다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. **Crop**을 누르고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. 점군 위의 **3D**로 전환해 같은 영역을 회전하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
+왼쪽 **LiDAR → View → Display**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 고른다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다.
+
+**LiDAR → View → ROI**에서 **Draw box**를 눌러 2D 점군에 영역을 드래그한다. 같은 방법으로 박스를 추가하고 목록에서 편집할 박스를 고른다. **Move in 2D**로 박스를 이동하고 **Box settings**에서 이름, 중심, 크기, 회전, 색과 포함·숨김 방식을 정한다. **Export ROI points**는 해당 프레임의 원본 센서 좌표 XYZI를 PCD와 NPY로 저장하고, JSON에 ROI 이름을 기록한다. 좌표와 점 선택은 시점이나 IMU 레벨링을 바꿔도 유지된다.
+
+**LiDAR → View → IMU leveling**에서 **IMU auto level**을 켜면 3D와 파노라마의 점군을 중력 방향으로 정렬한다. Boreas LiDAR+IMU처럼 `session-imu.json`과 준비된 IMU를 포함한 녹화는 현재 스캔 시각 이전 또는 같은 시각의 IMU 추정만 사용하며 50 ms 이내 샘플과 장착 회전을 확인한다. ROS 2 입력에서는 연결된 IMU 토픽을 받는다. TF 장착 보정이 없는 입력은 **IMU mount**에서 해당 센서 쌍의 회전을 적용할 수 있다.
+
+**Live**에서 센서 종류와 UDP 포트를 고른 뒤 **Connect**를 누른다. ROS 2 지원 빌드에서는 점군과 IMU 토픽으로 연결할 수 있다. **Freeze display**로 화면의 스캔을 고정하면서 수신을 계속하고, **Record raw data**로 원본 패킷이나 ROS 메시지를 저장한다. **Disconnect**를 누르면 열어 두었던 녹화의 프레임과 ROI가 다시 표시된다.
 
 **3D** 점군은 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며 휠로 확대한다. **Panorama**는 점군을 방위각·고도각에 따라 펼친다. **Single**은 센서의 관측 범위를 한 화면에, **Four views**는 전·후·좌·우를 나누어 표시한다. **Inspect**를 켜고 점을 클릭하면 원본 LiDAR 좌표와 반사 강도가 왼쪽에 표시된다.
 

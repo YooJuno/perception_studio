@@ -8,6 +8,7 @@
 #include "driving_alignment_landmarks.hpp"
 #include "driving_cloud_view.hpp"
 #include "driving_camera_tools.hpp"
+#include "driving_lidar_imu.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_road_map.hpp"
 #include "driving_scene_view.hpp"
@@ -17,6 +18,7 @@
 
 namespace perception {
 struct RoadObservation;
+class DrivingLiveLidar;
 class DrivingSensorView {
 public:
   void Select(const SessionFrame& frame, std::string_view preferred = {});
@@ -24,6 +26,9 @@ public:
   void Reset();
   void Poll();
   void SetRoadMap(const std::filesystem::path& file);
+  void UseImuRecording(const std::filesystem::path& manifest) { imu_.UseRecording(manifest); }
+  void BeginLive();
+  void DrawLive(DrivingLiveLidar& live, const std::filesystem::path& export_root);
   void FocusReference(std::string_view id = {});
   void FocusDetectionCase(DetectionCaseFocus focus);
   void ClearDetectionFocus() { detection_focus_.reset(); }
@@ -36,7 +41,8 @@ public:
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const std::filesystem::path& export_root, const RoadObservation* road = nullptr,
-            const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false);
+            const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false,
+            DrivingLiveLidar* live = nullptr);
   void SetSensors(bool camera, bool lidar);
   void DrawLayoutControls(const SessionFrame& frame);
   void DrawDetailControls();
@@ -49,7 +55,7 @@ public:
 
 private:
   enum Layout { SplitLayout, CameraLayout, LidarLayout, SceneLayout };
-  enum class ToolTab { Closed, Camera, LiDAR };
+  enum class ToolTab { Closed, Camera, LiDAR, Live };
   bool GalleryVisible() const { return camera_gallery_ && layout_ != LidarLayout; }
   bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && layout_ != CameraLayout; }
   std::size_t road_pick_{};
@@ -60,6 +66,11 @@ private:
   std::optional<float> split_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
   DrivingCloudView cloud_view_;
+  DrivingLidarImu imu_;
+  SessionFrame live_frame_;
+  std::size_t live_sequence_{};
+  bool live_connected_{};
+  bool roi_tools_open_{};
   DrivingCameraTools camera_tools_;
   const SessionFrame* previous_frame_{};
   bool details_{}, keep_object_list_{};
@@ -76,11 +87,10 @@ private:
                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
                   const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
   void DrawCameraGallery(const SessionFrame& frame);
-  void DrawSensorTools(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
-                       const std::filesystem::path& export_root, bool sensors_only);
+  void DrawSensorTools(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root,
+                       bool sensors_only, DrivingLiveLidar* live);
   void DrawCameraToolSidebar(const SessionFrame& frame);
-  void DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
-                            const std::filesystem::path& export_root);
+  void DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root);
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
   void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                               const SessionCamera* source_camera, const ImagePlacement& placement);
@@ -121,6 +131,9 @@ private:
   PreviewScan scan_;
   PreviewScan ground_scan_;
   std::optional<double> ground_;
+  PreviewScan leveled_scan_;
+  Eigen::Matrix4d leveled_ego_ = Eigen::Matrix4d::Identity();
+  std::optional<double> leveled_ground_;
   std::unique_ptr<lidar_viewer::LearnedDetector> lidar_detector_;
   std::unique_ptr<lidar_viewer::DetectorSetup> lidar_setup_;
   lidar_viewer::algorithms::DetectionParams lidar_options_{false, "tiny", .35f};
