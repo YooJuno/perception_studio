@@ -2009,8 +2009,6 @@ void DrivingSensorView::DrawLayoutControls(const SessionFrame& frame)
     const auto padding = ImGui::GetStyle().FramePadding.x * 2.f;
     const auto arrow = ImGui::GetFrameHeight();
     const auto width = ImGui::CalcTextSize("Camera + LiDAR").x + padding + arrow + 4.f;
-    const auto remaining = ImGui::GetContentRegionAvail().x - (ImGui::GetItemRectMax().x - ImGui::GetItemRectMin().x);
-    if (remaining >= width + ImGui::GetStyle().ItemSpacing.x) ImGui::SameLine();
     ImGui::SetNextItemWidth(std::min(width, ImGui::GetContentRegionAvail().x));
     if (ImGui::Combo("##PanelLayout", &layout_, "Camera + LiDAR\0Camera only\0LiDAR only\0Scene 3D\0") &&
         (gallery != GalleryVisible() || rgb != CameraColorsVisible())) Select(frame);

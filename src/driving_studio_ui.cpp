@@ -2248,8 +2248,6 @@ void StartAlpamayo(const fs::path& datasets);
 void DrawSceneTools(const fs::path& datasets)
 {
   const auto& scene = *state.scene;
-  if (!scene.paired_frames && !scene.scans) return;
-  SameLineIfFits("Scene tools");
   if (ImGui::Button("Scene tools")) ImGui::OpenPopup("##SceneTools");
   const ImVec2 anchor{ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 3.f};
   ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing);
@@ -2307,20 +2305,18 @@ void DrawPerceptionToolbar(const fs::path& datasets)
   const auto& scene = *state.scene;
   const auto origin = ImGui::GetCursorScreenPos();
   const float row_width = ImGui::GetContentRegionAvail().x;
-  ImGui::AlignTextToFramePadding();
-  ImGui::TextUnformatted(scene.title.c_str());
-  ImGui::SetItemTooltip("%s · %s", scene.dataset.c_str(), scene.split.c_str());
+  const auto has_item = [&] { return ImGui::GetCursorScreenPos().y > origin.y; };
+  const auto next = [&](const char* label) { if (has_item()) SameLineIfFits(label); };
   if (const auto* tool = ActiveSceneToolLabel()) {
-    SameLineIfFits(tool);
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", tool);
-    SameLineIfFits("Close tool");
+    next("Close tool");
     if (ImGui::Button("Close tool")) state.playback_panel.reset();
   } else {
     state.sensors.DrawLayoutControls(FrameAt(state.cursor));
     if (scene.paired_frames) {
       const bool active = state.playback_panel == PlaybackPanel::Analysis;
-      SameLineIfFits("Analysis");
+      next("Analysis");
       if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
       if (ImGui::Button("Analysis")) {
         ClearDetectionCase();
@@ -2330,18 +2326,21 @@ void DrawPerceptionToolbar(const fs::path& datasets)
       if (active) ImGui::PopStyleColor();
     }
   }
-  DrawSceneTools(datasets);
+  if (scene.paired_frames || scene.scans) {
+    next("Scene tools");
+    DrawSceneTools(datasets);
+  }
   if (state.alpamayo.Running() && !state.alpamayo.Stopping()) {
-    SameLineIfFits("Planning with Alpamayo…");
+    next("Planning with Alpamayo…");
     ImGui::TextDisabled("Planning with Alpamayo…");
   }
   if (state.playback_panel == PlaybackPanel::Review && state.checked_result) {
     const char* status = state.sensor_fault_case ? "Sensor fault comparison" :
                          state.sweep_baseline ? "Pedestrian comparison" : state.checking_live ? "Checked live result" : "Checked saved result";
-    SameLineIfFits(status);
+    next(status);
     ImGui::TextDisabled("%s", status);
   } else if (InspectingSavedAnalysis() && state.replay.Count() && !(state.live_active && state.live_result)) {
-    SameLineIfFits("Saved analysis");
+    next("Saved analysis");
     ImGui::TextDisabled("Saved analysis");
   } else if (state.live_active) {
     const char* status = state.live.Running() ? "Running inference…" : "Live inference stopped";
@@ -2349,16 +2348,16 @@ void DrawPerceptionToolbar(const fs::path& datasets)
       status = !state.live_result->camera_views_skipped ? "Live inference" :
                state.live_result->camera_views ? "Live inference · camera skipped" : "Live inference · LiDAR only";
     }
-    SameLineIfFits(status);
+    next(status);
     ImGui::TextDisabled("%s", status);
     if (state.live_result) ImGui::SetItemTooltip("Fresh inference · %zu camera views used · %zu skipped · %.0f ms",
                                                state.live_result->camera_views, state.live_result->camera_views_skipped,
                                                state.live_result->processing_ms);
   } else if (state.replay.Running()) {
-    SameLineIfFits("Analyzing 0000 / 0000");
+    next("Analyzing 0000 / 0000");
     ImGui::TextDisabled("Analyzing %zu / %zu", state.replay.Count(), scene.frames.size());
   } else if (SettingUpModel()) {
-    SameLineIfFits("Installing model");
+    next("Installing model");
     ImGui::TextDisabled("Installing model…");
   }
   if (ActiveSceneToolLabel() || (!scene.paired_frames && !scene.official_labels)) return;
@@ -2369,8 +2368,8 @@ void DrawPerceptionToolbar(const fs::path& datasets)
   const float panel_width = SceneSidePanelWidth(row_width);
   const bool beside = SceneCanvasWidth(row_width) >= state.sensors.PreferredDockedCanvasWidth();
   const float desired = beside ? right - panel_width : rightmost;
-  const float after = ImGui::GetItemRectMax().x + style.ItemSpacing.x;
-  const bool same_row = after <= rightmost;
+  const float after = has_item() ? ImGui::GetItemRectMax().x + style.ItemSpacing.x : origin.x;
+  const bool same_row = has_item() && after <= rightmost;
   if (same_row) ImGui::SameLine();
   ImGui::SetCursorScreenPos({same_row ? std::max(desired, after) : desired, ImGui::GetCursorScreenPos().y});
   const bool checking = state.playback_panel == PlaybackPanel::Review;
