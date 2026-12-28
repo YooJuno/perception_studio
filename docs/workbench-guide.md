@@ -63,8 +63,8 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 | 작업 | 열기 |
 | --- | --- |
-| 영상 처리 | **Camera tools** |
-| 점군 색상·크기·지면 구분, 점 좌표 확인, LiDAR 검출, Crop | **LiDAR 패널의 View / Inspect / Crop / Detect** |
+| 영상 처리, 영상 위 LiDAR 점과 모델 박스 표시 | **왼쪽 Camera 탭** |
+| 점군 색상·크기·지면 구분, 점 좌표 확인, LiDAR 검출, Crop | **왼쪽 LiDAR 탭** |
 | 모델 선택, 객체·도로 분석, 재생 시 자동 분석 | **Analysis** |
 | 공식 3D 주석, 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Labels & checks** |
 | 도로 오버레이, 센서 세부 정보 | **Scene tools → View options** |
@@ -78,11 +78,11 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 선택한 분석이나 라벨 패널 버튼을 다시 누르면 패널이 닫힌다. 매핑·보정·평가에서도 하단 타임라인으로 같은 녹화의 프레임을 고르고, **Close tool**을 누르면 선택한 프레임의 카메라·LiDAR 화면이 열린다. 분할 화면에서 객체를 선택하면 목록이 열리고, **Scene tools → View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 
-카메라 선택 메뉴의 **All cameras**에서 현재 프레임에 저장된 영상들을 한꺼번에 본다. 영상 비율과 패널 크기에 따라 타일이 배치된다. 타일을 클릭하면 해당 카메라 영상이 열린다. **Camera tools → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 검수한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
+Scene 왼쪽의 **Camera**나 **LiDAR** 탭을 누르면 도구가 펼쳐진다. 탭을 다시 누르거나 접기 화살표를 누르면 도구가 접힌다. 도구를 바꿔도 현재 프레임과 검수 패널을 유지한다. 카메라 선택 메뉴의 **All cameras**는 영상들을 타일로 표시한다. 타일을 눌러 한 영상을 연 뒤 **Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 확인한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
 
-LiDAR 패널의 **View → Color by**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 선택한다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. **Crop**을 누르고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. **3D**에서 같은 영역을 회전해 검수하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
+왼쪽 **LiDAR → Display → Color by**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 고른다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. 왼쪽 **Crop**을 누르고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. 점군 위의 **3D**로 전환해 같은 영역을 회전하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
 
-**3D** 점군은 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며 휠로 확대한다. **View → Ground**에서 Fast grid로 지면을 강조하거나 지면과 지면 위 점을 따로 본다. **Inspect**를 켜고 점을 클릭하면 원본 LiDAR 좌표와 반사 강도가 표시된다. **Detect**는 현재 스캔을 CenterPoint Tiny로 처리해 녹색 박스를 겹쳐 그린다. 검수 중에는 기존 비교 박스와 함께 볼 수 있다. 보정된 녹화에서는 검출기 좌표 변환을 사용한다.
+**3D** 점군은 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며 휠로 확대한다. **LiDAR → Display → Ground**에서 Fast grid로 지면을 강조하거나 지면과 지면 위 점을 따로 본다. **Inspect**를 켜고 점을 클릭하면 왼쪽에 원본 LiDAR 좌표와 반사 강도가 표시된다. **Detect**는 현재 스캔을 CenterPoint Tiny로 처리해 녹색 박스를 겹쳐 그린다. 검수 중에는 기존 비교 박스와 함께 볼 수 있다. 보정된 녹화에서는 검출기 좌표 변환을 사용한다.
 
 | 공개 녹화 | 검증한 범위 |
 | --- | --- |
@@ -93,7 +93,7 @@ LiDAR 패널의 **View → Color by**에서 단색, 반사 강도, 높이 또는
 | Boreas Objects | Toronto 주행 120프레임, 공식 주석 95프레임, 검출기 장착 높이 1.9m |
 
 1. **Scene tools → Calibration**에서 카메라별 원본 TF와 촬영 시각을 확인한다. 장착 회전·이동, 촬영 시각 오프셋, `fx·fy·cx·cy`를 조정할 수 있다. 원본 렌즈 영상은 **Intrinsics and lens distortion**에서 Brown–Conrady 핀홀 또는 등거리 어안 모델을 선택해 보정한다. 이미 보정된 공개 영상에는 **Already rectified**를 사용한다. 저장한 프로필을 선택하면 오른쪽 점 투영과 객체 융합이 같은 보정값을 사용한다. **Show source calibration**으로 같은 프레임의 원본 투영을 확인하고, 필요할 때 프로필을 해당 녹화의 기본값으로 지정한다.
-2. **Scene → Play**로 카메라와 LiDAR를 시간순으로 재생한다. **LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 지도, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다.
+2. **Scene → Play**로 카메라와 LiDAR를 시간순으로 재생한다. 왼쪽 **Camera → Overlays → LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 지도, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다.
 3. **Scene tools → Evaluation → Run model comparison**으로 CenterPoint 단독, YOLOX-s·NanoDet 카메라 융합, 카메라 프러스텀 보완을 비교한다. AV2와 nuScenes에서는 **Include TransFusion**을 선택할 수 있다. 15m·30m·50m 범위에서 같은 클래스와 수평 중심 거리 2m 이내로 공식 박스와 연결한다. 오류 타임라인을 눌러 두 모델의 박스를 한 영상과 탑뷰에 겹치고, 추적 ID 변화와 위치 불확실성을 확인한다.
 4. **Scene tools → Evaluation → Driving events**에서 완료한 분석의 보행자·자전거 접근과 횡단, 전방 차량과의 거리 감소 후보를 찾아 검수 프레임으로 이동한다.
 

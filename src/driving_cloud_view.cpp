@@ -71,14 +71,13 @@ lidar_viewer::RoiCoordinateFrame CropCoordinates(const Eigen::Matrix4d& ego)
 void DrivingCloudView::Reset()
 {
   orbit_.Reset();
-  cropped_ = selecting_ = false;
-  drag_start_.reset();
+  EndPointerTools();
+  cropped_ = false;
   source_.reset();
   camera_colors_.reset();
   intensity_range_.reset();
   samples_.clear();
   samples_dirty_ = true;
-  inspected_.reset();
   ground_mask_.reset();
   ground_error_.clear();
   floor_ = -2.f;
@@ -87,6 +86,14 @@ void DrivingCloudView::Reset()
     status_.clear();
     exported_path_.clear();
   }
+}
+
+void DrivingCloudView::EndPointerTools()
+{
+  samples_dirty_ |= selecting_;
+  selecting_ = inspect_points_ = false;
+  drag_start_.reset();
+  inspected_.reset();
 }
 
 void DrivingCloudView::Poll()
@@ -288,6 +295,10 @@ void DrivingCloudView::DrawModes()
     drag_start_.reset();
   }
   ImGui::SetItemTooltip("Rotate the original point cloud with left drag. Right drag pans. Scroll to zoom.");
+  if (spatial_ && orbit_.Changed()) {
+    SameLineIfFits("Reset view");
+    if (ImGui::Button("Reset view")) orbit_.Reset();
+  }
 }
 
 void DrivingCloudView::DrawViewControls(bool camera_rgb_available, bool loading)
@@ -340,10 +351,6 @@ void DrivingCloudView::DrawViewControls(bool camera_rgb_available, bool loading)
   }
   ImGui::SetNextItemWidth(std::min(160.f, ImGui::GetContentRegionAvail().x * .55f));
   ImGui::SliderFloat("Point size", &point_size_, 1.f, 5.f, "%.1f px");
-  if (spatial_ && orbit_.Changed()) {
-    SameLineIfFits("Reset view");
-    if (ImGui::Button("Reset view")) orbit_.Reset();
-  }
 }
 
 bool DrivingCloudView::DrawCropButton(bool ready)
@@ -368,7 +375,7 @@ bool DrivingCloudView::DrawCropButton(bool ready)
 void DrivingCloudView::DrawCropControls(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
                                       const PreviewScan& scan, const std::filesystem::path& export_root)
 {
-  if (selecting_) ImGui::TextDisabled("Drag a rectangle in the point cloud.");
+  if (selecting_) ImGui::TextWrapped("Drag a rectangle in the point cloud.");
   if (cropped_ && !selecting_) {
     ImGui::SetNextItemWidth(std::min(170.f, ImGui::GetContentRegionAvail().x * .55f));
     if (ImGui::DragFloatRange2("Crop height", &floor_, &ceiling_, .05f, -60.f, 60.f, "%.2f m", "%.2f m"))

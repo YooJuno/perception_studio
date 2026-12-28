@@ -47,12 +47,14 @@ public:
 
 private:
   enum Layout { SplitLayout, CameraLayout, LidarLayout, SceneLayout };
+  enum class ToolTab { Closed, Camera, LiDAR };
   bool GalleryVisible() const { return camera_gallery_ && layout_ != LidarLayout; }
   bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && layout_ != CameraLayout; }
   std::size_t road_pick_{};
   int layout_ = SplitLayout;
   bool has_camera_{true}, has_lidar_{true};
-  bool camera_tools_open_{}, lidar_view_open_{}, camera_gallery_{};
+  ToolTab tool_tab_ = ToolTab::Closed;
+  bool camera_gallery_{};
   std::optional<float> split_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
   DrivingCloudView cloud_view_;
@@ -72,13 +74,17 @@ private:
                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
                   const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
   void DrawCameraGallery(const SessionFrame& frame);
+  void DrawSensorTools(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+                       const std::filesystem::path& export_root, bool sensors_only);
   void DrawCameraToolSidebar(const SessionFrame& frame);
+  void DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+                            const std::filesystem::path& export_root);
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
   void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                               const SessionCamera* source_camera, const ImagePlacement& placement);
-  void DrawMap(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
+  void DrawMap(const SessionFrame& frame, const Eigen::Matrix4d& ego, const DrivingFrameResult* prediction, std::string& selected,
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-               const RoadObservation* road, double ground, const std::filesystem::path& export_root);
+               const RoadObservation* road, double ground);
   void DrawLidarDetectionButton();
   void DrawLidarDetectionStatus(const DrivingFrameResult* detections);
   const DrivingFrameResult* DetectLidar(const SessionFrame& frame);

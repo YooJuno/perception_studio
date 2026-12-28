@@ -345,7 +345,6 @@ void DrivingSensorView::Reset()
   ClearDetectionFocus();
   scene_view_.Reset();
   cloud_view_.Reset();
-  lidar_view_open_ = false;
   camera_tools_.Reset();
   camera_gallery_ = false;
   previous_frame_ = nullptr;
@@ -715,14 +714,10 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   }
   const bool has_scan = HasDrivingScan(frame);
   bool reload = false;
-  if (has_scan) {
+  if (!controls && has_scan) {
     SameLineIfFits("LiDAR on image");
     reload = ImGui::Checkbox("LiDAR on image", &image_points_) && image_points_;
     ImGui::SetItemTooltip("Show projected LiDAR returns. Colors encode range from the LiDAR origin.");
-  }
-  if (controls && (prediction || !image_boxes_)) {
-    SameLineIfFits("Model boxes");
-    ImGui::Checkbox("Model boxes", &image_boxes_);
   }
   if (focus.camera || !follow_id_.empty()) {
     bool following = !follow_id_.empty();
@@ -771,7 +766,6 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
         DrawMaskDepthEvidence(*focused->mask_depth);
     }
   }
-  if (reload && controls && !details_ && !mount_only_) Select(frame);
   if (has_scan && image_points_ && (!controls || details_ || mount_only_)) {
     const bool mount_available = MountCalibration(frame, camera) != nullptr;
     SameLineIfFits("Mount TF only");
@@ -1165,62 +1159,25 @@ const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& fra
   return lidar_result_ ? &*lidar_result_ : nullptr;
 }
 
-void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction,
+void DrivingSensorView::DrawMap(const SessionFrame& frame, const Eigen::Matrix4d& ego, const DrivingFrameResult* prediction,
                                 std::string& selected, const std::vector<ReviewBox>* reference,
-                                const DrivingFrameResult* comparison, const RoadObservation* road, double ground,
-                                const std::filesystem::path& export_root)
+                                const DrivingFrameResult* comparison, const RoadObservation* road, double ground)
 {
-  const auto& style = ImGui::GetStyle();
-  const auto font = ImGui::GetFontSize();
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {std::min(style.FramePadding.x, font * .22f), style.FramePadding.y});
-  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {std::min(style.ItemSpacing.x, font * .28f), style.ItemSpacing.y});
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted("LiDAR");
   ImGui::SetItemTooltip("Ego coordinates in meters. Forward is up in the 2D view and positive left is on the left.");
   ImGui::SameLine();
   cloud_view_.DrawModes();
-  SameLineIfFits("View");
-  if (lidar_view_open_) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-  const bool toggle_view = ImGui::Button("View");
-  if (lidar_view_open_) ImGui::PopStyleColor();
-  if (toggle_view) lidar_view_open_ = !lidar_view_open_;
-  ImGui::SetItemTooltip("Point colors, ground filtering and display settings.");
-  SameLineIfFits("Inspect");
-  if (cloud_view_.DrawInspectButton()) points_ = true;
-  SameLineIfFits("Crop");
-  if (cloud_view_.DrawCropButton(bool(scan_))) points_ = true;
-  SameLineIfFits("Detect");
-  DrawLidarDetectionButton();
-  ImGui::PopStyleVar(2);
-
-  if (lidar_view_open_) {
-    const bool was_rgb = cloud_view_.UsesCameraRgb();
-    cloud_view_.DrawViewControls(has_camera_, Loading());
-    if (!was_rgb && cloud_view_.UsesCameraRgb()) Select(frame);
-  }
-  if (lidar_view_open_ && !cloud_view_.Is3D()) {
-    ImGui::Checkbox("Points", &points_);
-  }
-  if (lidar_view_open_ && !cloud_view_.Is3D() && !map_file_.empty()) {
-    SameLineIfFits("HD map     ");
-    ImGui::Checkbox("HD map", &show_road_map_);
-    if (ImGui::BeginItemTooltip()) {
-      ImGui::TextWrapped("Official map · %s", map_file_.filename().u8string().c_str());
-      for (const auto& [layer, name] : {std::pair{RoadLayer::LaneDivider, "Lane edges"},
-          {RoadLayer::RoadDivider, "Road divider"}, {RoadLayer::Crossing, "Crossing"},
-          {RoadLayer::DrivableBoundary, "Drivable boundary"}})
-        ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(RoadColor(layer)), "%s", name);
-      ImGui::EndTooltip();
-    }
-    if (show_road_map_ && (!map_error_.empty() || !road_map_ || !frame.world_from_ego))
-      ImGui::TextDisabled("%s", !map_error_.empty() ? map_error_.c_str() : !road_map_ ? "Loading HD map…" : "No ego pose for map alignment");
-  }
-  const auto ego = EgoFromLidar(frame);
-  cloud_view_.DrawCropControls(frame, index, ego, scan_, export_root);
-  cloud_view_.DrawPointReadout();
+  cloud_view_.UpdateSamples(scan_, ego);
   cloud_view_.UpdateGround(ground);
   const auto* scan_detections = DetectLidar(frame);
-  DrawLidarDetectionStatus(scan_detections);
+  if (scan_detections) {
+    const auto label = std::to_string(scan_detections->objects.size()) + " LiDAR boxes";
+    SameLineIfFits(label.c_str());
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ScanDetectionColor), "%s", label.c_str());
+    ImGui::SetItemTooltip("CenterPoint Tiny · current scan · %.0f ms", scan_detections->processing_ms);
+  }
   const bool native = !detection_focus_ && !prediction && scan_detections;
   if (native) prediction = scan_detections;
   auto& picked = native ? lidar_selection_ : selected;
@@ -1933,21 +1890,133 @@ void DrivingSensorView::DrawLayoutControls(const SessionFrame& frame)
         (gallery != GalleryVisible() || rgb != CameraColorsVisible())) Select(frame);
     ImGui::SetItemTooltip("Change the view at the current frame. Scene 3D includes both sensor views.");
   }
-  if (has_camera_ && layout_ != LidarLayout) {
-    SameLineIfFits("Camera tools");
-    if (camera_tools_open_) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-    const bool toggle = ImGui::Button("Camera tools");
-    if (camera_tools_open_) ImGui::PopStyleColor();
-    if (toggle) camera_tools_open_ = !camera_tools_open_;
-    ImGui::SetItemTooltip("Process the image from the selected camera.");
+}
+
+void DrivingSensorView::DrawSensorTools(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+                                       const std::filesystem::path& export_root, bool sensors_only)
+{
+  const bool camera = has_camera_ && (sensors_only || layout_ != LidarLayout);
+  const bool lidar = has_lidar_ && (sensors_only || layout_ != CameraLayout);
+  if ((tool_tab_ == ToolTab::Camera && !camera) || (tool_tab_ == ToolTab::LiDAR && !lidar)) {
+    if (tool_tab_ == ToolTab::LiDAR) cloud_view_.EndPointerTools();
+    tool_tab_ = ToolTab::Closed;
   }
+  if (!camera && !lidar) return;
+
+  const auto& style = ImGui::GetStyle();
+  const auto room = ImGui::GetContentRegionAvail();
+  const bool expanded = tool_tab_ != ToolTab::Closed;
+  const ImVec2 padding = expanded ? style.WindowPadding : ImVec2{6.f, 7.f};
+  const float tab_padding = std::min(7.f, style.FramePadding.x);
+  const float rail = ImGui::CalcTextSize("Camera").x + 2.f * (tab_padding + padding.x) + 2.f;
+  const float width = expanded ? std::max(224.f, ImGui::GetFontSize() * 15.f) : rail;
+  const bool beside = !sensors_only && room.x >= width + (camera && lidar ? 515.f : 265.f);
+  const float tab_height = ImGui::GetFrameHeight() + 2.f * padding.y + 2.f;
+  const float height = expanded ? std::max(tab_height, std::min(240.f, room.y * .36f)) : tab_height;
+  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
+  const bool visible = ImGui::BeginChild("##SensorToolPanel", beside ? ImVec2{width, 0.f} : ImVec2{0.f, height},
+                                         ImGuiChildFlags_Borders, expanded ? 0 : ImGuiWindowFlags_NoScrollbar);
+  if (visible) {
+    const int tabs = int(camera) + int(lidar);
+    const float available = ImGui::GetContentRegionAvail().x;
+    const float tab_width = expanded
+      ? std::clamp((available - ImGui::GetFrameHeight() - tabs * style.ItemSpacing.x) / tabs, 1.f, 112.f)
+      : beside ? available : 0.f;
+    const auto switch_tab = [&](ToolTab tab) {
+      if (tool_tab_ == ToolTab::LiDAR) cloud_view_.EndPointerTools();
+      tool_tab_ = tab;
+      ImGui::SetScrollY(0.f);
+    };
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {tab_padding, style.FramePadding.y});
+    const auto draw_tab = [&](ToolTab tab, const char* label, const char* tooltip) {
+      const bool active = tool_tab_ == tab;
+      if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+      const bool clicked = ImGui::Button(label, {tab_width, 0.f});
+      if (active) ImGui::PopStyleColor();
+      ImGui::SetItemTooltip("%s", active ? "Click again to collapse the tools." : tooltip);
+      if (clicked) switch_tab(active ? ToolTab::Closed : tab);
+    };
+    if (camera) draw_tab(ToolTab::Camera, "Camera", "Open camera tools.");
+    if (lidar) {
+      if (camera && (expanded || !beside)) ImGui::SameLine();
+      draw_tab(ToolTab::LiDAR, "LiDAR", "Open point cloud tools.");
+    }
+    if (expanded) {
+      ImGui::SameLine();
+      if (ImGui::ArrowButton("##CollapseSensorTools", ImGuiDir_Left)) switch_tab(ToolTab::Closed);
+      ImGui::SetItemTooltip("Collapse sensor tools.");
+    }
+    ImGui::PopStyleVar();
+    if (expanded && tool_tab_ != ToolTab::Closed) {
+      ImGui::Separator();
+      if (tool_tab_ == ToolTab::Camera) DrawCameraToolSidebar(frame);
+      else DrawLidarToolSidebar(frame, index, ego, export_root);
+    }
+  }
+  ImGui::EndChild();
+  ImGui::PopStyleVar();
+  if (beside) ImGui::SameLine();
 }
 
 void DrivingSensorView::DrawCameraToolSidebar(const SessionFrame& frame)
 {
-  if (camera_gallery_) ImGui::TextWrapped("Select a camera tile to process its image.");
-  else if (camera_ < frame.cameras.size()) camera_tools_.DrawControls(frame, frame.cameras[camera_], previous_frame_);
-  else ImGui::TextDisabled("No camera image");
+  if (camera_gallery_) {
+    ImGui::TextWrapped("Select a camera tile to process its image.");
+    return;
+  }
+  if (camera_ >= frame.cameras.size()) {
+    ImGui::TextDisabled("No camera image");
+    return;
+  }
+  const auto& camera = frame.cameras[camera_];
+  camera_tools_.DrawControls(frame, camera, previous_frame_);
+  if (!has_lidar_ || !camera.geometry) return;
+  ImGui::SeparatorText("Overlays");
+  if (HasDrivingScan(frame)) {
+    const bool changed = ImGui::Checkbox("LiDAR on image", &image_points_);
+    ImGui::SetItemTooltip("Show projected LiDAR returns. Colors encode range from the LiDAR origin.");
+    if (changed && image_points_) Select(frame);
+  }
+  ImGui::Checkbox("Model boxes", &image_boxes_);
+  ImGui::SetItemTooltip("Show boxes from the selected Scene analysis or comparison.");
+}
+
+void DrivingSensorView::DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+                                             const std::filesystem::path& export_root)
+{
+  const auto& style = ImGui::GetStyle();
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
+                      {std::min(style.FramePadding.x, ImGui::GetFontSize() * .36f), style.FramePadding.y});
+  if (cloud_view_.DrawInspectButton()) points_ = true;
+  SameLineIfFits("Crop");
+  if (cloud_view_.DrawCropButton(bool(scan_))) points_ = true;
+  SameLineIfFits("Detect");
+  DrawLidarDetectionButton();
+  ImGui::PopStyleVar();
+  cloud_view_.DrawCropControls(frame, index, ego, scan_, export_root);
+  cloud_view_.DrawPointReadout();
+  const auto* detections = scan_ && submitted_scan_ == scan_ && lidar_result_ ? &*lidar_result_ : nullptr;
+  DrawLidarDetectionStatus(detections);
+
+  if (!ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) return;
+  const bool was_rgb = cloud_view_.UsesCameraRgb();
+  cloud_view_.DrawViewControls(has_camera_, Loading());
+  if (!was_rgb && cloud_view_.UsesCameraRgb()) Select(frame);
+  if (cloud_view_.Is3D()) return;
+  ImGui::Checkbox("Points", &points_);
+  if (map_file_.empty()) return;
+  SameLineIfFits("HD map     ");
+  ImGui::Checkbox("HD map", &show_road_map_);
+  if (ImGui::BeginItemTooltip()) {
+    ImGui::TextWrapped("Official map · %s", map_file_.filename().u8string().c_str());
+    for (const auto& [layer, name] : {std::pair{RoadLayer::LaneDivider, "Lane edges"},
+        {RoadLayer::RoadDivider, "Road divider"}, {RoadLayer::Crossing, "Crossing"},
+        {RoadLayer::DrivableBoundary, "Drivable boundary"}})
+      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(RoadColor(layer)), "%s", name);
+    ImGui::EndTooltip();
+  }
+  if (show_road_map_ && (!road_map_ || !frame.world_from_ego))
+    ImGui::TextWrapped("%s", !map_error_.empty() ? map_error_.c_str() : !road_map_ ? "Loading HD map…" : "No ego pose for map alignment");
 }
 
 void DrivingSensorView::DrawLidarDetectionButton()
@@ -1991,9 +2060,8 @@ void DrivingSensorView::DrawLidarDetectionStatus(const DrivingFrameResult* detec
   } else if (!status.ready) ImGui::TextWrapped("%s", status.message.c_str());
   else if (!lidar_detection_error_.empty()) ImGui::TextWrapped("%s", lidar_detection_error_.c_str());
   else if (detections) {
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ScanDetectionColor), "CenterPoint Tiny · %zu boxes · %.0f ms",
-                       detections->objects.size(), detections->processing_ms);
-    ImGui::SetItemTooltip("Detections from this LiDAR scan.");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ScanDetectionColor), "CenterPoint Tiny");
+    ImGui::TextDisabled("%zu boxes · %.0f ms", detections->objects.size(), detections->processing_ms);
     if (!lidar_selection_.empty()) {
       const auto& objects = detections->objects;
       const auto found = std::find_if(objects.begin(), objects.end(), [&](const auto& object) {
@@ -2093,20 +2161,11 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
       break;
     }
   }
-  if (camera_tools_open_ && has_camera_ && layout_ != LidarLayout && !sensors_only) {
-    const auto room = ImGui::GetContentRegionAvail();
-    const float sidebar = std::max(216.f, ImGui::GetFontSize() * 17.f);
-    const bool beside = room.x >= sidebar + 480.f;
-    if (ImGui::BeginChild("##CameraTools", beside ? ImVec2{sidebar, 0.f} : ImVec2{0.f, std::min(230.f, room.y * .32f)},
-                          ImGuiChildFlags_Borders))
-      DrawCameraToolSidebar(frame);
-    ImGui::EndChild();
-    if (beside) ImGui::SameLine();
-  }
+  const auto ego = EgoFromLidar(frame);
+  DrawSensorTools(frame, index, ego, export_root, sensors_only);
   const bool visible = ImGui::BeginChild("##SceneSensorCanvas", {0.f, 0.f});
   struct EndChild { ~EndChild() { ImGui::EndChild(); } } end_canvas;
   if (!visible) return;
-  const auto ego = EgoFromLidar(frame);
   if (ground_scan_ != scan_) {
     ground_scan_ = scan_;
     ground_ = scan_ ? EstimateDrivingGround(*scan_, ego) : std::nullopt;
@@ -2119,7 +2178,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
   };
   const auto lidar_pane = [&](float height) {
     if (ImGui::BeginChild("##DrivingTop", {0.f, height}, ImGuiChildFlags_Borders))
-      DrawMap(frame, index, prediction, selected, reference, comparison, road, ground, export_root);
+      DrawMap(frame, ego, prediction, selected, reference, comparison, road, ground);
     ImGui::EndChild();
   };
   const auto scene_pane = [&](float height) {

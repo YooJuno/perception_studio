@@ -17,6 +17,7 @@ class DrivingCloudView {
 public:
   void Reset();
   void Poll();
+  void EndPointerTools();
   void DrawModes();
   void DrawViewControls(bool camera_rgb_available, bool loading);
   bool DrawInspectButton();
