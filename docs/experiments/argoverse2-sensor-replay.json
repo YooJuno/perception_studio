@@ -6,7 +6,7 @@
   "camera_projection": "Original poses at the LiDAR and camera timestamps",
   "recordings": [
     {
-      "name": "Intersection",
+      "name": "04994d08-156c-3018-9717-ba0e29be8153",
       "log": "04994d08-156c-3018-9717-ba0e29be8153",
       "duration_s": 15.499805,
       "scans": 156,

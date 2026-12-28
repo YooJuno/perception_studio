@@ -677,8 +677,9 @@ void DrawPublicDatasets(const fs::path& datasets)
       std::ifstream config(ToolsDirectory().parent_path() / "config/av2_driving_examples.json");
       const auto examples = nlohmann::json::parse(config, nullptr, false);
       if (examples.is_object() && examples.contains("scenes")) for (const auto& entry : examples.at("scenes").items()) {
-        if (ImGui::MenuItem(entry.value().at("title").get_ref<const std::string&>().c_str()))
-          Acquire(datasets, ("av2-" + entry.key()).c_str());
+        const auto& example = entry.value();
+        const auto title = example.value("title", example.at("id").get_ref<const std::string&>());
+        if (ImGui::MenuItem(title.c_str())) Acquire(datasets, ("av2-" + entry.key()).c_str());
       }
       ImGui::EndMenu();
     }

@@ -88,7 +88,12 @@ std::string SceneTitle(const SessionFrame& frame)
   if (frame.dataset == "argoverse2") {
     static const auto config = ReadMetadata(ToolsDirectory().parent_path() / "config/av2_driving_examples.json");
     if (config.is_object() && config.contains("scenes")) {
-      for (const auto& scene : config.at("scenes")) if (Text(scene, "id") == frame.scene) return Text(scene, "title");
+      for (const auto& scene : config.at("scenes")) {
+        if (Text(scene, "id") != frame.scene) continue;
+        const auto title = Text(scene, "title");
+        if (!title.empty()) return title;
+        break;
+      }
     }
   }
   return frame.scene;

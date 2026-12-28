@@ -23,7 +23,7 @@ struct Recording {
 };
 
 constexpr std::array<Recording,2> recordings{{
-    {"intersection","Intersection","04994d08-156c-3018-9717-ba0e29be8153"},
+    {"intersection",nullptr,"04994d08-156c-3018-9717-ba0e29be8153"},
     {"street","Street with cyclists","02678d04-cc9f-3148-9f95-1ba66347dff9"},
 }};
 
@@ -67,7 +67,7 @@ std::optional<fs::path> DrawArgoverse2Import(const fs::path& datasets, bool busy
     ImGui::BeginDisabled(job.Active());
     for (int index = 0; index < static_cast<int>(recordings.size()); ++index) {
       const auto& scene = recordings.at(index);
-      if (ImGui::RadioButton(scene.title,selected == index)) {
+      if (ImGui::RadioButton(scene.title ? scene.title : scene.log, selected == index)) {
         selected = index;
         error.clear();
       }
