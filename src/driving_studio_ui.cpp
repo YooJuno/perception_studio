@@ -45,6 +45,7 @@ namespace {
 namespace fs = std::filesystem;
 enum class Tab { Recordings, Scene };
 enum class PlaybackPanel { Analysis, Review, ViewOptions, Map, Calibration, Evaluation };
+enum class CheckTab { Failures, Labels, Compare, Road };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
 enum class DataFilter { All, Reference, Pose, Map };
 enum class ModelSetupGoal { Analyze, Compare, Live };
@@ -151,6 +152,8 @@ struct State {
   std::string findings_error;
   MaskFaultTest mask_fault;
   bool reveal_findings{}, sensor_fault_case{};
+  CheckTab check_tab = CheckTab::Failures;
+  bool check_after_analysis{};
   PedestrianLabelGapReview pedestrian_labels;
   lidar_viewer::TrainingJob pedestrian_proposer;
   std::optional<PedestrianProposalJob> proposal_job;
@@ -352,6 +355,7 @@ void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancin
 
 void ClearDetectionChecks()
 {
+  state.check_after_analysis = false;
   state.detection_checks.Cancel();
   state.check_report.clear();
   state.check_run.clear();
@@ -421,6 +425,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.road.Reset();
   state.scene = std::move(calibrated);
   state.base_scene = scene;
+  state.check_tab = scene.official_labels ? CheckTab::Failures : CheckTab::Labels;
   state.selected_finding.reset();
   state.calibration.Reset(profile);
   state.alignment = {};
@@ -997,13 +1002,13 @@ void SelectComparisonModel(const fs::path& datasets, std::optional<DrivingCamera
   if (state.comparison_replay.Complete()) state.comparison_model = model;
 }
 
-void DrawComparisonControls(const fs::path& datasets)
+bool DrawComparisonControls(const fs::path& datasets)
 {
   if (!state.evaluation_fresh && !state.replay.Running()) RefreshModels(datasets);
   const auto first = std::find_if(state.completed_models.begin(), state.completed_models.end(), [](const auto& item) {
     return item.first != state.model;
   });
-  if (first == state.completed_models.end() && !state.comparison_model) return;
+  if (first == state.completed_models.end() && !state.comparison_model) return false;
   ImGui::SetNextItemWidth(-FLT_MIN);
   const auto* name = state.comparison_model ? DrivingCameraModelLabel(*state.comparison_model) : "Overlay another model";
   ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
@@ -1040,6 +1045,7 @@ void DrawComparisonControls(const fs::path& datasets)
     }
   }
   ImGui::EndDisabled();
+  return true;
 }
 
 void PollPedestrianProposal()
@@ -1679,40 +1685,72 @@ void DrawDetectionIncidentNavigation()
   if (!state.case_status.empty()) ImGui::TextWrapped("%s", state.case_status.c_str());
 }
 
+void StartDetectionCheck(const fs::path& datasets, const DrivingPerceptionRun& source)
+{
+  const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+  const auto folder = datasets.parent_path() / "detection-checks" /
+    (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+  fs::create_directories(folder);
+  state.check_run = source.Directory();
+  ClearDetectionCase();
+  state.detection_incidents.reset();
+  state.checking_live = &source == &state.live;
+  state.check_status = "Checking detections…";
+  const auto output = folder / "cases.json";
+  state.detection_checks.StartCommand({PythonExecutable().u8string(), "-u",
+    (ToolsDirectory() / "driving_detection_failures.py").u8string(), state.scene->recording->manifest.u8string(),
+    "--reference-manifest", state.base_scene->recording->manifest.u8string(), "--scene", state.scene->scene,
+    "--run", state.check_run.u8string(), "--output", output.u8string()}, folder / "run.log");
+  state.check_report = output;
+}
+
+void PollQueuedDetectionCheck(const fs::path& datasets)
+{
+  if (!state.check_after_analysis || state.replay.Running() || SettingUpModel()) return;
+  state.check_after_analysis = false;
+  if (!state.scene || datasets.empty()) return;
+  if (state.replay.Complete()) StartDetectionCheck(datasets, state.replay);
+  else state.check_status = state.replay.Status().empty() ? "Analysis did not finish. Try again." : state.replay.Status();
+}
+
 void DrawDetectionChecks(const fs::path& datasets)
 {
-  const auto source = DetectionCheckSource();
   if (state.base_scene->official_labels) {
-    if (!source && !state.detection_incidents) {
-      if (state.replay.Running() || SettingUpModel()) ImGui::TextDisabled("Preparing analysis…");
-      else if (CanAnalyzePerception(*state.scene) && !datasets.empty()) {
-        if (ImGui::Button("Analyze recording")) StartPerception();
-        ImGui::SetItemTooltip("Generate detections to check against the recording's 3D labels.");
-      } else ImGui::TextWrapped("Open a recording with model results to check for detection failures.");
-    }
-    if (source) {
-      ImGui::BeginDisabled(state.detection_checks.Running() || datasets.empty());
-      if (ImGui::Button("Find detection failures")) {
-        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-        const auto folder = datasets.parent_path() / "detection-checks" /
-          (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
-        fs::create_directories(folder);
-        state.check_run = source->Directory();
-        ClearDetectionCase();
-        state.detection_incidents.reset();
-        state.checking_live = source == &state.live;
-        state.check_status = state.checking_live ? "Checking live results…" : "Checking saved analysis…";
-        const auto output = folder / "cases.json";
-        state.detection_checks.StartCommand({PythonExecutable().u8string(), "-u",
-          (ToolsDirectory() / "driving_detection_failures.py").u8string(), state.scene->recording->manifest.u8string(),
-          "--reference-manifest", state.base_scene->recording->manifest.u8string(), "--scene", state.scene->scene,
-          "--run", state.check_run.u8string(), "--output", output.u8string()}, folder / "run.log");
-        state.check_report = output;
+    const auto* source = DetectionCheckSource();
+    const bool can_start = source || CanAnalyzePerception(*state.scene);
+    if (state.check_after_analysis || state.detection_checks.Running()) {
+      if (state.check_after_analysis) ImGui::TextDisabled("Analyzing %zu / %zu frames", state.replay.Count(), state.scene->frames.size());
+      if (ImGui::SmallButton("Cancel check")) {
+        if (state.check_after_analysis) {
+          state.check_after_analysis = false;
+          state.replay.Cancel();
+          if (state.model_setup_goal == ModelSetupGoal::Analyze) {
+            state.model_setup_goal.reset();
+            if (state.model_setup) state.model_setup->Cancel();
+          }
+        } else {
+          state.detection_checks.Cancel();
+          state.check_report.clear();
+        }
+        state.check_status = "Check canceled";
       }
-      ImGui::SetItemTooltip("Check available model results against official 3D annotations within 30 m.");
+    } else if (can_start && !datasets.empty()) {
+      ImGui::BeginDisabled(SettingUpModel() || state.replay.Running() || state.evaluator.Running());
+      if (PrimaryAction("Check detections")) {
+        state.playing = false;
+        if (source) StartDetectionCheck(datasets, *source);
+        else {
+          StartPerception();
+          state.check_after_analysis = state.replay.Running() || SettingUpModel() || state.replay.Complete();
+          state.check_status = "";
+        }
+      }
+      ImGui::SetItemTooltip("Find false positives, missed objects and ID switches against the dataset labels.");
       ImGui::EndDisabled();
+    } else {
+      ImGui::TextWrapped("Choose a compatible model in Analysis to check this recording.");
     }
-  } else ImGui::TextWrapped("This recording needs official 3D labels to check detection failures.");
+  } else ImGui::TextWrapped("Detection checks require official 3D labels.");
   if (!state.check_status.empty()) ImGui::TextWrapped("%s", state.check_status.c_str());
   if (!state.detection_incidents) return;
   DrawDetectionIncidentNavigation();
@@ -2073,77 +2111,112 @@ void DrawMaskFaultTest(const fs::path& datasets)
   ImGui::TreePop();
 }
 
+void DrawSceneLabels(const fs::path& datasets)
+{
+  if (state.scene->official_labels) {
+    ImGui::Checkbox("Show dataset labels", &state.show_reference);
+    ImGui::SetItemTooltip("Display the official 3D boxes for the current frame.");
+    if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
+  }
+  ImGui::SeparatorText("Auto-labeling");
+  if (state.replay.Complete() || state.labels.valid()) {
+    ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy());
+    if (PrimaryAction(state.labels.valid() ? "Preparing labels…" : "Open label candidates")) {
+      state.playing = false;
+      state.error.clear();
+      const auto index = state.base_scene->frames.at(state.cursor);
+      state.labels = std::async(std::launch::async,
+          [run = state.replay.Directory(), source = *state.base_scene, index] {
+            return DrivingLabelReview{run, PrepareDrivingLabelCandidates(run, source), source.recording, index};
+          });
+    }
+    ImGui::EndDisabled();
+    DrawPedestrianLabelGaps(datasets);
+  } else if (state.replay.Running() || SettingUpModel()) {
+    ImGui::TextDisabled("Preparing model results…");
+  } else if (CanAnalyzePerception(*state.scene)) {
+    if (PrimaryAction("Generate label candidates")) StartPerception();
+  } else ImGui::TextWrapped("Select a compatible model in Analysis to generate label candidates.");
+}
+
+void DrawSceneComparisons(const fs::path& datasets)
+{
+  ImGui::SeparatorText("Model overlays");
+  if (!DrawComparisonControls(datasets)) ImGui::TextWrapped("Analyze another model to overlay its boxes.");
+  if (state.scene->official_labels || !state.sweep_report.is_null()) {
+    ImGui::SeparatorText("Pedestrian comparison");
+    DrawSweepReview(datasets);
+  }
+  const auto index = state.base_scene->frames.at(state.cursor);
+  const auto& recording = state.base_scene->recording;
+  const bool masks = state.model == DrivingCameraModel::PedestrianMasks;
+  const bool faults = masks ? state.scene->official_labels && CanAnalyzePerception(*state.scene) :
+                              CanRunSensorFaultAB(*recording, index);
+  if (!faults) return;
+  ImGui::SeparatorText("Sensor fault test");
+  if (masks) {
+    DrawMaskFaultTest(datasets);
+    return;
+  }
+  ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
+  if (ImGui::Button("Sensor fault A/B")) {
+    state.playing = false;
+    const auto preset = state.model == DrivingCameraModel::DetailMini ? SensorFaultPreset::Detail :
+                        state.model == DrivingCameraModel::TwoSweepMini ? SensorFaultPreset::TwoSweep :
+                        state.model == DrivingCameraModel::OfflineMini ? SensorFaultPreset::MiniOffline :
+                        state.model == DrivingCameraModel::VehicleMini ? SensorFaultPreset::MiniVehicle :
+                        SensorFaultPreset::Auto;
+    OpenSensorFaultAB(recording, index, preset);
+  }
+  ImGui::SetItemTooltip("Compare the current run with camera dropout, a calibration yaw error or latency.");
+  ImGui::EndDisabled();
+}
+
 void DrawReviewPanel(const fs::path& datasets)
 {
   PollMaskFaultTest();
-  const auto index = state.base_scene->frames.at(state.cursor);
-  const auto& recording = state.base_scene->recording;
   const bool reveal_findings = std::exchange(state.reveal_findings, false);
-  if (reveal_findings) ImGui::SetNextItemOpen(true);
-  if (ImGui::CollapsingHeader("Detection failures", ImGuiTreeNodeFlags_DefaultOpen)) {
-    DrawDetectionChecks(datasets);
-    if (ImGui::TreeNode("Pedestrian comparison")) {
-      DrawSweepReview(datasets);
-      ImGui::TreePop();
+  if (reveal_findings) state.check_tab = CheckTab::Failures;
+  if (std::exchange(state.reveal_road_review, false)) state.check_tab = CheckTab::Road;
+  const auto& style = ImGui::GetStyle();
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {5.f, style.FramePadding.y});
+  ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {5.f, style.ItemSpacing.y});
+  for (const auto& [tab, label] : {std::pair{CheckTab::Failures, "Failures"}, {CheckTab::Labels, "Labels"},
+                                  {CheckTab::Compare, "Compare"}, {CheckTab::Road, "Road"}}) {
+    if (!state.scene->paired_frames && (tab == CheckTab::Compare || tab == CheckTab::Road)) continue;
+    if (tab != CheckTab::Failures) SameLineIfFits(label);
+    const bool active = tab == state.check_tab;
+    if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+    if (ImGui::Button(label) && !active) {
+      state.check_tab = tab;
+      ClearDetectionCase();
     }
-    if (reveal_findings) ImGui::SetNextItemOpen(true);
-    if (ImGui::TreeNode("Saved findings")) {
-      DrawSceneFindings(datasets);
-      ImGui::TreePop();
-    }
+    if (active) ImGui::PopStyleColor();
   }
-  if (ImGui::CollapsingHeader("Auto-labeling")) {
-    if (state.replay.Complete() || state.labels.valid()) {
-      ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy());
-      if (ImGui::Button(state.labels.valid() ? "Preparing labels…" : "Open label candidates")) {
-        state.playing = false;
-        state.error.clear();
-        state.labels = std::async(std::launch::async,
-            [run = state.replay.Directory(), source = *state.base_scene, index] {
-              return DrivingLabelReview{run, PrepareDrivingLabelCandidates(run, source), source.recording, index};
-            });
+  ImGui::PopStyleVar(2);
+  ImGui::Separator();
+  switch (state.check_tab) {
+    case CheckTab::Failures:
+      DrawDetectionChecks(datasets);
+      if (reveal_findings) ImGui::SetNextItemOpen(true);
+      if (ImGui::TreeNode("Saved findings")) {
+        DrawSceneFindings(datasets);
+        ImGui::TreePop();
       }
-      ImGui::SetItemTooltip("Review LiDAR-backed boxes from this analysis and save label revisions.");
-      ImGui::EndDisabled();
-      DrawPedestrianLabelGaps(datasets);
-    } else {
-      if (CanAnalyzePerception(*state.scene) && !state.replay.Running() && !SettingUpModel()) {
-        if (ImGui::Button("Generate label candidates")) StartPerception();
-      } else if (state.replay.Running()) ImGui::TextDisabled("Labels will be available when analysis finishes.");
-    }
-  }
-
-  if (state.scene->official_labels && ImGui::CollapsingHeader("Dataset labels")) {
-    ImGui::Checkbox("Official 3D labels", &state.show_reference);
-    ImGui::SetItemTooltip("Show the dataset's reference boxes on this frame.");
-    if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
-  }
-  if (ImGui::CollapsingHeader("Compare and test")) {
-    DrawComparisonControls(datasets);
-    if (state.model == DrivingCameraModel::PedestrianMasks) {
-      if (state.scene->official_labels && CanAnalyzePerception(*state.scene)) DrawMaskFaultTest(datasets);
-    } else if (CanRunSensorFaultAB(*recording, index)) {
-      ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
-      if (ImGui::Button("Sensor fault A/B")) {
+      break;
+    case CheckTab::Labels:
+      DrawSceneLabels(datasets);
+      break;
+    case CheckTab::Compare:
+      DrawSceneComparisons(datasets);
+      break;
+    case CheckTab::Road:
+      if (const auto next = state.road.DrawReview(*state.scene, state.cursor, state.sensors.Channel(), state.sensors.Details())) {
         state.playing = false;
-        const auto preset = state.model == DrivingCameraModel::DetailMini ? SensorFaultPreset::Detail :
-                            state.model == DrivingCameraModel::TwoSweepMini ? SensorFaultPreset::TwoSweep :
-                            state.model == DrivingCameraModel::OfflineMini ? SensorFaultPreset::MiniOffline :
-                            state.model == DrivingCameraModel::VehicleMini ? SensorFaultPreset::MiniVehicle :
-                            SensorFaultPreset::Auto;
-        OpenSensorFaultAB(recording, index, preset);
+        state.selected.clear();
+        SetPosition(*next);
       }
-      ImGui::SetItemTooltip("Replay dropout, calibration yaw and latency using the original nuScenes calibration.");
-      ImGui::EndDisabled();
-    }
-  }
-  if (std::exchange(state.reveal_road_review, false)) ImGui::SetNextItemOpen(true);
-  if (ImGui::CollapsingHeader("Road observations")) {
-    if (const auto next = state.road.DrawReview(*state.scene, state.cursor, state.sensors.Channel(), state.sensors.Details())) {
-      state.playing = false;
-      state.selected.clear();
-      SetPosition(*next);
-    }
+      break;
   }
 }
 
@@ -2212,7 +2285,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
   } else {
     state.sensors.DrawLayoutControls(FrameAt(state.cursor));
     for (const auto& [panel, label] : {std::pair{PlaybackPanel::Analysis, "Analysis"},
-                                      {PlaybackPanel::Review, "Labels & checks"}}) {
+                                      {PlaybackPanel::Review, "Checks"}}) {
       if (!scene.paired_frames && (panel == PlaybackPanel::Analysis || !scene.official_labels)) continue;
       const bool active = panel == state.playback_panel;
       SameLineIfFits(label);
@@ -2225,7 +2298,7 @@ void DrawPerceptionToolbar(const fs::path& datasets)
           state.playback_panel = panel;
         }
       }
-      if (panel == PlaybackPanel::Review) ImGui::SetItemTooltip("Open auto-labeling, dataset labels, and detection checks.");
+      if (panel == PlaybackPanel::Review) ImGui::SetItemTooltip("Inspect failures, labels, model comparisons and road observations.");
       if (active) ImGui::PopStyleColor();
     }
   }
@@ -2815,6 +2888,7 @@ void OpenEventFrame(const nlohmann::json& event)
       state.sensors.Select(FrameAt(state.cursor), object->evidence.front().channel);
   }
   state.playback_panel = PlaybackPanel::Review;
+  state.check_tab = CheckTab::Road;
 }
 
 void DrawEventSearch(const fs::path& datasets)
@@ -2899,6 +2973,7 @@ void OpenComparisonFrame(const fs::path& datasets, DrivingCameraModel model, std
   state.show_reference = true;
   SetPosition(static_cast<std::size_t>(found - indexes.begin()));
   state.playback_panel = PlaybackPanel::Review;
+  state.check_tab = CheckTab::Compare;
 }
 
 void ScoreRow(const char* label, const nlohmann::json& score)
@@ -3414,6 +3489,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       }
       if (setup.stage != lidar_viewer::DetectorSetupStage::Ready) state.playing = false;
     }
+    PollQueuedDetectionCheck(datasets);
     PollEvaluation();
     PollEventSearch();
     PollAcquisition(datasets, active);
