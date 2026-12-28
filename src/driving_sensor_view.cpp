@@ -7,6 +7,7 @@
 #include "perception/workspace.hpp"
 #include "pinhole_camera.hpp"
 #include "session_labels.hpp"
+#include "session_detector_models.hpp"
 #include "review_camera_selection.hpp"
 
 #include <Eigen/Geometry>
@@ -359,8 +360,12 @@ void DrivingSensorView::Reset()
   renderer_.reset();
   scan_.reset();
   lidar_detector_.reset();
+  lidar_options_.enabled = false;
+  lidar_tracker_.reset();
+  lidar_tracking_scene_.clear();
   lidar_setup_.reset();
   submitted_scan_.reset();
+  raw_lidar_result_.reset();
   lidar_result_.reset();
   lidar_detection_error_.clear();
   lidar_selection_.clear();
@@ -393,7 +398,7 @@ void DrivingSensorView::Poll()
   cloud_view_.Poll();
   if (lidar_setup_ && lidar_detector_ && lidar_setup_->Progress().stage == lidar_viewer::DetectorSetupStage::Ready) {
     lidar_setup_.reset();
-    lidar_detector_->Start(lidar_viewer::ProjectResourcePath("python"), "tiny");
+    lidar_detector_->Start(lidar_viewer::ProjectResourcePath("python"), lidar_options_.model, lidar_options_.cpu_threads);
   }
   if (map_load_.valid() && map_load_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     try {
@@ -1100,20 +1105,23 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   draw->PopClipRect();
 }
 
-const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& frame)
+const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& frame, std::size_t index)
 {
   if (!lidar_detector_ || !scan_ || !lidar_detector_->Status().ready) return nullptr;
   using RowMajor = Eigen::Matrix<double, 4, 4, Eigen::RowMajor>;
-  Eigen::Matrix4d detector = Eigen::Matrix4d::Identity();
+  const auto ego = EgoFromLidar(frame);
+  Eigen::Matrix4d detector = ego;
   if (frame.detector_from_lidar)
     detector = Eigen::Map<const RowMajor>(frame.detector_from_lidar->data());
   else if (ground_)
-    detector(2, 3) = -*ground_;
-  if (submitted_scan_ != scan_) {
+    detector(2, 3) -= *ground_;
+  if (submitted_scan_ != scan_ || !detector_from_scan_.isApprox(detector, 1.e-10)) {
     submitted_scan_ = scan_;
+    detector_from_scan_ = detector;
+    raw_lidar_result_.reset();
     lidar_result_.reset();
     lidar_detection_error_.clear();
-    lidar_selection_.clear();
+    if (!lidar_tracker_) lidar_selection_.clear();
     auto points = std::make_shared<std::vector<KittiPoint>>();
     points->reserve(scan_->size());
     for (const auto& p : *scan_) {
@@ -1121,20 +1129,41 @@ const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& fra
       const Eigen::Vector4d q = detector * Eigen::Vector4d(p.x, p.y, p.z, 1.);
       if (q.allFinite()) points->push_back({float(q.x()), float(q.y()), float(q.z()), p.intensity});
     }
-    lidar_detector_->Submit(++detection_revision_, std::move(points), .35f, 0.f);
+    // Keep low-score candidates so class and confidence filters use the cached inference.
+    lidar_detector_->Submit(++detection_revision_, std::move(points), .10f, 0.f);
   }
-  const auto result = lidar_detector_->Poll();
+  auto result = lidar_detector_->Poll();
   if (result && result->revision == detection_revision_) {
     lidar_detection_error_ = result->error;
     if (!result->error.empty()) return nullptr;
+    raw_lidar_result_ = std::move(result);
+    lidar_result_.reset();
+    if (lidar_tracking_.enabled) {
+      if (!lidar_tracker_) lidar_tracker_ = std::make_unique<lidar_viewer::ObjectTracker>();
+      if (lidar_tracking_scene_ != frame.scene) {
+        lidar_tracker_->ResetSequence();
+        lidar_tracking_scene_ = frame.scene;
+      }
+      const auto stamp = frame.timestamp_ns.value_or(static_cast<std::int64_t>(index) * 100000000);
+      if (stamp >= 0) lidar_tracker_->Update(raw_lidar_result_->detections, {0, index, stamp, true},
+                                             lidar_tracking_, lidar_options_.min_confidence);
+      else lidar_tracker_->Reset();
+    }
+  }
+  if (raw_lidar_result_ && !lidar_result_) {
     const Eigen::Matrix4d lidar = detector.inverse();
-    const auto ego = EgoFromLidar(frame);
     auto& batch = lidar_result_.emplace();
     batch.lidar_points = scan_->size();
-    batch.processing_ms = result->processing_ms;
+    batch.processing_ms = raw_lidar_result_->processing_ms;
     constexpr const char* classes[]{"car", "bus", "truck", "pedestrian", "bicycle"};
-    for (const auto& detection : result->detections) {
-      if (detection.class_id < 0 || static_cast<std::size_t>(detection.class_id) >= std::size(classes)) continue;
+    std::vector<const lidar_viewer::ObjectTrack*> tracks(raw_lidar_result_->detections.size());
+    if (lidar_tracker_) for (const auto& track : lidar_tracker_->Tracks())
+      if (track.measurement_index && *track.measurement_index < tracks.size())
+        tracks[*track.measurement_index] = &track;
+    const Eigen::Matrix4d ego_from_detector = ego * lidar;
+    for (std::size_t i = 0; i < raw_lidar_result_->detections.size(); ++i) {
+      const auto& detection = raw_lidar_result_->detections[i];
+      if (!lidar_options_.Accepts(detection)) continue;
       const auto& bounds = detection.oriented_bounds;
       const Eigen::Vector4d center = lidar * Eigen::Vector4d(bounds.center.x, bounds.center.y, bounds.center.z, 1.);
       const Eigen::Vector4d relative = ego * center;
@@ -1142,7 +1171,7 @@ const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& fra
       const Eigen::Quaterniond q(lidar.topLeftCorner<3, 3>() *
         Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()).toRotationMatrix());
       auto& object = batch.objects.emplace_back();
-      object.box.id = "scan-" + std::to_string(batch.objects.size());
+      object.box.id = "scan-" + std::to_string(i + 1);
       object.box.label = classes[detection.class_id];
       object.box.center = {center.x(), center.y(), center.z()};
       object.box.size = {2. * bounds.half_length, 2. * bounds.half_width, bounds.max_z - bounds.min_z};
@@ -1154,12 +1183,25 @@ const DrivingFrameResult* DrivingSensorView::DetectLidar(const SessionFrame& fra
       object.heading = std::atan2(direction.y(), direction.x());
       object.distance = std::hypot(relative.x(), relative.y());
       object.confidence = detection.confidence;
+      if (const auto* track = tracks[i]; track && track->confirmed) {
+        object.box.id = "LiDAR #" + std::to_string(track->id);
+        if (lidar_tracking_.show_trails) for (const auto& p : track->trail) {
+          const Eigen::Vector4d point = ego_from_detector * Eigen::Vector4d(p.x, p.y, p.z, 1.);
+          object.trail.push_back({point.x(), point.y()});
+        }
+        if (lidar_tracking_.show_speed) {
+          const auto& v = track->velocity;
+          const Eigen::Vector3d speed = ego_from_detector.topLeftCorner<3, 3>() * Eigen::Vector3d(v.x, v.y, v.z);
+          object.velocity = std::array<double, 2>{speed.x(), speed.y()};
+        }
+      }
     }
   }
   return lidar_result_ ? &*lidar_result_ : nullptr;
 }
 
-void DrivingSensorView::DrawMap(const SessionFrame& frame, const Eigen::Matrix4d& ego, const DrivingFrameResult* prediction,
+void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+                                const DrivingFrameResult* prediction,
                                 std::string& selected, const std::vector<ReviewBox>* reference,
                                 const DrivingFrameResult* comparison, const RoadObservation* road, double ground)
 {
@@ -1169,14 +1211,14 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const Eigen::Matrix4d
   ImGui::SameLine();
   cloud_view_.DrawModes();
   cloud_view_.UpdateSamples(scan_, ego);
-  cloud_view_.UpdateGround(ground);
-  const auto* scan_detections = DetectLidar(frame);
+  cloud_view_.UpdateAnalysis(ground);
+  const auto* scan_detections = DetectLidar(frame, index);
   if (scan_detections) {
     const auto label = std::to_string(scan_detections->objects.size()) + " LiDAR boxes";
     SameLineIfFits(label.c_str());
     ImGui::AlignTextToFramePadding();
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ScanDetectionColor), "%s", label.c_str());
-    ImGui::SetItemTooltip("CenterPoint Tiny · current scan · %.0f ms", scan_detections->processing_ms);
+    ImGui::SetItemTooltip("Current scan · %.0f ms", scan_detections->processing_ms);
   }
   const bool native = !detection_focus_ && !prediction && scan_detections;
   if (native) prediction = scan_detections;
@@ -1199,6 +1241,10 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const Eigen::Matrix4d
     cloud_view_.Draw3D(ego, range_, ground, prediction, reference, comparison, scan_detections, picked,
                       native ? std::string_view{} : std::string_view(object_class_),
                       detection_focus_ ? &*detection_focus_ : nullptr);
+    return;
+  }
+  if (cloud_view_.IsPanoramic()) {
+    cloud_view_.DrawPanorama(points_, prediction, reference, comparison, scan_detections);
     return;
   }
   const auto area = ImGui::GetContentRegionAvail();
@@ -1369,6 +1415,9 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const Eigen::Matrix4d
       if (!visible(x, y)) continue;
       const auto corners = footprint(x, y, object.heading, object.box.size[0] * .5, object.box.size[1] * .5);
       draw->AddPolyline(corners.data(), corners.size(), ScanDetectionColor, ImDrawFlags_Closed, 1.5f);
+      for (std::size_t i = 1; i < object.trail.size(); ++i)
+        draw->AddLine(screen(object.trail[i-1][0], object.trail[i-1][1]), screen(object.trail[i][0], object.trail[i][1]),
+                      ScanDetectionColor, 1.2f);
     }
   }
   if (reference) {
@@ -1440,7 +1489,10 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, const Eigen::Matrix4d
           draw->AddCircleFilled(screen(point.x(), point.y()), sweep.age_ms == 0. ? 3.8f : 2.8f,
                                 SweepReturnColor(sweep.age_ms), 12);
       }
-      if (focused) draw->AddText({p.x + 6, p.y - 10}, Selected, native ? object.box.label.c_str() : object.box.id.c_str());
+      if (focused) {
+        const auto& label = native && object.box.id.rfind("scan-", 0) == 0 ? object.box.label : object.box.id;
+        draw->AddText({p.x + 6, p.y - 10}, Selected, label.c_str());
+      }
     }
   }
   if (comparison) {
@@ -1985,93 +2037,177 @@ void DrivingSensorView::DrawLidarToolSidebar(const SessionFrame& frame, std::siz
                                              const std::filesystem::path& export_root)
 {
   const auto& style = ImGui::GetStyle();
-  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding,
-                      {std::min(style.FramePadding.x, ImGui::GetFontSize() * .36f), style.FramePadding.y});
-  if (cloud_view_.DrawInspectButton()) points_ = true;
-  SameLineIfFits("Crop");
-  if (cloud_view_.DrawCropButton(bool(scan_))) points_ = true;
-  SameLineIfFits("Detect");
-  DrawLidarDetectionButton();
-  ImGui::PopStyleVar();
-  cloud_view_.DrawCropControls(frame, index, ego, scan_, export_root);
-  cloud_view_.DrawPointReadout();
-  const auto* detections = scan_ && submitted_scan_ == scan_ && lidar_result_ ? &*lidar_result_ : nullptr;
-  DrawLidarDetectionStatus(detections);
-
-  if (!ImGui::CollapsingHeader("Display", ImGuiTreeNodeFlags_DefaultOpen)) return;
-  const bool was_rgb = cloud_view_.UsesCameraRgb();
-  cloud_view_.DrawViewControls(has_camera_, Loading());
-  if (!was_rgb && cloud_view_.UsesCameraRgb()) Select(frame);
-  if (cloud_view_.Is3D()) return;
-  ImGui::Checkbox("Points", &points_);
-  if (map_file_.empty()) return;
-  SameLineIfFits("HD map     ");
-  ImGui::Checkbox("HD map", &show_road_map_);
-  if (ImGui::BeginItemTooltip()) {
-    ImGui::TextWrapped("Official map · %s", map_file_.filename().u8string().c_str());
-    for (const auto& [layer, name] : {std::pair{RoadLayer::LaneDivider, "Lane edges"},
-        {RoadLayer::RoadDivider, "Road divider"}, {RoadLayer::Crossing, "Crossing"},
-        {RoadLayer::DrivableBoundary, "Drivable boundary"}})
-      ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(RoadColor(layer)), "%s", name);
-    ImGui::EndTooltip();
+  const float width = std::floor((ImGui::GetContentRegionAvail().x - 2.f * style.ItemSpacing.x) / 3.f);
+  ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {5.f, style.FramePadding.y});
+  for (const auto& [tool, label] : {std::pair{LidarTool::View, "View"}, {LidarTool::Ground, "Ground"},
+                                   {LidarTool::Objects, "Objects"}}) {
+    if (tool != LidarTool::View) ImGui::SameLine();
+    const bool active = lidar_tool_ == tool;
+    if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+    if (ImGui::Button(label, {std::max(1.f, width), 0.f}) && !active) {
+      lidar_tool_ = tool;
+      cloud_view_.EndPointerTools();
+    }
+    if (active) ImGui::PopStyleColor();
   }
-  if (show_road_map_ && (!road_map_ || !frame.world_from_ego))
-    ImGui::TextWrapped("%s", !map_error_.empty() ? map_error_.c_str() : !road_map_ ? "Loading HD map…" : "No ego pose for map alignment");
+  ImGui::PopStyleVar();
+  ImGui::Separator();
+  if (lidar_tool_ == LidarTool::View) {
+    if (cloud_view_.DrawInspectButton()) points_ = true;
+    SameLineIfFits("Crop");
+    if (cloud_view_.DrawCropButton(bool(scan_))) points_ = true;
+    cloud_view_.DrawCropControls(frame, index, ego, scan_, export_root);
+    cloud_view_.DrawPointReadout();
+    ImGui::SeparatorText("Display");
+    const bool was_rgb = cloud_view_.UsesCameraRgb();
+    cloud_view_.DrawViewControls(has_camera_, Loading());
+    if (!was_rgb && cloud_view_.UsesCameraRgb()) Select(frame);
+    if (!cloud_view_.Is3D()) {
+      ImGui::Checkbox("Points", &points_);
+      if (!cloud_view_.IsPanoramic() && !map_file_.empty()) {
+        SameLineIfFits("HD map");
+        ImGui::Checkbox("HD map", &show_road_map_);
+        ImGui::SetItemTooltip("Draw lane edges, road dividers, crossings and drivable boundaries from the official map.");
+        if (show_road_map_ && (!map_error_.empty() || !road_map_ || !frame.world_from_ego))
+          ImGui::TextWrapped("%s", !map_error_.empty() ? map_error_.c_str() : !road_map_ ? "Loading HD map…" : "No ego pose for map alignment");
+      }
+    }
+  } else if (lidar_tool_ == LidarTool::Ground) {
+    cloud_view_.DrawGroundControls();
+  } else {
+    DrawLidarDetectionControls();
+    ImGui::SeparatorText("Clustering");
+    cloud_view_.DrawClusterControls();
+  }
 }
 
-void DrivingSensorView::DrawLidarDetectionButton()
+void DrivingSensorView::RestartLidarDetector(bool enabled)
 {
-  const bool active = bool(lidar_detector_);
-  ImGui::BeginDisabled(!scan_ && !active);
-  if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-  const bool toggle = ImGui::Button("Detect");
-  if (active) ImGui::PopStyleColor();
-  ImGui::SetItemTooltip("Show CenterPoint Tiny detections from the current LiDAR scan in green.");
-  ImGui::EndDisabled();
-  if (!toggle) return;
+  lidar_options_.enabled = enabled;
   submitted_scan_.reset();
+  raw_lidar_result_.reset();
   lidar_result_.reset();
+  lidar_tracker_.reset();
+  lidar_tracking_scene_.clear();
   lidar_detection_error_.clear();
   lidar_selection_.clear();
-  if (active) {
-    lidar_setup_.reset();
-    lidar_detector_.reset();
+  lidar_setup_.reset();
+  if (enabled) {
+    if (!lidar_detector_) lidar_detector_ = std::make_unique<lidar_viewer::LearnedDetector>();
+    lidar_detector_->Start(lidar_viewer::ProjectResourcePath("python"), lidar_options_.model, lidar_options_.cpu_threads);
   } else {
-    lidar_detector_ = std::make_unique<lidar_viewer::LearnedDetector>();
-    lidar_detector_->Start(lidar_viewer::ProjectResourcePath("python"), "tiny");
+    lidar_detector_.reset();
   }
 }
 
-void DrivingSensorView::DrawLidarDetectionStatus(const DrivingFrameResult* detections)
+void DrivingSensorView::DrawLidarDetectionControls()
 {
+  bool enabled = lidar_options_.enabled;
+  if (ImGui::Checkbox("Model detection", &enabled)) RestartLidarDetector(enabled);
+  ImGui::SetItemTooltip("Run the selected model on the full current scan.");
+  const auto model = std::find_if(SessionDetectorModels.begin(), SessionDetectorModels.end(), [&](const auto& item) {
+    return item.id == lidar_options_.model;
+  });
+  ImGui::SetNextItemWidth(-1.f);
+  if (ImGui::BeginCombo("##LidarModel", model->name)) {
+    for (const auto& item : SessionDetectorModels) {
+      if (ImGui::Selectable(item.name, item.id == lidar_options_.model) && item.id != lidar_options_.model) {
+        lidar_options_.model = item.id;
+        const std::string_view id = item.id;
+        lidar_options_.min_confidence = id == "transfusion" ? .25f :
+                                        (id == "tiny" || id == "sigma" || id == "short_range_v4") ? .35f : .50f;
+        if (enabled) RestartLidarDetector(true);
+      }
+    }
+    ImGui::EndCombo();
+  }
   if (!lidar_detector_) return;
   const auto status = lidar_detector_->Status();
   if (!status.configured) {
     const auto progress = lidar_setup_ ? lidar_setup_->Progress() : lidar_viewer::DetectorSetupProgress{};
-    if (progress.Active()) ImGui::TextWrapped("%s", progress.message.c_str());
-    else {
+    if (progress.Active()) {
+      ImGui::TextWrapped("%s", progress.message.c_str());
+      if (ImGui::SmallButton("Cancel installation")) lidar_setup_->Cancel();
+    } else {
       if (!progress.error.empty()) ImGui::TextWrapped("%s", progress.error.c_str());
-      if (ImGui::SmallButton("Install CenterPoint Tiny")) {
+      if (ImGui::SmallButton("Install model")) {
         if (!lidar_setup_) lidar_setup_ = std::make_unique<lidar_viewer::DetectorSetup>(PythonExecutable());
         lidar_setup_->Start(lidar_viewer::ProjectResourcePath("python"),
-                            lidar_viewer::ProjectResourcePath("tools/setup_detector.py"), "tiny");
+                            lidar_viewer::ProjectResourcePath("tools/setup_detector.py"), lidar_options_.model);
       }
     }
-  } else if (!status.ready) ImGui::TextWrapped("%s", status.message.c_str());
-  else if (!lidar_detection_error_.empty()) ImGui::TextWrapped("%s", lidar_detection_error_.c_str());
-  else if (detections) {
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ScanDetectionColor), "CenterPoint Tiny");
-    ImGui::TextDisabled("%zu boxes · %.0f ms", detections->objects.size(), detections->processing_ms);
+  } else if (!status.ready || status.failed) {
+    ImGui::TextWrapped("%s", status.message.c_str());
+    if (status.failed && ImGui::SmallButton("Retry model")) RestartLidarDetector(true);
+  } else if (!lidar_detection_error_.empty()) ImGui::TextWrapped("%s", lidar_detection_error_.c_str());
+  else if (lidar_result_ && raw_lidar_result_ && submitted_scan_ == scan_) {
+    ImGui::TextDisabled("%zu / %zu boxes · %.0f ms", lidar_result_->objects.size(),
+                        raw_lidar_result_->detections.size(), lidar_result_->processing_ms);
+    ImGui::SetItemTooltip("%s · shown / candidates", status.provider == "CUDAExecutionProvider" ? "CUDA GPU" : "CPU");
     if (!lidar_selection_.empty()) {
-      const auto& objects = detections->objects;
+      const auto& objects = lidar_result_->objects;
       const auto found = std::find_if(objects.begin(), objects.end(), [&](const auto& object) {
         return object.box.id == lidar_selection_;
       });
       if (found != objects.end()) ImGui::Text("%s · score %.2f", found->box.label.c_str(), found->confidence);
     }
-  } else {
-    ImGui::TextDisabled("Waiting for current scan");
+  } else ImGui::TextDisabled("Waiting for current scan");
+  if (!ImGui::TreeNode("Model settings")) return;
+  ImGui::SetNextItemWidth(-1.f);
+  if (ImGui::SliderFloat("##LidarMinScore", &lidar_options_.min_confidence, .10f, 1.f, "Min score %.2f",
+                         ImGuiSliderFlags_AlwaysClamp)) lidar_result_.reset();
+  if (ImGui::TreeNode("Targets")) {
+    if (ImGui::BeginTable("##LidarClasses", 2, ImGuiTableFlags_SizingStretchSame)) {
+      for (const int id : {3, 4, 0, 2, 1}) {
+        ImGui::TableNextColumn();
+        const auto bit = 1u << id;
+        bool chosen = (lidar_options_.classes & bit) != 0;
+        if (ImGui::Checkbox(lidar_viewer::algorithms::DetectionClassName(id), &chosen)) {
+          lidar_options_.classes ^= bit;
+          lidar_result_.reset();
+        }
+      }
+      ImGui::EndTable();
+    }
+    ImGui::TreePop();
   }
+  if (ImGui::TreeNode("Inference settings")) {
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::SliderInt("##LidarThreads", &lidar_options_.cpu_threads, 0, 64,
+                     lidar_options_.cpu_threads == 0 ? "Auto threads" : "%d CPU threads", ImGuiSliderFlags_AlwaysClamp);
+    if (ImGui::IsItemDeactivatedAfterEdit()) RestartLidarDetector(true);
+    ImGui::TreePop();
+  }
+  if (ImGui::TreeNode("Tracking")) {
+    if (ImGui::Checkbox("Track IDs", &lidar_tracking_.enabled)) {
+      lidar_tracker_.reset();
+      lidar_selection_.clear();
+      lidar_result_.reset();
+      if (lidar_tracking_.enabled) submitted_scan_.reset();
+    }
+    ImGui::SetItemTooltip("Use previous completed scans from this recording. Speeds are relative to the sensor.");
+    if (lidar_tracking_.enabled) {
+      ImGui::SetNextItemWidth(-1.f);
+      ImGui::SliderFloat("##LidarTrackHold", &lidar_tracking_.max_missed_s, .1f, 2.f, "Keep ID %.1f s",
+                         ImGuiSliderFlags_AlwaysClamp);
+      ImGui::SetNextItemWidth(-1.f);
+      ImGui::SliderInt("##LidarTrackHits", &lidar_tracking_.confirmation_hits, 1, 10, "Confirm at %d hits",
+                       ImGuiSliderFlags_AlwaysClamp);
+      if (ImGui::Checkbox("Motion trails", &lidar_tracking_.show_trails)) lidar_result_.reset();
+      if (ImGui::Checkbox("Speed vector", &lidar_tracking_.show_speed)) lidar_result_.reset();
+      if (ImGui::SmallButton("Reset tracks")) {
+        if (lidar_tracker_) lidar_tracker_->Reset();
+        lidar_result_.reset();
+        lidar_selection_.clear();
+      }
+      if (lidar_tracker_) {
+        const auto& stats = lidar_tracker_->Stats();
+        ImGui::TextDisabled("%zu confirmed · %zu new", stats.confirmed, stats.tentative);
+      }
+    }
+    ImGui::TreePop();
+  }
+  ImGui::TreePop();
 }
 
 void DrivingSensorView::DrawDetailControls()
@@ -2178,7 +2314,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
   };
   const auto lidar_pane = [&](float height) {
     if (ImGui::BeginChild("##DrivingTop", {0.f, height}, ImGuiChildFlags_Borders))
-      DrawMap(frame, ego, prediction, selected, reference, comparison, road, ground);
+      DrawMap(frame, index, ego, prediction, selected, reference, comparison, road, ground);
     ImGui::EndChild();
   };
   const auto scene_pane = [&](float height) {

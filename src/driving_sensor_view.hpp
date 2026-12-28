@@ -2,6 +2,7 @@
 
 #include <lidar_viewer/detector_setup.hpp>
 #include <lidar_viewer/learned_detector.hpp>
+#include <lidar_viewer/object_tracker.hpp>
 
 #include "camera_frame_loader.hpp"
 #include "driving_alignment_landmarks.hpp"
@@ -82,12 +83,15 @@ private:
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
   void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                               const SessionCamera* source_camera, const ImagePlacement& placement);
-  void DrawMap(const SessionFrame& frame, const Eigen::Matrix4d& ego, const DrivingFrameResult* prediction, std::string& selected,
+  void DrawMap(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
+               const DrivingFrameResult* prediction, std::string& selected,
                const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                const RoadObservation* road, double ground);
-  void DrawLidarDetectionButton();
-  void DrawLidarDetectionStatus(const DrivingFrameResult* detections);
-  const DrivingFrameResult* DetectLidar(const SessionFrame& frame);
+  void RestartLidarDetector(bool enabled);
+  void DrawLidarDetectionControls();
+  const DrivingFrameResult* DetectLidar(const SessionFrame& frame, std::size_t index);
+  enum class LidarTool { View, Ground, Objects };
+  LidarTool lidar_tool_ = LidarTool::View;
   void DrawObjects(const SessionFrame& frame, const DrivingFrameResult* prediction, std::string& selected);
   std::string preferred_, shown_channel_, scene_, token_, error_;
   std::string object_class_, follow_id_;
@@ -117,8 +121,14 @@ private:
   std::optional<double> ground_;
   std::unique_ptr<lidar_viewer::LearnedDetector> lidar_detector_;
   std::unique_ptr<lidar_viewer::DetectorSetup> lidar_setup_;
+  lidar_viewer::algorithms::DetectionParams lidar_options_{false, "tiny", .35f};
+  lidar_viewer::TrackingParams lidar_tracking_{false};
+  std::unique_ptr<lidar_viewer::ObjectTracker> lidar_tracker_;
+  std::string lidar_tracking_scene_;
   PreviewScan submitted_scan_;
   std::uint64_t detection_revision_{};
+  Eigen::Matrix4d detector_from_scan_ = Eigen::Matrix4d::Identity();
+  std::optional<lidar_viewer::DetectorResult> raw_lidar_result_;
   std::optional<DrivingFrameResult> lidar_result_;
   std::string lidar_detection_error_, lidar_selection_;
   std::vector<ProjectedPoint> projection_;

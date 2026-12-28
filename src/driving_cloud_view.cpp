@@ -4,7 +4,6 @@
 #include "perception/workspace.hpp"
 #include "session_labels.hpp"
 
-#include <lidar_viewer/algorithms/ground_removal.hpp>
 #include <Eigen/Geometry>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
@@ -18,6 +17,34 @@ constexpr auto CropColor = IM_COL32(88, 225, 190, 255);
 constexpr auto UniformColor = IM_COL32(165, 197, 220, 210);
 constexpr auto TextColor = IM_COL32(168, 195, 214, 255);
 constexpr std::size_t SampleLimit = 20000;
+
+ImU32 ClusterColor(std::size_t index)
+{
+  constexpr ImU32 colors[]{
+    IM_COL32(244, 170, 94, 230), IM_COL32(189, 158, 248, 230),
+    IM_COL32(93, 199, 247, 230), IM_COL32(244, 128, 183, 230),
+    IM_COL32(229, 211, 113, 230), IM_COL32(156, 223, 138, 230)
+  };
+  return colors[index % std::size(colors)];
+}
+
+std::array<Eigen::Vector3d, 8> ClusterCorners(const lidar_viewer::algorithms::Cluster& cluster)
+{
+  const auto& box = cluster.oriented_bounds;
+  std::array<Eigen::Vector3d, 8> corners;
+  for (unsigned i = 0; i < corners.size(); ++i) {
+    if (box.valid) {
+      const auto offset = box.axis_x * (i & 1 ? box.half_length : -box.half_length) +
+                          box.axis_y * (i & 2 ? box.half_width : -box.half_width);
+      corners[i] = {box.center.x + offset.x, box.center.y + offset.y, i & 4 ? box.max_z : box.min_z};
+    } else {
+      corners[i] = {i & 1 ? cluster.bounds.max.x : cluster.bounds.min.x,
+                    i & 2 ? cluster.bounds.max.y : cluster.bounds.min.y,
+                    i & 4 ? cluster.bounds.max.z : cluster.bounds.min.z};
+    }
+  }
+  return corners;
+}
 
 bool ViewButton(const char* label, bool active)
 {
@@ -71,6 +98,8 @@ lidar_viewer::RoiCoordinateFrame CropCoordinates(const Eigen::Matrix4d& ego)
 void DrivingCloudView::Reset()
 {
   orbit_.Reset();
+  panorama_ = {};
+  panoramic_ = false;
   EndPointerTools();
   cropped_ = false;
   source_.reset();
@@ -78,8 +107,9 @@ void DrivingCloudView::Reset()
   intensity_range_.reset();
   samples_.clear();
   samples_dirty_ = true;
-  ground_mask_.reset();
-  ground_error_.clear();
+  if (terraseg_) terraseg_->Cancel();
+  terraseg_.reset();
+  InvalidateAnalysis();
   floor_ = -2.f;
   ceiling_ = 4.f;
   if (!export_.valid()) {
@@ -98,38 +128,13 @@ void DrivingCloudView::EndPointerTools()
 
 void DrivingCloudView::Poll()
 {
-  if (ground_job_.valid() && ground_job_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    try { ground_mask_ = ground_job_.get(); }
-    catch (const std::exception& error) { ground_error_ = error.what(); }
-  }
+  PollAnalysis();
   if (!export_.valid() || export_.wait_for(std::chrono::seconds(0)) != std::future_status::ready) return;
   try {
     const auto result = export_.get();
     exported_path_ = result.destination;
     status_ = "Saved " + std::to_string(result.points) + " points";
   } catch (const std::exception& error) { status_ = error.what(); }
-}
-
-void DrivingCloudView::UpdateGround(double ground)
-{
-  if (ground_mode_ == AllPoints || !source_ || ground_job_.valid() || !ground_error_.empty()) return;
-  if (ground_mask_ && ground_mask_->scan == source_ && ground_mask_->ego.isApprox(ego_) &&
-      ground_mask_->height == ground) return;
-  ground_mask_.reset();
-  ground_job_ = std::async(std::launch::async, [scan = source_, ego = ego_, ground] {
-    const float invalid = std::numeric_limits<float>::quiet_NaN();
-    std::vector<KittiPoint> points(scan->size(), {invalid, invalid, invalid, 0.f});
-    for (std::size_t i = 0; i < scan->size(); ++i) {
-      const auto& p = (*scan)[i];
-      if (p.x == 0.f && p.y == 0.f && p.z == 0.f) continue;
-      const Eigen::Vector4d q = ego * Eigen::Vector4d(p.x, p.y, p.z, 1.);
-      if (q.allFinite()) points[i] = {float(q.x()), float(q.y()), float(q.z()), p.intensity};
-    }
-    lidar_viewer::algorithms::GroundRemovalParams params;
-    params.enabled = true;
-    params.gseg3d_ground_height_m = static_cast<float>(ground);
-    return GroundMask{scan, ego, ground, lidar_viewer::algorithms::ClassifyGroundFastGrid(points, params)};
-  });
 }
 
 bool DrivingCloudView::Contains(const Eigen::Vector3d& point) const
@@ -154,11 +159,13 @@ lidar_viewer::RoiSettings DrivingCloudView::CropRegions() const
 
 void DrivingCloudView::UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego)
 {
-  if (scan != source_) {
+  const bool different_scan = scan != source_;
+  const bool different_pose = !ego.isApprox(ego_, 1.e-10);
+  if (different_scan) {
     intensity_range_.reset();
     inspected_.reset();
-    ground_error_.clear();
   }
+  if (different_scan || different_pose) InvalidateAnalysis();
   if (scan && color_mode_ == Intensity && !intensity_range_) {
     float low = std::numeric_limits<float>::infinity(), high = -low;
     for (const auto& point : *scan) if (std::isfinite(point.intensity)) {
@@ -167,7 +174,7 @@ void DrivingCloudView::UpdateSamples(const PreviewScan& scan, const Eigen::Matri
     }
     intensity_range_.emplace(low, high);
   }
-  if (!samples_dirty_ && scan == source_ && ego.isApprox(ego_, 1.e-10)) return;
+  if (!samples_dirty_ && !different_scan && !different_pose) return;
   samples_dirty_ = false;
   source_ = scan;
   ego_ = ego;
@@ -191,14 +198,23 @@ void DrivingCloudView::UpdateSamples(const PreviewScan& scan, const Eigen::Matri
 
 ImU32 DrivingCloudView::PointColor(const Sample& sample) const
 {
+  const auto* analysis = Analysis();
   if (ground_mode_ != AllPoints) {
-    const bool ready = ground_mask_ && ground_mask_->scan == source_ && ground_mask_->ego.isApprox(ego_);
+    const bool ready = analysis && !analysis->ground.empty();
     if (!ready && (ground_mode_ == OnlyGround || ground_mode_ == AboveGround)) return 0;
     if (ready) {
-      const bool ground = ground_mask_->ground[sample.index];
+      const bool ground = analysis->ground[sample.index];
       if (ground && ground_mode_ == HighlightGround) return CropColor;
       if ((ground && ground_mode_ == AboveGround) || (!ground && ground_mode_ == OnlyGround)) return 0;
     }
+  }
+  if (obstacle_height_.enabled && ground_mode_ == AboveGround && analysis_ground_) {
+    const float floor = obstacle_height_.GroundZ(float(ego_(2, 3)), float(*analysis_ground_) + ground_offset_);
+    if (!obstacle_height_.range.Contains(float(sample.position.z()) - floor)) return 0;
+  }
+  if (color_clusters_ && clustering_.enabled && analysis && !analysis->cluster_by_point.empty()) {
+    const int cluster = analysis->cluster_by_point[sample.index];
+    if (cluster >= 0) return ClusterColor(static_cast<std::size_t>(cluster));
   }
   if (color_mode_ == Height)
     return Turbo((sample.position.z() - height_min_) / std::max(.001f, height_max_ - height_min_));
@@ -286,15 +302,23 @@ void DrivingCloudView::SaveCrop(const SessionFrame& frame, std::size_t index, co
 
 void DrivingCloudView::DrawModes()
 {
-  if (ViewButton("2D", !spatial_)) spatial_ = false;
+  if (ViewButton("2D", !spatial_ && !panoramic_)) Set3D(false);
   ImGui::SameLine();
   if (ViewButton("3D", spatial_)) {
-    spatial_ = true;
+    Set3D(true);
     samples_dirty_ |= selecting_;
     selecting_ = false;
     drag_start_.reset();
   }
   ImGui::SetItemTooltip("Rotate the original point cloud with left drag. Right drag pans. Scroll to zoom.");
+  SameLineIfFits("Panorama");
+  if (ViewButton("Panorama", panoramic_)) {
+    spatial_ = false;
+    panoramic_ = true;
+    samples_dirty_ |= selecting_;
+    selecting_ = false;
+    drag_start_.reset();
+  }
   if (spatial_ && orbit_.Changed()) {
     SameLineIfFits("Reset view");
     if (ImGui::Button("Reset view")) orbit_.Reset();
@@ -309,32 +333,15 @@ void DrivingCloudView::DrawViewControls(bool camera_rgb_available, bool loading)
                                                                   : "Uniform\0Intensity\0Height\0");
     if (color_mode_ == Intensity) ImGui::SetItemTooltip("Return intensity normalized within the current scan.");
   };
-  const auto ground = [&] {
+  ImGui::TextDisabled("Color by");
+  if (panoramic_) {
     ImGui::SetNextItemWidth(-1.f);
-    if (ImGui::Combo("##GroundMode", &ground_mode_, "All points\0Highlight ground\0Ground only\0Above ground\0"))
-      ground_error_.clear();
-    ImGui::SetItemTooltip("Classify the current scan with Fast grid.");
-  };
-  if (ImGui::GetContentRegionAvail().x >= 235.f) {
-    if (ImGui::BeginTable("##CloudViewControls", 2, ImGuiTableFlags_SizingStretchSame | ImGuiTableFlags_NoPadOuterX)) {
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn(); ImGui::TextDisabled("Color by");
-      ImGui::TableNextColumn(); ImGui::TextDisabled("Ground");
-      ImGui::TableNextRow();
-      ImGui::TableNextColumn(); color();
-      ImGui::TableNextColumn(); ground();
-      ImGui::EndTable();
-    }
-  } else {
-    ImGui::TextDisabled("Color by");
-    color();
-    ImGui::TextDisabled("Ground");
-    ground();
+    ImGui::Combo("##PanoramaColor", &panorama_.color_mode, "Distance\0Point colors\0");
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::SliderFloat("##PanoramaRange", &panorama_.range_max, 5.f, 200.f, "Max range %.0f m",
+                       ImGuiSliderFlags_AlwaysClamp);
   }
-  if (ground_mode_ != AllPoints) {
-    if (!ground_error_.empty()) ImGui::TextWrapped("%s", ground_error_.c_str());
-    else if (ground_job_.valid()) ImGui::TextDisabled("Separating ground…");
-  }
+  if (!panoramic_ || panorama_.color_mode != 0) color();
   if (color_mode_ == Height) {
     ImGui::SetNextItemWidth(std::min(160.f, ImGui::GetContentRegionAvail().x * .55f));
     ImGui::DragFloatRange2("Height range", &height_min_, &height_max_, .05f, -60.f, 60.f, "%.1f m", "%.1f m");
@@ -361,7 +368,7 @@ bool DrivingCloudView::DrawCropButton(bool ready)
     selecting_ = !selecting_;
     samples_dirty_ = true;
     if (selecting_) {
-      spatial_ = false;
+      Set3D(false);
       inspect_points_ = false;
       inspected_.reset();
     }
@@ -459,6 +466,17 @@ bool DrivingCloudView::DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVe
     }
     if (pick) inspected_ = candidate;
   }
+  if (const auto* analysis = Analysis(); show_cluster_boxes_ && analysis && ground_mode_ != OnlyGround) {
+    for (std::size_t index = 0; index < analysis->clusters.size(); ++index) {
+      const auto& cluster = analysis->clusters[index];
+      const auto& box = cluster.oriented_bounds;
+      if (!Contains({box.center.x, box.center.y, box.center.z})) continue;
+      const auto corners = ClusterCorners(cluster);
+      const auto tint = ClusterColor(index);
+      for (const auto& [a, b] : {std::pair{0,1}, {1,3}, {3,2}, {2,0}})
+        draw.AddLine(pixel(corners[a].head<2>()), pixel(corners[b].head<2>()), tint, 1.3f);
+    }
+  }
   if (cropped_ || drag_start_) {
     const auto a = drag_start_ ? pixel(*drag_start_) : pixel(crop_low_);
     const auto b = drag_start_ ? pixel(meters(mouse)) : pixel(crop_high_);
@@ -466,6 +484,130 @@ bool DrivingCloudView::DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVe
     draw.AddRect(from,to,CropColor,0.f,0,1.8f);
   }
   return editing || inspect_points_;
+}
+
+void DrivingCloudView::DrawPanorama(bool show_points, const DrivingFrameResult* prediction,
+                                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
+                                   const DrivingFrameResult* scan_detections)
+{
+  using namespace lidar_viewer;
+  const Eigen::Vector3d origin = ego_.topRightCorner<3, 1>();
+  const auto leveled = [&](const Eigen::Vector3d& point) {
+    const Eigen::Vector3d p = point - origin;
+    return Vec3{float(p.x()), float(p.y()), float(p.z())};
+  };
+  const auto fit = [&] {
+    std::vector<KittiPoint> points;
+    points.reserve(samples_.size());
+    for (const auto& sample : samples_) {
+      const auto p = leveled(sample.position);
+      points.push_back({p.x, p.y, p.z, 0.f});
+    }
+    FitPanorama(panorama_, points);
+  };
+  if (ViewButton("Single", !panorama_.four_views)) { panorama_.four_views = false; fit(); }
+  ImGui::SameLine();
+  if (ViewButton("Four views", panorama_.four_views)) {
+    panorama_.four_views = true;
+    panorama_.center_deg = 0.f;
+    panorama_.initialized = true;
+    fit();
+  }
+  SameLineIfFits("Fit");
+  if (ImGui::Button("Fit") || !panorama_.initialized) fit();
+  const auto area = ImGui::GetContentRegionAvail();
+  if (area.x < 3.f || area.y < 3.f) return;
+  ImGui::InvisibleButton("##ScenePanorama", area, DrivingPerspective::Buttons);
+  const auto low = ImGui::GetItemRectMin(), high = ImGui::GetItemRectMax();
+  const auto& io = ImGui::GetIO();
+  const float columns = panorama_.four_views ? 2.f : 1.f;
+  const float width = area.x / columns, height = area.y / columns;
+  if (ImGui::IsItemActive() && (ImGui::IsMouseDragging(ImGuiMouseButton_Right) ||
+      (!inspect_points_ && ImGui::IsMouseDragging(ImGuiMouseButton_Left))))
+    PanPanorama(panorama_, io.MouseDelta.x / width, io.MouseDelta.y / height);
+  if (ImGui::IsItemHovered() && io.MouseWheel != 0.f) {
+    const float x = std::fmod(io.MousePos.x - low.x, width) * 2.f / width - 1.f;
+    const float y = 1.f - std::fmod(io.MousePos.y - low.y, height) * 2.f / height;
+    ZoomPanorama(panorama_, float(std::pow(.88, io.MouseWheel)), x, y);
+  }
+  const bool picking = inspect_points_ && ImGui::IsItemHovered() && ImGui::IsMouseClicked(ImGuiMouseButton_Left);
+  if (picking) inspected_.reset();
+  std::optional<std::size_t> candidate;
+  double nearest = 8., front = std::numeric_limits<double>::infinity();
+  auto& draw = *ImGui::GetWindowDrawList();
+  draw.AddRectFilled(low, high, IM_COL32(12,22,33,255), 5.f);
+  std::vector<std::pair<const Sample*, PanoramaAngles>> returns;
+  if (show_points || cropped_) {
+    const auto stride = std::max<std::size_t>(1, (samples_.size() + SampleLimit - 1) / SampleLimit);
+    returns.reserve(samples_.size() / stride);
+    for (std::size_t i = 0; i < samples_.size(); i += stride)
+      if (const auto angles = SensorAngles(leveled(samples_[i].position)); angles && angles->range <= panorama_.range_max)
+        returns.emplace_back(&samples_[i], *angles);
+  }
+  const auto draw_sector = [&](const PanoramaSector& sector) {
+    const ImVec2 from{low.x + (sector.right ? width : 0.f), low.y + (sector.lower ? height : 0.f)};
+    const ImVec2 to{from.x + width, from.y + height};
+    auto view = panorama_;
+    view.center_deg = WrapDegrees(view.center_deg + sector.bearing_deg);
+    const auto pixel = [&](float x, float y) { return ImVec2{from.x + x * width, from.y + y * height}; };
+    draw.PushClipRect(from, to, true);
+    for (const auto& [sample, angles] : returns) {
+      const auto p = pixel(.5f + WrapDegrees(angles.bearing - view.center_deg) / view.HorizontalFov(),
+                            .5f - (angles.elevation - view.elevation_deg) / view.vertical_fov);
+      if (!Within(p, from, to)) continue;
+      auto color = PointColor(*sample);
+      if (!color) continue;
+      if (view.color_mode == 0 && ground_mode_ != HighlightGround && !(clustering_.enabled && color_clusters_))
+        color = Turbo(1.f - angles.range / view.range_max);
+      draw.AddRectFilled(p, {p.x + point_size_, p.y + point_size_}, color);
+      MarkPoint(draw, *sample, p, picking, angles.range, nearest, front, candidate);
+    }
+    const auto outline = [&](const std::array<Eigen::Vector3d, 8>& points, const Eigen::Vector3d& center, ImU32 color) {
+      if (!Contains(center) || (center - origin).norm() > view.range_max) return;
+      std::array<Vec3, 8> corners;
+      std::transform(points.begin(), points.end(), corners.begin(), leveled);
+      const auto projection = ProjectPanoramaBox(view, corners, leveled(center));
+      for (std::size_t i = 0; i < projection.count; ++i) {
+        const auto& rect = projection.rects[i];
+        draw.AddRect(pixel(rect.left, rect.top), pixel(rect.right, rect.bottom), color, 0.f, 0, 1.5f);
+      }
+    };
+    const auto review_box = [&](const ReviewBox& box, ImU32 color) {
+      const auto& [x, y, z] = box.center;
+      const Eigen::Vector3d center = (ego_ * Eigen::Vector4d(x, y, z, 1.)).head<3>();
+      const auto rotation = ReviewBoxOrientation(box);
+      const Eigen::Matrix3d axes = ego_.topLeftCorner<3,3>() *
+        Eigen::Quaterniond(rotation[3], rotation[0], rotation[1], rotation[2]).toRotationMatrix();
+      std::array<Eigen::Vector3d, 8> points;
+      for (unsigned i = 0; i < points.size(); ++i)
+        points[i] = center + axes * Eigen::Vector3d((i & 1 ? .5 : -.5) * box.size[0],
+                                                    (i & 2 ? .5 : -.5) * box.size[1],
+                                                    (i & 4 ? .5 : -.5) * box.size[2]);
+      outline(points, center, color);
+    };
+    if (const auto* analysis = Analysis(); show_cluster_boxes_ && analysis && ground_mode_ != OnlyGround) {
+      for (std::size_t index = 0; index < analysis->clusters.size(); ++index) {
+        const auto& cluster = analysis->clusters[index];
+        const auto& center = cluster.oriented_bounds.center;
+        outline(ClusterCorners(cluster), {center.x, center.y, center.z}, ClusterColor(index));
+      }
+    }
+    if (reference) for (const auto& box : *reference) review_box(box, IM_COL32(243,224,180,184));
+    if (prediction && prediction != scan_detections)
+      for (const auto& object : prediction->objects) review_box(object.box, IM_COL32(112,194,253,240));
+    if (comparison) for (const auto& object : comparison->objects) review_box(object.box, IM_COL32(231,154,244,220));
+    if (scan_detections) for (const auto& object : scan_detections->objects) review_box(object.box, ScanDetectionColor);
+    draw.AddRect(from, to, IM_COL32(50,74,90,200));
+    draw.AddText({from.x + 8.f, from.y + 6.f}, TextColor, sector.name);
+    draw.PopClipRect();
+  };
+  if (panorama_.four_views) {
+    for (const auto& sector : kPanoramaSectors) draw_sector(sector);
+  } else {
+    const auto label = std::to_string(int(std::round(panorama_.horizontal_fov))) + "° LiDAR panorama";
+    draw_sector({label.c_str(), 0.f, false, false});
+  }
+  if (picking) inspected_ = candidate;
 }
 
 void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double ground, const DrivingFrameResult* prediction,
@@ -519,6 +661,14 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
     MarkPoint(draw, sample, p, pick_point, camera.z(), closest_point, front, candidate);
   }
   if (pick_point) inspected_ = candidate;
+  if (const auto* analysis = Analysis(); show_cluster_boxes_ && analysis && ground_mode_ != OnlyGround) {
+    for (std::size_t index = 0; index < analysis->clusters.size(); ++index) {
+      const auto& cluster = analysis->clusters[index];
+      const auto& center = cluster.oriented_bounds.center;
+      if (Contains({center.x, center.y, center.z}) && std::max(std::abs(center.x), std::abs(center.y)) <= range)
+        Outline(draw, view, ClusterCorners(cluster), ClusterColor(index));
+    }
+  }
   double nearest = 14.;
   const auto box_at = [&](const ReviewBox& box, ImU32 color, bool pick, float weight = 1.4f, const char* caption = nullptr) {
     const auto& [x,y,z] = box.center;

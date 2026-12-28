@@ -3,7 +3,11 @@
 #include "camera_frame_loader.hpp"
 #include "driving_orbit.hpp"
 #include "driving_perception_results.hpp"
+#include "lidar_viewer/algorithms/clustering.hpp"
+#include "lidar_viewer/obstacle_height.hpp"
+#include "lidar_viewer/panorama.hpp"
 #include "lidar_viewer/roi_export.hpp"
+#include "lidar_viewer/terraseg.hpp"
 
 #include <future>
 
@@ -20,10 +24,12 @@ public:
   void EndPointerTools();
   void DrawModes();
   void DrawViewControls(bool camera_rgb_available, bool loading);
+  void DrawGroundControls();
+  void DrawClusterControls();
   bool DrawInspectButton();
   void DrawPointReadout() const;
   bool DrawCropButton(bool ready);
-  void UpdateGround(double ground);
+  void UpdateAnalysis(double ground);
   void DrawCropControls(const SessionFrame& frame, std::size_t index, const Eigen::Matrix4d& ego,
                         const PreviewScan& scan, const std::filesystem::path& export_root);
   void UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego);
@@ -35,8 +41,12 @@ public:
               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
               const DrivingFrameResult* scan_detections, std::string& selected, std::string_view object_class,
               const DetectionCaseFocus* focus);
-  void Set3D(bool enabled) { spatial_ = enabled; }
+  void DrawPanorama(bool show_points, const DrivingFrameResult* prediction,
+                    const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
+                    const DrivingFrameResult* scan_detections);
+  void Set3D(bool enabled) { spatial_ = enabled; panoramic_ = false; }
   bool Is3D() const { return spatial_; }
+  bool IsPanoramic() const { return panoramic_; }
 
 private:
   enum ColorMode { Uniform, Intensity, Height, CameraColor };
@@ -45,6 +55,18 @@ private:
     Eigen::Vector3d position;
     std::size_t index;
   };
+  struct ScanAnalysis {
+    std::uint64_t revision{};
+    std::vector<unsigned char> ground;
+    std::vector<int> cluster_by_point;
+    std::vector<lidar_viewer::algorithms::Cluster> clusters;
+    std::size_t ground_count{}, valid_count{};
+    double ground_ms{}, cluster_ms{};
+    std::string error;
+  };
+  const ScanAnalysis* Analysis() const;
+  void PollAnalysis();
+  void InvalidateAnalysis();
   bool Contains(const Eigen::Vector3d& point) const;
   lidar_viewer::RoiSettings CropRegions() const;
   ImU32 PointColor(const Sample& sample) const;
@@ -54,6 +76,8 @@ private:
                 const std::filesystem::path& parent);
 
   DrivingOrbit orbit_;
+  lidar_viewer::PanoramaView panorama_;
+  bool panoramic_{};
   bool spatial_{}, selecting_{}, cropped_{}, samples_dirty_{true};
   std::optional<Eigen::Vector2d> drag_start_;
   Eigen::Vector2d crop_low_, crop_high_;
@@ -62,17 +86,20 @@ private:
   int color_mode_ = Uniform;
   bool matched_only_{};
   int ground_mode_ = AllPoints;
+  int ground_method_{};
+  float ground_offset_{};
+  lidar_viewer::algorithms::GroundRemovalParams ground_params_;
+  lidar_viewer::ObstacleHeightFilter obstacle_height_;
+  bool show_cluster_boxes_ = true, color_clusters_ = true;
+  int cluster_method_{};
+  lidar_viewer::algorithms::ClusteringParams clustering_;
   bool inspect_points_{};
   std::optional<std::size_t> inspected_;
-  struct GroundMask {
-    PreviewScan scan;
-    Eigen::Matrix4d ego;
-    double height{};
-    std::vector<unsigned char> ground;
-  };
-  std::future<GroundMask> ground_job_;
-  std::optional<GroundMask> ground_mask_;
-  std::string ground_error_;
+  std::uint64_t analysis_revision_{};
+  std::optional<double> analysis_ground_;
+  std::shared_ptr<lidar_viewer::TerraSeg> terraseg_;
+  std::future<ScanAnalysis> analysis_job_;
+  std::optional<ScanAnalysis> analysis_;
   std::optional<std::pair<float, float>> intensity_range_;
   std::optional<CameraRgb> camera_colors_;
   PreviewScan source_;

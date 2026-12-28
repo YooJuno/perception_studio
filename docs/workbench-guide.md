@@ -64,7 +64,9 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 | 작업 | 열기 |
 | --- | --- |
 | 영상 처리, 영상 위 LiDAR 점과 모델 박스 표시 | **왼쪽 Camera 탭** |
-| 점군 색상·크기·지면 구분, 점 좌표 확인, LiDAR 검출, Crop | **왼쪽 LiDAR 탭** |
+| 점군 색상·크기, 점 좌표 확인, Crop | **왼쪽 LiDAR → View** |
+| 지면 분할, 지면·장애물 표시, 장애물 높이 필터 | **왼쪽 LiDAR → Ground** |
+| LiDAR 모델 검출과 추적, 장애물 클러스터 | **왼쪽 LiDAR → Objects** |
 | 모델 선택, 객체·도로 분석, 재생 시 자동 분석 | **Analysis** |
 | 공식 3D 주석, 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **Labels & checks** |
 | 도로 오버레이, 센서 세부 정보 | **Scene tools → View options** |
@@ -78,11 +80,17 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 선택한 분석이나 라벨 패널 버튼을 다시 누르면 패널이 닫힌다. 매핑·보정·평가에서도 하단 타임라인으로 같은 녹화의 프레임을 고르고, **Close tool**을 누르면 선택한 프레임의 카메라·LiDAR 화면이 열린다. 분할 화면에서 객체를 선택하면 목록이 열리고, **Scene tools → View options → Keep object list open**으로 목록을 계속 표시할 수 있다.
 
+**Labels & checks**를 열면 **Detection failures**가 먼저 표시된다. 모델 결과가 필요한 녹화는 여기에서 **Analyze recording**을 누른 뒤 **Find detection failures**로 공식 3D 주석과 대조한다.
+
 Scene 왼쪽의 **Camera**나 **LiDAR** 탭을 누르면 도구가 펼쳐진다. 탭을 다시 누르거나 접기 화살표를 누르면 도구가 접힌다. 도구를 바꿔도 현재 프레임과 검수 패널을 유지한다. 카메라 선택 메뉴의 **All cameras**는 영상들을 타일로 표시한다. 타일을 눌러 한 영상을 연 뒤 **Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 확인한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
 
-왼쪽 **LiDAR → Display → Color by**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 고른다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. 왼쪽 **Crop**을 누르고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. 점군 위의 **3D**로 전환해 같은 영역을 회전하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
+왼쪽 **LiDAR → View**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 고른다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다. **Crop**을 누르고 2D 점군에서 드래그한 뒤 **Crop height**로 높이 범위를 정한다. 점군 위의 **3D**로 전환해 같은 영역을 회전하고 **Save crop**으로 원본 XYZI를 담은 PCD·NPY와 좌표 변환 메타데이터를 저장한다. **Copy export path**로 저장 경로를 복사한다.
 
-**3D** 점군은 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며 휠로 확대한다. **LiDAR → Display → Ground**에서 Fast grid로 지면을 강조하거나 지면과 지면 위 점을 따로 본다. **Inspect**를 켜고 점을 클릭하면 왼쪽에 원본 LiDAR 좌표와 반사 강도가 표시된다. **Detect**는 현재 스캔을 CenterPoint Tiny로 처리해 녹색 박스를 겹쳐 그린다. 검수 중에는 기존 비교 박스와 함께 볼 수 있다. 보정된 녹화에서는 검출기 좌표 변환을 사용한다.
+**3D** 점군은 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며 휠로 확대한다. **Panorama**는 점군을 방위각·고도각에 따라 펼친다. **Single**은 센서의 관측 범위를 한 화면에, **Four views**는 전·후·좌·우를 나누어 표시한다. **Inspect**를 켜고 점을 클릭하면 원본 LiDAR 좌표와 반사 강도가 왼쪽에 표시된다.
+
+**Ground**에서 Fast grid, GSeg3D, Patchwork++, FugSeg, Grid, RANSAC, Patchwork, LineFit, TerraSeg Small 중 하나를 고른다. **Show**에서 지면 강조, 지면만, 장애물만을 적용하고 **Ground settings**에서 기준 높이와 알고리즘별 값을 조정한다. TerraSeg Small은 별도 모델과 지원 GPU가 필요하다.
+
+**Objects**에서 **Model detection**을 켜고 CenterPoint tiny·base·Sigma, AWML ShortRange, Autoware ShortRange v4.1 또는 TransFusion LiDAR를 고른다. 모델에 따라 가중치 설치가 필요하다. 녹색 박스는 현재 LiDAR 스캔의 추론 결과다. 클래스와 신뢰도 필터는 적용 후 별도 추론 없이 반영된다. **Tracking**에서 탐지 ID와 지나온 궤적을 표시한다. **Obstacle clusters**는 선택한 지면 분할로 분리된 장애물 점을 Euclidean 3D 또는 Projected XY로 묶는다. 거리와 높이 차이를 조정하고, 클러스터 색과 박스를 모델 결과 및 검수 박스와 함께 볼 수 있다.
 
 | 공개 녹화 | 검증한 범위 |
 | --- | --- |

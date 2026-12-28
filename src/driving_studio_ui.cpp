@@ -1671,27 +1671,35 @@ void DrawDetectionChecks(const fs::path& datasets)
 {
   const auto source = DetectionCheckSource();
   if (state.base_scene->official_labels) {
-    ImGui::BeginDisabled(!source || state.detection_checks.Running() || datasets.empty());
-    if (ImGui::Button("Find detection failures")) {
-      const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
-      const auto folder = datasets.parent_path() / "detection-checks" /
-        (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
-      fs::create_directories(folder);
-      state.check_run = source->Directory();
-      ClearDetectionCase();
-      state.detection_incidents.reset();
-      state.checking_live = source == &state.live;
-      state.check_status = state.checking_live ? "Checking live results…" : "Checking saved analysis…";
-      const auto output = folder / "cases.json";
-      state.detection_checks.StartCommand({PythonExecutable().u8string(), "-u",
-        (ToolsDirectory() / "driving_detection_failures.py").u8string(), state.scene->recording->manifest.u8string(),
-        "--reference-manifest", state.base_scene->recording->manifest.u8string(), "--scene", state.scene->scene,
-        "--run", state.check_run.u8string(), "--output", output.u8string()}, folder / "run.log");
-      state.check_report = output;
+    if (!source && !state.detection_incidents) {
+      if (state.replay.Running() || SettingUpModel()) ImGui::TextDisabled("Preparing analysis…");
+      else if (CanAnalyzePerception(*state.scene) && !datasets.empty()) {
+        if (ImGui::Button("Analyze recording")) StartPerception();
+        ImGui::SetItemTooltip("Generate detections to check against the recording's 3D labels.");
+      } else ImGui::TextWrapped("Open a recording with model results to check for detection failures.");
     }
-    ImGui::SetItemTooltip("Check available model results against official 3D annotations within 30 m.");
-    ImGui::EndDisabled();
-    if (!source && !state.detection_incidents) ImGui::TextWrapped("Play or analyze the recording first.");
+    if (source) {
+      ImGui::BeginDisabled(state.detection_checks.Running() || datasets.empty());
+      if (ImGui::Button("Find detection failures")) {
+        const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
+        const auto folder = datasets.parent_path() / "detection-checks" /
+          (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));
+        fs::create_directories(folder);
+        state.check_run = source->Directory();
+        ClearDetectionCase();
+        state.detection_incidents.reset();
+        state.checking_live = source == &state.live;
+        state.check_status = state.checking_live ? "Checking live results…" : "Checking saved analysis…";
+        const auto output = folder / "cases.json";
+        state.detection_checks.StartCommand({PythonExecutable().u8string(), "-u",
+          (ToolsDirectory() / "driving_detection_failures.py").u8string(), state.scene->recording->manifest.u8string(),
+          "--reference-manifest", state.base_scene->recording->manifest.u8string(), "--scene", state.scene->scene,
+          "--run", state.check_run.u8string(), "--output", output.u8string()}, folder / "run.log");
+        state.check_report = output;
+      }
+      ImGui::SetItemTooltip("Check available model results against official 3D annotations within 30 m.");
+      ImGui::EndDisabled();
+    }
   } else ImGui::TextWrapped("This recording needs official 3D labels to check detection failures.");
   if (!state.check_status.empty()) ImGui::TextWrapped("%s", state.check_status.c_str());
   if (!state.detection_incidents) return;
@@ -2058,7 +2066,21 @@ void DrawReviewPanel(const fs::path& datasets)
   PollMaskFaultTest();
   const auto index = state.base_scene->frames.at(state.cursor);
   const auto& recording = state.base_scene->recording;
-  if (ImGui::CollapsingHeader("Auto-labeling", ImGuiTreeNodeFlags_DefaultOpen)) {
+  const bool reveal_findings = std::exchange(state.reveal_findings, false);
+  if (reveal_findings) ImGui::SetNextItemOpen(true);
+  if (ImGui::CollapsingHeader("Detection failures", ImGuiTreeNodeFlags_DefaultOpen)) {
+    DrawDetectionChecks(datasets);
+    if (ImGui::TreeNode("Pedestrian comparison")) {
+      DrawSweepReview(datasets);
+      ImGui::TreePop();
+    }
+    if (reveal_findings) ImGui::SetNextItemOpen(true);
+    if (ImGui::TreeNode("Saved findings")) {
+      DrawSceneFindings(datasets);
+      ImGui::TreePop();
+    }
+  }
+  if (ImGui::CollapsingHeader("Auto-labeling")) {
     if (state.replay.Complete() || state.labels.valid()) {
       ImGui::BeginDisabled(state.labels.valid() || TrackReviewBusy());
       if (ImGui::Button(state.labels.valid() ? "Preparing labels…" : "Open label candidates")) {
@@ -2083,20 +2105,6 @@ void DrawReviewPanel(const fs::path& datasets)
     ImGui::Checkbox("Official 3D labels", &state.show_reference);
     ImGui::SetItemTooltip("Show the dataset's reference boxes on this frame.");
     if (state.show_reference && state.reference_checked && !state.reference) ImGui::TextDisabled("Unlabeled frame");
-  }
-  const bool reveal_findings = std::exchange(state.reveal_findings, false);
-  if (reveal_findings) ImGui::SetNextItemOpen(true);
-  if (ImGui::CollapsingHeader("Detection failures")) {
-    DrawDetectionChecks(datasets);
-    if (ImGui::TreeNode("Pedestrian comparison")) {
-      DrawSweepReview(datasets);
-      ImGui::TreePop();
-    }
-    if (reveal_findings) ImGui::SetNextItemOpen(true);
-    if (ImGui::TreeNode("Saved findings")) {
-      DrawSceneFindings(datasets);
-      ImGui::TreePop();
-    }
   }
   if (ImGui::CollapsingHeader("Compare and test")) {
     DrawComparisonControls(datasets);
