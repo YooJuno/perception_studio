@@ -10,6 +10,7 @@ import numpy as np
 
 from tools import driving_road as road
 from tools.driving_live_road import forward_camera, road_strips
+from tools.driving_road_markings import crossing_bars, lane_curves, painted_segments
 from tools import driving_road_models as networks
 from tools.driving_road_geometry import ProjectedScan, fuse, lane_traces, project, region_support, road_surface
 
@@ -51,6 +52,77 @@ class PlaybackRoadTest(unittest.TestCase):
         self.assertTrue(all(-.2 < right < left < .2 for x, right, left in paint))
         sparse = project(cloud[:2], frame, camera)
         self.assertEqual(road_strips(sparse, (1 - empty, painted)), ([], []))
+
+    def test_curves_follow_observations_without_extending_across_gaps(self):
+        paint = []
+        for x in np.arange(5., 20., .25):
+            if 11. <= x < 14.:
+                continue
+            y = round(1.6 + .009*(x - 12.)**2, 1)
+            paint.append([x, y - .1, y + .1])
+        curves = lane_curves(paint, [])
+        self.assertEqual([(c[0][0], c[-1][0]) for c in curves], [(5.125, 10.875), (14.125, 19.875)])
+        for curve in curves:
+            x, y = np.array(curve).T
+            np.testing.assert_allclose(y, 1.6 + .009*(x - 12.125)**2, atol=.06)
+            self.assertLess(np.max(abs(np.diff(y, n=2))), .005)
+
+    def test_rejects_short_wide_and_transverse_marks(self):
+        paint = [[x, -2., 2.] for x in np.arange(4., 11., .25)]
+        paint.extend([[x, .2, .5] for x in np.arange(13., 16., .25)])
+        paint.extend([[x, x-20., x-19.8] for x in np.arange(17., 22., .25)])
+        self.assertEqual(lane_curves(paint, []), [])
+
+    def test_visible_paint_rejects_a_curb_and_keeps_the_gap_between_dashes(self):
+        frame, camera = setup_camera()
+        camera["K"][:2] *= 8.
+        camera["image_size"] = [1280, 720]
+        scan = project(np.empty((0, 3)), frame, camera)
+        levels = np.zeros((168, 180))
+        curves = lane_curves([[x, -.1, .1] for x in np.arange(6., 16., .25)], [])
+        image = np.full((720, 1280, 3), 60, np.uint8)
+        image[:, 640:] = 180
+        self.assertFalse(painted_segments(curves, scan, levels, image))
+        image.fill(60)
+        for start, color in [(7., (220, 220, 220)), (12., (20, 130, 180))]:
+            corners = np.array([[x, y, 0.] for x, y in [(start, -.08), (start+2., -.08),
+                                                       (start+2., .08), (start, .08)]])
+            poly = project(corners, frame, camera).pixels
+            cv2.fillConvexPoly(image, np.rint(poly).astype(np.int32), color)
+        first, second = painted_segments(curves, scan, levels, image)
+        self.assertLess(first[-1][0], 9.25)
+        self.assertGreater(second[0][0], 11.75)
+        self.assertFalse(painted_segments(curves, scan, levels + np.nan, image))
+
+    def test_crossing_needs_individual_stripes_regular_spacing_and_observed_ground(self):
+        frame, camera = setup_camera()
+        camera["image_size"] = [1280, 720]
+        camera["K"][:2] *= 8.
+        cloud = np.array([[x, y, 0.] for x in np.arange(5., 18., .5) for y in np.arange(-3., 3., .2)])
+        scan = project(cloud, frame, camera)
+        support = np.ones(len(scan.xyz), bool)
+        surface = [[x, -3., 3.] for x in np.arange(5., 18., .25)]
+
+        def detect(offsets, ground=support, spans=surface):
+            bgr = np.zeros((720, 1280, 3), np.uint8)
+            for y in offsets:
+                corners = np.array([[8., y-.25, 0.], [12.5, y-.25, 0.], [12.5, y+.25, 0.], [8., y+.25, 0.]])
+                poly = project(corners, frame, camera).pixels
+                cv2.fillConvexPoly(bgr, np.rint(poly).astype(np.int32), (210, 210, 210))
+            return crossing_bars(bgr, scan, scan.xyz[ground], spans)
+
+        self.assertFalse(detect([0., 1.]))
+        self.assertFalse(detect([-1., 0., 1.7]))
+        self.assertFalse(detect([-1., 0., 1.], ground=~support))
+        self.assertFalse(detect([-1., 0., 1.], spans=[]))
+        bars = detect([-1., 0., 1.])
+        self.assertEqual(len(bars), 3)
+        np.testing.assert_allclose(sorted(np.mean(bars, axis=1)[:, 1]), [-1., 0., 1.], atol=.05)
+        paint = [[x, y-.2, y+.2] for x in np.arange(8., 12.5, .25) for y in (-1., 0., 1., 2.5)]
+        self.assertEqual(len(lane_curves(paint, [])), 4)
+        curves = lane_curves(paint, bars)
+        self.assertEqual(len(curves), 1)
+        self.assertTrue(all(y == 2.5 for _, y in curves[0]))
 
 
 class RoadNetworkTest(unittest.TestCase):

@@ -5,9 +5,11 @@ import numpy as np
 if __package__:
     from .driving_road_geometry import project, fuse, road_surface
     from .driving_road_models import RoadNetworks
+    from .driving_road_markings import lane_curves, crossing_bars, painted_segments
 else:
     from driving_road_geometry import project, fuse, road_surface
     from driving_road_models import RoadNetworks
+    from driving_road_markings import lane_curves, crossing_bars, painted_segments
 
 
 def forward_camera(frame, cameras):
@@ -23,16 +25,14 @@ def forward_camera(frame, cameras):
     return best
 
 
-def road_strips(scan, masks):
-    """Sample the image mask on locally supported ground. Output [x, right, left] in metres."""
+def ground_grid(scan, masks):
+    """LiDAR ground returns and local height estimates for the camera projection."""
     road, lane = masks
     height, width = road.shape
     scale = np.array([width, height]) / scan.size
     pixels = np.minimum((scan.pixels * scale).astype(int), [width - 1, height - 1])
     mask = (road > 0) | (lane > 0)
     support = road_surface(scan.xyz, mask[pixels[:, 1], pixels[:, 0]])
-    if not support.any():
-        return [], []
     # Only interpolate inside a small neighbourhood of actual ground returns.
     # Reproject every candidate cell so that vehicle silhouettes remain holes.
     x, y, z = scan.xyz[support].T
@@ -54,14 +54,25 @@ def road_strips(scan, masks):
     dz = levels[b, j] - levels[a, j]
     levels[i, j] = levels[a, j] + dz * (i - a) / (b - a)
     supported[i, j] = np.abs(dz) < .30
-    i, j = np.where(supported)
+    return scan.xyz[support], np.where(supported, levels, np.nan)
+
+
+def road_strips(scan, masks, levels=None):
+    """Sample the image mask on locally supported ground. Output [x, right, left] in metres."""
+    if levels is None:
+        _, levels = ground_grid(scan, masks)
+    road, lane = masks
+    height, width = road.shape
+    scale = np.array([width, height]) / scan.size
+    mask = (road > 0) | (lane > 0)
+    i, j = np.where(np.isfinite(levels))
     centres = np.column_stack((2.125 + i * .25, -8.95 + j * .1, levels[i, j]))
     q = (centres - scan.camera_origin) @ np.linalg.inv(scan.pixel_to_ego).T
     valid = q[:, 2] > .5
     uv = q[valid, :2] / q[valid, 2:] * scale
     inside = (uv >= 0.).all(axis=1) & (uv < (width, height)).all(axis=1)
     u, v = uv[inside].astype(int).T
-    cells = np.zeros(samples.shape[:2], np.uint8)
+    cells = np.zeros(levels.shape, np.uint8)
     cells[i[valid][inside], j[valid][inside]] = mask[v, u] + (lane[v, u] > 0).astype(np.uint8)
 
     def spans(binary):
@@ -83,9 +94,13 @@ class LiveRoad:
         hits, masks = self.model.infer(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), lanes=True)
         scan = project(points, frame, camera)
         result = fuse(scan, hits, masks)
-        surface, paint = road_strips(scan, masks)
+        ground, levels = ground_grid(scan, masks)
+        surface, paint = road_strips(scan, masks, levels)
+        bars = crossing_bars(bgr, scan, ground, surface)
+        curves = painted_segments(lane_curves(paint, bars), scan, levels, bgr)
         return dict(result, type="RoadFrame", schema_version=1, scene=frame["scene"],
                     frame=frame["frame"], index=frame["index"], timestamp_ns=frame["timestamp_ns"],
                     camera=camera["camera_id"], camera_timestamp_ns=camera["timestamp_ns"],
                     image_size=camera["image_size"], point_count=len(points), lanes=True,
-                    cached=False, available=True, surface=surface, paint_strips=paint)
+                    cached=False, available=True, surface=surface, paint_strips=paint,
+                    lane_curves=curves, crossing_bars=bars)

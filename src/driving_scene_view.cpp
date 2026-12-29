@@ -311,6 +311,35 @@ void DrawSurface(ImDrawList& draw, const Perspective& view, const RoadObservatio
   draw.Flags = flags;
 }
 
+void DrawMarkings(ImDrawList& draw, const Perspective& view, const RoadObservation& road, double ground)
+{
+  const auto world = [ground](const auto& xy) { return Vec(xy[0], xy[1], ground + .025); };
+  constexpr auto stripe = IM_COL32(195, 211, 222, 185);
+  for (const auto& bar : road.crossing_bars) {
+    std::array<Vec, 4> corners;
+    std::transform(bar.begin(), bar.end(), corners.begin(), world);
+    if (const auto face = ProjectFace(view, corners, stripe, 0))
+      draw.AddConvexPolyFilled(face->points.data(), face->count, stripe);
+  }
+  constexpr auto lane = IM_COL32(222, 235, 245, 240);
+  std::vector<ImVec2> points;
+  for (const auto& curve : road.lane_curves) {
+    points.clear();
+    for (const auto& xy : curve) {
+      const auto p = view.Camera(world(xy));
+      if (p.z() < Near) break;
+      points.push_back(view.Screen(p));
+    }
+    if (points.size() == curve.size()) {
+      draw.AddPolyline(points.data(), int(points.size()), lane, 0, 2.5f);
+    } else {
+      // When orbiting through a marking, clip the partial segments at the near plane.
+      for (std::size_t i = 1; i < curve.size(); ++i)
+        view.Line(draw, world(curve[i-1]), world(curve[i]), lane, 2.5f);
+    }
+  }
+}
+
 void RoadTraces(ImDrawList& draw, const Perspective& view, const RoadObservation& road, double ground)
 {
   if (road.show_paint) for (const auto& trace : road.traces)
@@ -362,7 +391,8 @@ void SignIcon(ImDrawList& draw, ImVec2 center, const RoadObject& hit, std::array
   draw.AddRect(from, to, IM_COL32(224, 237, 249, 255), 2.f);
 }
 
-void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservation& road, ImVec2 low, ImVec2 high,
+// Return the right edge of the camera-only badge so the orbit hint never overlaps it.
+float RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservation& road, ImVec2 low, ImVec2 high,
                  const studio::render::Texture* camera_image, double ground)
 {
   std::array<int, 4> camera_signals{};
@@ -402,7 +432,7 @@ void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservatio
   const auto camera_cones = road.show_cones ? std::count_if(road.cones.begin(), road.cones.end(),
       [](const RoadCone& cone) { return !cone.support; }) : 0;
   if (!camera_signs && !camera_cones &&
-      std::none_of(camera_signals.begin(), camera_signals.end(), [](int n) { return n > 0; })) return;
+      std::none_of(camera_signals.begin(), camera_signals.end(), [](int n) { return n > 0; })) return low.x;
   const ImVec2 label{low.x+14.f, low.y+13.f};
   const char* title = "Camera only";
   const float width = ImGui::CalcTextSize(title).x;
@@ -425,6 +455,7 @@ void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservatio
     x += 34.f;
   }
   if (!objects.empty()) draw.AddText({x, label.y}, Caption, objects.c_str());
+  return end + 4.f;
 }
 
 const char* Evidence(const Actor& actor)
@@ -448,7 +479,7 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
                             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                             const RoadObservation* road,
                             const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan,
-                            const DetectionCaseFocus* focus)
+                            const DetectionCaseFocus* focus, bool show_road_mask)
 {
   const bool has_ego = HasCaptureEgoPose(frame);
   const bool ego_geometry = has_ego && frame.world_from_lidar.has_value();
@@ -472,11 +503,12 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
     ImGui::TextDisabled("Sensor-centered");
     ImGui::SetItemTooltip("This capture has no synchronized ego pose.");
   }
-  if (road && !road->surface.empty()) {
-    SameLineIfFits("Road surface");
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(IM_COL32(128, 193, 251, 255)), "Road surface");
+  const bool live_road = road && road->live;
+  if (live_road && show_road_mask && !road->surface.empty()) {
+    SameLineIfFits("Road mask");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(IM_COL32(128, 193, 251, 255)), "Road mask");
     ImGui::SetItemTooltip("Current front image and local ground returns. Light strips show paint candidates.");
-  } else if (road && road->show_paint && !road->traces.empty()) {
+  } else if (!live_road && road && road->show_paint && !road->traces.empty()) {
     SameLineIfFits("Saved lane observations");
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(IM_COL32(128, 193, 251, 255)), "Saved lane observations");
   }
@@ -527,10 +559,10 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
       start = end;
     }
   }
-  if (road) {
-    if (!road->surface.empty()) DrawSurface(draw, view, *road, ground);
-    else RoadTraces(draw, view, *road, ground);
-  }
+  if (live_road) {
+    if (show_road_mask) DrawSurface(draw, view, *road, ground);
+    else DrawMarkings(draw, view, *road, ground);
+  } else if (road) RoadTraces(draw, view, *road, ground);
 
   std::vector<Actor> actors;
   if (has_ego) {
@@ -571,7 +603,7 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
   }
   if (comparison) for (const auto& object : comparison->objects)
     if (!object.surface_review) if (const auto actor = ToActor(object.box, transform, &object)) Outline(draw, view, *actor, Violet, 1.2f);
-  if (road) RoadObjects(draw, view, *road, low, high, camera_image, ground);
+  const float badge_end = road ? RoadObjects(draw, view, *road, low, high, camera_image, ground) : low.x;
   if (picked && !focus) {
     if (under_cursor && under_cursor->box) {
       if (under_cursor->prediction) selected = under_cursor->box->id;
@@ -617,7 +649,7 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
   }
   const char* controls = "Drag to rotate  ·  Right drag to pan  ·  Wheel to zoom";
   const float controls_width = ImGui::CalcTextSize(controls).x;
-  if (controls_width + 24.f < area.x)
+  if (controls_width + 24.f < high.x - badge_end)
     draw.AddText({high.x - controls_width - 12.f, low.y + 11.f}, Caption, controls);
   draw.PopClipRect();
 }

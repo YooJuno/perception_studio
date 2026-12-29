@@ -365,6 +365,36 @@ RoadObservation DecodeLiveRoad(const Json& data, const SessionFrame& frame, std:
   };
   strips("surface", layer.surface);
   strips("paint_strips", layer.paint_strips);
+  const auto point = [](const Json& row) {
+    Require(row.is_array() && row.size() == 2);
+    const auto xy = row.get<std::array<double, 2>>();
+    Require(xy[0] >= 2. && xy[0] < 44. && std::abs(xy[1]) <= 9.);
+    return xy;
+  };
+  const auto& curves = data.at("lane_curves");
+  Require(curves.is_array() && curves.size() <= 64);
+  for (const auto& curve : curves) {
+    Require(curve.is_array() && curve.size() >= 3 && curve.size() <= 168);
+    auto& samples = layer.lane_curves.emplace_back();
+    for (const auto& row : curve) {
+      const auto xy = point(row);
+      if (!samples.empty()) {
+        const double dx = xy[0] - samples.back()[0];
+        Require(dx > 0. && dx <= .5 && std::abs(xy[1] - samples.back()[1]) <= dx);
+      }
+      samples.push_back(xy);
+    }
+    // One supported lane fit can contain several short painted dashes.
+    Require(samples.back()[0] - samples.front()[0] >= .5);
+  }
+  const auto& bars = data.at("crossing_bars");
+  Require(bars.is_array() && (bars.empty() || (bars.size() >= 3 && bars.size() <= 64)));
+  for (const auto& bar : bars) {
+    Require(bar.is_array() && bar.size() == 4);
+    auto& corners = layer.crossing_bars.emplace_back();
+    std::transform(bar.begin(), bar.end(), corners.begin(), point);
+  }
+  layer.live = true;
   layer.show_signals = layer.show_signs = layer.show_cones = layer.show_paint = true;
   return layer;
 }

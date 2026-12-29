@@ -881,7 +881,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
         ImGui::EndTooltip();
       }
     }
-    if (road->show_paint) {
+    if (road->show_paint && (!road->live || details_)) {
       std::vector<ImVec2> poly;
       for (const auto& mark : road->paint) {
         poly.clear();
@@ -1385,7 +1385,7 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, co
     draw->AddText({high.x - label_width - 9.f, low.y + 8.f}, tick_text, grid_label.c_str());
   draw->PushClipRect(grid_low, grid_high, true);
   const bool editing_crop = cloud_view_.DrawTop(*draw, center, grid_low, grid_high, factor, points_);
-  if (road && road->channel == shown_channel_ && !mount_only_ && follow_id_.empty()) {
+  if (road && (road->live || road->channel == shown_channel_) && !mount_only_ && follow_id_.empty()) {
     if (road->show_cones) for (const auto& cone : road->cones) {
       const auto& [x, y, z] = cone.base;
       if (!cone.support || !visible(x,y)) continue;
@@ -1393,7 +1393,14 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, co
       draw->AddTriangleFilled({p.x, p.y-5.f}, {p.x-4.f, p.y+4.f}, {p.x+4.f, p.y+4.f},
                               IM_COL32(255, 152, 78, 255));
     }
-    if (road->show_paint) {
+    if (road->show_paint && road->live && !details_) {
+      const auto project = [&](const auto& xy) { return screen(xy[0], xy[1]); };
+      for (const auto& bar : road->crossing_bars)
+        draw->AddQuadFilled(project(bar[3]), project(bar[2]), project(bar[1]), project(bar[0]), PaintHit);
+      for (const auto& curve : road->lane_curves)
+        for (std::size_t i = 1; i < curve.size(); ++i)
+          draw->AddLine(project(curve[i-1]), project(curve[i]), Paint, 1.6f);
+    } else if (road->show_paint) {
       for (const auto& mark : road->paint) for (const auto& p : mark.matches)
         if (visible(p[2], p[3])) draw->AddCircleFilled(screen(p[2], p[3]), 2.2f, Paint, 7);
       if (road->pair) {
@@ -2217,7 +2224,7 @@ void DrivingSensorView::DrawLidarDetectionControls()
 void DrivingSensorView::DrawDetailControls()
 {
   ImGui::Checkbox("Sensor details", &details_);
-  ImGui::SetItemTooltip("Show projection controls, timing and filtered-track evidence in the sensor views.");
+  ImGui::SetItemTooltip("Show raw marking candidates, projection controls, timing and filtered-track evidence.");
   if (layout_ == SplitLayout) {
     ImGui::Checkbox("Keep object list open", &keep_object_list_);
     ImGui::SetItemTooltip("In split view the object list also opens when you select an object.");
@@ -2265,7 +2272,7 @@ void DrivingSensorView::Draw(const SessionFrame& frame, std::size_t index, const
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                               const RoadObservation* road, const SessionFrame* previous,
                               const AlpamayoPlan* plan, bool sensors_only,
-                              const SceneMapPanels* mapping)
+                              const SceneMapPanels* mapping, bool show_road_mask)
 {
   if (frame.capture) imu_.UseFrame(capture_imu_);
   else imu_.UpdateRecording(frame);
@@ -2369,7 +2376,7 @@ void DrivingSensorView::Draw(const SessionFrame& frame, std::size_t index, const
       const bool same_image = texture_.handle && road && road->channel == shown_channel_ && frame.scene == scene_ && frame.token == token_ &&
                               camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
       scene_view_.Draw(frame, prediction, selected, reference, comparison, road, same_image ? &texture_ : nullptr, ground,
-                       plan, detection_focus_ ? &*detection_focus_ : nullptr);
+                       plan, detection_focus_ ? &*detection_focus_ : nullptr, show_road_mask);
     }
     ImGui::EndChild();
   };

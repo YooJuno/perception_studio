@@ -81,13 +81,16 @@ struct RoadObservation {
   std::size_t selected{};
   // Current scan support, in 25 cm longitudinal strips [forward, right, left].
   std::vector<std::array<double, 3>> surface, paint_strips;
+  // Frame-local paint geometry in ego metres. Offline review has its own traces.
+  std::vector<std::vector<std::array<double, 2>>> lane_curves;
+  std::vector<std::array<std::array<double, 2>, 4>> crossing_bars;
   std::vector<RoadPaint> paint;
   std::vector<RoadTrace> traces;
   std::optional<RoadPair> pair;
   std::vector<RoadObject> objects;
   std::vector<GroundSign> ground_signs;
   std::vector<RoadCone> cones;
-  bool available{}, forward{}, show_paint{}, show_signals{}, show_signs{}, show_cones{};
+  bool live{}, available{}, forward{}, show_paint{}, show_signals{}, show_signs{}, show_cones{};
 };
 
 RoadObservation DecodeLiveRoad(const nlohmann::json& data, const SessionFrame& frame, std::size_t index);

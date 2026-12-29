@@ -230,6 +230,7 @@ struct State {
   Tab tab = Tab::Scene;
   std::optional<std::size_t> quick_recording;
   bool plan_requested{}, compact_header{}, status_in_header{}, sidebar_hidden{};
+  bool show_road_mask{};
   ScenePanels panels;
   bool entering_frame{}, focus_frame_input{};
   char frame_input[24]{};
@@ -469,6 +470,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.mapping_positions.clear();
   ++state.mapping_revision;
   state.reveal_road_review = false;
+  state.show_road_mask = false;
   state.error = std::move(error);
   state.sensors.Reset();
   state.sensors.SetSensors(scene.images != 0, scene.scans != 0);
@@ -1396,6 +1398,10 @@ void DrawAnalysisPanel(const fs::path& datasets)
     ImGui::TextWrapped("Object analysis needs synchronized sensor captures and detector calibration.");
   else if (!CanRunLiveInference(scene))
     ImGui::TextWrapped("This model refines tracks offline. Select a streaming model for live inference.");
+  if (state.sensors.IsScene3D() && scene.synchronized_frames) {
+    ImGui::Checkbox("Road mask", &state.show_road_mask);
+    ImGui::SetItemTooltip("Inspect the current road and paint masks in Scene 3D while Analysis is open.");
+  }
   if (ImGui::CollapsingHeader("Saved analysis")) {
     if (running) {
       if (ImGui::Button("Stop analysis")) state.replay.Cancel();
@@ -2812,7 +2818,8 @@ void DrawPerceptionCanvas(bool sensors_only = false)
                      road,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
                      state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only,
-                     !state.playing && !sensors_only && scene.scans >= 2 ? &map : nullptr);
+                     !state.playing && !sensors_only && scene.scans >= 2 ? &map : nullptr,
+                     state.show_road_mask && !state.sidebar_hidden && state.panels.Current() == PlaybackPanel::Analysis);
   if (picked_scan && *picked_scan > 0 && *picked_scan <= state.mapping_positions.size()) {
     state.playing = false;
     SetPosition(state.mapping_positions[*picked_scan - 1]);

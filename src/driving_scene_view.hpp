@@ -19,7 +19,7 @@ public:
             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const RoadObservation* road,
             const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan,
-            const DetectionCaseFocus* focus);
+            const DetectionCaseFocus* focus, bool show_road_mask);
 
 private:
   DrivingOrbit orbit_;

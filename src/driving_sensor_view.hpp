@@ -53,7 +53,7 @@ public:
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const RoadObservation* road = nullptr,
             const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false,
-            const SceneMapPanels* mapping = nullptr);
+            const SceneMapPanels* mapping = nullptr, bool show_road_mask = false);
   void SetSensors(bool camera, bool lidar);
   bool CameraVisible() const { return layout_ != LidarLayout; }
   bool LidarVisible() const { return layout_ != CameraLayout; }
