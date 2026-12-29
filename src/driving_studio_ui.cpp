@@ -230,7 +230,7 @@ struct State {
   Tab tab = Tab::Scene;
   std::optional<std::size_t> quick_recording;
   bool plan_requested{}, compact_header{}, status_in_header{}, sidebar_hidden{};
-  bool show_road_mask{};
+  bool show_road_mask{}, access_lane{};
   ScenePanels panels;
   bool entering_frame{}, focus_frame_input{};
   char frame_input[24]{};
@@ -997,6 +997,8 @@ void TogglePlayback(bool can_analyze)
   if (state.playing) { state.playing = false; return; }
   const auto frames = state.scene->frames.size();
   if (frames == 1 && !can_analyze) return;
+  // Infer frame requests a fresh run, even when the cursor cannot move.
+  if (frames == 1 && state.live_result) StopLiveInference();
   if (frames > 1 && state.cursor + 1 == frames) SetPosition(0);
   if (state.live_active && !state.live.Running() && !state.live.HasFrame(state.scene->frames.at(state.cursor)))
     StopLiveInference();
@@ -1027,7 +1029,8 @@ void UpdatePlayback(const fs::path& datasets)
     if (!state.live_active) {
       if (state.live.Running() || SettingUpModel()) return;
       if (!ModelInstalled(state.model)) { SetUpModel(state.model, ModelSetupGoal::Live); return; }
-      state.live.StartLive(*state.scene, datasets.parent_path() / "live-perception", state.model, state.cursor, state.road.Korean());
+      state.live.StartLive(*state.scene, datasets.parent_path() / "live-perception", state.model, state.cursor,
+                           state.road.Korean(), state.access_lane);
       state.live_scene_manifest = state.scene->recording->manifest;
       state.live_scene_id = state.scene->scene;
       state.live_active = true;
@@ -1398,7 +1401,21 @@ void DrawAnalysisPanel(const fs::path& datasets)
     ImGui::TextWrapped("Object analysis needs synchronized sensor captures and detector calibration.");
   else if (!CanRunLiveInference(scene))
     ImGui::TextWrapped("This model refines tracks offline. Select a streaming model for live inference.");
-  if (state.sensors.IsScene3D() && scene.synchronized_frames) {
+  if (scene.synchronized_frames && state.model != DrivingCameraModel::LidarOnly) {
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted("Lanes");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    int selected = state.access_lane ? 1 : 0;
+    if (ImGui::Combo("##LiveLaneModel", &selected, "YOLOP\0ACCESS Lab (2026)\0")) {
+      state.access_lane = selected == 1;
+      StopLiveInference();
+      state.playing = false;
+    }
+    ImGui::SetItemTooltip("Press Play to run this lane model. Both use the same camera and LiDAR ground.\n"
+                          "ACCESS Lab downloads 5.7 MB on first use. YOLOP still provides the road mask.");
+  }
+  if (state.sensors.IsScene3D() && scene.synchronized_frames && state.model != DrivingCameraModel::LidarOnly) {
     ImGui::Checkbox("Road mask", &state.show_road_mask);
     ImGui::SetItemTooltip("Inspect the current road and paint masks in Scene 3D while Analysis is open.");
   }
@@ -1444,7 +1461,12 @@ void DrawAnalysisPanel(const fs::path& datasets)
     if (ImGui::CollapsingHeader("Road analysis")) {
       const auto channel = state.sensors.Channel();
       if (!channel.empty()) ImGui::TextDisabled("Camera · %.*s", int(channel.size()), channel.data());
+      const bool korean = state.road.Korean();
       state.road.DrawAnalysis(scene, datasets.parent_path(), state.cursor, channel);
+      if (state.road.Korean() != korean) {
+        StopLiveInference();
+        state.playing = false;
+      }
     }
   }
 }

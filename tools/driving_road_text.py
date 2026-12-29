@@ -7,13 +7,14 @@ import cv2
 import numpy as np
 
 
-def vocabulary(config, *, korean=False):
+def vocabulary(config, *, korean=False, v6=False):
     try:
         from yaml import safe_load
     except ImportError as e:
         raise RuntimeError("Install the sign reader dependencies from tools/requirements/road-cpu.txt.") from e
     letters = safe_load(config.read_bytes())["PostProcess"]["character_dict"]
-    if len(letters) != (11945 if korean else 436) or not all(isinstance(c, str) and c for c in letters):
+    expected = 11945 if korean else 18708 if v6 else 436
+    if len(letters) != expected or not all(isinstance(c, str) and c for c in letters):
         raise ValueError("Unexpected sign reader vocabulary")
     return ["", *letters, " "]
 
@@ -129,15 +130,15 @@ def korean_words(rgb, bounds, detection, recognition, alphabet):
     return sorted(candidates, key=candidates.get, reverse=True)[:8]
 
 
-def read(rgb, bounds, detection, recognition, alphabet):
+def read(rgb, bounds, detection, recognition, alphabet, *, margin=.07, minimum=.83):
     x, y, r, b = np.rint(bounds).astype(int)
     if r-x < 20 or b-y < 10:
         return None
-    pad = int(min(r-x, b-y)*.07)
+    pad = int(min(r-x, b-y)*margin)
     patch = rgb[max(0, y-pad):b+pad, max(0, x-pad):r+pad, ::-1]
     words = []
     for word, score in recognize(patch, detection, recognition, alphabet):
-        if not word or score < .83 or not word.isascii():
+        if not word or score < minimum or not word.isascii():
             return None
         words.append(word.upper())
     candidate = " ".join(" ".join(words).split())

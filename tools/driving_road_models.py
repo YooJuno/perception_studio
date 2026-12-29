@@ -61,6 +61,20 @@ KOREAN_MODELS = {
                          "f757fa1c40e99edcf27e9cce879b93eb2a51fa46f5ef39095689b8c37dd75998"),
 }
 
+_OCR6 = "https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx/resolve/b8f84f0b80c529de40b4fbb3544b84fa7233a513/"
+PLAYBACK_MODELS = {
+    "access_lane": Model("https://raw.githubusercontent.com/ACCESSLab/Lane-Detection-using-Segmentation/"
+                         "e1a5ddc30a5fd64264c5cb0f2032e630e5823d10/models/new_lane_seg_model.onnx", 5_702_994,
+                         "bca433605d2dc8696faa07c1bf2d5c7315ac06d61a18c7465f1ee366323f7fb5"),
+    "text_v6": Model("https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx/resolve/"
+                     "28fe5895c24fd108c19eb3e8479f4ab385fbfc62/inference.onnx", 9_880_512,
+                     "d73e0058b7a8086bbd57f3d10b8bcd4ff95363f67e06e2762b5e814fe9c9410e"),
+    "ocr_v6": Model(_OCR6 + "inference.onnx", 21_159_378,
+                    "5435fd747c9e0efe15a96d0b378d5bd157e9492ed8fd80edf08f30d02fa24634"),
+    "v6_alphabet": Model(_OCR6 + "inference.yml", 150_579,
+                         "ab078671bb49f06228eadccd34f1bb501e157f7a047095ffb943ba81512c77d1"),
+}
+
 # AutowareFoundation/traffic_light_classifier lamp_labels.txt, same revision as the weights.
 LAMP_CLASSES = ("green", "left,red", "left,red,straight", "red", "red,right", "red,straight", "unknown",
                 "yellow", "red,up_left", "red,right,straight", "red,up_right")
@@ -69,7 +83,7 @@ STD = np.array([58.395, 57.12, 57.375], np.float32)
 
 
 def model_path(folder, name, *, download=False):
-    model = (MODELS | TEXT_MODELS | KOREAN_MODELS | {"cone": CONE_MODEL})[name]
+    model = (MODELS | TEXT_MODELS | KOREAN_MODELS | PLAYBACK_MODELS | {"cone": CONE_MODEL})[name]
     path = Path(folder) / (name + (".yml" if name.endswith("alphabet") else ".onnx"))
     if path.is_file() and path.stat().st_size == model.size and sha256(path.read_bytes()).hexdigest() == model.digest:
         return path

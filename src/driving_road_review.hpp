@@ -33,7 +33,7 @@ struct RoadLink {
 
 struct RoadObject {
   RoadLink track;
-  std::string state, evidence;
+  std::string state, evidence, live_reading;
   std::vector<std::string> paired_text;
   std::array<double, 4> bounds{};
   double score{}, state_score{}, range{};

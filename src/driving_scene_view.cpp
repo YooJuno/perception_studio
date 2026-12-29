@@ -398,6 +398,7 @@ float RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservati
   std::array<int, 4> camera_signals{};
   int camera_signs = 0;
   std::vector<ImVec2> icons;
+  std::vector<std::pair<ImVec2, const std::string*>> readings;
   for (const auto& hit : road.objects) {
     if (hit.Signal() ? !road.show_signals : !road.show_signs) continue;
     if (!hit.cluster && hit.track.range <= 0.) {
@@ -422,12 +423,32 @@ float RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservati
     view.Line(draw, Vec(position[0], position[1], ground), Eigen::Map<const Vec>(position.data()), stem, 1.3f);
     if (icon.y != screen.y) draw.AddLine(screen, icon, stem, 1.3f);
     if (hit.Signal()) SignalIcon(draw, icon, LampIndex(hit.state));
-    else SignIcon(draw, icon, hit, road.image_size, camera_image);
+    else {
+      SignIcon(draw, icon, hit, road.image_size, camera_image);
+      if (!hit.live_reading.empty()) readings.emplace_back(icon, &hit.live_reading);
+    }
     if (hit.cluster && ImGui::IsItemHovered() &&
         ImGui::IsMouseHoveringRect({icon.x - 19.f, icon.y - 19.f}, {icon.x + 19.f, icon.y + 19.f})) {
-      ImGui::SetTooltip("%s · %.1f m\n%zu LiDAR returns · %.0f%% camera score",
-                        hit.Signal() ? "Traffic light" : "Traffic sign", hit.range, hit.cluster, 100. * hit.score);
+      const char* label = hit.Signal() ? "Traffic light" :
+                          hit.live_reading.empty() ? "Traffic sign" : hit.live_reading.c_str();
+      ImGui::SetTooltip("%s · %.1f m\n%zu LiDAR returns · %.0f%% camera score", label, hit.range, hit.cluster, 100. * hit.score);
     }
+  }
+  // Suppress crowded captions without moving the measured signs or covering a lamp.
+  for (const auto& [at, text] : readings) {
+    const ImVec2 size = ImGui::CalcTextSize(text->c_str());
+    const float half = .5f * size.x + 6.f;
+    if (size.x > 190.f || at.x-half < low.x || at.x+half > high.x || at.y-size.y < low.y+66.f) continue;
+    if (std::any_of(icons.begin(), icons.end(), [&](const ImVec2& other) {
+          return other.y < at.y && other.y > at.y-size.y-53.f && std::abs(other.x-at.x) < half+21.f;
+        })) continue;
+    if (std::any_of(readings.begin(), readings.end(), [&](const auto& other) {
+          return other.second != text && std::abs(other.first.y-at.y) < size.y+8.f &&
+                 std::abs(other.first.x-at.x) < half+6.f+.5f*ImGui::CalcTextSize(other.second->c_str()).x;
+        })) continue;
+    const ImVec2 start{at.x-half, at.y-size.y-30.f};
+    draw.AddRectFilled(start, {at.x+half, at.y-24.f}, IM_COL32(10, 19, 30, 237), 4.f);
+    draw.AddText({start.x+6.f, start.y+3.f}, IM_COL32(226, 236, 250, 255), text->c_str());
   }
   const auto camera_cones = road.show_cones ? std::count_if(road.cones.begin(), road.cones.end(),
       [](const RoadCone& cone) { return !cone.support; }) : 0;

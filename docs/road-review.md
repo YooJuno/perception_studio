@@ -2,13 +2,27 @@
 
 ## 재생 중 도로 인식
 
-기본 퓨전 모델로 **Scene 3D → Play**를 누른다. 전방 카메라가 제공된 프레임에서 YOLOP 도로·노면 표시 마스크를 LiDAR 지면점과 결합한다. 표지판과 신호등은 영상에서 검출하고, 현재 스캔의 반사점이 모인 위치에만 3D로 표시한다. 신호등의 색상을 판별하기 어려우면 미확인 상태로 남긴다. **Camera only**는 위치를 확정하지 못한 후보의 개수다.
+기본 퓨전 모델로 **Scene 3D → Play**를 누른다. 전방 영상에서 검출한 도로와 노면 표시를 현재 LiDAR 지면점과 결합한다. 표지판과 신호등은 영상에서 검출하고, 현재 스캔의 반사점이 모인 위치에만 3D로 표시한다. 신호등의 색상을 판별하기 어려우면 미확인 상태로 남긴다. **Camera only**는 위치를 확정하지 못한 후보의 개수다.
 
 - **차선** — LiDAR 지면점이 있는 구간에서 길이 4m 이상의 가느다란 노면 표시 후보에 곡선을 맞춘다. 원본 영상에서 양옆보다 밝거나 노란 도색이 확인된 구간만 그린다. 점선의 빈 구간은 띄워 둔다.
 - **횡단보도** — 가까운 지면에 투영한 영상에서 폭과 방향이 비슷한 밝은 띠가 세 줄 이상 일정한 간격으로 보일 때 해당 줄만 표시한다. 한 줄짜리 정지선이나 가려진 줄은 채우지 않는다.
 - **Analysis → Road mask** — 분석 패널을 연 상태에서 파란 도로면과 밝은 노면 표시 후보를 확인한다. 패널을 닫으면 차선 보기로 돌아간다. **View → Sensor details**에서 카메라와 LiDAR 평면도의 원본 후보도 확인할 수 있다.
 
-일반 재생은 해당 시점에 도착한 센서 입력으로 계산한다. 전방 영상이 더 늦게 촬영됐거나 모델을 사용할 수 없는 경우 이전 도로 추정치를 재사용하지 않는다. 첫 사용 시 도로 모델 네 개를 약 87 MB 내려받는다. 아래의 녹화 검수 절차에서는 여러 프레임을 이용한 문구 판독과 관측 연결도 확인할 수 있다.
+일반 재생은 해당 시점에 도착한 센서 입력으로 계산한다. 전방 영상이 더 늦게 촬영됐거나 모델을 사용할 수 없는 경우 이전 도로 추정치를 재사용하지 않는다. 첫 사용 시 기본 도로 모델 약 87 MB와 영문 판독 모델 약 31 MB를 내려받는다. 아래의 녹화 검수 절차에서는 여러 프레임을 이용한 문구 판독과 관측 연결도 확인할 수 있다.
+
+### 재생 중 차선 모델 비교
+
+**Analysis → Lanes**에서 모델을 고른 뒤 **Play**를 누른다. 같은 프레임에서 비교하려면 일시정지한 상태로 모델을 바꾸고 다시 재생한다. 한 프레임 녹화에서는 **Infer frame**을 누른다.
+
+- **YOLOP**은 기본 모델이다. 한 번의 추론으로 도로면과 차선 후보를 얻는다.
+- **ACCESS Lab (2026)**은 [Getahun과 Karimoddini의 논문](https://doi.org/10.1109/TIV.2026.3737152)에 공개된 차선 분할 모델을 사용한다. 전방 RGB 영상을 640×384로 변환하고 확률 0.30을 넘는 픽셀을 남긴다. 도로면은 YOLOP에서 계속 얻으므로 CPU에서 처리 시간이 늘어날 수 있다. 추가 모델을 불러오지 못하면 상태 표시줄에 YOLOP 사용을 알린다.
+- 두 모델에 같은 LiDAR 지면 추정, 곡선 맞춤, 영상 도색 확인을 적용한다. 도색이 흐리거나 가려진 구간은 실제 차선도 빠질 수 있다. 검출 길이만으로 정확도를 비교할 수 없다.
+
+### 재생 중 표지판 읽기
+
+- **기본** — PP-OCRv6 small이 한 영상의 표지판에서 글자를 찾고 읽는다. 영문은 여백이 다른 두 영역에서 각 줄의 평균 신뢰도가 0.95 이상이고 전체 문구가 일치해야 표시한다.
+- **Analysis → Road analysis → 한국 도로** — PP-OCRv6로 문자 영역을 찾고 한글용 PP-OCRv5로 읽는다. 두 영역에서 일치하는 지명을 최대 한 개 표시한다. 원형 표지의 숫자와 유턴 기호는 별도로 확인한다.
+- 한 프레임에서 최대 네 개의 표지판을 읽는다. LiDAR 위치가 확인된 후보와 큰 표지판을 우선한다. 거리 측정이 어려우면 카메라에만 표시한다. 문구를 자차 차선에 적용하거나 주행 지시로 변환하지 않는다.
 
 ## 한국 고속도로 예제로 시작하기
 
@@ -150,6 +164,9 @@ nuScenes Mini의 전방 영상 404프레임에서 후보 623개 중 465개가 37
 
 | 파일 | 모델과 출처 | 배포처 표기 라이선스 |
 | --- | --- | --- |
+| `access_lane.onnx` | [ACCESS Lab 차선 분할](https://github.com/ACCESSLab/Lane-Detection-using-Segmentation/tree/e1a5ddc30a5fd64264c5cb0f2032e630e5823d10) 선택 시 약 5.7 MB | 공개 저장소에 별도 라이선스 미표기 |
+| `text_v6.onnx` | [PP-OCRv6 small 문자 검출](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_det_onnx) | Apache-2.0 |
+| `ocr_v6.onnx`, `v6_alphabet.yml` | [PP-OCRv6 small 문자 인식](https://huggingface.co/PaddlePaddle/PP-OCRv6_small_rec_onnx) | Apache-2.0 |
 | `lane.onnx` | [YOLOP](https://github.com/hustvl/YOLOP/tree/8d8f68df318c71f01d6f813c024df646c7d1978f) 도로·차선 분할 | MIT |
 | `road.onnx` | [tinylens D-FINE Nano](https://huggingface.co/tinylens/traffic-sign-light-detector-small/tree/9b97ca091ee62b5c0b28d5377a4569477aac633e) 표지판·신호등 검출 | Apache-2.0 |
 | `lamp.onnx` | [Autoware Foundation MobileNetV2](https://huggingface.co/AutowareFoundation/traffic_light_classifier/tree/527c4905afd8f1bfcc03253529a105f7fa5a6d36) 신호 상태 분류 | Apache-2.0 |

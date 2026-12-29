@@ -285,7 +285,7 @@ void DrivingPerceptionRun::Start(const DrivingSceneData& scene, bool use_inferen
 }
 
 void DrivingPerceptionRun::StartLive(const DrivingSceneData& scene, const fs::path& root, DrivingCameraModel model,
-                                    std::size_t position, bool korean_road)
+                                    std::size_t position, bool korean_road, bool access_lane)
 {
   if (Running() || root.empty() || !scene.recording || position >= scene.frames.size())
     throw std::runtime_error("Choose a recording frame before starting live inference.");
@@ -296,10 +296,10 @@ void DrivingPerceptionRun::StartLive(const DrivingSceneData& scene, const fs::pa
   scene_ = scene.scene;
   model_ = model;
   indexes_.assign(scene.frames.begin() + position, scene.frames.end());
-  Launch(root, false, position, korean_road);
+  Launch(root, false, position, korean_road, access_lane);
 }
 
-void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache, std::optional<std::size_t> playback_start, bool korean_road)
+void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache, std::optional<std::size_t> playback_start, bool korean_road, bool access_lane)
 {
   fs::create_directories(root);
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -319,6 +319,7 @@ void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache
     if (model_ != DrivingCameraModel::LidarOnly) {
       command.insert(command.end(), {"--road-models", (root.parent_path() / "road-models").u8string()});
       if (korean_road) command.emplace_back("--korean-road");
+      if (access_lane) command.emplace_back("--access-lane");
     }
     permits = job / "playback";
     fs::create_directories(permits / std::to_string(*playback_start));
@@ -433,6 +434,11 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     if (const auto road = data.find("road"); road != data.end()) {
       try {
         result.road = std::make_shared<RoadObservation>(DecodeLiveRoad(*road, frame, index));
+        if (road->value("lane_unavailable", false)) result.road_status = "ACCESS Lab unavailable · YOLOP lanes";
+        if (road->value("ocr_unavailable", false)) {
+          if (!result.road_status.empty()) result.road_status += " · ";
+          result.road_status += "Sign OCR unavailable";
+        }
       } catch (const std::exception&) {
         result.road_status = "Road data rejected";
       }

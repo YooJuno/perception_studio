@@ -302,7 +302,7 @@ public:
               const std::filesystem::path& exact_run = {});
   void Start(const DrivingSceneData& scene, bool use_inference_cache = true);
   void StartLive(const DrivingSceneData& scene, const std::filesystem::path& root, DrivingCameraModel model,
-                 std::size_t position, bool korean_road);
+                 std::size_t position, bool korean_road, bool access_lane);
   void AllowFrame(std::size_t position);
   void Poll();
   void Cancel();
@@ -316,7 +316,7 @@ public:
 
 private:
   void Launch(const std::filesystem::path& root, bool use_inference_cache,
-              std::optional<std::size_t> playback_start = {}, bool korean_road = false);
+              std::optional<std::size_t> playback_start = {}, bool korean_road = false, bool access_lane = false);
   void AdvanceCount();
   bool VerifyCompletion(const std::filesystem::path& folder) const;
   std::filesystem::path cache_, inference_cache_, output_, manifest_, playback_permits_;

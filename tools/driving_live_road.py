@@ -4,11 +4,15 @@ import numpy as np
 
 if __package__:
     from .driving_road_geometry import project, fuse, road_surface
-    from .driving_road_models import RoadNetworks
+    from .driving_road_models import RoadNetworks, model_path, nchw
+    from . import driving_road_text as sign_text
+    from .driving_road_korean import sign_symbol
     from .driving_road_markings import lane_curves, crossing_bars, painted_segments
 else:
     from driving_road_geometry import project, fuse, road_surface
-    from driving_road_models import RoadNetworks
+    from driving_road_models import RoadNetworks, model_path, nchw
+    import driving_road_text as sign_text
+    from driving_road_korean import sign_symbol
     from driving_road_markings import lane_curves, crossing_bars, painted_segments
 
 
@@ -84,16 +88,106 @@ def road_strips(scan, masks, levels=None):
     return spans(cells > 0), spans(cells == 2)
 
 
+def access_mask(model, rgb, shape):
+    """ACCESS Lab, IEEE T-IV 2026. The export returns logits for an RGB image stretched to 640x384."""
+    pixels = cv2.resize(rgb, (640, 384)) / np.float32(255.)
+    logits, = model.run(["modelOutput"], {"modelInput": nchw(pixels)})
+    if logits.shape != (1, 1, 384, 640) or not np.isfinite(logits).all():
+        raise ValueError("Invalid ACCESS Lab lane output")
+    paint = (logits[0, 0] > np.log(.30/.70)).astype(np.uint8)
+    return cv2.resize(paint, shape[::-1], interpolation=cv2.INTER_NEAREST)
+
+
+class SignReader:
+    """No history or track labels. Compare two crop margins on the current sign."""
+    def __init__(self, folder, session, korean):
+        self.korean = korean
+        self.detector = session("text_v6")
+        self.reader = session("ko" if korean else "ocr_v6")
+        config = model_path(folder, "ko_alphabet" if korean else "v6_alphabet", download=True)
+        self.alphabet = sign_text.vocabulary(config, korean=korean, v6=not korean)
+
+    def read(self, rgb, bounds):
+        x, y, r, b = np.rint(bounds).astype(int)
+        if r-x < 20 or b-y < 12:
+            return None
+        if self.korean:
+            symbol = sign_symbol(rgb, bounds, self.reader, self.alphabet)
+            if symbol:
+                if symbol == "uturn":
+                    return "유턴"
+                return symbol.split(":")[1] + (" KM/H" if symbol.startswith("speed:") else "")
+        pad = int(min(r-x, b-y)*.07)
+        if pad < 1:
+            return None
+        args = (self.detector, self.reader, self.alphabet)
+        if self.korean:
+            expanded = [max(0, x-pad), max(0, y-pad), min(rgb.shape[1], r+pad), min(rgb.shape[0], b+pad)]
+            words = sign_text.korean_words(rgb, bounds, *args)
+            if words:
+                repeated = sign_text.korean_words(rgb, expanded, *args)
+                return next((word for word in words if word in repeated), None)
+        else:
+            text = sign_text.read(rgb, bounds, *args, margin=0., minimum=.95)
+            if text and text == sign_text.read(rgb, bounds, *args, minimum=.95):
+                return text
+        return None
+
+
 class LiveRoad:
-    def __init__(self, folder, *, korean=False):
+    def __init__(self, folder, *, korean=False, access_lane=False):
+        import onnxruntime as ort
         self.model = RoadNetworks(folder, threads=1, cones=True, korean=korean, download=True)
+        opts = ort.SessionOptions()
+        opts.log_severity_level = 3
+        opts.intra_op_num_threads = opts.inter_op_num_threads = 1
+        opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
+
+        def session(name):
+            path = model_path(folder, name, download=True)
+            return ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+
+        self.access_lane = access_lane
+        self.lane = self.reader = None
+        if access_lane:
+            try:
+                self.lane = session("access_lane")
+            except Exception as error:
+                print(f"ACCESS Lab unavailable: {error}", flush=True)
+        try:
+            self.reader = SignReader(folder, session, korean)
+        except Exception as error:
+            print(f"Sign reader unavailable: {error}", flush=True)
 
     def infer(self, frame, camera, bgr, points):
         if list(bgr.shape[1::-1]) != camera["image_size"]:
             raise ValueError("Road camera calibration mismatch")
-        hits, masks = self.model.infer(cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB), lanes=True)
+        rgb = cv2.cvtColor(bgr, cv2.COLOR_BGR2RGB)
+        hits, masks = self.model.infer(rgb, lanes=True)
+        lane_source = "yolop"
+        if self.lane is not None:
+            try:
+                masks = masks[0], access_mask(self.lane, rgb, masks[0].shape)
+                lane_source = "access"
+            except Exception as error:
+                print(f"ACCESS Lab failed: {error}", flush=True)
         scan = project(points, frame, camera)
         result = fuse(scan, hits, masks)
+        # Filter ground markings before OCR. Prioritize larger signs with known depth.
+        ocr_unavailable = self.reader is None
+        if self.reader is not None:
+            def priority(hit):
+                x, y, r, b = hit["bounds"]
+                return "range_m" in hit, (r-x)*(b-y)
+            signs = (hit for hit in result["objects"] if hit["kind"] == "sign")
+            try:
+                for hit in sorted(signs, key=priority, reverse=True)[:4]:
+                    text = self.reader.read(rgb, hit["bounds"])
+                    if text:
+                        hit["live_reading"] = text
+            except Exception as error:
+                print(f"Sign reader failed: {error}", flush=True)
+                ocr_unavailable = True
         ground, levels = ground_grid(scan, masks)
         surface, paint = road_strips(scan, masks, levels)
         bars = crossing_bars(bgr, scan, ground, surface)
@@ -103,4 +197,6 @@ class LiveRoad:
                     camera=camera["camera_id"], camera_timestamp_ns=camera["timestamp_ns"],
                     image_size=camera["image_size"], point_count=len(points), lanes=True,
                     cached=False, available=True, surface=surface, paint_strips=paint,
+                    lane_model=lane_source, lane_unavailable=self.access_lane and lane_source != "access",
+                    ocr_unavailable=ocr_unavailable,
                     lane_curves=curves, crossing_bars=bars)

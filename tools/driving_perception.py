@@ -651,7 +651,7 @@ def run(args, *, alter_cameras=None):
         else:
             from driving_live_road import LiveRoad, forward_camera
         try:
-            road_model = LiveRoad(args.road_models, korean=args.korean_road)
+            road_model = LiveRoad(args.road_models, korean=args.korean_road, access_lane=args.access_lane)
         except Exception as error:
             # Road models are optional. Keep the object detector usable offline.
             print(f"Road models unavailable: {error}", flush=True)
@@ -861,6 +861,7 @@ if __name__ == "__main__":
                                                    "two_sweep_mini", "detail_mini"), default="yolox_s")
     parser.add_argument("--road-models", type=Path, help="Run forward road inference during playback")
     parser.add_argument("--korean-road", action="store_true")
+    parser.add_argument("--access-lane", action="store_true", help="Use ACCESS Lab for lane paint during live playback")
     parser.add_argument("--rf-detr-weights", type=Path)
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)

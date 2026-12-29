@@ -88,7 +88,10 @@ def painted_segments(curves, scan, levels, bgr):
         center = gray[:, 20:41]
         contrast = center - flank[:, None]
         yellow = (np.minimum(g, r) - b)[:, 20:41]
-        paint = ((contrast > 22) & (center > 100)) | ((yellow > 30) & (contrast > 6))
+        # Shadowed white paint may be below mid-gray. Retain a contrast floor
+        # against the brighter flank and a minimum brightness above sensor noise.
+        white_level = np.clip(1.35 * flank[:, None], 60., 100.)
+        paint = ((contrast > 22) & (center > white_level)) | ((yellow > 30) & (contrast > 6))
         hits = np.flatnonzero(inside & paint.any(axis=1))
         if len(hits) < .30 * len(x):
             continue

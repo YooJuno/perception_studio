@@ -352,7 +352,15 @@ RoadObservation DecodeLiveRoad(const Json& data, const SessionFrame& frame, std:
   Require(camera != frame.cameras.end() && camera->timestamp_domain == frame.timestamp_domain &&
           *camera->timestamp_ns <= *frame.timestamp_ns &&
           camera->source_timestamp_ns.value_or(*camera->timestamp_ns) <= *frame.timestamp_ns);
-  for (const auto& hit : data.at("objects")) Require(!hit.contains("link") && !hit.contains("paired_text"));
+  for (std::size_t i = 0; i < layer.objects.size(); ++i) {
+    const auto& hit = data.at("objects").at(i);
+    Require(!hit.contains("link") && !hit.contains("paired_text"));
+    if (hit.contains("live_reading")) {
+      const auto text = hit.at("live_reading").get<std::string>();
+      Require(!layer.objects[i].Signal() && ValidRoadText(text));
+      layer.objects[i].live_reading = text;
+    }
+  }
   const auto strips = [&](const char* key, auto& out) {
     const auto& rows = data.at(key);
     Require(rows.is_array() && rows.size() <= 168 * 90);

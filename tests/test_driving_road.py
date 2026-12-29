@@ -3,13 +3,13 @@ from io import BytesIO
 from pathlib import Path
 from tempfile import TemporaryDirectory
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import cv2
 import numpy as np
 
 from tools import driving_road as road
-from tools.driving_live_road import forward_camera, road_strips
+from tools.driving_live_road import LiveRoad, SignReader, access_mask, forward_camera, road_strips
 from tools.driving_road_markings import crossing_bars, lane_curves, painted_segments
 from tools import driving_road_models as networks
 from tools.driving_road_geometry import ProjectedScan, fuse, lane_traces, project, region_support, road_surface
@@ -29,6 +29,50 @@ def boxes():
 
 
 class PlaybackRoadTest(unittest.TestCase):
+    def test_access_lane_uses_rgb_logits_and_preserves_camera_mapping(self):
+        logits = np.full((1, 1, 384, 640), -1., np.float32)
+        logits[:, :, :, 320:] = -.8
+        model = Mock()
+        model.run.return_value = (logits,)
+        mask = access_mask(model, np.full((90, 160, 3), [255, 0, 0], np.uint8), (90, 160))
+        tensor = model.run.call_args.args[1]["modelInput"]
+        np.testing.assert_array_equal(tensor[0, :, 0, 0], [1., 0., 0.])
+        self.assertEqual(mask.shape, (90, 160))
+        self.assertTrue(mask[:, 80:].all() and not mask[:, :80].any())
+        logits[0, 0, 1, 1] = np.nan
+        with self.assertRaises(ValueError):
+            access_mask(model, np.zeros((20, 20, 3), np.uint8), (20, 20))
+
+    def test_live_text_needs_agreement_in_the_same_image(self):
+        reader = SignReader.__new__(SignReader)
+        reader.korean = False
+        reader.detector = reader.reader = reader.alphabet = None
+        image = np.zeros((120, 180, 3), np.uint8)
+        bounds = [30., 20., 100., 90.]
+        with patch.object(networks.sign_text, "read", side_effect=["GIVE WAY", "GIVE WAY", "GIVE", "GIVE WAY", None]):
+            self.assertEqual(reader.read(image, bounds), "GIVE WAY")
+            self.assertIsNone(reader.read(image, bounds))
+            self.assertIsNone(reader.read(image, bounds))
+        reader.korean = True
+        with patch.object(networks.sign_text, "korean_words", side_effect=[["회덕분기점"], ["회덕분기점"]]):
+            self.assertEqual(reader.read(image, bounds), "회덕분기점")
+
+    def test_optional_models_cannot_erase_base_detections(self):
+        frame, camera = setup_camera()
+        runner = LiveRoad.__new__(LiveRoad)
+        runner.model, runner.lane, runner.reader = Mock(), Mock(), Mock()
+        runner.access_lane = True
+        runner.lane.run.side_effect = ValueError("unexpected lane output")
+        runner.reader.read.side_effect = ValueError("unexpected OCR output")
+        empty = np.zeros((90, 160), np.uint8)
+        runner.model.infer.return_value = boxes(), (empty, empty)
+        with patch("builtins.print"):
+            out = runner.infer(frame, camera, np.zeros((90, 160, 3), np.uint8), np.empty((0, 3)))
+        self.assertTrue(out["lane_unavailable"] and out["ocr_unavailable"])
+        self.assertEqual(out["lane_model"], "yolop")
+        self.assertEqual(out["objects"][0]["kind"], "sign")
+        self.assertNotIn("live_reading", out["objects"][0])
+
     def test_only_an_available_forward_camera_is_used(self):
         frame, camera = setup_camera()
         other = dict(camera, camera_id="unnamed")
@@ -93,6 +137,10 @@ class PlaybackRoadTest(unittest.TestCase):
         self.assertLess(first[-1][0], 9.25)
         self.assertGreater(second[0][0], 11.75)
         self.assertFalse(painted_segments(curves, scan, levels + np.nan, image))
+        shadow = np.minimum(image, 90).astype(np.uint8)
+        shadow[image == 60] = 40
+        self.assertTrue(painted_segments(curves, scan, levels, shadow))
+        self.assertFalse(painted_segments(curves, scan, levels, shadow // 2))
 
     def test_crossing_needs_individual_stripes_regular_spacing_and_observed_ground(self):
         frame, camera = setup_camera()
