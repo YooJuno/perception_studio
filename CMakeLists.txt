@@ -5,6 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_CXX_EXTENSIONS OFF)
 set(PERCEPTION_ROOT "${CMAKE_CURRENT_SOURCE_DIR}")
+set(PERCEPTION_LIDAR_UI_INCLUDE "${CMAKE_CURRENT_BINARY_DIR}/generated/lidar-ui")
 
 include(CTest)
 find_package(Eigen3 CONFIG REQUIRED)
@@ -76,6 +77,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/occtrack360_odometry_ui.cpp src/occtrack360_odometry_map_ui.cpp
   src/vector_map_review_ui.cpp src/nuscenes_import_ui.cpp src/av2_import_ui.cpp src/av2_detection_ui.cpp src/nuscenes_track_review_ui.cpp src/session_detection_ui.cpp src/session_ui.cpp src/workspace.cpp
   src/runtime_paths.cpp)
+set_property(SOURCE src/driving_studio_ui.cpp APPEND PROPERTY INCLUDE_DIRECTORIES "${PERCEPTION_LIDAR_UI_INCLUDE}")
 target_include_directories(perception_studio PRIVATE include
   "${PERCEPTION_ROOT}/modules/vision/src" "${PERCEPTION_ROOT}/modules/vision/include"
   "${PERCEPTION_ROOT}/modules/lidar/src/viewer/panels")

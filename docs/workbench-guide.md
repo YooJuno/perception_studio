@@ -36,17 +36,17 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 | --- | --- |
 | **Scene → 왼쪽 LiDAR** | BIN·NPY·PCD·PCAP 재생, 3D·2D·파노라마, 점 검사·IMU 레벨링, 지면 분리, 클러스터링, 모델 검출과 추적, ROI 편집과 내보내기 |
 | **Tools → Maps & odometry → ROS 2 bag and alignment** | 원본 ROS 2 bag과 수동 스캔 정합을 다루는 편집기 |
-| **Scene → Scene tools → Mapping** | ICP·GICP·NDT·KISS-ICP·LOAM·Continuous-time ICP, RKO-LIO·ESKF-LIO·Elevator-LIO, Kinematic-ICP, 지도와 궤적, 2D 점유 내보내기, Local driving 리플레이 |
+| **Scene → 왼쪽 Map** | ICP·GICP·NDT·KISS-ICP·LOAM·Continuous-time ICP, RKO-LIO·ESKF-LIO·Elevator-LIO, Kinematic-ICP, 지도와 궤적, 2D 점유 내보내기, Local driving 리플레이 |
 | **Tools → LiDAR samples** | SemanticKITTI·KITTI Object·nuScenes 원본 구조, 포인트 및 3D 박스 라벨 검수, 샘플 편집 |
 | **Tools → Train LiDAR detector** | 리뷰한 점군 데이터셋이나 원본 학습 자료로 LitePT·CenterPoint 학습 |
 | **Tools → LiDAR recordings / Live sensors** | 공개 예제와 녹화 라이브러리, 직접 Ethernet 센서와 PCAP, Jazzy 빌드의 ROS 2 입력 |
 | **Tools → Perception benchmark** | 지면 분리·객체 검출·추적의 정확도와 지연 시간, 이전 보고서 비교, 프레임별 결과·TSV |
 
-**Scene → Scene tools → Mapping → Mapping methods and settings → Open Elevator-LIO recordings** 또는 **Tools**에서 `Elevator-LIO`를 찾는다. Office5·Campus2 등 MID-360 예제를 열면 원본 IMU와 포인트별 시각이 준비된다. 라이브러리에 저장한 예제에는 **Prepare LIO input**을 사용할 수 있다. 같은 매핑 목록에서 Elevator-LIO, 일반 ESKF-LIO, RKO-LIO를 선택해 비교한다. Ubuntu에서 ROS 2 bag을 읽거나 토픽을 구독하려면 Jazzy 환경에서 CMake의 `LIDAR_VIEWER_ENABLE_ROSBAG=ON`을 사용한다.
+**Scene → 왼쪽 Map → Methods and settings → Open Elevator-LIO recordings** 또는 **Tools**에서 `Elevator-LIO`를 찾는다. Office5·Campus2 등 MID-360 예제를 열면 원본 IMU와 포인트별 시각이 준비된다. 라이브러리에 저장한 예제에는 **Prepare LIO input**을 사용할 수 있다. 같은 매핑 목록에서 Elevator-LIO, 일반 ESKF-LIO, RKO-LIO를 선택해 비교한다. Ubuntu에서 ROS 2 bag을 읽거나 토픽을 구독하려면 Jazzy 환경에서 CMake의 `LIDAR_VIEWER_ENABLE_ROSBAG=ON`을 사용한다.
 
 비활성 상태인 매핑 방법에 마우스를 올리면 필요한 입력이나 빌드 조건이 표시된다. Kinematic-ICP에 필요한 휠 자세는 같은 화면에서 **Open wheel poses CSV**로 추가한다.
 
-**Scene → Scene tools → Mapping**에서 시작·끝을 고르고 **Build map**을 누른다. 기본 방법은 GICP다. 추가 알고리즘과 IMU·휠 설정은 **Mapping methods and settings**에 있다. Ctrl+클릭하면 스캔 번호를 직접 입력할 수 있다. 결과 표에서 방법을 선택하면 해당 지도와 궤적을 보여 준다. **Map points**로 지도 점을 숨기고 **All trajectories**로 여러 경로를 겹쳐 볼 수 있다. 3D 지도에서 스캔 재생과 탐색은 오른쪽 패널 하단에 있다.
+**Scene 왼쪽 Map**에서 스캔 범위를 고르고 **Build map**을 누른다. 범위를 고르는 동안 카메라와 LiDAR를 함께 본다. 지도를 만들면 카메라 옆 점군 자리에 표시된다. **Map**을 다시 누르면 설정을 접고, **LiDAR**를 누르면 현재 스캔을 본다. 추가 알고리즘과 IMU·휠 설정은 **Methods and settings**에서 연다. Ctrl+클릭하면 스캔 번호를 직접 입력할 수 있다. **Method results**에서 방법별 결과를 고르고 **All trajectories**로 여러 경로를 겹쳐 비교한다. 현재 녹화의 3D 지도는 Scene 타임라인을 따르며, 지도에서 궤적 위치를 누르면 해당 프레임으로 이동한다.
 
 #### 카메라 영상으로 3D 점군 색칠하기
 

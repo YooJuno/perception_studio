@@ -330,6 +330,8 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
 
 void DrivingSensorView::Reset()
 {
+  show_map_ = map_output_ = false;
+  if (tool_tab_ == ToolTab::Map) tool_tab_ = ToolTab::Closed;
   ClearDetectionFocus();
   scene_view_.Reset();
   cloud_view_.Reset();
@@ -398,11 +400,23 @@ void DrivingSensorView::BeginLive()
 
 void DrivingSensorView::OpenLidarTools(const SessionFrame* frame)
 {
+  show_map_ = map_output_ = false;
   if (layout_ == CameraLayout && has_lidar_) {
     layout_ = SplitLayout;
     if (frame && CameraColorsVisible()) Select(*frame);
   }
   tool_tab_ = ToolTab::LiDAR;
+}
+
+void DrivingSensorView::OpenMapTools(const SessionFrame& frame)
+{
+  const bool show_gallery = GalleryVisible();
+  const bool use_rgb = CameraColorsVisible();
+  cloud_view_.EndPointerTools();
+  layout_ = has_camera_ ? SplitLayout : LidarLayout;
+  tool_tab_ = ToolTab::Map;
+  show_map_ = true;
+  if (show_gallery != GalleryVisible() || use_rgb != CameraColorsVisible()) Select(frame);
 }
 
 void DrivingSensorView::OpenLiveTools()
@@ -2022,7 +2036,7 @@ float DrivingSensorView::PreferredDockedCanvasWidth() const
 {
   const float font = ImGui::GetFontSize();
   const float tools = tool_tab_ == ToolTab::Closed ? 5.5f * font : 15.f * font;
-  const float views = layout_ == SplitLayout || IsScene3D() ? 40.f * font : 29.f * font;
+  const float views = layout_ == SplitLayout || IsScene3D() ? (map_output_ ? 46.f : 40.f) * font : 29.f * font;
   return views + tools;
 }
 
@@ -2034,18 +2048,31 @@ void DrivingSensorView::DrawLayoutControls(const SessionFrame& frame)
     const auto arrow = ImGui::GetFrameHeight();
     const auto width = ImGui::CalcTextSize("Camera + LiDAR").x + padding + arrow + 4.f;
     ImGui::SetNextItemWidth(std::min(width, ImGui::GetContentRegionAvail().x));
-    if (ImGui::Combo("##PanelLayout", &layout_, "Camera + LiDAR\0Camera only\0LiDAR only\0Scene 3D\0") &&
-        (gallery != GalleryVisible() || rgb != CameraColorsVisible())) Select(frame);
+    constexpr const char* layouts[]{"Camera + LiDAR", "Camera only", "LiDAR only", "Scene 3D"};
+    const char* label = map_output_ ? (layout_ == LidarLayout ? "Map only" : "Camera + Map") : layouts[layout_];
+    if (ImGui::BeginCombo("##PanelLayout", label)) {
+      for (int item = 0; item < IM_ARRAYSIZE(layouts); ++item) {
+        if (ImGui::Selectable(layouts[item], !map_output_ && layout_ == item)) {
+          layout_ = item;
+          show_map_ = map_output_ = false;
+          if (tool_tab_ == ToolTab::Map) tool_tab_ = ToolTab::Closed;
+          if (gallery != GalleryVisible() || rgb != CameraColorsVisible()) Select(frame);
+        }
+      }
+      ImGui::EndCombo();
+    }
     ImGui::SetItemTooltip("Change the view at the current frame. Scene 3D includes both sensor views.");
   }
 }
 
 void DrivingSensorView::DrawSensorTools(const SessionFrame& frame, std::size_t index,
-                                       const std::filesystem::path& export_root, bool sensors_only, DrivingLiveLidar* live)
+                                       const std::filesystem::path& export_root, bool sensors_only, DrivingLiveLidar* live,
+                                       const SceneMapPanels* mapping)
 {
   const bool camera = has_camera_ && (sensors_only || layout_ != LidarLayout);
   const bool lidar = has_lidar_ && (sensors_only || layout_ != CameraLayout);
-  if ((tool_tab_ == ToolTab::Camera && !camera) || (tool_tab_ == ToolTab::LiDAR && !lidar)) {
+  if ((tool_tab_ == ToolTab::Camera && !camera) || (tool_tab_ == ToolTab::LiDAR && !lidar) ||
+      (tool_tab_ == ToolTab::Map && !mapping && !sensors_only)) {
     if (tool_tab_ == ToolTab::LiDAR) cloud_view_.EndPointerTools();
     tool_tab_ = ToolTab::Closed;
   }
@@ -2053,13 +2080,13 @@ void DrivingSensorView::DrawSensorTools(const SessionFrame& frame, std::size_t i
 
   const auto& style = ImGui::GetStyle();
   const auto room = ImGui::GetContentRegionAvail();
-  const bool expanded = tool_tab_ != ToolTab::Closed;
+  const bool expanded = tool_tab_ != ToolTab::Closed && (tool_tab_ != ToolTab::Map || mapping);
   const ImVec2 padding = expanded ? style.WindowPadding : ImVec2{6.f, 7.f};
   const float tab_padding = std::min(expanded ? 3.f : 7.f, style.FramePadding.x);
   const float rail = ImGui::CalcTextSize("Camera").x + 2.f * (7.f + padding.x) + 2.f;
   const float divider = std::max(10.f, style.ItemSpacing.x);
   const float available = room.x - divider;
-  const float min_width = std::max(224.f, ImGui::GetFontSize() * 14.f);
+  const float min_width = std::max(mapping ? 240.f : 224.f, ImGui::GetFontSize() * (mapping ? 15.f : 14.f));
   const float canvas_minimum = (camera && lidar ? 34.f : 17.f) * ImGui::GetFontSize();
   const float max_width = std::min(ImGui::GetFontSize() * 22.f, available - canvas_minimum);
   const bool beside = !sensors_only && (expanded ? max_width >= min_width : available >= rail + canvas_minimum);
@@ -2076,11 +2103,16 @@ void DrivingSensorView::DrawSensorTools(const SessionFrame& frame, std::size_t i
     const float tab_width = !expanded && beside ? available : 0.f;
     const auto switch_tab = [&](ToolTab tab) {
       if (tool_tab_ == ToolTab::LiDAR) cloud_view_.EndPointerTools();
-      tool_tab_ = tab;
+      if (tab == ToolTab::Map) OpenMapTools(frame);
+      else if (tab == ToolTab::LiDAR) OpenLidarTools(&frame);
+      else tool_tab_ = tab;
     };
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {tab_padding, style.FramePadding.y});
     if (expanded) ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {4.f, style.ItemSpacing.y});
+    bool has_tab = false;
     const auto draw_tab = [&](ToolTab tab, const char* label, const char* tooltip) {
+      if (has_tab && (expanded || !beside)) ImGui::SameLine();
+      has_tab = true;
       const bool active = tool_tab_ == tab;
       if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
       const bool clicked = ImGui::Button(label, {tab_width, 0.f});
@@ -2089,14 +2121,9 @@ void DrivingSensorView::DrawSensorTools(const SessionFrame& frame, std::size_t i
       if (clicked) switch_tab(active ? ToolTab::Closed : tab);
     };
     if (camera) draw_tab(ToolTab::Camera, "Camera", "Open camera tools.");
-    if (lidar) {
-      if (camera && (expanded || !beside)) ImGui::SameLine();
-      draw_tab(ToolTab::LiDAR, "LiDAR", "Open point cloud tools.");
-    }
-    if (live) {
-      if ((camera || lidar) && (expanded || !beside)) ImGui::SameLine();
-      draw_tab(ToolTab::Live, "Live", "Connect or record a LiDAR sensor.");
-    }
+    if (lidar || (show_map_ && mapping)) draw_tab(ToolTab::LiDAR, "LiDAR", "Show the current scan and point cloud tools.");
+    if (mapping) draw_tab(ToolTab::Map, "Map", "Show the map and mapping controls.");
+    if (live) draw_tab(ToolTab::Live, "Live", "Connect or record a LiDAR sensor.");
     if (expanded) {
       ImGui::SameLine();
       if (ImGui::ArrowButton("##CollapseSensorTools", ImGuiDir_Left)) switch_tab(ToolTab::Closed);
@@ -2106,6 +2133,10 @@ void DrivingSensorView::DrawSensorTools(const SessionFrame& frame, std::size_t i
     if (expanded && tool_tab_ != ToolTab::Closed) {
       ImGui::Separator();
       if (tool_tab_ == ToolTab::LiDAR) DrawLidarToolSidebar(frame, index, export_root);
+      else if (tool_tab_ == ToolTab::Map && mapping) {
+        if (ImGui::BeginChild("##MappingControls", {0.f, 0.f})) mapping->settings();
+        ImGui::EndChild();
+      }
       else {
         const char* id = tool_tab_ == ToolTab::Camera ? "##CameraControls" : "##LiveControls";
         if (ImGui::BeginChild(id, {0.f, 0.f})) {
@@ -2387,7 +2418,8 @@ void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
 void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                               const std::filesystem::path& export_root, const RoadObservation* road, const SessionFrame* previous,
-                              const AlpamayoPlan* plan, bool sensors_only, DrivingLiveLidar* live)
+                              const AlpamayoPlan* plan, bool sensors_only, DrivingLiveLidar* live,
+                              const SceneMapPanels* mapping)
 {
   const auto& frame = session.frames.at(index);
   imu_.UpdateRecording(frame);
@@ -2427,7 +2459,9 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     }
   }
   const auto ego = EgoFromLidar(frame);
-  DrawSensorTools(frame, index, export_root, sensors_only, live);
+  DrawSensorTools(frame, index, export_root, sensors_only, live, mapping);
+  const bool map_visible = mapping && show_map_ && mapping->has_output();
+  if (!sensors_only) map_output_ = map_visible;
   const bool visible = ImGui::BeginChild("##SceneSensorCanvas", {0.f, 0.f});
   struct EndChild { ~EndChild() { ImGui::EndChild(); } } end_canvas;
   if (!visible) return;
@@ -2439,8 +2473,10 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     ImGui::EndChild();
   };
   const auto lidar_pane = [&](float height, float width = 0.f) {
-    if (ImGui::BeginChild("##DrivingTop", {width, height}, ImGuiChildFlags_Borders))
-      DrawMap(frame, index, ego, prediction, selected, reference, comparison, road, ground);
+    if (ImGui::BeginChild(map_visible ? "##MappingCanvas" : "##DrivingTop", {width, height}, ImGuiChildFlags_Borders)) {
+      if (map_visible) mapping->canvas();
+      else DrawMap(frame, index, ego, prediction, selected, reference, comparison, road, ground);
+    }
     ImGui::EndChild();
   };
   const auto scene_pane = [&](float height) {
@@ -2479,8 +2515,9 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
 
   const auto area = ImGui::GetContentRegionAvail();
   const float minimum = std::max(218.f, 14.f * ImGui::GetFontSize());
+  const float lidar_minimum = map_visible ? std::max(320.f, 21.f * ImGui::GetFontSize()) : minimum;
   const float width = area.x - divider;
-  const bool wide = width >= 2.f * minimum;
+  const bool wide = width >= minimum + lidar_minimum;
   if (IsScene3D()) {
     if (wide && width >= 620.f) {
       const float side = std::floor(std::clamp(width * context_fraction_.value_or(.34f), minimum, width - minimum));
@@ -2504,7 +2541,7 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     }
     return;
   }
-  const bool objects = !detection_focus_ && prediction && area.y >= 230.f &&
+  const bool objects = !map_visible && !detection_focus_ && prediction && area.y >= 230.f &&
                        (keep_object_list_ || !selected.empty() || detail_index_);
   const auto object_list = [&](float height) {
     if (ImGui::BeginChild("##DrivingList", {0.f, height}, ImGuiChildFlags_Borders))
@@ -2526,11 +2563,11 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
   if (camera_gallery_) aspect = 1.35f;
   const float default_width = std::max(width * (aspect / (1.f + aspect)), width - std::max(520.f, area.y * 1.12f));
   const float camera_width = std::floor(std::clamp(split_fraction_ ? width * *split_fraction_ : default_width,
-                                                   minimum, width - minimum));
+                                                   minimum, width - lidar_minimum));
   camera_pane(camera_width, 0.f);
   ImGui::SameLine(0.f, 0.f);
   DrawPaneDivider("##SensorWidthDivider", {divider, area.y}, PaneAxis::Width, camera_width, width, minimum,
-                  width - minimum, split_fraction_);
+                  width - lidar_minimum, split_fraction_);
   ImGui::SameLine(0.f, 0.f);
   ImGui::BeginGroup();
   lidar_pane(objects ? area.y * (details_ ? .48f : .58f) : 0.f);

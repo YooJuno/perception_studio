@@ -15,10 +15,17 @@
 #include "image_viewport.hpp"
 
 #include <future>
+#include <functional>
 
 namespace perception {
 struct RoadObservation;
 class DrivingLiveLidar;
+struct SceneMapPanels {
+  std::function<void()> settings;
+  std::function<bool()> has_output;
+  std::function<void()> canvas;
+};
+
 class DrivingSensorView {
 public:
   void Select(const SessionFrame& frame, std::string_view preferred = {});
@@ -29,6 +36,7 @@ public:
   void UseImuRecording(const std::filesystem::path& manifest) { imu_.UseRecording(manifest); }
   void BeginLive();
   void OpenLidarTools(const SessionFrame* frame = nullptr);
+  void OpenMapTools(const SessionFrame& frame);
   void OpenLiveTools();
   void CloseSensorTools();
   void DrawLive(DrivingLiveLidar& live, const std::filesystem::path& export_root);
@@ -45,7 +53,7 @@ public:
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const std::filesystem::path& export_root, const RoadObservation* road = nullptr,
             const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false,
-            DrivingLiveLidar* live = nullptr);
+            DrivingLiveLidar* live = nullptr, const SceneMapPanels* mapping = nullptr);
   void SetSensors(bool camera, bool lidar);
   float PreferredDockedCanvasWidth() const;
   void DrawLayoutControls(const SessionFrame& frame);
@@ -59,13 +67,14 @@ public:
 
 private:
   enum Layout { SplitLayout, CameraLayout, LidarLayout, SceneLayout };
-  enum class ToolTab { Closed, Camera, LiDAR, Live };
+  enum class ToolTab { Closed, Camera, LiDAR, Map, Live };
   bool GalleryVisible() const { return camera_gallery_ && layout_ != LidarLayout; }
   bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && layout_ != CameraLayout; }
   std::size_t road_pick_{};
   int layout_ = SplitLayout;
   bool has_camera_{true}, has_lidar_{true};
   ToolTab tool_tab_ = ToolTab::Closed;
+  bool show_map_{}, map_output_{};
   bool camera_gallery_{};
   std::optional<float> tools_fraction_, split_fraction_, stack_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
@@ -92,7 +101,7 @@ private:
                   const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
   void DrawCameraGallery(const SessionFrame& frame);
   void DrawSensorTools(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root,
-                       bool sensors_only, DrivingLiveLidar* live);
+                       bool sensors_only, DrivingLiveLidar* live, const SceneMapPanels* mapping = nullptr);
   void DrawCameraToolSidebar(const SessionFrame& frame);
   void DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root);
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);

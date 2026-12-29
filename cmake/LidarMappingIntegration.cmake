@@ -1,3 +1,15 @@
+function(perception_lidar_mapping_header original generated)
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${original}")
+  file(READ "${original}" header)
+  perception_change(header "#include <cstddef>" "#include <cstddef>\n#include <optional>")
+  perception_change(header "  MappingWorkspace();" [=[  MappingWorkspace();
+  void PrepareScene(const MappingInput & input);
+  bool HasSceneOutput() const;
+  void DrawSceneSettings(float scale, const std::vector<FrameHandle> & frames);
+  std::optional<std::size_t> DrawSceneResult(float scale);]=])
+  file(CONFIGURE OUTPUT "${generated}" CONTENT "@header@" @ONLY)
+endfunction()
+
 function(perception_lidar_mapping_entry_points source)
   perception_change(${source} "In Scan Viewer, open a recording with at least two scans."
     "Choose a recording with at least two overlapping LiDAR scans.")
@@ -44,8 +56,16 @@ function(perception_lidar_mapping_entry_points source)
         ImGui::SetItemTooltip("Show this method's map and trajectory.");
         ImGui::TableSetColumnIndex(1); ImGui::Text("%zu", stats[i].accepted);]=])
   perception_change(${source} [=[    ImGui::Checkbox("Compare paths", &compare);]=] [=[    ImGui::Checkbox("Map points", &show_map_points);
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(192*scale);
+    if (scene_layout) {
+      const auto & style = ImGui::GetStyle();
+      const float combo_width = ImGui::CalcTextSize("Selected trajectory").x + ImGui::GetFrameHeight() + 2*style.FramePadding.x;
+      const float right = ImGui::GetCursorScreenPos().x + ImGui::GetContentRegionAvail().x;
+      if (ImGui::GetItemRectMax().x + style.ItemSpacing.x + combo_width <= right) ImGui::SameLine();
+      ImGui::SetNextItemWidth(std::min(combo_width, ImGui::GetContentRegionAvail().x));
+    } else {
+      ImGui::SameLine();
+      ImGui::SetNextItemWidth(192*scale);
+    }
     if (ImGui::BeginCombo("##PathDisplay",compare ? "All trajectories" : "Selected trajectory")) {
       if (ImGui::Selectable("Selected trajectory",!compare)) compare = false;
       if (ImGui::Selectable("All trajectories",compare)) compare = true;
@@ -250,7 +270,7 @@ function(perception_lidar_mapping_entry_points source)
   perception_change(${source} "    ImGui::Spacing();\n${run_mapping}" "")
   set(odometry_controls "    ImGui::SeparatorText(\"Odometry\");\n    constexpr std::array method_traces")
   perception_change(${source} "${odometry_controls}"
-    "    const auto & first_scan=frames.at(input.first_index);\n${source_readiness}${lio_readiness}${run_mapping}    if (!ImGui::CollapsingHeader(\"Mapping methods and settings\")) { ImGui::EndDisabled(); return; }\n${odometry_controls}")
+    "    const auto & first_scan=frames.at(input.first_index);\n${source_readiness}${lio_readiness}${run_mapping}    if (!ImGui::CollapsingHeader(scene_layout ? \"Methods and settings\" : \"Mapping methods and settings\")) { ImGui::EndDisabled(); return; }\n${odometry_controls}")
   perception_change(${source} [=[    constexpr std::array method_traces{"icp_method","gicp_method","ndt_method"};
     for (std::size_t i = 0; i < methods.size(); ++i) {
       if (i) ImGui::SameLine();
@@ -259,8 +279,94 @@ function(perception_lidar_mapping_entry_points source)
     }]=] [=[    registration_methods(true,"Registers scans using the selected odometry method.");]=])
   perception_change(${source} "methods{true, true, true}" "methods{false, true, false}")
   perception_change(${source} [=[    if (ImGui::Button("Run mapping", {-1, 30*scale})) Start(frames,ground);]=]
-    [=[    if (ImGui::Button("Build map", {-1, 30*scale})) Start(frames,ground);]=])
+    [=[    if (ImGui::Button("Build map", {-1, scene_layout ? 0.f : 30*scale})) Start(frames,ground);]=])
   perception_change(${source} "Run mapping to register scans for the 3D map and 2D occupancy grid."
     "Build a map from the selected scans to inspect the trajectory and occupancy grid.")
+  perception_change(${source} "  void MapResults(float scale)" [=[  bool scene_layout{};
+  std::optional<std::size_t> scene_pick;
+
+  void MapResults(float scale)]=])
+  perception_change(${source} [=[    const auto & style = ImGui::GetStyle();
+    const float transport_height = 2*ImGui::GetFrameHeightWithSpacing() + 2*style.WindowPadding.y;
+    ImGui::BeginChild("##MapPreview", {0, -transport_height - style.ItemSpacing.y});]=] [=[    const bool follow_scene = scene_layout && SameRecording(recording->input,input);
+    const auto & style = ImGui::GetStyle();
+    const float transport_height = 2*ImGui::GetFrameHeightWithSpacing() + 2*style.WindowPadding.y;
+    if (!follow_scene) ImGui::BeginChild("##MapPreview", {0, -transport_height - style.ItemSpacing.y});]=])
+  perception_change(${source} [=[    const int begin = static_cast<int>(scans.front().frame + 1), end = static_cast<int>(scans.back().frame + 1);
+    inspect = std::clamp(inspect, begin, end);
+    const PlaybackScan * playback = nullptr;
+    if (show_lidar) {]=] [=[    const int begin = static_cast<int>(scans.front().frame + 1), end = static_cast<int>(scans.back().frame + 1);
+    const int scene_scan = static_cast<int>(input.viewer_scan);
+    const bool in_range = !follow_scene || (scene_scan >= begin && scene_scan <= end);
+    inspect = follow_scene ? (in_range ? scene_scan : 0) : std::clamp(inspect, begin, end);
+    if (follow_scene) {
+      perception::SameLineIfFits("LiDAR overlay");
+      ImGui::Checkbox("LiDAR overlay", &show_lidar);
+      if (!in_range) ImGui::TextDisabled("Current frame is outside the mapped range");
+    }
+    const PlaybackScan * playback = nullptr;
+    if (show_lidar && in_range) {]=])
+  perception_change(${source} "        lidar_playback.Advance(scans, inspect, begin, end);"
+    "        if (!follow_scene) lidar_playback.Advance(scans, inspect, begin, end);")
+  perception_change(${source} [=[      lidar_playback.Advance(scans, inspect, begin, end);
+      if (Displayed().loop_corrected && compare)]=] [=[      if (!follow_scene) lidar_playback.Advance(scans, inspect, begin, end);
+      if (Displayed().loop_corrected && compare)]=])
+  perception_change(${source} [=[    if (Displayed().map_limit_reached) ImGui::TextWrapped("Map limited to 500,000 voxels. Increase the voxel size for longer recordings.");
+    const auto & scan = scans[static_cast<std::size_t>(inspect - begin)];]=] [=[    if (Displayed().map_limit_reached) ImGui::TextWrapped("Map limited to 500,000 voxels. Increase the voxel size for longer recordings.");
+    if (follow_scene) {
+      if (inspect != drawn_scan && inspect >= begin && inspect <= end) scene_pick = static_cast<std::size_t>(inspect);
+      if (inspect < begin || inspect > end) return;
+    }
+    const auto & scan = scans[static_cast<std::size_t>(inspect - begin)];]=])
+  perception_change(${source} [=[    ImGui::EndChild();
+    if (ImGui::BeginChild("##MappingPlayback", {0, transport_height}, ImGuiChildFlags_Borders)) {]=] [=[    if (follow_scene) return;
+    ImGui::EndChild();
+    if (ImGui::BeginChild("##MappingPlayback", {0, transport_height}, ImGuiChildFlags_Borders)) {]=])
+  perception_change(${source} "    ImGui::SeparatorText(\"Input recording\");" "    if (!scene_layout) ImGui::SeparatorText(\"Input recording\");")
+  perception_change(${source} "      ShowRecordingName(input);" "      if (!scene_layout) ShowRecordingName(input);")
+  perception_change(${source} "    ImGui::SeparatorText(\"Map and trajectory\");" "    if (!scene_layout) ImGui::SeparatorText(\"Map and trajectory\");")
+  perception_change(${source} "ImGui::BeginTabItem(\"2D occupancy\")"
+    "ImGui::BeginTabItem(scene_layout ? \"Occupancy\" : \"2D occupancy\")")
+  perception_change(${source} "ImGui::BeginTabItem(\"Route clearance\")"
+    "ImGui::BeginTabItem(scene_layout ? \"Clearance\" : \"Route clearance\")")
+  perception_change(${source} "    ShowRecordingName(pending_recording->input);"
+    "    if (!scene_layout || !SameRecording(pending_recording->input,input)) ShowRecordingName(pending_recording->input);")
+  perception_change(${source} "    ShowRecordingName(recording->input);\n    Trace(\"result_recording\");"
+    "    if (!scene_layout || !SameRecording(recording->input,input)) ShowRecordingName(recording->input);\n    Trace(\"result_recording\");")
+  perception_change(${source} [=[    ImGui::BeginDisabled(Processing());
+    if (ImGui::BeginTable("Mapping results", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {]=] [=[    if (scene_layout) ImGui::SetNextItemOpen(result->methods.size() > 1, ImGuiCond_Once);
+    const bool show_results = !scene_layout || ImGui::CollapsingHeader("Method results");
+    ImGui::BeginDisabled(Processing());
+    if (show_results && ImGui::BeginTable("Mapping results", 5, ImGuiTableFlags_RowBg | ImGuiTableFlags_SizingStretchSame)) {]=])
+  perception_change(${source} "      ImGui::SeparatorText(\"Manual loop closure\");\n      ImGui::BeginDisabled(Busy());"
+    "      if (!scene_layout) ImGui::SeparatorText(\"Manual loop closure\");\n      if (!scene_layout || ImGui::CollapsingHeader(\"Loop closure\")) {\n      ImGui::BeginDisabled(Busy());")
+  perception_change(${source} "      ImGui::SeparatorText(\"Map layer\");\n      ImGui::BeginDisabled(Busy());"
+    "      }\n      if (!scene_layout) ImGui::SeparatorText(\"Map layer\");\n      if (!scene_layout || ImGui::CollapsingHeader(\"Map layer\")) {\n      ImGui::BeginDisabled(Busy());")
+  perception_change(${source} "      ImGui::SeparatorText(\"Export\");" "      }\n      if (!scene_layout) ImGui::SeparatorText(\"Export\");")
+  perception_change(${source} "void MappingWorkspace::DrawInline(" [=[void MappingWorkspace::PrepareScene(const MappingInput & input)
+{
+  impl_->scene_layout = true;
+  impl_->Poll();
+  impl_->SetInput(input);
+}
+
+void MappingWorkspace::DrawSceneSettings(float scale, const std::vector<FrameHandle> & frames)
+{
+  impl_->Controls(frames, false, false, scale, {});
+}
+
+bool MappingWorkspace::HasSceneOutput() const
+{
+  return (impl_->run.valid() && impl_->pending_recording) || bool(impl_->result);
+}
+
+std::optional<std::size_t> MappingWorkspace::DrawSceneResult(float scale)
+{
+  impl_->scene_pick.reset();
+  impl_->Results(scale);
+  return impl_->scene_pick;
+}
+
+void MappingWorkspace::DrawInline(]=])
   set(${source} "${${source}}" PARENT_SCOPE)
 endfunction()

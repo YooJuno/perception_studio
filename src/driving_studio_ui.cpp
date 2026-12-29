@@ -46,7 +46,7 @@ namespace {
 namespace fs = std::filesystem;
 enum class Tab { Recordings, Scene };
 enum class SceneShortcut { PointCloud, Live, Mapping };
-enum class PlaybackPanel { Analysis, Review, ViewOptions, Map, Calibration, Evaluation };
+enum class PlaybackPanel { Analysis, Review, ViewOptions, Calibration, Evaluation };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
 enum class DataFilter { All, Reference, Pose, Map };
@@ -2247,7 +2247,6 @@ void DrawViewOptions()
 
 const char* ActiveSceneToolLabel()
 {
-  if (state.playback_panel == PlaybackPanel::Map) return "Mapping";
   if (state.playback_panel == PlaybackPanel::Calibration) return "Calibration";
   if (state.playback_panel == PlaybackPanel::Evaluation) return "Evaluation";
   return nullptr;
@@ -2267,11 +2266,9 @@ void DrawSceneTools(const fs::path& datasets)
     if (displaying) state.playback_panel.reset();
     else state.playback_panel = PlaybackPanel::ViewOptions;
   }
-  if (scene.paired_frames || scene.scans >= 2) ImGui::Separator();
+  if (scene.paired_frames) ImGui::Separator();
   if (scene.paired_frames && ImGui::MenuItem("Calibration", nullptr, state.playback_panel == PlaybackPanel::Calibration))
     OpenSceneTool(PlaybackPanel::Calibration);
-  if (scene.scans >= 2 && ImGui::MenuItem("Mapping", nullptr, state.playback_panel == PlaybackPanel::Map))
-    OpenSceneTool(PlaybackPanel::Map);
   if (scene.paired_frames && ImGui::MenuItem("Evaluation", nullptr, state.playback_panel == PlaybackPanel::Evaluation))
     OpenSceneTool(PlaybackPanel::Evaluation);
   if (state.sensors.IsScene3D() && scene.images) {
@@ -2447,6 +2444,8 @@ void StartAlpamayo(const fs::path& datasets)
   }
 }
 
+void PrepareSceneMap();
+
 void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
 {
   const auto& scene = *state.scene;
@@ -2481,6 +2480,27 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
                  [&](const auto& box) { return box.id == reference_id; });
     reference = case_reference.empty() ? nullptr : &case_reference;
   }
+  bool map_prepared = false;
+  std::optional<std::size_t> picked_scan;
+  const auto prepare_map = [&] {
+    if (map_prepared) return;
+    PrepareSceneMap();
+    map_prepared = true;
+  };
+  const SceneMapPanels map{
+    [&] {
+      prepare_map();
+      state.mapping->DrawSceneSettings(ImGui::GetFontSize() / 13.f, state.mapping_frames);
+    },
+    [&] {
+      prepare_map();
+      return state.mapping->HasSceneOutput();
+    },
+    [&] {
+      prepare_map();
+      picked_scan = state.mapping->DrawSceneResult(ImGui::GetFontSize() / 13.f);
+    }
+  };
   state.sensors.Draw(*scene.recording, index, prediction,
                      state.selected, reference,
                      comparing_sweeps ? &*state.sweep_baseline :
@@ -2488,7 +2508,12 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
                      datasets.empty() ? fs::path{} : datasets.parent_path() / "point-cloud-crops",
                      road_review ? state.road.Layer() : nullptr,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
-                     state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only, &state.lidar_input);
+                     state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only, &state.lidar_input,
+                     !sensors_only && scene.scans >= 2 ? &map : nullptr);
+  if (picked_scan && *picked_scan > 0 && *picked_scan <= state.mapping_positions.size()) {
+    state.playing = false;
+    SetPosition(state.mapping_positions[*picked_scan - 1]);
+  }
   if (const auto pick = state.sensors.TakeRoadPick()) {
     state.playing = false;
     ClearDetectionCase();
@@ -2498,7 +2523,7 @@ void DrawPerceptionCanvas(const fs::path& datasets, bool sensors_only = false)
   }
 }
 
-void DrawSceneMap()
+void PrepareSceneMap()
 {
   const auto& scene = *state.base_scene;
   if (!state.mapping) state.mapping = std::make_unique<lidar_viewer::MappingWorkspace>();
@@ -2517,9 +2542,10 @@ void DrawSceneMap()
     state.mapping_positions = std::move(positions);
   }
   const auto scan = std::lower_bound(state.mapping_positions.begin(), state.mapping_positions.end(), state.cursor);
-  const auto cursor = std::min(state.mapping_positions.size(), std::size_t(scan - state.mapping_positions.begin()) + 1);
-  state.mapping->DrawInline(ImGui::GetFontSize() / 13.f, state.mapping_frames,
-      {state.mapping_revision, 0, state.mapping_frames.size(), cursor, scene.recording->manifest, scene.title});
+  const auto cursor = scan != state.mapping_positions.end() && *scan == state.cursor
+    ? std::size_t(scan - state.mapping_positions.begin()) + 1 : 0;
+  state.mapping->PrepareScene({state.mapping_revision, 0, state.mapping_frames.size(), cursor,
+                              scene.recording->manifest, scene.title});
 }
 
 void DrawCalibration(const fs::path& datasets);
@@ -2552,7 +2578,6 @@ void DrawPerceptionBody(const fs::path& datasets)
     EndChild end;
     if (!visible) return;
     switch (*state.playback_panel) {
-    case PlaybackPanel::Map: DrawSceneMap(); break;
     case PlaybackPanel::Calibration: DrawCalibration(datasets); break;
     case PlaybackPanel::Evaluation: DrawEvaluation(datasets); break;
     default: break;
@@ -3598,7 +3623,10 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
         if (*shortcut == SceneShortcut::PointCloud) state.live_sensors.OpenLidarTools();
         else state.error = "Disconnect live LiDAR to map a recording.";
       } else if (state.scene && state.scene->scans >= (*shortcut == SceneShortcut::Mapping ? 2u : 1u)) {
-        if (*shortcut == SceneShortcut::Mapping) OpenSceneTool(PlaybackPanel::Map);
+        if (*shortcut == SceneShortcut::Mapping) {
+          state.playback_panel.reset();
+          state.sensors.OpenMapTools(FrameAt(state.cursor));
+        }
         else {
           if (ActiveSceneToolLabel()) state.playback_panel.reset();
           state.sensors.OpenLidarTools(&FrameAt(state.cursor));
