@@ -75,6 +75,8 @@ private:
   bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && layout_ != CameraLayout; }
   std::size_t road_pick_{};
   int layout_ = SplitLayout;
+  // Temporary focus never overwrites the layout or divider positions.
+  std::optional<Layout> expanded_;
   bool has_camera_{true}, has_lidar_{true};
   bool show_map_{}, map_output_{};
   bool camera_gallery_{};

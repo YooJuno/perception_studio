@@ -1,4 +1,5 @@
 #include "driving_studio_ui.hpp"
+#include "driving_scene_controls.hpp"
 
 #include "perception/alpamayo_plan.hpp"
 #include "camera_lidar_preview.hpp"
@@ -40,6 +41,7 @@
 #include <initializer_list>
 #include <optional>
 #include <map>
+#include <set>
 #include <stdexcept>
 #include <tuple>
 #include <utility>
@@ -50,7 +52,6 @@ namespace fs = std::filesystem;
 enum class Tab { Recordings, Scene };
 enum class RecordingTool { Library, Training, Benchmark };
 enum class SceneShortcut { PointCloud, Fusion, Mapping, Labels };
-enum class PlaybackPanel { Camera, LiDAR, Map, Analysis, Review, ViewOptions, Calibration, Evaluation };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
 enum class DataFilter { All, Reference, Pose, Map };
@@ -157,7 +158,7 @@ struct State {
   std::optional<SceneFindingSelection> selected_finding;
   std::string findings_error;
   MaskFaultTest mask_fault;
-  bool reveal_findings{}, sensor_fault_case{};
+  bool reveal_findings{}, reveal_incident{}, sensor_fault_case{};
   CheckTab check_tab = CheckTab::Failures;
   bool show_sample_points{}, show_sample_boxes{};
   bool check_after_analysis{};
@@ -194,6 +195,8 @@ struct State {
   std::string live_scene_id, check_status, case_status;
   std::optional<std::vector<DetectionIncident>> detection_incidents;
   int check_filter{};
+  std::string check_class;
+  std::set<std::string> check_classes;
   bool checking_live{};
   std::optional<std::size_t> selected_incident;
   std::optional<DrivingFrameResult> checked_result;
@@ -226,7 +229,9 @@ struct State {
   Tab tab = Tab::Scene;
   std::optional<std::size_t> quick_recording;
   bool plan_requested{}, compact_header{}, status_in_header{}, sidebar_hidden{};
-  std::optional<PlaybackPanel> playback_panel;
+  ScenePanels panels;
+  bool entering_frame{}, focus_frame_input{};
+  char frame_input[24]{};
   std::optional<float> side_panel_fraction, bottom_panel_fraction;
   std::unique_ptr<lidar_viewer::MappingWorkspace> mapping;
   std::vector<FrameHandle> mapping_frames;
@@ -339,6 +344,7 @@ void ClearDetectionCase()
 {
   if (state.selected_incident || state.sweep_baseline) state.selected.clear();
   state.selected_incident.reset();
+  state.reveal_incident = false;
   state.checked_result.reset();
   state.case_status.clear();
   state.sweep_reference.clear();
@@ -374,6 +380,9 @@ void ClearDetectionChecks()
   state.check_report.clear();
   state.check_run.clear();
   state.check_status.clear();
+  state.check_filter = 0;
+  state.check_class.clear();
+  state.check_classes.clear();
   ClearDetectionCase();
   state.detection_incidents.reset();
   state.sweep_comparison.Cancel();
@@ -450,7 +459,8 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.selected.clear();
   state.show_reference = false;
   state.show_sample_points = state.show_sample_boxes = false;
-  state.playback_panel.reset();
+  state.panels = {};
+  state.entering_frame = false;
   state.sidebar_hidden = false;
   state.mapping_frames.clear();
   state.mapping_positions.clear();
@@ -945,7 +955,17 @@ bool CanRunLiveInference(const DrivingSceneData& scene)
 bool InspectingSavedAnalysis()
 {
   return !state.playing && (state.replay.Count() || state.comparison_model) &&
-         state.playback_panel == PlaybackPanel::Review;
+         state.panels.Checking();
+}
+
+void EndSceneChecks()
+{
+  if (state.panels.Checking() && !state.live_result) state.selected.clear();
+  state.panels.EndChecks();
+  ClearDetectionCase();
+  state.show_reference = state.show_sample_points = state.show_sample_boxes = false;
+  state.sensors.FocusReference();
+  state.sensors.FocusPedestrianLabelGap();
 }
 
 void StartPerception()
@@ -979,9 +999,7 @@ void TogglePlayback(bool can_analyze)
   if (frames > 1 && state.cursor + 1 == frames) SetPosition(0);
   if (state.live_active && !state.live.Running() && !state.live.HasFrame(state.scene->frames.at(state.cursor)))
     StopLiveInference();
-  if (state.playback_panel == PlaybackPanel::Review) state.playback_panel.reset();
-  ClearDetectionCase();
-  state.show_reference = false;
+  EndSceneChecks();
   state.selected.clear();
   state.playing = true;
   state.next_frame_time = ImGui::GetTime() + (frames > 1 ? PlaybackInterval(state.cursor) : 0.);
@@ -1575,10 +1593,10 @@ void OpenSceneTool(PlaybackPanel tool)
 {
   state.playing = false;
   StopLiveInference();
-  ClearDetectionCase();
+  EndSceneChecks();
   state.sensors.CloseSensorTools();
   state.sidebar_hidden = false;
-  state.playback_panel = tool;
+  state.panels.Open(tool);
 }
 
 void PollDetectionChecks()
@@ -1630,8 +1648,11 @@ void PollDetectionChecks()
     } else {
       for (auto& item : cases) incidents.emplace_back().frames.push_back(std::move(item));
     }
-    state.check_status = count ? std::to_string(count) + " labeled frames checked · 30 m"
+    state.check_status = count ? std::to_string(count) + " labeled frames · 30 m"
                                : "The available results have no matching labeled frames.";
+    state.check_classes.clear();
+    for (const auto& incident : incidents) state.check_classes.insert(incident.frames.front().label);
+    if (!state.check_classes.count(state.check_class)) state.check_class.clear();
     state.detection_incidents = std::move(incidents);
   } catch (const std::exception& error) { state.check_status = error.what(); }
 }
@@ -1691,7 +1712,7 @@ void InspectDetectionIncident(std::size_t number, std::size_t position)
 void StepSceneFrame(std::size_t position)
 {
   state.playing = false;
-  if (state.selected_incident && state.playback_panel == PlaybackPanel::Review) {
+  if (state.selected_incident && state.panels.Checking()) {
     const auto& incident = state.detection_incidents->at(*state.selected_incident);
     if (incident.IncludesContext(position)) {
       InspectDetectionIncident(*state.selected_incident, position);
@@ -1708,6 +1729,39 @@ std::string IncidentFrameLabel(const DetectionIncident& incident)
   return label;
 }
 
+std::vector<std::size_t> VisibleIncidents()
+{
+  std::vector<std::size_t> visible;
+  if (!state.detection_incidents) return visible;
+  const auto& incidents = *state.detection_incidents;
+  visible.reserve(incidents.size());
+  for (std::size_t i = 0; i < incidents.size(); ++i) {
+    const auto& item = incidents[i].frames.front();
+    if (state.check_filter && state.check_filter != static_cast<int>(item.kind)) continue;
+    if (!state.check_class.empty() && state.check_class != item.label) continue;
+    visible.push_back(i);
+  }
+  return visible;
+}
+
+void GoToIncident(std::size_t number)
+{
+  InspectDetectionIncident(number, state.detection_incidents->at(number).First());
+  state.reveal_incident = state.selected_incident == number;
+}
+
+void HandleIncidentShortcuts()
+{
+  if (!state.panels.Checking() || state.check_tab != CheckTab::Failures || !state.detection_incidents ||
+      state.entering_frame || ImGui::GetIO().WantTextInput || ImGui::IsAnyItemActive() ||
+      ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) return;
+  const bool next = ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_RightArrow, ImGuiInputFlags_RouteGlobal);
+  const bool previous = ImGui::Shortcut(ImGuiMod_Shift | ImGuiKey_LeftArrow, ImGuiInputFlags_RouteGlobal);
+  if (next || previous) {
+    if (const auto target = AdjacentIncident(VisibleIncidents(), state.selected_incident, next)) GoToIncident(*target);
+  }
+}
+
 void DrawDetectionIncidentNavigation()
 {
   if (!state.selected_incident) return;
@@ -1717,6 +1771,11 @@ void DrawDetectionIncidentNavigation()
   const bool multiple = first != last;
   ImGui::TextWrapped("%s · %s %s", incident.frames.front().label.c_str(),
                      multiple ? "frames" : "frame", IncidentFrameLabel(incident).c_str());
+  SameLineIfFits("Clear focus");
+  if (ImGui::SmallButton("Clear focus")) {
+    ClearDetectionCase();
+    return;
+  }
   const auto jump = [&](const char* label, std::optional<std::size_t> target) {
     ImGui::BeginDisabled(!target || *target == state.cursor);
     if (ImGui::SmallButton(label) && target) InspectDetectionIncident(selected, *target);
@@ -1731,8 +1790,6 @@ void DrawDetectionIncidentNavigation()
   }
   SameLineIfFits("After");
   jump("After", last + 1 < state.scene->frames.size() ? std::optional<std::size_t>{last + 1} : std::nullopt);
-  SameLineIfFits("Clear focus");
-  if (ImGui::SmallButton("Clear focus")) ClearDetectionCase();
   if (!state.case_status.empty()) ImGui::TextWrapped("%s", state.case_status.c_str());
 }
 
@@ -1804,34 +1861,95 @@ void DrawDetectionChecks(const fs::path& datasets)
   } else ImGui::TextWrapped("Detection checks require official 3D labels.");
   if (!state.check_status.empty()) ImGui::TextWrapped("%s", state.check_status.c_str());
   if (!state.detection_incidents) return;
-  DrawDetectionIncidentNavigation();
   constexpr const char* labels[]{"All failures", "False positives", "Missed", "ID changes"};
-  ImGui::SetNextItemWidth(-1.f);
-  ImGui::Combo("##DetectionCaseFilter", &state.check_filter, labels, IM_ARRAYSIZE(labels));
-  const auto& incidents = *state.detection_incidents;
-  std::vector<std::size_t> visible;
-  visible.reserve(incidents.size());
-  std::size_t failures = 0;
-  for (std::size_t i = 0; i < incidents.size(); ++i) {
-    if (state.check_filter && state.check_filter != static_cast<int>(incidents[i].frames.front().kind)) continue;
-    visible.push_back(i);
-    failures += incidents[i].frames.size();
+  const bool multiple_classes = state.check_classes.size() > 1;
+  const float width = ImGui::GetContentRegionAvail().x;
+  const float padding = ImGui::GetFrameHeight() + 2.f * ImGui::GetStyle().FramePadding.x;
+  const float kind_width = ImGui::CalcTextSize("False positives").x + padding;
+  float class_width = ImGui::CalcTextSize("All classes").x + padding;
+  for (const auto& name : state.check_classes)
+    class_width = std::max(class_width, ImGui::CalcTextSize(name.c_str()).x + padding);
+  const bool inline_filters = multiple_classes && width >= kind_width + ImGui::GetStyle().ItemSpacing.x + class_width;
+  ImGui::SetNextItemWidth(inline_filters ? kind_width : -1.f);
+  bool filtered = ImGui::Combo("##DetectionCaseFilter", &state.check_filter, labels, IM_ARRAYSIZE(labels));
+  if (multiple_classes) {
+    if (inline_filters) ImGui::SameLine();
+    ImGui::SetNextItemWidth(-1.f);
+    if (ImGui::BeginCombo("##DetectionClass", state.check_class.empty() ? "All classes" : state.check_class.c_str())) {
+      if (ImGui::Selectable("All classes", state.check_class.empty())) {
+        state.check_class.clear();
+        filtered = true;
+      }
+      for (const auto& name : state.check_classes) {
+        if (ImGui::Selectable(name.c_str(), state.check_class == name)) {
+          state.check_class = name;
+          filtered = true;
+        }
+      }
+      ImGui::EndCombo();
+    }
   }
-  if (visible.empty()) { ImGui::TextDisabled("No incidents for this filter."); return; }
-  ImGui::TextDisabled("%zu %s · %zu frame %s", visible.size(), visible.size() == 1 ? "incident" : "incidents",
-                      failures, failures == 1 ? "failure" : "failures");
-  const float height = ImGui::GetTextLineHeightWithSpacing() * 10.f;
-  if (!ImGui::BeginTable("##DetectionCases", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, height})) return;
+  const auto& incidents = *state.detection_incidents;
+  const auto visible = VisibleIncidents();
+  if (filtered && state.selected_incident) {
+    if (!std::binary_search(visible.begin(), visible.end(), *state.selected_incident)) ClearDetectionCase();
+    else state.reveal_incident = true;
+  }
+  if (visible.empty()) {
+    ImGui::TextDisabled(incidents.empty() ? "No incidents found" : "No matching incidents");
+    if (!incidents.empty() && ImGui::SmallButton("Clear filters")) {
+      state.check_class.clear();
+      state.check_filter = 0;
+    }
+    return;
+  }
+
+  const auto step = [&](bool forward, const char* name, const char* tip) {
+    const auto target = AdjacentIncident(visible, state.selected_incident, forward);
+    ImGui::BeginDisabled(!target);
+    const auto icon = forward ? lidar_viewer::UiIcon::Next : lidar_viewer::UiIcon::Previous;
+    const float size = ImGui::GetFrameHeight();
+    if (lidar_viewer::ActionButton(name, icon, nullptr, {size, size}, size / 24.f) && target)
+      GoToIncident(*target);
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("%s", tip);
+  };
+  step(false, "##PreviousIncident", "Previous incident  (Shift+Left)");
+  ImGui::SameLine();
+  step(true, "##NextIncident", "Next incident  (Shift+Right)");
+  ImGui::SameLine();
+  ImGui::AlignTextToFramePadding();
+  const auto found = std::find(visible.begin(), visible.end(), state.selected_incident);
+  const int active = found == visible.end() ? -1 : static_cast<int>(found - visible.begin());
+  if (active >= 0) ImGui::Text("Incident %d / %zu", active + 1, visible.size());
+  else ImGui::Text("%zu %s", visible.size(), visible.size() == 1 ? "incident" : "incidents");
+  if (ImGui::IsItemHovered()) {
+    std::size_t failures = 0;
+    for (auto i : visible) failures += incidents[i].frames.size();
+    ImGui::SetTooltip("%zu frame failures · Shift+Left / Right to step through incidents", failures);
+  }
+  DrawDetectionIncidentNavigation();
+  // When a filter already names the failure, distinguish rows by the
+  // corresponding model track or dataset label instead.
+  const bool show_class = state.check_class.empty();
+  const bool by_label = state.check_filter == static_cast<int>(DetectionCaseKind::Missed);
+  const char* detail = !state.check_filter ? "Failure" : by_label ? "Label ID" : "Track ID";
+  const float line = ImGui::GetTextLineHeightWithSpacing();
+  const float height = std::clamp(ImGui::GetContentRegionAvail().y - line * 1.5f, 5.f * line, 14.f * line);
+  if (!ImGui::BeginTable(show_class ? "##DetectionCases" : "##DetectionClassCases", show_class ? 3 : 2,
+                         ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, height})) return;
   const auto max_frame = std::to_string(state.scene->frames.size());
   const auto frame_width = std::max(ImGui::CalcTextSize("Frames").x,
                                     ImGui::CalcTextSize((max_frame + "–" + max_frame).c_str()).x + 4.f);
   ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthFixed, frame_width);
-  ImGui::TableSetupColumn("Failure");
-  ImGui::TableSetupColumn("Class");
+  ImGui::TableSetupColumn(detail);
+  if (show_class) ImGui::TableSetupColumn("Class");
   ImGui::TableSetupScrollFreeze(0, 1);
   ImGui::TableHeadersRow();
   ImGuiListClipper clipper;
   clipper.Begin(static_cast<int>(visible.size()));
+  const bool reveal = std::exchange(state.reveal_incident, false) && active >= 0;
+  if (reveal) clipper.IncludeItemByIndex(active);
   while (clipper.Step()) for (int row = clipper.DisplayStart; row < clipper.DisplayEnd; ++row) {
     const auto number = visible[row];
     const auto& incident = incidents[number];
@@ -1842,14 +1960,30 @@ void DrawDetectionChecks(const fs::path& datasets)
     const auto frame_label = IncidentFrameLabel(incident);
     if (ImGui::Selectable(frame_label.c_str(), state.selected_incident == number, ImGuiSelectableFlags_SpanAllColumns))
       InspectDetectionIncident(number, incident.First());
-    if (incident.frames.size() > 1)
-      ImGui::SetItemTooltip("%zu consecutive frames", incident.frames.size());
-    else if (item.kind == DetectionCaseKind::IdChange)
-      ImGui::SetItemTooltip("Track %s → %s", item.prior_track.c_str(), item.track.c_str());
+    if (reveal && row == active) ImGui::SetScrollHereY(.5f);
+    if (ImGui::IsItemHovered()) {
+      ImGui::BeginTooltip();
+      ImGui::Text("%s · %s", labels[static_cast<int>(item.kind)], item.label.c_str());
+      if (incident.frames.size() > 1) ImGui::Text("%zu consecutive frames", incident.frames.size());
+      if (item.kind == DetectionCaseKind::IdChange)
+        ImGui::Text("Track %s → %s", item.prior_track.c_str(), item.track.c_str());
+      else if (!item.track.empty()) ImGui::Text("Track %s", item.track.c_str());
+      if (!item.reference.empty()) ImGui::Text("Label %s", item.reference.c_str());
+      ImGui::EndTooltip();
+    }
     ImGui::TableNextColumn();
-    ImGui::TextUnformatted(labels[static_cast<int>(item.kind)]);
-    ImGui::TableNextColumn();
-    ImGui::TextUnformatted(item.label.c_str());
+    if (state.check_filter) {
+      const auto& id = by_label ? item.reference : item.track;
+      const auto short_id = id.size() > 8 ? id.substr(0, 8) + "…" : id;
+      ImGui::TextUnformatted(short_id.c_str());
+    } else {
+      constexpr const char* kinds[]{"", "False pos.", "Missed", "ID change"};
+      ImGui::TextUnformatted(kinds[static_cast<int>(item.kind)]);
+    }
+    if (show_class) {
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(item.label.c_str());
+    }
     ImGui::PopID();
   }
   ImGui::EndTable();
@@ -2325,8 +2459,8 @@ void DrawViewOptions()
 
 const char* ActiveSceneToolLabel()
 {
-  if (state.playback_panel == PlaybackPanel::Calibration) return "Calibration";
-  if (state.playback_panel == PlaybackPanel::Evaluation) return "Evaluation";
+  if (state.panels.Current() == PlaybackPanel::Calibration) return "Calibration";
+  if (state.panels.Current() == PlaybackPanel::Evaluation) return "Evaluation";
   return nullptr;
 }
 
@@ -2351,17 +2485,28 @@ void DrawSceneTools()
   ImGui::EndPopup();
 }
 
+void SelectPanel(PlaybackPanel next);
+
 bool DrawPerceptionStatus(float header_space = -1.f)
 {
-  const bool checking = state.playback_panel == PlaybackPanel::Review;
+  const bool checking = state.panels.Checking();
   std::string status;
   bool inference = false;
-  if (checking && state.checked_result) {
-    status = state.sensor_fault_case ? "Sensor fault comparison" :
-             state.sweep_baseline ? "Pedestrian comparison" :
-             state.checking_live ? "Checked live result" : "Checked saved result";
+  if (checking && state.selected_incident && !state.checked_result) {
+    status = "No result for this frame";
+  } else if (checking && state.checked_result) {
+    if (state.selected_incident) {
+      const auto& incident = state.detection_incidents->at(*state.selected_incident);
+      const auto& item = incident.frames.front();
+      status = state.cursor < incident.First() ? "Before" : state.cursor > incident.Last() ? "After" :
+               item.kind == DetectionCaseKind::FalsePositive ? "False positive" :
+               item.kind == DetectionCaseKind::Missed ? "Missed" : "ID change";
+      status += " · " + item.label + (state.checking_live ? " · Live" : " · Saved");
+    } else status = state.sensor_fault_case ? "Sensor fault comparison" : "Pedestrian comparison";
+  } else if (state.replay.Running()) {
+    status = "Analyzing " + std::to_string(state.replay.Count()) + " / " + std::to_string(state.scene->frames.size());
   } else if (InspectingSavedAnalysis() && state.replay.Count() && !(state.live_active && state.live_result)) {
-    status = "Saved analysis";
+    status = state.replay.HasFrame(state.scene->frames.at(state.cursor)) ? "Saved analysis" : "No saved result";
   } else if (state.live_active) {
     status = state.live.Running() ? "Running inference…" : "Live inference stopped";
     if (state.live_result) {
@@ -2369,8 +2514,6 @@ bool DrawPerceptionStatus(float header_space = -1.f)
       status = !state.live_result->camera_views_skipped ? "Live inference" :
                state.live_result->camera_views ? "Live inference · camera skipped" : "Live inference · LiDAR only";
     }
-  } else if (state.replay.Running()) {
-    status = "Analyzing " + std::to_string(state.replay.Count()) + " / " + std::to_string(state.scene->frames.size());
   } else if (SettingUpModel()) status = "Installing model…";
   const auto append = [&](const char* text) {
     if (!status.empty()) status += " · ";
@@ -2380,13 +2523,38 @@ bool DrawPerceptionStatus(float header_space = -1.f)
       SceneLabelBoxes(*state.base_scene->recording, state.scene->frames.at(state.cursor))) append("3D box editor");
   else if (checking && state.show_reference && state.scene->official_labels)
     append(state.reference_checked && !state.reference ? "Unlabeled frame" : "Dataset labels");
+  if (checking && state.show_sample_boxes) append("Sample boxes");
+  if (checking && state.show_sample_points) append("Point labels");
   if (state.alpamayo.Running() && !state.alpamayo.Stopping()) append("Planning with Alpamayo…");
-  if (status.empty()) return false;
+  const bool detached = checking && (state.panels.Current() != PlaybackPanel::Review || state.sidebar_hidden);
+  if (status.empty() && !detached) return false;
   const float gap = ImGui::GetFontSize();
+  const float close_width = ImGui::GetFrameHeight();
+  if (detached && status.empty()) status = "Checks";
+  const float chip = detached ? close_width + 2.f * ImGui::GetStyle().FramePadding.x + 2.f : 0.f;
   if (header_space >= 0.f) {
-    if (ImGui::CalcTextSize(status.c_str()).x + gap > header_space) return false;
+    if (ImGui::CalcTextSize(status.c_str()).x + gap + chip > header_space) return false;
     ImGui::SameLine(0.f, gap);
     ImGui::AlignTextToFramePadding();
+  }
+  if (detached) {
+    const float width = std::min(ImGui::CalcTextSize(status.c_str()).x + 2.f * ImGui::GetStyle().FramePadding.x,
+                                 ImGui::GetContentRegionAvail().x - close_width - 2.f);
+    if (ImGui::Button((status + "###BackToChecks").c_str(), {std::max(1.f, width), 0.f})) {
+      state.sidebar_hidden = false;
+      if (state.panels.Current() != PlaybackPanel::Review) SelectPanel(PlaybackPanel::Review);
+    }
+    ImGui::SetItemTooltip("%s\nReturn to Checks", status.c_str());
+    ImGui::SameLine(0.f, 2.f);
+    if (ImGui::Button("##EndChecks", {close_width, close_width})) EndSceneChecks();
+    const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+    const float inset = close_width * .33f;
+    const auto color = ImGui::GetColorU32(ImGuiCol_Text);
+    auto* draw = ImGui::GetWindowDrawList();
+    draw->AddLine({lo.x + inset, lo.y + inset}, {hi.x - inset, hi.y - inset}, color, 1.5f);
+    draw->AddLine({lo.x + inset, hi.y - inset}, {hi.x - inset, lo.y + inset}, color, 1.5f);
+    ImGui::SetItemTooltip("End checks and remove comparison overlays");
+    return true;
   }
   ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(inference ? ImGuiCol_CheckMark : ImGuiCol_TextDisabled));
   ImGui::TextWrapped("%s", status.c_str());
@@ -2399,12 +2567,12 @@ bool DrawPerceptionStatus(float header_space = -1.f)
 
 void DrawSceneLayout(float width)
 {
-  auto& panel = state.playback_panel;
+  const auto panel = state.panels.Current();
   if (const auto* tool = ActiveSceneToolLabel()) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", tool);
     ImGui::SameLine();
-    if (ImGui::Button("Close tool")) panel.reset();
+    if (ImGui::Button("Close tool")) state.panels.Close();
     return;
   }
   const auto& scene = *state.scene;
@@ -2416,7 +2584,7 @@ void DrawSceneLayout(float width)
       if (panel == PlaybackPanel::Map || (panel == PlaybackPanel::Camera && !state.sensors.CameraVisible()) ||
           (panel == PlaybackPanel::LiDAR && !state.sensors.LidarVisible())) {
         state.sensors.CloseSensorTools();
-        panel.reset();
+        state.panels.Close();
       }
     }
     if (scene.paired_frames) SameLineIfFits("Scene tools");
@@ -2504,7 +2672,7 @@ void PollAlpamayo()
 void StartAlpamayo(const fs::path& datasets)
 {
   state.playing = false;
-  if (ActiveSceneToolLabel()) state.playback_panel.reset();
+  if (ActiveSceneToolLabel()) state.panels.Close();
   state.alpamayo_plan.reset();
   state.alpamayo_status.clear();
   try {
@@ -2539,7 +2707,7 @@ void DrawPerceptionCanvas(bool sensors_only = false)
   const auto index = scene.frames.at(state.cursor);
   if (state.sensors.IsScene3D() && !state.alpamayo_status.empty())
     ImGui::TextWrapped("%s", state.alpamayo_status.c_str());
-  const bool reviewing = state.playback_panel == PlaybackPanel::Review;
+  const bool reviewing = state.panels.Checking();
   const bool comparing_sweeps = reviewing && state.sweep_baseline.has_value();
   const bool checked = reviewing && (state.selected_incident.has_value() || comparing_sweeps);
   if (!checked && state.live_active && !state.live_result && state.live.HasFrame(index))
@@ -2557,8 +2725,8 @@ void DrawPerceptionCanvas(bool sensors_only = false)
     state.reference = ReadSceneReference(FrameAt(state.cursor));
   }
   const bool road_review = !checked && !state.playing &&
-    (saved || state.playback_panel == PlaybackPanel::Review || state.playback_panel == PlaybackPanel::Analysis ||
-     state.playback_panel == PlaybackPanel::ViewOptions);
+    (saved || state.panels.Checking() || state.panels.Current() == PlaybackPanel::Analysis ||
+     state.panels.Current() == PlaybackPanel::ViewOptions);
   if (road_review) state.road.UpdateFrame(scene, state.cursor, state.sensors.Channel());
   std::vector<ReviewBox> case_reference;
   const auto* reference = use_reference && state.reference ? &*state.reference : nullptr;
@@ -2567,10 +2735,10 @@ void DrawPerceptionCanvas(bool sensors_only = false)
                  [&](const auto& box) { return box.id == reference_id; });
     reference = case_reference.empty() ? nullptr : &case_reference;
   }
-  state.sensors.ShowPointLabels(state.show_sample_points);
+  state.sensors.ShowPointLabels(reviewing && state.show_sample_points);
   std::vector<ReviewBox> sample_boxes;
   const auto& annotations = state.sensors.SampleAnnotations();
-  if (state.show_sample_boxes && annotations && !annotations->boxes.empty() && !checked) {
+  if (reviewing && state.show_sample_boxes && annotations && !annotations->boxes.empty() && !checked) {
     if (reference) sample_boxes = *reference;
     for (std::size_t i = 0; i < annotations->boxes.size(); ++i) {
       const auto& box = annotations->boxes[i];
@@ -2589,7 +2757,7 @@ void DrawPerceptionCanvas(bool sensors_only = false)
       reference = &edited_boxes;
     }
   }
-  bool map_prepared = state.playback_panel == PlaybackPanel::Map && !state.sidebar_hidden && state.mapping;
+  bool map_prepared = state.panels.Current() == PlaybackPanel::Map && !state.sidebar_hidden && state.mapping;
   std::optional<std::size_t> picked_scan;
   const auto prepare_map = [&] {
     if (map_prepared) return;
@@ -2624,7 +2792,7 @@ void DrawPerceptionCanvas(bool sensors_only = false)
     state.road.Pick(pick);
     state.sensors.CloseSensorTools();
     state.sidebar_hidden = false;
-    state.playback_panel = PlaybackPanel::Review;
+    state.panels.Open(PlaybackPanel::Review);
     state.reveal_road_review = true;
   }
 }
@@ -2697,26 +2865,32 @@ void DrawRailIcon(PlaybackPanel panel, ImVec2 origin, float size, ImU32 color)
   }
 }
 
-void SelectPanel(std::optional<PlaybackPanel> next)
+void SelectPanel(PlaybackPanel next)
 {
-  auto& current = state.playback_panel;
+  const auto current = state.panels.Current();
   auto& sensors = state.sensors;
-  if (current == next) next.reset();
   if (current == PlaybackPanel::LiDAR) sensors.CloseSensorTools();
-  if (current == PlaybackPanel::Review || next == PlaybackPanel::Review) ClearDetectionCase();
-  current = next;
-  if (!next) return;
+  if (current == next) {
+    if (current == PlaybackPanel::Review) EndSceneChecks();
+    else state.panels.Close();
+    return;
+  }
+  if (next == PlaybackPanel::Analysis || next == PlaybackPanel::Map) EndSceneChecks();
+  state.panels.Open(next);
   const auto& frame = FrameAt(state.cursor);
-  if (*next == PlaybackPanel::Camera) sensors.OpenCameraTools(frame);
-  if (*next == PlaybackPanel::Map) sensors.OpenMapTools(frame);
-  if (*next == PlaybackPanel::LiDAR) sensors.OpenLidarTools(frame);
-  if (*next == PlaybackPanel::Review || *next == PlaybackPanel::Analysis) sensors.ShowScans();
-  if (*next == PlaybackPanel::Review) state.playing = false;
+  if (next == PlaybackPanel::Camera) sensors.OpenCameraTools(frame);
+  if (next == PlaybackPanel::Map) sensors.OpenMapTools(frame);
+  if (next == PlaybackPanel::LiDAR) sensors.OpenLidarTools(frame);
+  if (next == PlaybackPanel::Review || next == PlaybackPanel::Analysis) sensors.ShowScans();
+  if (next == PlaybackPanel::Review) {
+    state.playing = false;
+    state.reveal_incident = state.selected_incident.has_value();
+  }
 }
 
 void DrawSceneRail()
 {
-  const auto& selected = state.playback_panel;
+  const auto selected = state.panels.Current();
   const float font = ImGui::GetFontSize();
   const auto area = ImGui::GetContentRegionAvail();
   const bool compact = area.x < 59.f * font || area.y < 30.f * font;
@@ -2806,7 +2980,7 @@ void DrawSceneInspector(const fs::path& datasets, PlaybackPanel panel, ImVec2 si
 
 void DrawSceneSidebar(const fs::path& datasets)
 {
-  const auto panel = state.playback_panel;
+  const auto panel = state.panels.Current();
   if (!panel) return;
   const auto area = ImGui::GetContentRegionAvail();
   const float font = ImGui::GetFontSize();
@@ -2862,7 +3036,7 @@ void DrawPerceptionBody(const fs::path& datasets)
     const bool visible = ImGui::BeginChild("##SceneToolBody", {0.f, 0.f}, ImGuiChildFlags_Borders);
     SceneChild end;
     if (!visible) return;
-    switch (*state.playback_panel) {
+    switch (*state.panels.Current()) {
     case PlaybackPanel::Calibration: DrawCalibration(datasets); break;
     case PlaybackPanel::Evaluation: DrawEvaluation(datasets); break;
     default: break;
@@ -2983,6 +3157,86 @@ void DrawIncidentStrip(const DetectionIncident& incident, const TimelineFrameSca
                       IncidentFrameLabel(incident).c_str());
 }
 
+void DrawSceneTimeline(bool inline_timeline, const DrivingTrackHistory* history)
+{
+  const auto& scene = *state.scene;
+  const int maximum = static_cast<int>(scene.frames.size());
+  int position = static_cast<int>(state.cursor + 1);
+  if (inline_timeline && !history) ImGui::SameLine();
+  const float room = ImGui::GetContentRegionAvail().x;
+  const float gap = ImGui::GetStyle().ItemSpacing.x;
+  const auto total = std::to_string(maximum);
+  const auto widest = "Frame " + total + " / " + total;
+  const float field = ImGui::CalcTextSize(widest.c_str()).x + 2.f * ImGui::GetStyle().FramePadding.x;
+  const bool separate = room >= field + gap + ImGui::GetFontSize() * 10.f;
+  const auto start_jump = [&] {
+    state.playing = false;
+    std::snprintf(state.frame_input, sizeof(state.frame_input), "%d", position);
+    state.entering_frame = state.focus_frame_input = true;
+  };
+  if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+      ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_G, ImGuiInputFlags_RouteGlobal)) start_jump();
+
+  if (separate || !state.entering_frame) {
+    std::string label = separate ? "" : "Frame %d / " + total;
+    const auto& start = FrameAt(0);
+    const auto& current = FrameAt(state.cursor);
+    if (start.timestamp_ns && current.timestamp_ns && current.timestamp_domain == start.timestamp_domain) {
+      char time[48];
+      std::snprintf(time, sizeof(time), "%.2f s", double(*current.timestamp_ns - *start.timestamp_ns) * 1.e-9);
+      if (!label.empty()) label += " · ";
+      label += time;
+    }
+    ImGui::SetNextItemWidth(separate ? room - field - gap : -1.f);
+    const bool moved = ImGui::SliderInt("##DrivingTimeline", &position, 1, maximum, label.c_str(),
+                                        ImGuiSliderFlags_AlwaysClamp | ImGuiSliderFlags_NoInput);
+    if (ImGui::IsItemClicked() && ImGui::GetIO().KeyCtrl) {
+      position = static_cast<int>(state.cursor + 1);
+      start_jump();
+    } else if (moved && !state.entering_frame) StepSceneFrame(static_cast<std::size_t>(position - 1));
+    if (const auto scale = GetTimelineFrameScale(maximum)) {
+      if (ImGui::IsItemHovered() && scale->step > 0.f) {
+        const auto hover = std::clamp<int>(int(std::lround((ImGui::GetMousePos().x - scale->origin) / scale->step)) + 1,
+                                           1, maximum);
+        ImGui::SetTooltip("Frame %d  ·  Go to frame (Ctrl+G)", hover);
+      }
+      if (history) DrawTrackStrip(*history, *scale);
+      if (state.selected_incident && state.panels.Checking())
+        DrawIncidentStrip(state.detection_incidents->at(*state.selected_incident), *scale);
+    }
+    if (!separate) return;
+    ImGui::SameLine();
+  }
+  if (!state.entering_frame) {
+    const auto caption = "Frame " + std::to_string(position) + " / " + total + "###FrameNumber";
+    if (ImGui::Button(caption.c_str(), {field, 0.f})) start_jump();
+    ImGui::SetItemTooltip("Go to frame  (Ctrl+G)");
+    return;
+  }
+
+  const bool focus = std::exchange(state.focus_frame_input, false);
+  if (focus) ImGui::SetKeyboardFocusHere();
+  ImGui::SetNextItemWidth(separate ? field : -1.f);
+  const bool submitted = ImGui::InputText("##JumpToFrame", state.frame_input, sizeof(state.frame_input),
+    ImGuiInputTextFlags_CharsDecimal | ImGuiInputTextFlags_EnterReturnsTrue | ImGuiInputTextFlags_AutoSelectAll);
+  const auto target = SceneFramePosition(state.frame_input, scene.frames.size());
+  if (!target) {
+    ImGui::GetWindowDrawList()->AddRect(ImGui::GetItemRectMin(), ImGui::GetItemRectMax(),
+                                       IM_COL32(255, 170, 94, 255), ImGui::GetStyle().FrameRounding);
+    if (ImGui::IsItemActive() || submitted) {
+      const auto edge = ImGui::GetItemRectMax();
+      ImGui::SetNextWindowPos({edge.x, ImGui::GetItemRectMin().y - 4.f}, ImGuiCond_Always, {1.f, 1.f});
+      ImGui::SetTooltip("Enter a frame from 1 to %d", maximum);
+    }
+  }
+  if (submitted && target) {
+    if (*target != state.cursor) StepSceneFrame(*target);
+    state.entering_frame = false;
+  } else if (submitted) state.focus_frame_input = true;
+  else if (ImGui::IsKeyPressed(ImGuiKey_Escape, false) || (!focus && !ImGui::IsItemActive()))
+    state.entering_frame = false;
+}
+
 void DrawPlaybackTransport(bool inline_timeline)
 {
   const auto& scene = *state.scene;
@@ -3007,8 +3261,9 @@ void DrawPlaybackTransport(bool inline_timeline)
     return;
   }
   const bool available = CanRunLiveInference(scene);
-  const bool keyboard = ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows) &&
-                        !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive();
+  const bool keyboard = !state.entering_frame && !ImGui::GetIO().WantTextInput && !ImGui::IsAnyItemActive() &&
+                        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+                        ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
   if (can_play) {
     if (play_button(state.playing ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
       TogglePlayback(available);
@@ -3024,14 +3279,14 @@ void DrawPlaybackTransport(bool inline_timeline)
     return pressed;
   };
   if (step_button("##ScenePrevious", lidar_viewer::UiIcon::Previous, "Previous frame (Left Arrow)") ||
-      (state.cursor > 0 && keyboard && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) {
+      (state.cursor > 0 && keyboard && !ImGui::GetIO().KeyMods && ImGui::IsKeyPressed(ImGuiKey_LeftArrow))) {
     StepSceneFrame(state.cursor - 1);
   }
   ImGui::EndDisabled();
   SameLineIfFits("Next");
   ImGui::BeginDisabled(state.cursor + 1 >= scene.frames.size());
   if (step_button("##SceneNext", lidar_viewer::UiIcon::Next, "Next frame (Right Arrow)") ||
-      (state.cursor + 1 < scene.frames.size() && keyboard && ImGui::IsKeyPressed(ImGuiKey_RightArrow))) {
+      (state.cursor + 1 < scene.frames.size() && keyboard && !ImGui::GetIO().KeyMods && ImGui::IsKeyPressed(ImGuiKey_RightArrow))) {
     StepSceneFrame(state.cursor + 1);
   }
   ImGui::EndDisabled();
@@ -3061,25 +3316,7 @@ void DrawPlaybackTransport(bool inline_timeline)
     }
     DrawGapNavigation(*history);
   }
-  const int maximum = static_cast<int>(scene.frames.size());
-  int position = static_cast<int>(state.cursor + 1);
-  auto label = "Frame %d / " + std::to_string(maximum);
-  const auto& start = FrameAt(0);
-  const auto& current = FrameAt(state.cursor);
-  if (start.timestamp_ns && current.timestamp_ns && current.timestamp_domain == start.timestamp_domain) {
-    char time[48];
-    std::snprintf(time, sizeof(time), " · %.2f s", double(*current.timestamp_ns - *start.timestamp_ns) * 1.e-9);
-    label += time;
-  }
-  if (inline_timeline && !history) ImGui::SameLine();
-  ImGui::SetNextItemWidth(-1.f);
-  if (ImGui::SliderInt("##DrivingTimeline", &position, 1, maximum, label.c_str(), ImGuiSliderFlags_AlwaysClamp))
-    StepSceneFrame(static_cast<std::size_t>(position - 1));
-  if (const auto scale = GetTimelineFrameScale(maximum)) {
-    if (history) DrawTrackStrip(*history, *scale);
-    if (state.selected_incident && state.playback_panel == PlaybackPanel::Review)
-      DrawIncidentStrip(state.detection_incidents->at(*state.selected_incident), *scale);
-  }
+  DrawSceneTimeline(inline_timeline, history);
 }
 
 void RefreshModels(const fs::path& datasets)
@@ -3238,7 +3475,7 @@ void OpenEventFrame(const nlohmann::json& event)
     if (object != state.result->objects.end() && !object->evidence.empty())
       state.sensors.Select(FrameAt(state.cursor), object->evidence.front().channel);
   }
-  state.playback_panel = PlaybackPanel::Review;
+  state.panels.Open(PlaybackPanel::Review);
   state.check_tab = CheckTab::Road;
 }
 
@@ -3323,7 +3560,7 @@ void OpenComparisonFrame(const fs::path& datasets, DrivingCameraModel model, std
   state.selected.clear();
   state.show_reference = true;
   SetPosition(static_cast<std::size_t>(found - indexes.begin()));
-  state.playback_panel = PlaybackPanel::Review;
+  state.panels.Open(PlaybackPanel::Review);
   state.check_tab = CheckTab::Compare;
 }
 
@@ -3547,7 +3784,7 @@ void DrawEvaluation(const fs::path& datasets)
   ImGui::BeginDisabled(!scene.official_labels || !CanPreviewCameraLidar(FrameAt(state.cursor)));
   if (ImGui::Button("Review dataset 3D labels")) {
     state.show_reference = true;
-    state.playback_panel = PlaybackPanel::Review;
+    state.panels.Open(PlaybackPanel::Review);
     state.check_tab = CheckTab::Labels;
   }
   ImGui::EndDisabled();
@@ -3990,15 +4227,14 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
         ClearDetectionCase();
         state.sensors.CloseSensorTools();
         state.sensors.ShowScans();
-        state.playback_panel = PlaybackPanel::Review;
+        state.panels.Open(PlaybackPanel::Review);
         state.check_tab = CheckTab::Labels;
       } else if (*shortcut == SceneShortcut::Fusion && state.scene && state.scene->paired_frames) {
-        ClearDetectionCase();
-        state.playback_panel = PlaybackPanel::Camera;
+        state.panels.Open(PlaybackPanel::Camera);
         state.sensors.OpenFusionTools(FrameAt(state.cursor));
       } else if (state.scene && state.scene->scans >= (*shortcut == SceneShortcut::Mapping ? 2u : 1u)) {
         const auto next = *shortcut == SceneShortcut::Mapping ? PlaybackPanel::Map : PlaybackPanel::LiDAR;
-        if (state.playback_panel != next) SelectPanel(next);
+        if (state.panels.Current() != next) SelectPanel(next);
       } else state.tab = Tab::Recordings;
     }
     if (state.scan.valid() && state.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
@@ -4019,11 +4255,13 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
         if (!state.scene) OpenInitialScene(datasets);
         if (state.scene) {
           UpdatePlayback(datasets);
+          HandleIncidentShortcuts();
           if (state.compact_header) DrawSceneLayout(ImGui::GetContentRegionAvail().x);
           if (!state.status_in_header) DrawPerceptionStatus();
           const auto& style = ImGui::GetStyle();
           const float width = ImGui::GetContentRegionAvail().x;
-          const bool inline_timeline = state.selected.empty() && width >= 32.f * ImGui::GetFontSize();
+          const bool inline_timeline = (state.selected.empty() || state.selected_incident) &&
+                                       width >= 32.f * ImGui::GetFontSize();
           const float transport_rows = state.scene->frames.size() == 1 || inline_timeline ? 1.f :
                                        !ActiveSceneToolLabel() && width < 300.f ? 3.f : 2.f;
           const float transport_height = transport_rows * ImGui::GetFrameHeightWithSpacing() + style.WindowPadding.y * 2.f;
