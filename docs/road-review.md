@@ -10,6 +10,22 @@
 
 일반 재생은 해당 시점에 도착한 센서 입력으로 계산한다. 전방 영상이 더 늦게 촬영됐거나 모델을 사용할 수 없는 경우 이전 도로 추정치를 재사용하지 않는다. 첫 사용 시 기본 도로 모델 약 87 MB와 영문 판독 모델 약 31 MB를 내려받는다. 아래의 녹화 검수 절차에서는 여러 프레임을 이용한 문구 판독과 관측 연결도 확인할 수 있다.
 
+### Intel GPU 가속
+
+**Analysis → YOLOX-s + CenterPoint**에서 **Live inference on play**를 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **View → Sensor details**를 켜고 **Analysis**를 열면 현재 프레임에서 GPU로 실행한 모델이 표시된다.
+
+- **GPU** — YOLOX-s, 라바콘, YOLOP, 선택한 경우 ACCESS Lab을 OpenVINO FP32로 실행한다. 전방 카메라 영상은 한 번만 디코딩한다.
+- **CPU** — 표지판과 신호등은 기존 검출기와 OCR을 유지한다. GPU를 쓰는 경우 CenterPoint의 CPU 작업에 최대 세 스레드를 배정한다.
+- **오류 처리** — GPU를 쓸 수 없으면 CPU로 실행한다. 실행 중 한 모델에서 오류가 나면 해당 입력부터 그 모델만 CPU에서 다시 처리한다.
+
+Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선택 패키지를 설치한다.
+
+```sh
+.venv/bin/python -m pip install -r tools/requirements/intel-gpu.txt
+```
+
+최초 실행은 GPU용 모델 컴파일로 더 오래 걸릴 수 있다. 컴파일된 모델은 사용자 캐시의 `perception-studio/openvino`에 저장한다. 센서별 추론 결과는 매 프레임 새로 계산한다. 같은 구간을 CPU로 비교하려면 앱을 시작할 때 환경 변수 `PERCEPTION_STUDIO_OPENVINO=0`을 설정한다.
+
 ### 재생 중 차선 모델 비교
 
 **Analysis → Lanes**에서 모델을 고른 뒤 **Play**를 누른다. 같은 프레임에서 비교하려면 일시정지한 상태로 모델을 바꾸고 다시 재생한다. 한 프레임 녹화에서는 **Infer frame**을 누른다.

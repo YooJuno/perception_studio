@@ -292,8 +292,18 @@ def cone_boxes(rgb, network):
     return hits
 
 
+def road_session(folder, name, opts, *, download, gpu):
+    import onnxruntime as ort
+    path = model_path(folder, name, download=download)
+
+    def cpu():
+        return ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+
+    return gpu.session(name, path, cpu) if gpu else cpu()
+
+
 class RoadNetworks:
-    def __init__(self, folder, *, download=False, threads=2, read_text=False, korean=False, cones=False):
+    def __init__(self, folder, *, download=False, threads=2, read_text=False, korean=False, cones=False, gpu=None):
         try:
             import onnxruntime as ort
         except ImportError as e:
@@ -311,8 +321,9 @@ class RoadNetworks:
             self.specs.update(KOREAN_MODELS if korean else TEXT_MODELS)
             config = model_path(folder, "ko_alphabet" if korean else "alphabet", download=download)
             self.alphabet = sign_text.vocabulary(config, korean=korean)
-        self.models = {name: ort.InferenceSession(str(model_path(folder, name, download=download)), opts,
-                                                 providers=["CPUExecutionProvider"]) for name in self.specs if not name.endswith("alphabet")}
+
+        self.models = {name: road_session(folder, name, opts, download=download, gpu=gpu)
+                       for name in self.specs if not name.endswith("alphabet")}
 
     def classify_lamp(self, crop):
         tensor = nchw((cv2.resize(crop, (224, 224)) - MEAN) / STD)

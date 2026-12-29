@@ -4,13 +4,13 @@ import numpy as np
 
 if __package__:
     from .driving_road_geometry import project, fuse, road_surface
-    from .driving_road_models import RoadNetworks, model_path, nchw
+    from .driving_road_models import RoadNetworks, model_path, nchw, road_session
     from . import driving_road_text as sign_text
     from .driving_road_korean import sign_symbol
     from .driving_road_markings import lane_curves, crossing_bars, painted_segments
 else:
     from driving_road_geometry import project, fuse, road_surface
-    from driving_road_models import RoadNetworks, model_path, nchw
+    from driving_road_models import RoadNetworks, model_path, nchw, road_session
     import driving_road_text as sign_text
     from driving_road_korean import sign_symbol
     from driving_road_markings import lane_curves, crossing_bars, painted_segments
@@ -135,17 +135,16 @@ class SignReader:
 
 
 class LiveRoad:
-    def __init__(self, folder, *, korean=False, access_lane=False):
+    def __init__(self, folder, *, korean=False, access_lane=False, gpu=None):
         import onnxruntime as ort
-        self.model = RoadNetworks(folder, threads=1, cones=True, korean=korean, download=True)
+        self.model = RoadNetworks(folder, threads=1, cones=True, korean=korean, download=True, gpu=gpu)
         opts = ort.SessionOptions()
         opts.log_severity_level = 3
         opts.intra_op_num_threads = opts.inter_op_num_threads = 1
         opts.add_session_config_entry("session.intra_op.allow_spinning", "0")
 
         def session(name):
-            path = model_path(folder, name, download=True)
-            return ort.InferenceSession(str(path), opts, providers=["CPUExecutionProvider"])
+            return road_session(folder, name, opts, download=True, gpu=gpu)
 
         self.access_lane = access_lane
         self.lane = self.reader = None

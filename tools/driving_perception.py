@@ -20,6 +20,7 @@ import numpy as np
 
 if __package__:
     from .camera_cuboid_projection import image_box
+    from .driving_acceleration import live_gpu, shared_yolox
     from .driving_classes import CLASSES
     from .driving_frustum import supplement as camera_frusta
     from .driving_inference_cache import InferenceCache
@@ -31,6 +32,7 @@ if __package__:
     from .surround_filter import PEDESTRIAN_APPEARANCE_WEIGHT, PEDESTRIAN_MOTION_MARGIN, Tracker
 else:
     from camera_cuboid_projection import image_box
+    from driving_acceleration import live_gpu, shared_yolox
     from driving_classes import CLASSES
     from driving_frustum import supplement as camera_frusta
     from driving_inference_cache import InferenceCache
@@ -291,25 +293,32 @@ def read_calibrated_camera(camera):
     return image
 
 
-def camera_detector(model, *, adaptive=False):
+def camera_detector(model, *, adaptive=False, gpu=None):
     sys.path.insert(0, str(ROOT / "modules/vision/python"))
     import studio_models
     studio_models.install_model(model)
+    artifact = studio_models.MODEL_REGISTRY[model]["artifacts"][0]
     state = local()
+    shared = None
+    if gpu and model == "yolox_s":
+        path = studio_models.model_directory(model) / artifact["filename"]
+        shared = shared_yolox(gpu, path, studio_models.get_model(model))
 
     def infer(camera, image=None):
         if image is None:
             image = read_calibrated_camera(camera)
-        if not hasattr(state, "model"):
-            state.model = studio_models.get_model(model)
-        detections, _ = state.model.predict(image)
+        if shared:
+            detections, _ = shared(image)
+        else:
+            if not hasattr(state, "model"):
+                state.model = studio_models.get_model(model)
+            detections, _ = state.model.predict(image)
         if adaptive:
             # The router estimates observation quality from all detector classes.
             return detections
         return [obj for obj in detections if obj["class_name"] in (*CLASSES, "person")
                 and obj["confidence"] >= CAMERA_SCORE]
 
-    artifact = studio_models.MODEL_REGISTRY[model]["artifacts"][0]
     return infer, dict(model=model, weights_sha256=artifact["sha256"], minimum_score=None if adaptive else CAMERA_SCORE,
                        opencv=cv2.__version__)
 
@@ -324,14 +333,16 @@ class CameraInference(NamedTuple):
     mask_ms: float = 0.
 
 
-def infer_camera_inputs(camera, cache, camera_key, detector, masks):
+def infer_camera_inputs(camera, cache, camera_key, detector, masks, image=None):
     path = camera["image"]
     size = camera["image_size"]
     if masks is None:
-        detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), lambda: detector(camera))
+        def detect():
+            return detector(camera) if image is None else detector(camera, image=image)
+
+        detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), detect)
         return CameraInference(camera, detections, hit)
 
-    image = None
     mask_ms = 0.
 
     def pixels():
@@ -634,11 +645,14 @@ def run(args, *, alter_cameras=None):
         history = previous_sweeps(args.recording, frames)
         pair_sources = scan_sources(history)
     cache = InferenceCache(args.inference_cache)
-    lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, args.lidar_threads,
+    gpu = live_gpu() if live and args.camera_model == "yolox_s" else None
+    # With camera inference offloaded, leave one core for decoding and the UI.
+    threads = args.lidar_threads or (max(1, min(3, (os.cpu_count() or 1) - 1)) if gpu else 1)
+    lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, threads,
                            lidar_model, minimum, cache)
     camera_name = ("yolox_s" if adaptive or frustum or sweeps is not None or use_pedestrian_masks
                    or lidar_model == "transfusion" else args.camera_model)
-    infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive)
+    infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive, gpu=gpu)
     provider = None
     lidar_hits = camera_hits = pair_hits = 0
     mask_hits = 0
@@ -651,18 +665,19 @@ def run(args, *, alter_cameras=None):
         else:
             from driving_live_road import LiveRoad, forward_camera
         try:
-            road_model = LiveRoad(args.road_models, korean=args.korean_road, access_lane=args.access_lane)
+            road_model = LiveRoad(args.road_models, korean=args.korean_road, access_lane=args.access_lane, gpu=gpu)
         except Exception as error:
             # Road models are optional. Keep the object detector usable offline.
             print(f"Road models unavailable: {error}", flush=True)
             road_error = "Road models unavailable"
 
-    def infer_road(frame, camera):
-        return road_model.infer(frame, camera, read_calibrated_camera(camera), read_points(frame))
+    def infer_road(frame, camera, pixels):
+        return road_model.infer(frame, camera, pixels.result(), read_points(frame))
 
-    def infer_image(camera):
+    def infer_image(camera, pixels):
         try:
-            return infer_camera_inputs(camera, cache, camera_key, infer_camera, mask_model)
+            image = pixels.result() if pixels is not None else None
+            return infer_camera_inputs(camera, cache, camera_key, infer_camera, mask_model, image)
         except CameraImageError as error:
             if not live:
                 raise
@@ -693,17 +708,23 @@ def run(args, *, alter_cameras=None):
     else:
         tracker = SceneTracker(first["timestamp_ns"], pedestrian_tiebreak=use_pedestrian_masks)
     try:
-        with ThreadPoolExecutor(max_workers=args.camera_workers + 1 + int(road_model is not None)) as pool:
+        camera_workers = 1 if gpu else args.camera_workers
+        with ThreadPoolExecutor(max_workers=camera_workers + 1 + int(road_model is not None)) as pool:
             for revision, frame in enumerate(frames, 1):
                 started = perf_counter()
+                if gpu:
+                    gpu.used.clear()
                 prediction = pool.submit(lidar.infer, frame, revision)
                 available = frame["cameras"] if infer_camera else []
                 if alter_cameras is not None:
                     available = alter_cameras(revision + args.playback_start, available)
                 forward = forward_camera(frame, available) if road_model else None
-                road_job = pool.submit(infer_road, frame, forward) if forward is not None else None
+                # Schedule the shared decode first. Neither consumer can block its producer.
+                pixels = pool.submit(read_calibrated_camera, forward) if forward is not None else None
+                road_job = pool.submit(infer_road, frame, forward, pixels) if pixels is not None else None
                 camera_started = perf_counter()
-                detected = [result for result in pool.map(infer_image, available) if result is not None]
+                images = (pixels if camera is forward else None for camera in available)
+                detected = [result for result in pool.map(infer_image, available, images) if result is not None]
                 camera_ms = (perf_counter() - camera_started) * 1000. if available else 0.
                 raw, lidar_hit = prediction.result()
                 sensor_ms = (perf_counter() - started) * 1000.
@@ -775,6 +796,8 @@ def run(args, *, alter_cameras=None):
                                   camera_views_skipped=len(available) - len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
                                   processing_ms=processing_ms, live_inference=live)
+                if live:
+                    frame_data["gpu_models"] = sorted(gpu.used) if gpu else []
                 if road is not None:
                     frame_data["road"] = road
                 elif road_status:
@@ -864,12 +887,14 @@ if __name__ == "__main__":
     parser.add_argument("--access-lane", action="store_true", help="Use ACCESS Lab for lane paint during live playback")
     parser.add_argument("--rf-detr-weights", type=Path)
     parser.add_argument("--inference-cache", type=Path)
-    parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)
+    parser.add_argument("--lidar-threads", type=int, choices=range(9), default=2, help="0 for automatic live allocation")
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--limit", type=int)
     parser.add_argument("--playback-permits", type=Path)
     parser.add_argument("--playback-start", type=int, default=0)
     args = parser.parse_args()
+    if not args.lidar_threads and args.playback_permits is None:
+        parser.error("Automatic thread allocation requires live playback.")
     if args.limit is not None and args.limit < 1:
         parser.error("The frame limit must be positive.")
     if args.playback_start < 0 or (args.playback_start and args.playback_permits is None):

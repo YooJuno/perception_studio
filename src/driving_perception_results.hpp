@@ -218,7 +218,7 @@ struct RoadObservation;
 
 struct DrivingFrameResult {
   std::shared_ptr<const RoadObservation> road;
-  std::string road_status;
+  std::string road_status, gpu_models;
   std::map<std::string, DrivingCameraAlignment> alignment;
   std::optional<DrivingPipelineTiming> timing;
   bool review_alignment{};

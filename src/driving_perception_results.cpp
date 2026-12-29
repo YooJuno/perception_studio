@@ -312,7 +312,7 @@ void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache
       "--scene", scene_, "--output", result.u8string(), "--python-root", lidar_python.u8string(),
       "--detector-config", (lidar_viewer::UserConfigurationDirectory() / "detector.cfg").u8string(),
       "--native-dir", lidar_viewer::ExecutablePath().parent_path().u8string(), "--camera-model", DrivingCameraModelID(model_),
-      "--lidar-threads", "1", "--camera-workers", "3"};
+      "--lidar-threads", playback_start ? "0" : "1", "--camera-workers", "3"};
   if (use_inference_cache) command.insert(command.end(), {"--inference-cache", inference_cache_.u8string()});
   fs::path permits;
   if (playback_start) {
@@ -431,6 +431,16 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
                data.value("pair_cached", false)))
     throw std::runtime_error("Live inference must return freshly computed sensor detections.");
   if (live) {
+    if (const auto models = data.find("gpu_models"); models != data.end() && models->is_array()) {
+      for (const auto& name : *models) {
+        const auto* label = name == "yolox_s" ? "YOLOX-s" :
+                            name == "lane" ? "YOLOP" : name == "access_lane" ? "ACCESS Lab" :
+                            name == "cone" ? "Cones" : nullptr;
+        if (!label) continue;
+        if (!result.gpu_models.empty()) result.gpu_models += ", ";
+        result.gpu_models += label;
+      }
+    }
     if (const auto road = data.find("road"); road != data.end()) {
       try {
         result.road = std::make_shared<RoadObservation>(DecodeLiveRoad(*road, frame, index));
