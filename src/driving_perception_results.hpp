@@ -168,7 +168,7 @@ struct DrivingOcclusionConfidence {
 
 struct DrivingObject {
   std::optional<DrivingSurfaceReview> surface_review;
-  std::string gap_support, joined_from;
+  std::string gap_support, joined_from, rider_track;
   std::optional<DrivingParkedLink> parked_link;
   std::optional<DrivingIdentityRepair> identity_repair;
   std::optional<DrivingVehicleReview> vehicle_review;

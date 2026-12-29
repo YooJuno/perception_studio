@@ -115,6 +115,7 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.interpolated) return "Gap fill";
   if (object.backfilled) return "Restored";
   if (object.coasting) return "Predicted";
+  if (!object.rider_track.empty()) return "Cyclist";
   if (object.vehicle_relink || object.vehicle_shape_relink) return "ID recovered";
   if (object.vehicle_surface) return "Range update";
   if (object.detail_link) return "Rejoined";
@@ -1952,6 +1953,8 @@ void DrivingSensorView::DrawObjects(const SessionFrame& frame, const DrivingFram
       ImGui::SetItemTooltip("Estimated between two observations using later frames.");
     else if (object.backfilled)
       ImGui::SetItemTooltip("An earlier detection confirmed by a later observation.");
+    else if (!object.rider_track.empty())
+      ImGui::SetItemTooltip("Rider #%s and bicycle share one position. Counted once.", object.rider_track.c_str());
     else if (object.detail_link)
       ImGui::SetItemTooltip("Reconnected to this ID after %.2f s using %zu consecutive camera and LiDAR measurements.",
                             object.detail_link->gap_seconds, object.detail_link->observations);

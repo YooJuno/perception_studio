@@ -116,6 +116,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   if (model == DrivingCameraModel::MaskFrustum) append(ToolsDirectory() / "driving_frustum_mask.py");
   if (model == DrivingCameraModel::MobiusTemporal) {
     append(ToolsDirectory() / "driving_temporal.py");
+    append(ToolsDirectory() / "driving_verification.py");
     append(ToolsDirectory() / "fusion_visibility.py");
   }
   if (model == DrivingCameraModel::PedestrianSweeps || model == DrivingCameraModel::MobiusTemporal) {
@@ -562,6 +563,12 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
       throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();
+    if (row.contains("rider_track")) {
+      track.rider_track = row.at("rider_track").get<std::string>();
+      if (track.box.label != "bicycle" || track.rider_track.empty() || track.rider_track.size() > 20 ||
+          track.rider_track == track.box.id || track.rider_track.find_first_not_of("0123456789") != std::string::npos)
+        throw std::runtime_error("Invalid rider track for bicycle.");
+    }
     if (row.contains("input_id")) {
       const auto input = row.at("input_id").get<std::string>();
       if (input.rfind("track-", 0) != 0 || input.size() <= 6 || input.size() > 26 ||

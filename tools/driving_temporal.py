@@ -12,12 +12,16 @@ if __package__:
                                             support_near, transform_points)
     from .driving_frustum import obstacle_returns
     from .fusion_visibility import SweepVisibility
+    from .driving_verification import (PedestrianEvidence, RiderPairs, consistent_depths,
+                                       stationary_column, verify_prediction)
     from .perception_data import _rotation_quaternion
 else:
     from driving_pedestrian_sweeps import (Sweep, evidence_layer, motion_fit, scene_observations,
                                            support_near, transform_points)
     from driving_frustum import obstacle_returns
     from fusion_visibility import SweepVisibility
+    from driving_verification import (PedestrianEvidence, RiderPairs, consistent_depths,
+                                       stationary_column, verify_prediction)
     from perception_data import _rotation_quaternion
 
 
@@ -88,21 +92,28 @@ class TemporalFusion:
         self.history = deque(maxlen=3)
         self.priors = {}
         self.scene = None
+        self.evidence = {}
+        self.riders = RiderPairs()
 
     def supplement(self, frame, scan, raw, fused, cameras, people):
         stamp = frame["timestamp_ns"]
         if self.scene != frame["scene"] or (self.history and not 0 < stamp - self.history[-1].timestamp <= MAX_GAP_NS):
             self.history.clear()
             self.priors.clear()
+            self.evidence.clear()
+            self.riders = RiderPairs()
         self.scene = frame["scene"]
         self.priors = {k: p for k, p in self.priors.items() if 0 < stamp - p.stamp <= MAX_PRIOR_NS}
         world = frame["world_from_lidar"]
         obstacles = obstacle_returns(scan, frame["detector_from_lidar"])
         points = transform_points(obstacles[0], world)
-        current = Sweep(frame["index"], stamp, scene_observations(frame, scan, cameras, people, obstacles),
-                        points, cKDTree(points[:, :2]))
         local = np.linalg.inv(world)
+        candidates = scene_observations(frame, scan, cameras, people, obstacles)
+        current = Sweep(frame["index"], stamp, consistent_depths(candidates, local, cameras),
+                        points, cKDTree(points[:, :2]))
         self.scan = scan
+        self.cameras = cameras
+        self.people = people
         result = list(fused)
         used = {(hit["camera"], tuple(hit["bounds"])) for box in fused for hit in box["camera_evidence"]}
         centers = [transform_points(box["center"], world)[:2] for box in fused if box["class_name"] == "pedestrian"]
@@ -175,6 +186,7 @@ class TemporalFusion:
         stamp = frame["timestamp_ns"]
         visible = []
         visibility = None
+        self.evidence = {k: e for k, e in self.evidence.items() if k in self.priors}
         for obj in objects:
             ident = obj["id"]
             prior = self.priors.get(ident)
@@ -191,14 +203,27 @@ class TemporalFusion:
             if prior is None:
                 continue
             confirmed = prior.camera_stamp is not None and stamp - prior.camera_stamp <= MAX_PRIOR_NS
-            if (not confirmed and prior.kind == "pedestrian" and obj["coasting"]
-                    and prior.hits < 3 and prior.score < .50):
-                # Suppress a short-lived prediction only when current beams pass
-                # through its core. No returns or a closer occluder are inconclusive.
-                if visibility is None:
-                    visibility = SweepVisibility(self.scan, np.eye(4))
-                rays = visibility.check(obj)
-                if rays.through >= 2 and rays.through > 2 * (rays.surface + rays.blocked):
-                    continue
+            if prior.kind == "pedestrian":
+                evidence = self.evidence.setdefault(ident, PedestrianEvidence())
+                evidence.update(obj, stamp)
+                if obj["coasting"]:
+                    obj = dict(obj, confidence=min(obj["confidence"], evidence.score))
+                if not confirmed:
+                    center = transform_points(obj["center"], frame["world_from_lidar"])
+                    if (prior.score < .55 and np.linalg.norm(prior.velocity) < .5
+                            and stationary_column(self.history, center, obj["size"][2])):
+                        continue
+                    check_camera = self.cameras and stamp > evidence.protected_until
+                    if obj["coasting"] or check_camera:
+                        if visibility is None:
+                            visibility = SweepVisibility(self.scan, np.eye(4))
+                        rays = visibility.check(obj)
+                        if check_camera and evidence.contradicted(obj, center, rays, self.cameras, self.people):
+                            continue
+                        if obj["coasting"]:
+                            tentative = prior.hits < 3 and prior.score < .50
+                            obj = verify_prediction(obj, rays, tentative)
+                            if obj is None:
+                                continue
             visible.append(obj)
-        return visible
+        return self.riders.resolve(visible, stamp)

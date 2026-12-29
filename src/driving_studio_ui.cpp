@@ -3648,6 +3648,26 @@ void ScoreRow(const char* label, const nlohmann::json& score)
   for (const auto* key : {"switches", "matched", "missed", "false_positives"}) {
     ImGui::TableNextColumn(); ImGui::Text("%zu", score.at(key).get<std::size_t>());
   }
+  if (score.contains("false_positive_sources") && score.at("false_positives").get<std::size_t>() &&
+      ImGui::IsItemHovered(ImGuiHoveredFlags_DelayShort)) {
+    const auto& sources = score.at("false_positive_sources");
+    const auto& counts = sources.at("counts");
+    ImGui::BeginTooltip();
+    ImGui::Text("%zu unmatched boxes across %zu track IDs", score.at("false_positives").get<std::size_t>(),
+                sources.at("tracks").get<std::size_t>());
+    ImGui::Separator();
+    const auto row = [&](const char* key, const char* name) {
+      if (counts.contains(key)) ImGui::Text("%s   %zu", name, counts.at(key).get<std::size_t>());
+    };
+    row("prediction", "Prediction only");
+    row("lidar", "LiDAR only");
+    row("paired", "Camera + LiDAR");
+    row("weak_update", "Low-score track update");
+    row("frustum", "Camera-guided 3D proposal");
+    row("unknown", "Unknown");
+    ImGui::TextDisabled("A track can contribute one box per frame.");
+    ImGui::EndTooltip();
+  }
   ImGui::TableNextColumn();
   if (score.at("median_position_m").is_null()) ImGui::TextDisabled("—");
   else ImGui::Text("%.2f m", score.at("median_position_m").get<double>());

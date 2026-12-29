@@ -474,8 +474,12 @@ def pedestrian_label_gaps(cameras, pedestrians, objects):
     measured = [box for box in objects if box["class_name"] == "pedestrian" and not
                 (box.get("coasting") or box.get("interpolated") or box.get("backfilled"))]
     groups = [[i] for i in range(len(measured))]
+    # A rider already accounted for by a bicycle is not a missing pedestrian.
+    riders = {(hit["camera"], tuple(hit["bounds"])) for box in objects for hit in box.get("rider_evidence", [])}
     gaps = []
     for camera, detections in zip(cameras, pedestrians, strict=True):
+        if riders:
+            detections = [d for d in detections if (camera["camera_id"], tuple(d["bbox_xyxy"])) not in riders]
         if not detections:
             continue
         projections = [image_box(box, camera) for box in measured]

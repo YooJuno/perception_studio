@@ -1,6 +1,7 @@
 """Compare cached driving perception runs on their common official 3D references."""
 
 import argparse
+from collections import Counter
 from hashlib import sha256
 import json
 from pathlib import Path
@@ -83,6 +84,22 @@ def reference_labels(path, frame, counts, world_pose, digest):
     return refs
 
 
+def observation_source(box):
+    """Attribute the current output once, even when a prediction copies prior metadata."""
+    if box["coasting"]:
+        return "prediction"
+    if box.get("temporal_track"):
+        return "weak_update"
+    if box.get("frustum"):
+        return "frustum"
+    return "paired" if box.get("camera_evidence") else "lidar"
+
+
+def false_positive_sources(extras):
+    sources = Counter(box.get("observation_source", "unknown") for box in extras)
+    return dict(tracks=len({box["id"] for box in extras}), counts=dict(sources))
+
+
 def load_predictions(root, row, index, world_pose, digest):
     data = root / "frames" / f"{index}.json"
     content = data.read_bytes()
@@ -97,7 +114,8 @@ def load_predictions(root, row, index, world_pose, digest):
         center = world_pose[:2, :3] @ box["center"] + world_pose[:2, 3]
         if box["class_name"] not in CLASSES or not np.isfinite(center).all():
             raise ValueError(f"Invalid predicted object geometry: {data}")
-        track = dict(id=int(box["id"]), kind=box["class_name"], xy=center.tolist(), views=[], coasting=box["coasting"])
+        track = dict(id=int(box["id"]), kind=box["class_name"], xy=center.tolist(), views=[], coasting=box["coasting"],
+                     observation_source=observation_source(box))
         if "confidence" in box:
             confidence = box["confidence"]
             if type(confidence) not in (float, int) or not 0 <= confidence <= 1:
@@ -261,8 +279,9 @@ def scores(data):
         objects_by_model = {}
         for model in data["models"]:
             counts = {}
-            objects = objects_by_model.setdefault(model, {}) if model in compared else None
+            objects = objects_by_model.setdefault(model, {}) if model in compared else {}
             overall = evaluate(rows, model, radius, frame_counts=counts, frame_objects=objects, include_hota=True)
+            extras = [box for frame in objects.values() for box in frame["extras"]]
             by_class = {}
             for category in CLASSES:
                 selected = [{**row, "gt": [obj for obj in row["gt"] if obj["kind"] == category],
@@ -270,10 +289,13 @@ def scores(data):
                 results = evaluate(selected, model, radius)
                 by_class[category] = {key: results[key] for key in COUNTS}
                 by_class[category]["center_ap"] = center_ap(selected, model, radius)
+                by_class[category]["false_positive_sources"] = false_positive_sources(
+                    [box for box in extras if box["kind"] == category])
             ap = [entry["center_ap"] for entry in by_class.values() if entry["matched"] + entry["missed"] > 0]
             review = [dict(frame_index=row["index"], **counts[position]) for position, row in enumerate(rows)]
             review.sort(key=lambda item: (-(item["missed"] + item["false_positives"]), item["frame_index"]))
             summaries[model] = {**{key: overall[key] for key in COUNTS}, "classes": by_class,
+                                "false_positive_sources": false_positive_sources(extras),
                                 "hota": overall["hota"],
                                 "center_map": float(np.mean(ap)) if ap and None not in ap else None,
                                 "cases": review, "id_switches": [dict(before=rows[item["before"]]["index"],
