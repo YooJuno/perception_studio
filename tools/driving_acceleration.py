@@ -1,4 +1,4 @@
-"""Optional FP32 execution of live camera networks on an Intel GPU."""
+"""Optional live acceleration on Intel GPUs and Jetson Orin."""
 
 import os
 from pathlib import Path
@@ -6,7 +6,23 @@ import sys
 from threading import Lock
 
 
-def live_gpu():
+if __package__:
+    from .driving_tensorrt import TensorRTBackend, on_orin
+else:
+    from driving_tensorrt import TensorRTBackend, on_orin
+
+
+def live_gpu(mode="auto"):
+    if mode == "cpu":
+        return None
+    if mode == "tensorrt" or on_orin():
+        try:
+            return TensorRTBackend(strict=mode == "tensorrt")
+        except Exception as error:
+            if mode == "tensorrt":
+                raise RuntimeError(f"TensorRT requested but unavailable: {error}") from error
+            print(f"Jetson acceleration unavailable, using original detectors: {error}", flush=True)
+            return None
     if os.environ.get("PERCEPTION_STUDIO_OPENVINO") == "0":
         return None
     try:
@@ -33,6 +49,8 @@ def live_gpu():
 
 
 class LiveGPU:
+    label = "OpenVINO"
+
     def __init__(self, ov, core):
         self.ov = ov
         self.core = core
@@ -41,7 +59,7 @@ class LiveGPU:
     def session(self, name, path, cpu):
         # Keep D-FINE on its original backend. Near-threshold signs can change
         # membership across runtimes, which also changes the OCR crops.
-        if name not in {"lane", "cone", "access_lane"}:
+        if name not in {"lane", "cone", "access_lane", "yolox_s"}:
             return cpu()
         return GPUSession(self, name, path, cpu)
 
@@ -91,7 +109,7 @@ class _YoloNet:
 
     def __init__(self, gpu, path, net):
         self.net = net
-        self.session = GPUSession(gpu, "yolox_s", path, lambda: self)
+        self.session = gpu.session("yolox_s", path, lambda: self)
 
     def setInput(self, blob):
         self.blob = blob

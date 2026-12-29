@@ -2,7 +2,8 @@
 
 import argparse
 from concurrent.futures import ThreadPoolExecutor
-from hashlib import file_digest
+from contextlib import ExitStack
+from hashlib import sha256
 from itertools import chain
 import json
 from math import atan2, cos, sin
@@ -20,7 +21,7 @@ import numpy as np
 
 if __package__:
     from .camera_cuboid_projection import image_box
-    from .driving_acceleration import live_gpu, shared_yolox
+    from .driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
     from .driving_classes import CLASSES
     from .driving_frustum import supplement as camera_frusta
     from .driving_inference_cache import InferenceCache
@@ -32,7 +33,7 @@ if __package__:
     from .surround_filter import PEDESTRIAN_APPEARANCE_WEIGHT, PEDESTRIAN_MOTION_MARGIN, Tracker
 else:
     from camera_cuboid_projection import image_box
-    from driving_acceleration import live_gpu, shared_yolox
+    from driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
     from driving_classes import CLASSES
     from driving_frustum import supplement as camera_frusta
     from driving_inference_cache import InferenceCache
@@ -147,6 +148,15 @@ def calibrated_views(frame, manifest, clock, *, live=False):
     return views
 
 
+def file_sha256(path):
+    # JetPack 6 ships Python 3.10, before hashlib.file_digest.
+    digest = sha256()
+    with path.open("rb") as stream:
+        for block in iter(lambda: stream.read(1 << 20), b""):
+            digest.update(block)
+    return digest.hexdigest()
+
+
 def lidar_settings(config, python_root, model):
     values = {}
     if config.is_file():
@@ -167,6 +177,12 @@ def lidar_settings(config, python_root, model):
     if not python.is_file() or not all((weights / name).is_file() for name in files):
         raise ValueError(f"Install the {MODELS[model].title} detector before running perception.")
     return python, weights, values.get("provider") == "cpu", values.get("managed_runtime") == "1"
+
+
+def detector_points(frame, points):
+    pose = frame["detector_from_lidar"]
+    points[:, :3] = points[:, :3] @ pose[:3, :3].T + pose[:3, 3]
+    return np.asarray(points, dtype="<f4", order="C")
 
 
 class LidarWorker:
@@ -207,9 +223,9 @@ class LidarWorker:
             if len(points) + len(past) > MAX_POINT_COUNT:
                 raise ValueError("Too many returns in the selected LiDAR pair.")
             points = np.asarray(np.concatenate((points, previous.align(past))), dtype="<f4")
-        pose = frame["detector_from_lidar"]
-        points[:, :3] = points[:, :3] @ pose[:3, :3].T + pose[:3, 3]
-        points = np.asarray(points, dtype="<f4", order="C")
+        return self.predict_points(detector_points(frame, points), revision)
+
+    def predict_points(self, points, revision):
         stream = self.process.stdin
         stream.write(self.request.pack(b"LDQ2" if self.with_intensity else b"LDQ1", revision, len(points), self.minimum_score))
         stream.write(memoryview(points).cast("B"))
@@ -396,19 +412,25 @@ def lidar_identity(settings, python_root, threads, model, minimum_score=RECOVERY
     names = [name for name, _, _ in MODELS[model].files if name.endswith(".onnx")]
     hashes = {}
     for name in names:
-        with (weights / name).open("rb") as file:
-            hashes[name] = file_digest(file, "sha256").hexdigest()
+        hashes[name] = file_sha256(weights / name)
     adapter = "transfusion" if model == "transfusion" else "centerpoint"
-    with (python_root / "lidar_detection/adapters" / f"{adapter}.py").open("rb") as file:
-        code = file_digest(file, "sha256").hexdigest()
+    code = file_sha256(python_root / "lidar_detection/adapters" / f"{adapter}.py")
     return dict(model="centerpoint-tiny" if model == "tiny" else model, weights_sha256=hashes, implementation=code, python=str(python),
                 provider="cpu" if cpu else "auto", lidar_threads=threads, minimum_score=minimum_score)
 
 
 class RecordingLidar:
     """Share a single lazy detector process across keyframes and optional scan pairs."""
-    def __init__(self, config, python_root, native_dir, threads, model, minimum, cache):
+    def __init__(self, config, python_root, native_dir, threads, model, minimum, cache, *, gpu=None, cpu=False):
         settings = lidar_settings(config, python_root, model)
+        if cpu:
+            settings = (*settings[:2], True, settings[3])
+        self.trt = gpu if isinstance(gpu, TensorRTBackend) else None
+        if self.trt is not None:
+            if model != "tiny" or cache.root is not None:
+                raise ValueError("TensorRT requires live CenterPoint tiny input without a detection cache.")
+            self.trt.prepare_lidar(settings[1], native_dir)
+        self.minimum = minimum
         self.key = lidar_identity(settings, python_root, threads, model, minimum)
         self.arguments = (python_root, settings, native_dir, threads, model, minimum)
         self.cache = cache
@@ -416,6 +438,17 @@ class RecordingLidar:
 
     def infer(self, frame, revision, previous=None):
         def predict():
+            if self.trt is not None:
+                if previous is not None:
+                    raise ValueError("TensorRT expects one current scan.")
+                points = detector_points(frame, read_points(frame))
+                result = self.trt.lidar(points, self.minimum)
+                if result is not None:
+                    return result
+                # Fall back using the exact same aligned scan, without rereading it.
+                if self.worker is None:
+                    self.worker = LidarWorker(*self.arguments)
+                return self.worker.predict_points(points, revision)
             if self.worker is None:
                 self.worker = LidarWorker(*self.arguments)
             return self.worker.infer(frame, revision, previous)
@@ -571,6 +604,12 @@ class SceneTracker:
 
 
 def run(args, *, alter_cameras=None):
+    # Release engine allocations even when setup of the second model fails.
+    with ExitStack() as resources:
+        return _run(args, alter_cameras, resources)
+
+
+def _run(args, alter_cameras, resources):
     live = args.playback_permits is not None
     use_pedestrian_masks = args.camera_model == "rfdetr_causal"
     pedestrian_detail = args.camera_model == "detail_mini"
@@ -578,8 +617,7 @@ def run(args, *, alter_cameras=None):
     offline = two_sweeps or args.camera_model == "offline_mini"
     if live and (offline or args.inference_cache is not None or not args.limit):
         raise ValueError("Live playback needs a causal model, a frame count and fresh inference.")
-    with args.recording.open("rb") as stream:
-        manifest_hash = file_digest(stream, "sha256").hexdigest()
+    manifest_hash = file_sha256(args.recording)
     if live:
         feed = recording_frames(args.recording, args.scene, start=args.playback_start, live=True)
         allowed = permitted_frames(feed, args.playback_permits, args.playback_start, args.limit)
@@ -660,11 +698,17 @@ def run(args, *, alter_cameras=None):
         history = previous_sweeps(args.recording, frames)
         pair_sources = scan_sources(history)
     cache = InferenceCache(args.inference_cache)
-    gpu = live_gpu() if live and args.camera_model in ("yolox_s", "mobius_temporal") else None
+    mode = getattr(args, "accelerator", "auto")
+    supported = live and args.camera_model in ("yolox_s", "mobius_temporal")
+    if mode != "auto" and not supported:
+        raise ValueError("Accelerator selection requires live YOLOX-s or Mobius temporal fusion.")
+    gpu = live_gpu(mode) if supported else None
+    if isinstance(gpu, TensorRTBackend):
+        resources.callback(gpu.close)
     # With camera inference offloaded, leave one core for decoding and the UI.
     threads = args.lidar_threads or (max(1, min(3, (os.cpu_count() or 1) - 1)) if gpu else 1)
     lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, threads,
-                           lidar_model, minimum, cache)
+                           lidar_model, minimum, cache, gpu=gpu, cpu=mode == "cpu")
     camera_name = ("yolox_s" if adaptive or frustum or sweeps is not None or temporal is not None or use_pedestrian_masks
                    or lidar_model == "transfusion" else args.camera_model)
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive, gpu=gpu)
@@ -817,6 +861,9 @@ def run(args, *, alter_cameras=None):
                                   processing_ms=processing_ms, live_inference=live)
                 if live:
                     frame_data["gpu_models"] = sorted(gpu.used) if gpu else []
+                    frame_data["gpu_backend"] = gpu.label if gpu and gpu.used else ""
+                    frame_data["lidar_provider"] = provider
+                    frame_data["gpu_fallback"] = sorted(gpu.failed) if isinstance(gpu, TensorRTBackend) else []
                 if road is not None:
                     frame_data["road"] = road
                 elif road_status:
@@ -828,6 +875,7 @@ def run(args, *, alter_cameras=None):
                     frame_data["alignment"] = alignment
                 if mask_recovery is not None:
                     frame_data["mask_scan_ages_ns"] = mask_scan_ages
+                if live or mask_recovery is not None:
                     frame_data["pipeline_timing"] = dict(sensor_ms=sensor_ms, camera_ms=camera_ms,
                                                          fusion_tracking_ms=processing_ms - sensor_ms,
                                                          mask_max_ms=max((item.mask_ms for item in detected), default=0.))
@@ -855,9 +903,8 @@ def run(args, *, alter_cameras=None):
                 collect_gaps(frame, frame["cameras"], people, row["objects"])
                 row["processing_ms"] += (perf_counter() - started) * 1000. + refinement["refinement_ms"] / frame_count
                 atomic_json(folder / f"{frame['index']}.json", row)
-        with args.recording.open("rb") as stream:
-            if file_digest(stream, "sha256").hexdigest() != manifest_hash:
-                raise ValueError("The recording manifest changed during analysis.")
+        if file_sha256(args.recording) != manifest_hash:
+            raise ValueError("The recording manifest changed during analysis.")
         if two_sweeps and scan_sources(history) != pair_sources:
             raise ValueError("A previous LiDAR sweep changed during analysis.")
         if mask_inputs and mask_scan_sources([sweep for sweep, _ in mask_inputs.values()]) != [
@@ -868,7 +915,8 @@ def run(args, *, alter_cameras=None):
                 scene=args.scene, manifest_sha256=manifest_hash, camera_model=args.camera_model, rows=pedestrian_gaps))
         atomic_json(args.output / "report.json", dict(type="DrivingPerception", schema_version=1, scene=args.scene,
                                                       dataset=first["dataset"], manifest_sha256=manifest_hash,
-                                                      frames=frame_count, live_inference=live,
+                                                      frames=frame_count, live_inference=live, accelerator=mode,
+                                                      engine_setup=gpu.setup if isinstance(gpu, TensorRTBackend) else {},
                                                       lidar="CenterPoint tiny" if lidar_model == "tiny" else "TransFusion LiDAR v2.1", provider=provider,
                                                       lidar_weights_sha256=lidar.key["weights_sha256"], camera=camera_key,
                                                       scan_pairs=pair_sources, pair_cache_hits=pair_hits,
@@ -906,6 +954,8 @@ if __name__ == "__main__":
     parser.add_argument("--access-lane", action="store_true", help="Use ACCESS Lab for lane paint during live playback")
     parser.add_argument("--rf-detr-weights", type=Path)
     parser.add_argument("--inference-cache", type=Path)
+    parser.add_argument("--accelerator", choices=("auto", "cpu", "tensorrt"), default="auto",
+                        help="Live mode only. Explicit TensorRT stops on acceleration failure.")
     parser.add_argument("--lidar-threads", type=int, choices=range(9), default=2, help="0 for automatic live allocation")
     parser.add_argument("--camera-workers", type=int, choices=range(1, 9), default=2)
     parser.add_argument("--limit", type=int)

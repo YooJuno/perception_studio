@@ -1444,10 +1444,16 @@ void DrawAnalysisPanel(const fs::path& datasets)
     ImGui::TextDisabled("%.0f ms  ·  %zu cameras  ·  %zu LiDAR points", frame.processing_ms, frame.camera_views, frame.lidar_points);
     ImGui::SetItemTooltip("Cached sensor outputs: LiDAR %s · %zu camera views", frame.lidar_cached ? "yes" : "no",
                           frame.camera_cache_hits);
-    if (!frame.gpu_models.empty()) {
-      ImGui::TextWrapped("Intel GPU · %s", frame.gpu_models.c_str());
-      ImGui::SetItemTooltip("OpenVINO FP32 · Models executed on the GPU for this frame");
+    if (!frame.gpu_models.empty() && !frame.gpu_backend.empty()) {
+      const bool trt = frame.gpu_backend == "TensorRT";
+      ImGui::TextWrapped("%s · %s", trt ? "TensorRT" : "Intel GPU", frame.gpu_models.c_str());
+      ImGui::SetItemTooltip("%s · Models executed on the GPU for this frame",
+                            trt ? "TensorRT with FP16 enabled" : "OpenVINO FP32");
     }
+    if (!frame.gpu_fallback.empty())
+      ImGui::TextWrapped("TensorRT fallback · %s", frame.gpu_fallback.c_str());
+    if (!frame.lidar_device.empty())
+      ImGui::TextDisabled("LiDAR · %s · %.0f ms", frame.lidar_device.c_str(), frame.lidar_ms);
     if (frame.timing) {
       const auto& timing = *frame.timing;
       ImGui::TextDisabled("Sensors %.0f ms  ·  Fusion + tracking %.0f ms", timing.sensor_ms, timing.fusion_tracking_ms);

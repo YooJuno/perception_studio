@@ -1,0 +1,12 @@
+# JetPack 6.2, Python 3.10 with the system TensorRT 10 bindings.
+numpy==1.26.4
+scipy==1.14.1
+opencv-python==4.10.0.84
+cuda-python==12.6.2.post1
+onnx==1.17.0
+onnxruntime==1.21.1
+certifi>=2024.2.2
+PyYAML>=6,<7
+ijson
+Pillow
+shapely

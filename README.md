@@ -37,6 +37,7 @@ cmake --build build --target perception_studio --parallel 4
 
 - [기능별 사용법과 실험 재현](docs/workbench-guide.md)
 - [카메라·LiDAR 융합과 추적 실험](docs/fusion-replay.md)
+- [Jetson Orin Nano 설치와 추론 성능 비교](docs/jetson-orin.md)
 - [차선·신호등·표지판 검수](docs/road-review.md)
 - [산업용 3D 비전과 데이터셋 실험](docs/DATASET_LAB.md)
 - [개발 로드맵](docs/ROADMAP.md)

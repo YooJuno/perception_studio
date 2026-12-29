@@ -438,16 +438,27 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
                data.value("pair_cached", false)))
     throw std::runtime_error("Live inference must return freshly computed sensor detections.");
   if (live) {
-    if (const auto models = data.find("gpu_models"); models != data.end() && models->is_array()) {
+    const auto model_list = [&](const char* key, std::string& text) {
+      const auto models = data.find(key);
+      if (models == data.end() || !models->is_array()) return;
       for (const auto& name : *models) {
-        const auto* label = name == "yolox_s" ? "YOLOX-s" :
+        const auto* label = name == "yolox_s" ? "YOLOX-s" : name == "centerpoint" ? "CenterPoint" :
                             name == "lane" ? "YOLOP" : name == "access_lane" ? "ACCESS Lab" :
                             name == "cone" ? "Cones" : nullptr;
         if (!label) continue;
-        if (!result.gpu_models.empty()) result.gpu_models += ", ";
-        result.gpu_models += label;
+        if (!text.empty()) text += ", ";
+        text += label;
       }
-    }
+    };
+    model_list("gpu_models", result.gpu_models);
+    model_list("gpu_fallback", result.gpu_fallback);
+    const auto backend = data.value("gpu_backend", "OpenVINO");
+    if (backend == "TensorRT" || backend == "OpenVINO") result.gpu_backend = backend;
+    const auto provider = data.value("lidar_provider", "");
+    if (provider == "TensorRT") result.lidar_device = "TensorRT";
+    else if (provider == "CPUExecutionProvider") result.lidar_device = "CPU";
+    else if (provider == "CUDAExecutionProvider") result.lidar_device = "CUDA";
+    else if (provider == "EmptyScan") result.lidar_device = "No pillars";
     if (const auto road = data.find("road"); road != data.end()) {
       try {
         result.road = std::make_shared<RoadObservation>(DecodeLiveRoad(*road, frame, index));
