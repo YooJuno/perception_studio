@@ -192,7 +192,7 @@ class Tracker:
         for i, t in enumerate(self.live):
             t.predict(now)
             for j, obj in enumerate(measurements):
-                if t.kind != obj["kind"]:
+                if t.kind != obj["kind"] or obj.get("update_only", t.id) != t.id:
                     continue
                 delta = obj["xy"] - t.kf.statePre[:2, 0]
                 if not t.within_gate(obj, delta, now - t.seen):
@@ -205,13 +205,24 @@ class Tracker:
                         costs[i, j] += association_cost(t.appearance, obj.get("appearance"))
         if self.pedestrian_tiebreak:
             break_pedestrian_ties(costs, self.live, measurements)
+        # Match direct detections first. A track-conditioned weak measurement
+        # can only update its own still-unmatched track and can never start an ID.
+        direct = [j for j, obj in enumerate(measurements) if "update_only" not in obj]
         used = set()
-        for i, j in zip(*linear_sum_assignment(costs)):
+        matched = set()
+        for i, column in zip(*linear_sum_assignment(costs[:, direct])):
+            j = direct[column]
             if costs[i, j] < 1.e6:
                 self.live[i].update(measurements[j])
                 used.add(j)
+                matched.add(i)
         for j, obj in enumerate(measurements):
-            if j not in used:
+            if "update_only" in obj:
+                for i in np.flatnonzero(costs[:, j] < 1.e6):
+                    if i not in matched:
+                        self.live[i].update(obj)
+                        matched.add(i)
+            elif j not in used:
                 self.live.append(Track(self.next_id, obj, now, self.turning, self.stop_mode))
                 self.next_id += 1
         return [t.result(include_covariance=include_covariance) for t in self.live

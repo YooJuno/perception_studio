@@ -507,7 +507,10 @@ class SceneTracker:
             if box.get("frustum"):
                 sigma *= 2.
             measurement = dict(kind=kind, xy=center[:2], views=[], observation_id=index,
-                               sigma=sigma, tentative_birth=box["camera_recovered"])
+                               sigma=sigma, tentative_birth=box["camera_recovered"] and not box.get("confirmed_birth"))
+            if "temporal_track" in box:
+                measurement["update_only"] = int(box["temporal_track"])
+                measurement["sigma"] *= 1.6
             if appearance is not None:
                 measurement["appearance"] = appearance[index]
             if kind in ("car", "truck", "bus") and not box.get("frustum"):
@@ -532,7 +535,7 @@ class SceneTracker:
                 first = history[4] if history else now
                 last_direct = history[0] if history else None
                 weak_sweep = (box.get("sweep_support") and not box["camera_evidence"] and box["lidar_returns"] < 3)
-                if not weak_sweep:
+                if not weak_sweep and not box.get("temporal_track"):
                     last_direct = now
             alive[ident] = last_direct, box, z, rotation, first
             # A sweep update with one or two current returns needs camera evidence to renew coasting.
@@ -557,6 +560,7 @@ class SceneTracker:
                                trail_ego=[point[:2].tolist() for point in trail])
             if track["coasting"]:
                 output.pop("sweep_support", None)
+                output.pop("temporal_track", None)
             result.append(output)
         self.geometry = alive
         return sorted(result, key=lambda box: (box["range_m"], int(box["id"])))
@@ -580,7 +584,7 @@ def run(args, *, alter_cameras=None):
         frame_count = args.limit
     else:
         frames = load_recording(args.recording, args.scene,
-                                causal_cameras=use_pedestrian_masks or args.camera_model == "temporal_yolox_s")
+                                causal_cameras=use_pedestrian_masks or args.camera_model in ("temporal_yolox_s", "mobius_temporal", "yolox_s"))
         if args.limit:
             frames = frames[:args.limit]
         first = frames[0]
@@ -598,10 +602,17 @@ def run(args, *, alter_cameras=None):
     adaptive = offline or vehicle_appearance or args.camera_model == "adaptive_mini"
     frustum = args.camera_model in ("yolox_frustum", "yolox_mask_frustum")
     sweeps = None
+    temporal = None
     mask_model = mask_recovery = None
     mask_history = None
     mask_alignment = None
     appearance_settings = None
+    if args.camera_model == "mobius_temporal":
+        if __package__:
+            from .driving_temporal import TemporalFusion
+        else:
+            from driving_temporal import TemporalFusion
+        temporal = TemporalFusion()
     if args.camera_model == "temporal_yolox_s":
         if __package__:
             from .driving_pedestrian_sweeps import PedestrianSweeps
@@ -645,12 +656,12 @@ def run(args, *, alter_cameras=None):
         history = previous_sweeps(args.recording, frames)
         pair_sources = scan_sources(history)
     cache = InferenceCache(args.inference_cache)
-    gpu = live_gpu() if live and args.camera_model == "yolox_s" else None
+    gpu = live_gpu() if live and args.camera_model in ("yolox_s", "mobius_temporal") else None
     # With camera inference offloaded, leave one core for decoding and the UI.
     threads = args.lidar_threads or (max(1, min(3, (os.cpu_count() or 1) - 1)) if gpu else 1)
     lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, threads,
                            lidar_model, minimum, cache)
-    camera_name = ("yolox_s" if adaptive or frustum or sweeps is not None or use_pedestrian_masks
+    camera_name = ("yolox_s" if adaptive or frustum or sweeps is not None or temporal is not None or use_pedestrian_masks
                    or lidar_model == "transfusion" else args.camera_model)
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive, gpu=gpu)
     provider = None
@@ -758,6 +769,8 @@ def run(args, *, alter_cameras=None):
                                               segmenter=segmenter, inspect=True)
                     if sweeps is not None:
                         fused = sweeps.supplement(frame, read_points(frame), fused, cameras, people)
+                    if temporal is not None:
+                        fused = temporal.supplement(frame, read_points(frame), boxes, fused, cameras, people)
                     if mask_recovery is not None:
                         pairs = vehicle_correspondences(boxes, cameras, observations)
                         alignment = mask_alignment.update(frame["timestamp_ns"], pairs)
@@ -776,6 +789,8 @@ def run(args, *, alter_cameras=None):
                     objects = tracker.update(frame, fused, appearance=appearance)
                     if sweeps is not None:
                         sweeps.observe_tracks(frame, objects)
+                    if temporal is not None:
+                        objects = temporal.observe_tracks(frame, objects)
                 image_hits = sum(result.cached for result in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
@@ -857,7 +872,7 @@ def run(args, *, alter_cameras=None):
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
                                                       camera_score=None if adaptive else CAMERA_SCORE,
-                                                      causal_pedestrian_sweeps=sweeps is not None,
+                                                      causal_pedestrian_sweeps=sweeps is not None, temporal_fusion=temporal is not None,
                                                       pedestrian_mask_model=mask_model.identity if use_pedestrian_masks else None,
                                                       pedestrian_mask_additions=mask_recovery.counts if use_pedestrian_masks else None,
                                                       pedestrian_appearance=appearance_settings,
@@ -879,7 +894,7 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "temporal_yolox_s", "rfdetr_causal", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
+    parser.add_argument("--camera-model", choices=("yolox_s", "mobius_temporal", "temporal_yolox_s", "rfdetr_causal", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
                                                    "transfusion_yolox_s", "adaptive_mini", "adaptive_vehicle_mini", "offline_mini",
                                                    "two_sweep_mini", "detail_mini"), default="yolox_s")
     parser.add_argument("--road-models", type=Path, help="Run forward road inference during playback")

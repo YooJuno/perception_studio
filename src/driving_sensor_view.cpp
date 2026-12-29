@@ -121,6 +121,8 @@ const char* EvidenceLabel(const DrivingObject& object)
   if (object.detail_extension) return "Extended";
   if (object.pair_separation) return "Pair";
   if (object.detail_returns) return "Detail";
+  if (object.temporal_update) return "Track + LiDAR";
+  if (!object.sweep_evidence.empty()) return "Aligned scans";
   if (object.previous_sweep) return "Two scans";
   if (object.sparse_probability) return "Sparse";
   if (object.mask_depth) return "Mask depth";

@@ -114,7 +114,11 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
       append(ToolsDirectory() / source);
   }
   if (model == DrivingCameraModel::MaskFrustum) append(ToolsDirectory() / "driving_frustum_mask.py");
-  if (model == DrivingCameraModel::PedestrianSweeps) {
+  if (model == DrivingCameraModel::MobiusTemporal) {
+    append(ToolsDirectory() / "driving_temporal.py");
+    append(ToolsDirectory() / "fusion_visibility.py");
+  }
+  if (model == DrivingCameraModel::PedestrianSweeps || model == DrivingCameraModel::MobiusTemporal) {
     for (const auto* source : {"driving_pedestrian_sweeps.py", "driving_frustum.py", "surround_depth.py"})
       append(ToolsDirectory() / source);
   }
@@ -189,6 +193,7 @@ std::string LastLine(std::string log)
 const char* DrivingCameraModelID(DrivingCameraModel model)
 {
   if (model == DrivingCameraModel::PedestrianMasks) return "rfdetr_causal";
+  if (model == DrivingCameraModel::MobiusTemporal) return "mobius_temporal";
   if (model == DrivingCameraModel::PedestrianSweeps) return "temporal_yolox_s";
   if (model == DrivingCameraModel::DetailMini) return "detail_mini";
   if (UsesTwoSweeps(model)) return "two_sweep_mini";
@@ -205,6 +210,7 @@ const char* DrivingCameraModelID(DrivingCameraModel model)
 const char* DrivingCameraModelLabel(DrivingCameraModel model)
 {
   if (model == DrivingCameraModel::PedestrianMasks) return "Fusion + RF-DETR pedestrian masks";
+  if (model == DrivingCameraModel::MobiusTemporal) return "Mobius temporal fusion";
   if (model == DrivingCameraModel::PedestrianSweeps) return "Fused + pedestrian sweeps";
   if (model == DrivingCameraModel::DetailMini) return "Two-scan + detail (Mini)";
   if (UsesTwoSweeps(model)) return "Two-scan offline (Mini)";
@@ -550,6 +556,9 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
     track.backfilled = row.value("backfilled", false);
     track.velocity_refined = row.value("velocity_refined", false);
     track.previous_sweep = row.value("previous_sweep", false);
+    track.temporal_update = row.contains("temporal_track") && !track.coasting;
+    if (track.temporal_update && row.at("temporal_track") != track.box.id)
+      throw std::runtime_error("Temporal update belongs to a different track.");
     if ((track.interpolated && !track.coasting) || (track.backfilled && track.coasting))
       throw std::runtime_error("Inconsistent offline tracking evidence.");
     track.recovered = row.at("camera_recovered").get<bool>();
@@ -667,6 +676,8 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
       if (filtered || track.coasting || !track.frustum || !track.recovered || track.box.label != "pedestrian" ||
           !sweeps.is_array() || sweeps.size() < 3 || sweeps.size() > 4)
         throw std::runtime_error("Invalid pedestrian sweep evidence.");
+      const bool aligned = row.value("motion_aligned", false);
+      const double max_age = aligned ? 1150.001 : 360.001;
       std::set<std::size_t> sources;
       for (const auto& layer : sweeps) {
         const auto& source = layer.at("frame_index");
@@ -680,8 +691,8 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
         const double age = static_cast<double>(*frame.timestamp_ns - stamp.get<std::int64_t>()) * 1.e-6;
         const bool current = track.sweep_evidence.empty();
         if (!sources.insert(source.get<std::size_t>()).second || current != (source == index) ||
-            current != (age == 0.) || age > 360.001 ||
-            (current && (count != track.frustum_returns || count > 6 || count > result.lidar_points)))
+            current != (age == 0.) || age > max_age ||
+            (current && (count != track.frustum_returns || (!aligned && count > 6) || count > result.lidar_points)))
           throw std::runtime_error("Pedestrian sweep evidence does not match the current frame.");
         auto samples = points.get<std::vector<std::array<double, 3>>>();
         for (const auto& p : samples)

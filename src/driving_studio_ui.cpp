@@ -57,17 +57,21 @@ enum class CheckTab { Failures, Labels, Compare, Road };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
 enum class DataFilter { All, Reference, Pose };
 enum class ModelSetupGoal { Analyze, Compare, Live };
-enum class ComparisonScope { All, Frustum, Vehicle };
+enum class ComparisonScope { All, Frustum, Vehicle, Temporal };
 
 bool InComparison(DrivingCameraModel model, ComparisonScope scope)
 {
+  if (scope == ComparisonScope::Temporal)
+    return model == DrivingCameraModel::LidarOnly || model == DrivingCameraModel::YoloX ||
+           model == DrivingCameraModel::MobiusTemporal;
   if (scope == ComparisonScope::Frustum)
     return model == DrivingCameraModel::Frustum || model == DrivingCameraModel::MaskFrustum;
   if (scope == ComparisonScope::Vehicle)
     return model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::VehicleMini;
   return true;
 }
-constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::NanoDet,
+constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::MobiusTemporal,
+                                   DrivingCameraModel::NanoDet,
                                    DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::PedestrianMasks, DrivingCameraModel::Frustum,
                                    DrivingCameraModel::MaskFrustum, DrivingCameraModel::AdaptiveMini,
                                    DrivingCameraModel::VehicleMini,
@@ -1361,6 +1365,8 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
           ImGui::SetTooltip("Uses the previous LiDAR scan and later frames to refine offline tracks.");
         } else if (model == DrivingCameraModel::OfflineMini && ImGui::IsItemHovered()) {
           ImGui::SetTooltip("Refines tracks after the entire nuScenes scene is analyzed.");
+        } else if (model == DrivingCameraModel::MobiusTemporal) {
+          ImGui::SetItemTooltip("Use current camera and LiDAR measurements with past scans and track motion. No future frames.");
         } else if (model == DrivingCameraModel::PedestrianSweeps) {
           ImGui::SetItemTooltip("Check sparse pedestrian candidates against motion-aligned returns from recent LiDAR scans.");
         } else if (model == DrivingCameraModel::PedestrianMasks) {
@@ -1371,7 +1377,8 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
     ImGui::SeparatorText("LiDAR");
     choose({DrivingCameraModel::LidarOnly});
     ImGui::SeparatorText("Camera + LiDAR");
-    choose({DrivingCameraModel::YoloX, DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::PedestrianMasks,
+    choose({DrivingCameraModel::YoloX, DrivingCameraModel::MobiusTemporal,
+            DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::PedestrianMasks,
             DrivingCameraModel::NanoDet, DrivingCameraModel::Frustum,
             DrivingCameraModel::MaskFrustum, DrivingCameraModel::TransFusion});
     ImGui::SeparatorText("nuScenes presets");
@@ -3771,6 +3778,8 @@ void ComparisonTable(const fs::path& datasets)
       ImGui::TreePop();
     }
   };
+  regressions("temporal_regressions", "Temporal fusion regressions", "New errors compared with YOLOX-s + CenterPoint",
+              DrivingCameraModel::MobiusTemporal, DrivingCameraModel::YoloX);
   regressions("frustum_regressions", "Frustum regressions", "New errors in the mask run compared with the box run",
               DrivingCameraModel::MaskFrustum, DrivingCameraModel::Frustum);
   regressions("vehicle_regressions", "Vehicle re-ID regressions", "New errors after enabling appearance-based vehicle re-linking",
@@ -3795,6 +3804,12 @@ void ComparisonTable(const fs::path& datasets)
     const auto key = DrivingCameraModelID(model);
     if (!methods.contains(key) || !ImGui::TreeNode(DrivingCameraModelLabel(model))) continue;
     const auto& detail = methods.at(key);
+    if (detail.contains("center_map") && detail.at("center_map").is_number() && detail.contains("hota")) {
+      ImGui::Text("Center mAP %.1f%%  ·  HOTA %.1f%%", detail.at("center_map").get<double>() * 100.,
+                  detail.at("hota").get<double>() * 100.);
+      ImGui::SetItemTooltip("Tracked boxes, including predictions. AP uses a 2 m center gate.\n"
+                            "TrackEval HOTA uses same-class center similarity, decreasing linearly to zero at 4 m.");
+    }
     if (ImGui::BeginTable("##ClassScores", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
       ImGui::TableSetupColumn("Class");
       for (int i = 1; i < 7; ++i) ImGui::TableSetupColumn(columns[i]);
@@ -3865,6 +3880,9 @@ void DrawEvaluation(const fs::path& datasets)
   if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
     ImGui::SetTooltip("%s", ready ? "Prepares missing models and compares the same labeled frames." :
       "Choose a recording with official 3D labels and synchronized sensor calibration.");
+  SameLineIfFits("Compare fusion");
+  if (ImGui::Button("Compare fusion")) StartModelComparison(datasets, ComparisonScope::Temporal);
+  ImGui::SetItemTooltip("CenterPoint alone, YOLOX-s + CenterPoint and Mobius temporal fusion on the same recording.");
   SameLineIfFits("Compare frustums");
   if (ImGui::Button("Compare frustums")) StartModelComparison(datasets, ComparisonScope::Frustum);
   ImGui::SetItemTooltip("Compare the box and object mask frustums on the selected scene.");

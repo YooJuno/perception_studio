@@ -151,6 +151,12 @@ Scene 왼쪽의 **Checks**를 눌러 검수 패널을 열고 **Failures**, **Lab
 
 **Play**에서 기본으로 켜진 **Live inference on play**는 현재 LiDAR 스캔과 그 시각까지 들어온 카메라로 다시 추론한다. 현재 결과가 표시된 뒤 다음 프레임을 처리한다. 모델이 느리면 녹화 재생도 느려진다. 타임라인을 건너뛴 뒤 재생하면 옮긴 프레임에서 추적을 다시 시작한다. **Analysis → Saved analysis → Analyze recording**과 **Evaluation**에서는 녹화 단위로 분석한다. 결과는 **Checks**를 열면 **Saved analysis**로 표시된다. **Cold runs**는 평가 시 카메라와 LiDAR를 다시 추론한다.
 
+**Analysis → Mobius temporal fusion**을 선택한 뒤 재생한다. 현재 카메라에서 검출한 보행자와 LiDAR 점을 최근 3개 스캔까지 대조한다. 자차 자세로 좌표계를 맞추고 보행자의 이동량을 보정한다. 현재 점과 과거 두 프레임 이상의 관측이 일치해야 보행자 박스를 추가한다. 최대 이력은 1.15초이며 프레임 간격이 0.65초를 넘으면 누적을 초기화한다. 객체를 선택하면 LiDAR 화면에서 현재 점과 이전 점의 수를 확인할 수 있다.
+
+- **Track + LiDAR** — 이전 추적 위치와 불확실성으로 현재의 낮은 점수 후보를 확인한다. 다른 검출에 이미 연결된 ID를 가로채거나 이 후보만으로 새 ID를 만들 수 없다.
+- **Aligned scans** — 이동을 보정한 과거 점과 현재 카메라·LiDAR가 함께 지지하는 보행자다.
+- **Scene tools → Evaluation → Compare fusion** — CenterPoint 단독, YOLOX-s + CenterPoint, Mobius temporal fusion을 같은 녹화에서 비교한다. 각 모델을 펼치면 Center mAP와 HOTA를 볼 수 있다. **Temporal fusion regressions**에서 새 미검출·오검출·ID 변경을 누르면 해당 프레임에서 기존 퓨전과 대조한다. [평가 방식과 녹화별 결과](temporal-fusion.md)
+
 **Analysis**에서 **Fused + pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 누적 스캔 보완으로 예측 박스의 표시 시간을 연장하려면 현재 반사점 3개 이상이나 카메라 근거가 필요하다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
 
 **Fusion + RF-DETR pedestrian masks**는 현재 카메라에서 보행자 마스크를 추론하고 그 안에 투영된 LiDAR 점으로 누락된 3D 박스를 보완한다. 이전 스캔이 있으면 최대 220ms 이내의 점을 보정해 깊이 후보를 확인한다. 원본 nuScenes 녹화에서는 이전 비키프레임 스캔도 입력으로 사용한다. Studio Python에 ONNX Runtime을 설치하면 첫 실행에서 RF-DETR Seg Nano 모델 파일을 받는다. 소스 빌드에서는 `.venv/bin/python -m pip install -r tools/requirements/road-cpu.txt`로 CPU 런타임을 설치할 수 있다.

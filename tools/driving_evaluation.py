@@ -20,6 +20,7 @@ else:
 
 MODELS = {"detail_mini": "Two-scan + detail (Mini)", "two_sweep_mini": "Two-scan offline (Mini)", "offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)",
           "adaptive_vehicle_mini": "Vehicle re-ID (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint",
+          "mobius_temporal": "Mobius temporal fusion",
           "temporal_yolox_s": "Fused + pedestrian sweeps", "rfdetr_causal": "Fusion + RF-DETR pedestrian masks",
           "nanodet": "NanoDet + CenterPoint",
           "yolox_frustum": "Fused + LiDAR frustums", "yolox_mask_frustum": "Fused + masked frustums",
@@ -97,6 +98,11 @@ def load_predictions(root, row, index, world_pose, digest):
         if box["class_name"] not in CLASSES or not np.isfinite(center).all():
             raise ValueError(f"Invalid predicted object geometry: {data}")
         track = dict(id=int(box["id"]), kind=box["class_name"], xy=center.tolist(), views=[], coasting=box["coasting"])
+        if "confidence" in box:
+            confidence = box["confidence"]
+            if type(confidence) not in (float, int) or not 0 <= confidence <= 1:
+                raise ValueError(f"Invalid track confidence: {data}")
+            track["confidence"] = confidence
         if "position_covariance_world" in box:
             covariance = np.asarray(box["position_covariance_world"], dtype=float)
             if covariance.shape != (3,) or not np.isfinite(covariance).all():
@@ -211,10 +217,40 @@ def model_regressions(rows, baseline, modified):
                                              case.get("reference_id", ""), case.get("track_id", 0)))
 
 
+def center_ap(rows, model, radius):
+    """Single-class all-points AP of emitted tracks, using a 2 m horizontal center gate."""
+    total = 0
+    ranked = []
+    for row in rows:
+        ego = np.array(row["ego"][:2])
+        gt = [np.asarray(o["xy"]) for o in row["gt"] if np.linalg.norm(o["xy"] - ego) <= radius]
+        total += len(gt)
+        predictions = [o for o in row[model] if np.linalg.norm(o["xy"] - ego) <= radius]
+        if any("confidence" not in o for o in predictions):
+            return None
+        for obj in sorted(predictions, key=lambda o: -o["confidence"]):
+            distances = np.linalg.norm(np.asarray(gt) - obj["xy"], axis=1) if gt else []
+            matched = bool(gt) and min(distances) <= 2.
+            if matched:
+                gt.pop(int(np.argmin(distances)))
+            ranked.append((obj["confidence"], matched))
+    if not total:
+        return None
+    if not ranked:
+        return 0.
+    # Equal scores share a threshold. Integrate the upper precision envelope.
+    confidence, hits = np.asarray(sorted(ranked, reverse=True)).T
+    end = np.r_[np.diff(confidence) != 0., True]
+    cumulative = hits.cumsum()[end]
+    precision = cumulative / np.arange(1, len(hits) + 1)[end]
+    return float(np.diff(cumulative, prepend=0.) @ np.maximum.accumulate(precision[::-1])[::-1] / total)
+
+
 def scores(data):
     rows = data.pop("frames")
     data["scores"] = {}
-    comparisons = {name: pair for name, pair in (("frustum_regressions", FRUSTUM_MODELS),
+    comparisons = {name: pair for name, pair in (("temporal_regressions", ("yolox_s", "mobius_temporal")),
+                                                  ("frustum_regressions", FRUSTUM_MODELS),
                                                   ("vehicle_regressions", VEHICLE_LINK_MODELS))
                    if all(model in data["models"] for model in pair)}
     for name in comparisons:
@@ -226,16 +262,20 @@ def scores(data):
         for model in data["models"]:
             counts = {}
             objects = objects_by_model.setdefault(model, {}) if model in compared else None
-            overall = evaluate(rows, model, radius, frame_counts=counts, frame_objects=objects)
+            overall = evaluate(rows, model, radius, frame_counts=counts, frame_objects=objects, include_hota=True)
             by_class = {}
             for category in CLASSES:
                 selected = [{**row, "gt": [obj for obj in row["gt"] if obj["kind"] == category],
                              model: [obj for obj in row[model] if obj["kind"] == category]} for row in rows]
                 results = evaluate(selected, model, radius)
                 by_class[category] = {key: results[key] for key in COUNTS}
+                by_class[category]["center_ap"] = center_ap(selected, model, radius)
+            ap = [entry["center_ap"] for entry in by_class.values() if entry["matched"] + entry["missed"] > 0]
             review = [dict(frame_index=row["index"], **counts[position]) for position, row in enumerate(rows)]
             review.sort(key=lambda item: (-(item["missed"] + item["false_positives"]), item["frame_index"]))
             summaries[model] = {**{key: overall[key] for key in COUNTS}, "classes": by_class,
+                                "hota": overall["hota"],
+                                "center_map": float(np.mean(ap)) if ap and None not in ap else None,
                                 "cases": review, "id_switches": [dict(before=rows[item["before"]]["index"],
                                     after=rows[item["index"]]["index"], old_id=item["old_id"], new_id=item["id"])
                                     for item in overall["events"] if item["switched"]]}

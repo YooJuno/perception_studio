@@ -14,7 +14,7 @@
 namespace perception {
 enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, MaskFrustum, TransFusion,
                                 AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini, PedestrianSweeps,
-                                PedestrianMasks };
+                                PedestrianMasks, MobiusTemporal };
 constexpr bool UsesTwoSweeps(DrivingCameraModel model)
 {
   return model == DrivingCameraModel::TwoSweepMini || model == DrivingCameraModel::DetailMini;
@@ -201,7 +201,7 @@ struct DrivingObject {
   double confidence{}, distance{}, heading{};
   std::size_t frustum_returns{}, repair_returns{}, detail_returns{};
   double pair_separation{};
-  bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{}, previous_sweep{};
+  bool coasting{}, recovered{}, frustum{}, interpolated{}, backfilled{}, velocity_refined{}, previous_sweep{}, temporal_update{};
 };
 
 struct DrivingCameraAlignment {

@@ -97,13 +97,16 @@ def crossings(sequences):
                 missing=missing, events=events)
 
 
-def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None, frame_objects=None):
+def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None, frame_objects=None, include_hota=False):
     from trackeval.metrics import CLEAR, Identity
     sequences = defaultdict(list)
     transitions = defaultdict(list)
     config = {"THRESHOLD": .5, "PRINT_CONFIG": False}
     clear, identity = CLEAR(config), Identity(config)
     results, identities = {}, {}
+    if include_hota:
+        from trackeval.metrics import HOTA
+        hota, associations = HOTA(), {}
     errors = []
     speeds = []
     moving_pairs = false_stops = 0
@@ -215,6 +218,8 @@ def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None,
             data["num_" + label + "_dets"] = sum(map(len, data[label + "_ids"]))
         results[name] = clear.eval_sequence(data)
         identities[name] = identity.eval_sequence(data)
+        if include_hota:
+            associations[name] = hota.eval_sequence(data)
         if switches != results[name]["IDSW"]:
             raise ValueError("Track event review differs from TrackEval")
     clr = clear.combine_sequences(results)
@@ -227,6 +232,8 @@ def evaluate(frames, method, radius, endpoint_labels=None, *, frame_counts=None,
                 handoffs=handoffs, retained=retained, events=events, parked_boxes=parked_count,
                 parked_pairs=parked_pairs, parked_drift=len(drift),
                 drift=sorted(drift, key=lambda event: -event["speed"]))
+    if include_hota:
+        scores["hota"] = float(hota.combine_sequences(associations)["HOTA"].mean())
     if any("position_covariance" in track for frame in frames for track in frame[method]):
         outside.sort(key=lambda case: -case["nees"])
         scores["uncertainty"] = dict(**uncertainty, events=outside[:MAX_UNCERTAINTY_CASES])
