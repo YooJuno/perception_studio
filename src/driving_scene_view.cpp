@@ -3,7 +3,7 @@
 #include "perception/alpamayo_plan.hpp"
 #include "driving_calibration.hpp"
 #include "driving_perception_results.hpp"
-#include "driving_road_map.hpp"
+#include "perception/ego_path.hpp"
 #include "driving_road_review.hpp"
 #include "scene.hpp"
 
@@ -293,35 +293,22 @@ bool Inside(const Face& face, ImVec2 mouse)
   return true;
 }
 
-void MapLines(ImDrawList& draw, const Perspective& view, const DrivingRoadMap& map,
-              const std::array<double, 16>& world, double ground)
+void DrawSurface(ImDrawList& draw, const Perspective& view, const RoadObservation& road, double ground)
 {
-  const double x = world[3], y = world[7], norm = std::hypot(world[0], world[4]);
-  if (norm < 1.e-8 || std::abs(x) > 1.e6 || std::abs(y) > 1.e6) return;
-  const double fx = world[0] / norm, fy = world[4] / norm;
-  const auto cell = [](double q) { return static_cast<int>(std::floor(q / DrivingRoadMap::CellMeters)); };
-  const auto local = [&](const std::array<double, 2>& p) {
-    const double dx = p[0]-x, dy = p[1]-y;
-    return Vec(fx*dx + fy*dy, fx*dy - fy*dx, ground + .015);
-  };
-  for (int bx = cell(x-82.); bx <= cell(x+82.); ++bx)
-    for (int by = cell(y-82.); by <= cell(y+82.); ++by) {
-      const auto found = map.cells.find({bx, by});
-      if (found == map.cells.end()) continue;
-      for (const auto& segment : found->second) {
-        const auto a = local(segment.from), b = local(segment.to);
-        if (a.head<2>().norm() > 95. && b.head<2>().norm() > 95.) continue;
-        switch (segment.layer) {
-          case RoadLayer::LaneDivider: view.Line(draw, a, b, IM_COL32(199, 211, 224, 200), 1.8f); break;
-          case RoadLayer::RoadDivider: view.Line(draw, a, b, IM_COL32(239, 182, 102, 220), 2.f); break;
-          case RoadLayer::Crossing:
-            if (segment.crossing_stripe) view.Line(draw, a, b, IM_COL32(230, 238, 243, 226), 4.f);
-            else view.Line(draw, a, b, IM_COL32(162, 192, 218, 165), 1.6f);
-            break;
-          case RoadLayer::DrivableBoundary: view.Line(draw, a, b, IM_COL32(101, 130, 157, 180), 1.7f); break;
-        }
-      }
+  const auto draw_rows = [&](const auto& strips, ImU32 color) {
+    for (const auto& [x, right, left] : strips) {
+      const std::array<Vec, 4> strip{Vec(x, right, ground), Vec(x + .25, right, ground),
+                                     Vec(x + .25, left, ground), Vec(x, left, ground)};
+      if (const auto face = ProjectFace(view, strip, color, 0))
+        draw.AddConvexPolyFilled(face->points.data(), face->count, color);
     }
+  };
+  // Neighbouring cells share an edge. Anti-aliasing each edge leaves dark seams.
+  const auto flags = draw.Flags;
+  draw.Flags &= ~ImDrawListFlags_AntiAliasedFill;
+  draw_rows(road.surface, IM_COL32(64, 112, 140, 172));
+  if (road.show_paint) draw_rows(road.paint_strips, IM_COL32(193, 227, 250, 230));
+  draw.Flags = flags;
 }
 
 void RoadTraces(ImDrawList& draw, const Perspective& view, const RoadObservation& road, double ground)
@@ -376,10 +363,11 @@ void SignIcon(ImDrawList& draw, ImVec2 center, const RoadObject& hit, std::array
 }
 
 void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservation& road, ImVec2 low, ImVec2 high,
-                 const studio::render::Texture* camera_image)
+                 const studio::render::Texture* camera_image, double ground)
 {
   std::array<int, 4> camera_signals{};
   int camera_signs = 0;
+  std::vector<ImVec2> icons;
   for (const auto& hit : road.objects) {
     if (hit.Signal() ? !road.show_signals : !road.show_signs) continue;
     if (!hit.cluster && hit.track.range <= 0.) {
@@ -392,8 +380,24 @@ void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservatio
     if (p.z() < Near) continue;
     const auto screen = view.Screen(p);
     if (screen.x < low.x || screen.x > high.x || screen.y < low.y || screen.y > high.y) continue;
-    if (hit.Signal()) SignalIcon(draw, screen, LampIndex(hit.state));
-    else SignIcon(draw, screen, hit, road.image_size, camera_image);
+    // Keep closely spaced thumbnails readable. Leaders retain the measured
+    // anchor even if the crop has to move up in screen space.
+    ImVec2 icon = screen;
+    const auto overlaps = [&](ImVec2 other) {
+      return std::abs(other.x - icon.x) < 40.f && std::abs(other.y - icon.y) < 40.f;
+    };
+    while (icon.y > low.y + 62.f && std::any_of(icons.begin(), icons.end(), overlaps)) icon.y -= 42.f;
+    icons.push_back(icon);
+    const auto stem = IM_COL32(184, 209, 228, 155);
+    view.Line(draw, Vec(position[0], position[1], ground), Eigen::Map<const Vec>(position.data()), stem, 1.3f);
+    if (icon.y != screen.y) draw.AddLine(screen, icon, stem, 1.3f);
+    if (hit.Signal()) SignalIcon(draw, icon, LampIndex(hit.state));
+    else SignIcon(draw, icon, hit, road.image_size, camera_image);
+    if (hit.cluster && ImGui::IsItemHovered() &&
+        ImGui::IsMouseHoveringRect({icon.x - 19.f, icon.y - 19.f}, {icon.x + 19.f, icon.y + 19.f})) {
+      ImGui::SetTooltip("%s · %.1f m\n%zu LiDAR returns · %.0f%% camera score",
+                        hit.Signal() ? "Traffic light" : "Traffic sign", hit.range, hit.cluster, 100. * hit.score);
+    }
   }
   const auto camera_cones = road.show_cones ? std::count_if(road.cones.begin(), road.cones.end(),
       [](const RoadCone& cone) { return !cone.support; }) : 0;
@@ -415,7 +419,7 @@ void RoadObjects(ImDrawList& draw, const Perspective& view, const RoadObservatio
   float x = label.x+width+12.f;
   for (int lamp = 0; lamp < 4; ++lamp) if (camera_signals[lamp]) {
     const auto count = std::to_string(camera_signals[lamp]);
-    if (lamp == 3) draw.AddText({x, label.y}, LampColors[lamp], "?");
+    if (lamp == 3) draw.AddCircle({x+4.f, label.y+ImGui::GetFontSize()*.5f}, 3.5f, LampColors[lamp]);
     else draw.AddCircleFilled({x+4.f, label.y+ImGui::GetFontSize()*.5f}, 3.5f, LampColors[lamp]);
     draw.AddText({x+12.f, label.y}, Caption, count.c_str());
     x += 34.f;
@@ -437,19 +441,15 @@ const char* Evidence(const Actor& actor)
 void DrivingSceneView::Reset()
 {
   orbit_.Reset();
-  show_ego_history_ = true;
-  path_frame_.reset();
-  path_.clear();
   selected_reference_.clear();
 }
 
-void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position, const DrivingFrameResult* prediction,
+void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult* prediction,
                             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-                            const DrivingRoadMap* map, std::string_view map_status, const RoadObservation* road,
+                            const RoadObservation* road,
                             const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan,
                             const DetectionCaseFocus* focus)
 {
-  const auto& frame = session.frames.at(position);
   const bool has_ego = HasCaptureEgoPose(frame);
   const bool ego_geometry = has_ego && frame.world_from_lidar.has_value();
   if (!ego_geometry) ground = 0.;
@@ -460,8 +460,8 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   } else if (frame.detector_from_lidar) transform = Eigen::Map<const Matrix>(frame.detector_from_lidar->data());
   ImGui::AlignTextToFramePadding();
   if (prediction) {
-    ImGui::TextUnformatted(prediction->live_inference ? "Live detections" : "Saved detections");
-    ImGui::SetItemTooltip("%s", prediction->live_inference ? "Fresh model output from the current sensor inputs." :
+    ImGui::TextUnformatted(prediction->current_playback ? "Live detections" : "Saved detections");
+    ImGui::SetItemTooltip("%s", prediction->current_playback ? "Fresh model output from the current sensor inputs." :
                                                            "Model output from a completed or earlier recording analysis.");
   } else {
     ImGui::TextUnformatted(reference ? "Dataset labels" : "No 3D detections");
@@ -472,22 +472,14 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
     ImGui::TextDisabled("Sensor-centered");
     ImGui::SetItemTooltip("This capture has no synchronized ego pose.");
   }
-  const bool mapped = map && has_ego;
-  if (mapped || !map_status.empty()) {
-    const auto text = mapped ? std::string_view("HD map") : map_status;
-    SameLineIfFits(text.data());
-    ImGui::TextDisabled("%.*s", int(text.size()), text.data());
-    if (mapped) ImGui::SetItemTooltip("White bands mark mapped pedestrian crossings.");
+  if (road && !road->surface.empty()) {
+    SameLineIfFits("Road surface");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(IM_COL32(128, 193, 251, 255)), "Road surface");
+    ImGui::SetItemTooltip("Current front image and local ground returns. Light strips show paint candidates.");
+  } else if (road && road->show_paint && !road->traces.empty()) {
+    SameLineIfFits("Saved lane observations");
+    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(IM_COL32(128, 193, 251, 255)), "Saved lane observations");
   }
-  if (road && road->show_paint && !road->traces.empty()) {
-    SameLineIfFits("Lane observations");
-    ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(IM_COL32(128, 193, 251, 255)), "Lane observations");
-  }
-  SameLineIfFits("Ego history");
-  ImGui::BeginDisabled(!has_ego);
-  if (ImGui::Checkbox("Ego history", &show_ego_history_)) path_frame_.reset();
-  ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Recorded ego positions in the three seconds through this frame.");
   if (plan && has_ego) {
     SameLineIfFits("Alpamayo path");
     ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(Amber), "Alpamayo path");
@@ -500,11 +492,6 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
       }
       ImGui::EndTooltip();
     }
-  }
-  if (path_frame_ != position) {
-    path_frame_ = position;
-    path_.clear();
-    if (has_ego && show_ego_history_) path_ = SampleEgoHistory(session, position);
   }
   if (orbit_.Changed()) {
     SameLineIfFits("Reset view");
@@ -528,24 +515,9 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   draw.PushClipRect(low, high, true);
   draw.AddRectFilledMultiColor(low, high, IM_COL32(15, 26, 39, 255), IM_COL32(15, 26, 39, 255),
                                IM_COL32(33, 51, 69, 255), IM_COL32(33, 51, 69, 255));
-  if (mapped) MapLines(draw, view, *map, *frame.world_from_ego, ground);
-  else {
-    constexpr auto grid = IM_COL32(117, 146, 172, 26);
-    for (int x = -10; x <= 80; x += 10) view.Line(draw, Vec(x, -60., ground), Vec(x, 60., ground), grid);
-    for (int y = -60; y <= 60; y += 10) view.Line(draw, Vec(-10., y, ground), Vec(80., y, ground), grid);
-  }
-  for (std::size_t i = 1; i < path_.size(); ++i) {
-    const auto& a = path_[i-1];
-    const auto& b = path_[i];
-    if (!a.xy || !b.xy || !b.connected) continue;
-    const Vec start((*a.xy)[0], (*a.xy)[1], ground + .045), end((*b.xy)[0], (*b.xy)[1], ground + .045);
-    if ((end-start).head<2>().norm() < .035) continue;
-    const Vec side = Vec(start.y()-end.y(), end.x()-start.x(), 0.).normalized() * .34;
-    const std::array<Vec, 4> strip{start+side, start-side, end-side, end+side};
-    if (const auto ribbon = ProjectFace(view, strip, IM_COL32(49, 197, 176, 68), 0))
-      draw.AddConvexPolyFilled(ribbon->points.data(), ribbon->count, ribbon->color);
-    view.Line(draw, start, end, Cyan, 2.5f);
-  }
+  constexpr auto grid = IM_COL32(117, 146, 172, 26);
+  for (int x = -10; x <= 80; x += 10) view.Line(draw, Vec(x, -60., ground), Vec(x, 60., ground), grid);
+  for (int y = -60; y <= 60; y += 10) view.Line(draw, Vec(-10., y, ground), Vec(80., y, ground), grid);
   if (plan && has_ego) {
     const double height = ground + .10;
     Vec start(0., 0., height);
@@ -555,7 +527,10 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
       start = end;
     }
   }
-  if (road) RoadTraces(draw, view, *road, ground);
+  if (road) {
+    if (!road->surface.empty()) DrawSurface(draw, view, *road, ground);
+    else RoadTraces(draw, view, *road, ground);
+  }
 
   std::vector<Actor> actors;
   if (has_ego) {
@@ -596,7 +571,7 @@ void DrivingSceneView::Draw(const PreparedSession& session, std::size_t position
   }
   if (comparison) for (const auto& object : comparison->objects)
     if (!object.surface_review) if (const auto actor = ToActor(object.box, transform, &object)) Outline(draw, view, *actor, Violet, 1.2f);
-  if (road) RoadObjects(draw, view, *road, low, high, camera_image);
+  if (road) RoadObjects(draw, view, *road, low, high, camera_image, ground);
   if (picked && !focus) {
     if (under_cursor && under_cursor->box) {
       if (under_cursor->prediction) selected = under_cursor->box->id;

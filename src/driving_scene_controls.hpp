@@ -17,6 +17,7 @@ class ScenePanels {
 public:
   std::optional<PlaybackPanel> Current() const { return current_; }
   bool Checking() const { return checking_; }
+  bool AllowReviewLayers(bool playing) const { return checking_ && !playing; }
 
   void Open(PlaybackPanel panel)
   {

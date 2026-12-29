@@ -10,11 +10,9 @@
 #include "driving_camera_tools.hpp"
 #include "driving_lidar_imu.hpp"
 #include "driving_perception_results.hpp"
-#include "driving_road_map.hpp"
 #include "driving_scene_view.hpp"
 #include "image_viewport.hpp"
 
-#include <future>
 #include <functional>
 
 namespace perception {
@@ -30,7 +28,6 @@ public:
   void Prefetch(const SessionFrame& frame);
   void Reset();
   void Poll();
-  void SetRoadMap(const std::filesystem::path& file);
   void UseImuRecording(const std::filesystem::path& manifest) { imu_.UseRecording(manifest); }
   void OpenLidarTools(const SessionFrame& frame);
   void ShowScans() { show_map_ = map_output_ = false; }
@@ -52,7 +49,7 @@ public:
   void ShowPointLabels(bool enabled) { cloud_view_.SetPointLabels(enabled ? sample_annotations_ : nullptr); }
   bool PrepareLidarPlaybackFrame(const SessionFrame& frame, std::size_t index, double display_interval);
   std::string_view Channel() const { return shown_channel_; }
-  void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
+  void Draw(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
             const RoadObservation* road = nullptr,
             const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false,
@@ -171,10 +168,5 @@ private:
   std::optional<CalibrationSample> calibration_sample_;
   std::optional<DrivingAlignmentLandmark> saved_calibration_sample_;
   std::filesystem::path scan_path_, image_path_;
-  std::filesystem::path map_file_, loading_map_;
-  std::future<DrivingRoadMap> map_load_;
-  std::optional<DrivingRoadMap> road_map_;
-  std::string map_error_;
-  bool show_road_map_{};
 };
 }

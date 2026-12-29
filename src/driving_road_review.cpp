@@ -341,6 +341,34 @@ std::string LastMessage(std::string text)
 }
 }
 
+RoadObservation DecodeLiveRoad(const Json& data, const SessionFrame& frame, std::size_t index)
+{
+  // Offline links and lane pairs may incorporate later observations.
+  Require(data.at("cached") == false && !data.contains("marking_pair"));
+  auto layer = Decode(data, frame, index, data.at("camera").get<std::string>());
+  Require(layer.available && layer.forward);
+  const auto camera = std::find_if(frame.cameras.begin(), frame.cameras.end(),
+      [&](const SessionCamera& item) { return item.channel == layer.channel; });
+  Require(camera != frame.cameras.end() && camera->timestamp_domain == frame.timestamp_domain &&
+          *camera->timestamp_ns <= *frame.timestamp_ns &&
+          camera->source_timestamp_ns.value_or(*camera->timestamp_ns) <= *frame.timestamp_ns);
+  for (const auto& hit : data.at("objects")) Require(!hit.contains("link") && !hit.contains("paired_text"));
+  const auto strips = [&](const char* key, auto& out) {
+    const auto& rows = data.at(key);
+    Require(rows.is_array() && rows.size() <= 168 * 90);
+    for (const auto& row : rows) {
+      const auto strip = row.get<std::array<double, 3>>();
+      const auto [x, right, left] = strip;
+      Require(x >= 2. && x < 44. && right >= -9. && left <= 9. && left > right);
+      out.push_back(strip);
+    }
+  };
+  strips("surface", layer.surface);
+  strips("paint_strips", layer.paint_strips);
+  layer.show_signals = layer.show_signs = layer.show_cones = layer.show_paint = true;
+  return layer;
+}
+
 void DrivingRoadReview::Reset()
 {
   worker_.Cancel();

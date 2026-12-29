@@ -23,7 +23,6 @@ struct DrivingSceneData {
   std::vector<std::size_t> frames;
   std::size_t paired_frames{}, synchronized_frames{}, images{}, scans{}, ego_poses{}, detector_ready{}, official_labels{}, local_labels{};
   std::map<std::string, std::size_t> class_frames;
-  std::filesystem::path road_map;
   std::optional<double> duration_seconds;
   std::optional<std::uintmax_t> sensor_bytes;
   bool Playable() const { return scans || images; }

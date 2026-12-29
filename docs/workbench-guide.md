@@ -131,19 +131,23 @@ Scene 왼쪽의 **Checks**를 눌러 검수 패널을 열고 **Failures**, **Lab
 | Boreas Objects | Toronto 주행 120프레임, 공식 주석 95프레임, 검출기 장착 높이 1.9m |
 
 1. **Scene tools → Calibration**에서 카메라별 원본 TF와 촬영 시각을 확인한다. 장착 회전·이동, 촬영 시각 오프셋, `fx·fy·cx·cy`를 조정할 수 있다. 원본 렌즈 영상은 **Intrinsics and lens distortion**에서 Brown–Conrady 핀홀 또는 등거리 어안 모델을 선택해 보정한다. 이미 보정된 공개 영상에는 **Already rectified**를 사용한다. 저장한 프로필을 선택하면 오른쪽 점 투영과 객체 융합이 같은 보정값을 사용한다. **Show source calibration**으로 같은 프레임의 원본 투영을 확인하고, 필요할 때 프로필을 해당 녹화의 기본값으로 지정한다.
-2. **Scene → Play**로 카메라와 LiDAR를 시간순으로 재생한다. 왼쪽 **Camera → Overlays → LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 지도, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다.
+2. **Scene → Play**로 카메라와 LiDAR를 시간순으로 재생한다. 왼쪽 **Camera → Overlays → LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다.
 3. **Scene tools → Evaluation → Run model comparison**으로 CenterPoint 단독, YOLOX-s·NanoDet 카메라 융합, 카메라 프러스텀 보완을 비교한다. AV2와 nuScenes에서는 **Include TransFusion**을 선택할 수 있다. 15m·30m·50m 범위에서 같은 클래스와 수평 중심 거리 2m 이내로 공식 박스와 연결한다. 오류 타임라인을 눌러 두 모델의 박스를 한 영상과 탑뷰에 겹치고, 추적 ID 변화와 위치 불확실성을 확인한다.
 4. **Scene tools → Evaluation → Driving events**에서 완료한 분석의 보행자·자전거 접근과 횡단, 전방 차량과의 거리 감소 후보를 찾아 검수 프레임으로 이동한다.
 
-**Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며, 휠로 확대한다. 클릭하면 객체를 선택한다. 차량의 밝은 부분은 전면, 붉은 띠는 후면이며, 방향을 확정한 객체를 선택하면 화살표가 표시된다. **Ego history**의 청록색 선은 현재 프레임까지의 최근 3초 경로다. 공식 주석은 일시 정지한 뒤 **Checks → Labels → Show dataset labels**에서 표시한다. 흰색 띠는 공식 HD 지도의 횡단보도 범위를 표시한다. nuScenes는 원본 데이터셋의 `maps/expansion`에 있는 Map Expansion v1.3을 사용한다.
+**Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며, 휠로 확대한다. 클릭하면 객체를 선택한다. 차량의 밝은 부분은 전면, 붉은 띠는 후면이며, 방향을 확정한 객체를 선택하면 화살표가 표시된다. 재생 중에는 데이터셋 지도나 녹화된 자차 경로를 그리지 않는다. 배경 격자는 거리 눈금이다. 공식 주석은 일시 정지한 뒤 **Checks → Labels → Show dataset labels**에서 확인한다.
 
 3D 격자와 자차의 높이는 현재 LiDAR 스캔에서 추정한 가까운 노면을 기준으로 표시한다. 기존 Boreas 녹화의 Applanix 좌표는 열 때 차량 전방이 +X인 좌표로 맞춘다.
 
 **Analysis**의 기본 객체 모델은 모든 녹화에서 **YOLOX-s + CenterPoint**다. 녹화를 바꿔도 직접 고른 모델과 **한국 도로** 설정을 유지한다. 녹화가 선택한 모델의 입력 조건을 충족하면 분석을 실행할 수 있다. 3D 차량은 결과에 들어 있는 클래스와 박스 제원을 사용해 그린다.
 
-**Analysis → Road analysis**를 실행하면 추정 차선과 신호등·표지판을 볼 수 있다. 3D 위치가 확보된 신호등은 점등 상태를, 표지판은 같은 프레임의 카메라 검출 영역을 표시한다. 거리 근거가 없는 검출은 **Camera only**로 표시한다. 표시 항목은 **View → Road layers**에서 고른다.
+**Play**를 누르면 기본 퓨전 모델이 현재 스캔 시각까지 수신된 카메라 중 가장 정면을 향한 영상을 골라 도로를 분석한다. **Scene 3D**의 파란 면은 영상의 도로 마스크와 LiDAR 지면점이 뒷받침하는 영역이다. 밝은 띠는 차선이나 노면 표시 후보이며 횡단보도 여부를 판정하지 않는다. LiDAR로 거리가 확인된 신호등과 표지판은 해당 위치에 표시한다. 표지판 이미지는 검출된 영역을 자른 것이다. 위치를 알 수 없는 후보는 **Camera only**에 집계한다.
 
-**Cones**는 선택한 카메라에서 주황색 라바콘을 찾는다. 콘 반사점이 모이면 그 위치를 쓰고, 반사점이 부족한 경우 카메라에서 본 콘 바닥과 주변 LiDAR 노면을 함께 사용해 위치를 추정한다. 카메라에서만 확인된 콘은 3D 공간에 배치할 근거가 확보될 때까지 **Camera only**에 집계한다. **Checks → Road → Next cone**으로 해당 프레임을 찾을 수 있다. 모델 가중치는 첫 도로 분석 때 별도로 받아 사용한다. [Coneslayer 모델과 라이선스](https://github.com/mkrupczak3/Coneslayer/tree/ce7400b9bebb634227b09f88a53e37a54fac2479)
+**Live inference**는 재생 시점에 새로 계산한다는 뜻이다. 처리 시간은 모델과 장치에 따라 녹화 간격보다 길 수 있다. **Processing frame** 옆에 계산 중인 번호가 표시되고, 결과가 준비되면 영상과 점군, 3D 표시가 함께 넘어간다. **Analysis → Live inference on play**가 꺼져 있거나 오프라인 모델을 선택하면 새 퓨전 결과가 나오지 않는다.
+
+전체 녹화를 대상으로 한 도로 분석은 **Analysis → Road analysis**에서 실행한다. 일시 정지한 뒤 **Checks → Road → Road layers**에서 저장된 결과를 확인한다. 검수에서만 앞뒤 프레임의 검출을 연결하거나 여러 번 읽은 문구를 비교한다.
+
+**Cones**는 선택한 카메라에서 주황색 라바콘을 찾는다. 콘 반사점이 모이면 그 위치를 쓰고, 반사점이 부족한 경우 카메라에서 본 콘 바닥과 주변 LiDAR 노면을 함께 사용해 위치를 추정한다. 카메라에서만 확인된 콘은 3D 공간에 배치할 근거가 확보될 때까지 **Camera only**에 집계한다. **Checks → Road → Next cone**으로 해당 프레임을 찾을 수 있다. 도로 모델은 처음 사용할 때 내려받는다. [Coneslayer 모델과 라이선스](https://github.com/mkrupczak3/Coneslayer/tree/ce7400b9bebb634227b09f88a53e37a54fac2479)
 
 **Play**에서 기본으로 켜진 **Live inference on play**는 현재 LiDAR 스캔과 그 시각까지 들어온 카메라로 다시 추론한다. 현재 결과가 표시된 뒤 다음 프레임을 처리한다. 모델이 느리면 녹화 재생도 느려진다. 타임라인을 건너뛴 뒤 재생하면 옮긴 프레임에서 추적을 다시 시작한다. **Analysis → Saved analysis → Analyze recording**과 **Evaluation**에서는 녹화 단위로 분석한다. 결과는 **Checks**를 열면 **Saved analysis**로 표시된다. **Cold runs**는 평가 시 카메라와 LiDAR를 다시 추론한다.
 

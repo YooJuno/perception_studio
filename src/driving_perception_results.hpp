@@ -214,7 +214,11 @@ struct DrivingPipelineTiming {
   double sensor_ms{}, camera_ms{}, fusion_tracking_ms{}, mask_max_ms{};
 };
 
+struct RoadObservation;
+
 struct DrivingFrameResult {
+  std::shared_ptr<const RoadObservation> road;
+  std::string road_status;
   std::map<std::string, DrivingCameraAlignment> alignment;
   std::optional<DrivingPipelineTiming> timing;
   bool review_alignment{};
@@ -222,7 +226,7 @@ struct DrivingFrameResult {
   std::vector<PedestrianDetection> pedestrians;
   std::size_t lidar_points{}, camera_views{}, camera_cache_hits{}, camera_views_skipped{};
   double processing_ms{}, lidar_ms{};
-  bool lidar_cached{}, pair_cached{}, live_inference{};
+  bool lidar_cached{}, pair_cached{}, current_playback{};
   double previous_scan_ms{};
 };
 
@@ -298,7 +302,7 @@ public:
               const std::filesystem::path& exact_run = {});
   void Start(const DrivingSceneData& scene, bool use_inference_cache = true);
   void StartLive(const DrivingSceneData& scene, const std::filesystem::path& root, DrivingCameraModel model,
-                 std::size_t position);
+                 std::size_t position, bool korean_road);
   void AllowFrame(std::size_t position);
   void Poll();
   void Cancel();
@@ -312,7 +316,7 @@ public:
 
 private:
   void Launch(const std::filesystem::path& root, bool use_inference_cache,
-              std::optional<std::size_t> playback_start = {});
+              std::optional<std::size_t> playback_start = {}, bool korean_road = false);
   void AdvanceCount();
   bool VerifyCompletion(const std::filesystem::path& folder) const;
   std::filesystem::path cache_, inference_cache_, output_, manifest_, playback_permits_;

@@ -15,12 +15,14 @@ int main()
   for (const auto sensor : {PlaybackPanel::Camera, PlaybackPanel::LiDAR, PlaybackPanel::ViewOptions}) {
     tools.Open(PlaybackPanel::Review);
     tools.Open(sensor);
+    if (!tools.AllowReviewLayers(false) || tools.AllowReviewLayers(true))
+      throw std::runtime_error("Review layers must be limited to paused checks.");
     if (!tools.Checking() || tools.Current() != sensor) throw std::runtime_error("Sensor change dropped checks.");
     tools.Close();
     if (!tools.Checking() || tools.Current()) throw std::runtime_error("Closing controls dropped checks.");
     tools.Open(sensor);
     tools.EndChecks();
-    if (tools.Checking() || tools.Current() != sensor) throw std::runtime_error("Ending checks closed the sensor.");
+    if (tools.AllowReviewLayers(false) || tools.Current() != sensor) throw std::runtime_error("Ending checks closed the sensor.");
   }
   tools.Open(PlaybackPanel::Review);
   tools.Close();

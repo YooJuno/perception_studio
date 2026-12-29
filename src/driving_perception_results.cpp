@@ -1,4 +1,5 @@
 #include "driving_perception_results.hpp"
+#include "driving_road_review.hpp"
 #include "track_review.hpp"
 
 #include "perception/runtime_paths.hpp"
@@ -284,7 +285,7 @@ void DrivingPerceptionRun::Start(const DrivingSceneData& scene, bool use_inferen
 }
 
 void DrivingPerceptionRun::StartLive(const DrivingSceneData& scene, const fs::path& root, DrivingCameraModel model,
-                                    std::size_t position)
+                                    std::size_t position, bool korean_road)
 {
   if (Running() || root.empty() || !scene.recording || position >= scene.frames.size())
     throw std::runtime_error("Choose a recording frame before starting live inference.");
@@ -295,10 +296,10 @@ void DrivingPerceptionRun::StartLive(const DrivingSceneData& scene, const fs::pa
   scene_ = scene.scene;
   model_ = model;
   indexes_.assign(scene.frames.begin() + position, scene.frames.end());
-  Launch(root, false, position);
+  Launch(root, false, position, korean_road);
 }
 
-void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache, std::optional<std::size_t> playback_start)
+void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache, std::optional<std::size_t> playback_start, bool korean_road)
 {
   fs::create_directories(root);
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
@@ -315,6 +316,10 @@ void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache
   if (use_inference_cache) command.insert(command.end(), {"--inference-cache", inference_cache_.u8string()});
   fs::path permits;
   if (playback_start) {
+    if (model_ != DrivingCameraModel::LidarOnly) {
+      command.insert(command.end(), {"--road-models", (root.parent_path() / "road-models").u8string()});
+      if (korean_road) command.emplace_back("--korean-road");
+    }
     permits = job / "playback";
     fs::create_directories(permits / std::to_string(*playback_start));
     command.insert(command.end(), {"--playback-permits", permits.u8string(), "--playback-start",
@@ -421,9 +426,18 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
   result.camera_cache_hits = data.value("camera_cache_hits", std::size_t{0});
   result.camera_views_skipped = data.value("camera_views_skipped", std::size_t{0});
   result.lidar_cached = data.value("lidar_cached", false);
-  result.live_inference = data.value("live_inference", false);
-  if (live && (!result.live_inference || result.lidar_cached || result.camera_cache_hits))
+  if (live && (!data.value("live_inference", false) || result.lidar_cached || result.camera_cache_hits ||
+               data.value("pair_cached", false)))
     throw std::runtime_error("Live inference must return freshly computed sensor detections.");
+  if (live) {
+    if (const auto road = data.find("road"); road != data.end()) {
+      try {
+        result.road = std::make_shared<RoadObservation>(DecodeLiveRoad(*road, frame, index));
+      } catch (const std::exception&) {
+        result.road_status = "Road data rejected";
+      }
+    } else result.road_status = data.value("road_status", "");
+  }
   if (result.camera_cache_hits > result.camera_views) throw std::runtime_error("Invalid cached camera count.");
   if (const auto ages = data.find("mask_scan_ages_ns"); ages != data.end()) {
     if (!ages->is_array() || ages->size() > 4) throw std::runtime_error("Invalid mask sweep history.");
@@ -990,7 +1004,12 @@ nlohmann::json ReadDrivingSweepComparison(const fs::path& path, const DrivingSce
 std::optional<DrivingFrameResult> DrivingPerceptionRun::Frame(const SessionFrame& frame, std::size_t index) const
 {
   if (!HasFrame(index)) return {};
-  return ReadResult(output_, scene_, frame, index, !playback_permits_.empty());
+  // A saved check can also come from a run without cache hits. Only frames
+  // requested by the active playback worker belong to the live display.
+  const bool playback = !playback_permits_.empty();
+  auto result = ReadResult(output_, scene_, frame, index, playback);
+  result.current_playback = playback;
+  return result;
 }
 
 std::vector<DrivingPedestrianLabelGap> ReadDrivingPedestrianLabelGaps(const fs::path& run, const DrivingSceneData& scene)

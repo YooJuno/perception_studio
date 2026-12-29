@@ -4,6 +4,7 @@
 
 #include <lidar_viewer/training_job.hpp>
 #include <array>
+#include <nlohmann/json_fwd.hpp>
 #include <optional>
 #include <string_view>
 
@@ -78,6 +79,8 @@ struct RoadObservation {
   std::string channel;
   std::array<int, 2> image_size{};
   std::size_t selected{};
+  // Current scan support, in 25 cm longitudinal strips [forward, right, left].
+  std::vector<std::array<double, 3>> surface, paint_strips;
   std::vector<RoadPaint> paint;
   std::vector<RoadTrace> traces;
   std::optional<RoadPair> pair;
@@ -87,10 +90,13 @@ struct RoadObservation {
   bool available{}, forward{}, show_paint{}, show_signals{}, show_signs{}, show_cones{};
 };
 
+RoadObservation DecodeLiveRoad(const nlohmann::json& data, const SessionFrame& frame, std::size_t index);
+
 class DrivingRoadReview {
 public:
   void Reset();
   void Poll();
+  bool Korean() const { return korean_; }
   void Pick(std::size_t id) { selected_ = id; }
   void UpdateFrame(const DrivingSceneData& scene, std::size_t cursor, std::string_view channel);
   void DrawAnalysis(const DrivingSceneData& scene, const std::filesystem::path& root,

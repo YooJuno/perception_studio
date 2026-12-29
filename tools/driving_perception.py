@@ -643,6 +643,22 @@ def run(args, *, alter_cameras=None):
     lidar_hits = camera_hits = pair_hits = 0
     mask_hits = 0
     mask_inputs = {}
+    road_model = None
+    road_error = ""
+    if live and infer_camera and getattr(args, "road_models", None):
+        if __package__:
+            from .driving_live_road import LiveRoad, forward_camera
+        else:
+            from driving_live_road import LiveRoad, forward_camera
+        try:
+            road_model = LiveRoad(args.road_models, korean=args.korean_road)
+        except Exception as error:
+            # Road models are optional. Keep the object detector usable offline.
+            print(f"Road models unavailable: {error}", flush=True)
+            road_error = "Road models unavailable"
+
+    def infer_road(frame, camera):
+        return road_model.infer(frame, camera, read_calibrated_camera(camera), read_points(frame))
 
     def infer_image(camera):
         try:
@@ -677,13 +693,15 @@ def run(args, *, alter_cameras=None):
     else:
         tracker = SceneTracker(first["timestamp_ns"], pedestrian_tiebreak=use_pedestrian_masks)
     try:
-        with ThreadPoolExecutor(max_workers=args.camera_workers + 1) as pool:
+        with ThreadPoolExecutor(max_workers=args.camera_workers + 1 + int(road_model is not None)) as pool:
             for revision, frame in enumerate(frames, 1):
                 started = perf_counter()
                 prediction = pool.submit(lidar.infer, frame, revision)
                 available = frame["cameras"] if infer_camera else []
                 if alter_cameras is not None:
                     available = alter_cameras(revision + args.playback_start, available)
+                forward = forward_camera(frame, available) if road_model else None
+                road_job = pool.submit(infer_road, frame, forward) if forward is not None else None
                 camera_started = perf_counter()
                 detected = [result for result in pool.map(infer_image, available) if result is not None]
                 camera_ms = (perf_counter() - camera_started) * 1000. if available else 0.
@@ -740,6 +758,16 @@ def run(args, *, alter_cameras=None):
                 image_hits = sum(result.cached for result in detected)
                 lidar_hits += lidar_hit
                 camera_hits += image_hits
+                road = None
+                road_status = road_error
+                if road_model and road_job is None:
+                    road_status = "No current front camera"
+                if road_job:
+                    try:
+                        road = road_job.result()
+                    except Exception as error:
+                        print(f"Road inference failed on {frame['frame']}: {error}", flush=True)
+                        road_status = "Road inference failed"
                 processing_ms = (perf_counter() - started) * 1000.
                 frame_data = dict(type="DrivingPerceptionFrame", schema_version=1, scene=args.scene, frame=frame["frame"],
                                   timestamp_ns=frame["timestamp_ns"], frame_index=frame["index"], objects=objects,
@@ -747,6 +775,10 @@ def run(args, *, alter_cameras=None):
                                   camera_views_skipped=len(available) - len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
                                   processing_ms=processing_ms, live_inference=live)
+                if road is not None:
+                    frame_data["road"] = road
+                elif road_status:
+                    frame_data["road_status"] = road_status
                 if previous:
                     frame_data.update(previous_scan_ns=previous.age_ns, pair_cached=pair_hit, pair_ms=pair["model_ms"])
                     frame_data["lidar_ms"] += pair["model_ms"]
@@ -827,6 +859,8 @@ if __name__ == "__main__":
     parser.add_argument("--camera-model", choices=("yolox_s", "temporal_yolox_s", "rfdetr_causal", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
                                                    "transfusion_yolox_s", "adaptive_mini", "adaptive_vehicle_mini", "offline_mini",
                                                    "two_sweep_mini", "detail_mini"), default="yolox_s")
+    parser.add_argument("--road-models", type=Path, help="Run forward road inference during playback")
+    parser.add_argument("--korean-road", action="store_true")
     parser.add_argument("--rf-detr-weights", type=Path)
     parser.add_argument("--inference-cache", type=Path)
     parser.add_argument("--lidar-threads", type=int, choices=range(1, 9), default=2)

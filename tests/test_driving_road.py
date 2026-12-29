@@ -9,6 +9,7 @@ import cv2
 import numpy as np
 
 from tools import driving_road as road
+from tools.driving_live_road import forward_camera, road_strips
 from tools import driving_road_models as networks
 from tools.driving_road_geometry import ProjectedScan, fuse, lane_traces, project, region_support, road_surface
 
@@ -24,6 +25,32 @@ def setup_camera():
 
 def boxes():
     return [dict(kind="sign", score=.82, bounds=[65., 30., 95., 60.])]
+
+
+class PlaybackRoadTest(unittest.TestCase):
+    def test_only_an_available_forward_camera_is_used(self):
+        frame, camera = setup_camera()
+        other = dict(camera, camera_id="unnamed")
+        other["T_camera_source"] = np.eye(4)
+        self.assertIsNone(forward_camera(frame, [other, dict(camera, timestamp_ns=101),
+                                                 dict(camera, source_timestamp_ns=101)]))
+        self.assertIs(forward_camera(frame, [other, camera]), camera)
+        self.assertIsNone(forward_camera(frame, []))
+
+    def test_road_extent_needs_both_ground_support_and_image_mask(self):
+        frame, camera = setup_camera()
+        cloud = np.array([[x, y, 0.] for x in (8., 8.2, 8.4) for y in (-.15, 0., .15)])
+        scan = project(cloud, frame, camera)
+        empty = np.zeros((90, 160), np.uint8)
+        self.assertEqual(road_strips(scan, (empty, empty)), ([], []))
+        painted = empty.copy()
+        painted[:, 79:81] = 1
+        surface, paint = road_strips(scan, (1 - empty, painted))
+        self.assertTrue(paint and surface)
+        self.assertTrue(all(6.5 < x < 10. and -.9 < right < left < .9 for x, right, left in surface))
+        self.assertTrue(all(-.2 < right < left < .2 for x, right, left in paint))
+        sparse = project(cloud[:2], frame, camera)
+        self.assertEqual(road_strips(sparse, (1 - empty, painted)), ([], []))
 
 
 class RoadNetworkTest(unittest.TestCase):

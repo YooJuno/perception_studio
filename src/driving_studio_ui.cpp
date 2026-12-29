@@ -2,6 +2,7 @@
 #include "driving_scene_controls.hpp"
 
 #include "perception/alpamayo_plan.hpp"
+#include "perception/ego_path.hpp"
 #include "camera_lidar_preview.hpp"
 #include "sensor_fault_ab_ui.hpp"
 #include "driving_calibration_ui.hpp"
@@ -54,7 +55,7 @@ enum class RecordingTool { Library, Training, Benchmark };
 enum class SceneShortcut { PointCloud, Fusion, Mapping, Labels };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
-enum class DataFilter { All, Reference, Pose, Map };
+enum class DataFilter { All, Reference, Pose };
 enum class ModelSetupGoal { Analyze, Compare, Live };
 enum class ComparisonScope { All, Frustum, Vehicle };
 
@@ -243,6 +244,7 @@ struct State {
   std::map<std::string_view, lidar_viewer::DetectorModelInstallation> model_installations;
   bool show_reference{}, reference_checked{}, reveal_road_review{};
   bool live_active{};
+  std::optional<std::size_t> processing_frame;
 };
 
 State state;
@@ -329,6 +331,7 @@ void StopLiveInference()
 {
   state.live.Cancel();
   state.live_active = false;
+  state.processing_frame.reset();
   state.live_result.reset();
 }
 
@@ -356,7 +359,7 @@ void ClearDetectionCase()
 void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancing = false)
 {
   if (cursor != state.cursor) ClearAlpamayo();
-  if (!advancing && cursor != state.cursor) StopLiveInference();
+  if (!advancing && (cursor != state.cursor || state.processing_frame)) StopLiveInference();
   state.cursor = cursor;
   state.result.reset();
   state.comparison_result.reset();
@@ -470,7 +473,6 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.sensors.Reset();
   state.sensors.SetSensors(scene.images != 0, scene.scans != 0);
   state.sensors.UseImuRecording(scene.recording->manifest);
-  state.sensors.SetRoadMap(state.scene->road_map);
   auto next = std::min(position, scene.frames.size() - 1);
   const auto playable = [](const SessionFrame& frame) {
     return HasDrivingScan(frame) || std::any_of(frame.cameras.begin(), frame.cameras.end(), HasDrivingCameraImage);
@@ -637,7 +639,6 @@ bool Matches(const DrivingSceneData& scene)
     case DataFilter::All: return true;
     case DataFilter::Reference: return scene.official_labels > 0;
     case DataFilter::Pose: return scene.ego_poses > 0;
-    case DataFilter::Map: return !scene.road_map.empty();
   }
   return false;
 }
@@ -845,7 +846,7 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   if (ImGui::Button(filters_label.c_str())) ImGui::OpenPopup("##RecordingFilters");
   if (ImGui::BeginPopup("##RecordingFilters")) {
     FilterCombo("##SplitFilter", "All splits", state.split_filter, false);
-    constexpr const char* filters[]{"All capabilities", "Official 3D labels", "Ego poses", "HD map"};
+    constexpr const char* filters[]{"All capabilities", "Official 3D labels", "Ego poses"};
     ImGui::SetNextItemWidth(168.f);
     if (ImGui::BeginCombo("##Capability", filters[static_cast<int>(state.capability)])) {
       for (int i = 0; i < static_cast<int>(std::size(filters)); ++i)
@@ -911,7 +912,6 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
         ImGui::Text("%zu paired · %zu synchronized", scene.paired_frames, scene.synchronized_frames);
       ImGui::Text("%zu reference frames  ·  %zu local annotation frames", scene.official_labels, scene.local_labels);
       if (scene.ego_poses) ImGui::Text("%zu ego poses", scene.ego_poses);
-      if (!scene.road_map.empty()) ImGui::TextUnformatted("HD map available");
       for (const auto& [category, frames] : scene.class_frames) ImGui::Text("%s  ·  %zu labeled frames", category.c_str(), frames);
       ImGui::TextWrapped("%s", scene.recording->manifest.u8string().c_str());
       ImGui::EndTooltip();
@@ -954,8 +954,7 @@ bool CanRunLiveInference(const DrivingSceneData& scene)
 
 bool InspectingSavedAnalysis()
 {
-  return !state.playing && (state.replay.Count() || state.comparison_model) &&
-         state.panels.Checking();
+  return state.panels.AllowReviewLayers(state.playing) && (state.replay.Count() || state.comparison_model);
 }
 
 void EndSceneChecks()
@@ -1000,6 +999,7 @@ void TogglePlayback(bool can_analyze)
   if (state.live_active && !state.live.Running() && !state.live.HasFrame(state.scene->frames.at(state.cursor)))
     StopLiveInference();
   EndSceneChecks();
+  state.sensors.ShowScans();
   state.selected.clear();
   state.playing = true;
   state.next_frame_time = ImGui::GetTime() + (frames > 1 ? PlaybackInterval(state.cursor) : 0.);
@@ -1025,13 +1025,12 @@ void UpdatePlayback(const fs::path& datasets)
     if (!state.live_active) {
       if (state.live.Running() || SettingUpModel()) return;
       if (!ModelInstalled(state.model)) { SetUpModel(state.model, ModelSetupGoal::Live); return; }
-      state.live.StartLive(*state.scene, datasets.parent_path() / "live-perception", state.model, state.cursor);
+      state.live.StartLive(*state.scene, datasets.parent_path() / "live-perception", state.model, state.cursor, state.road.Korean());
       state.live_scene_manifest = state.scene->recording->manifest;
       state.live_scene_id = state.scene->scene;
       state.live_active = true;
       state.error.clear();
     }
-    state.live.AllowFrame(state.cursor);
     if (!state.live.HasFrame(state.scene->frames.at(state.cursor))) {
       if (!state.live.Running()) {
         state.playing = false;
@@ -1051,7 +1050,29 @@ void UpdatePlayback(const fs::path& datasets)
   if (now < state.next_frame_time) return;
   if (!state.sensors.PrepareLidarPlaybackFrame(FrameAt(state.cursor), state.scene->frames.at(state.cursor),
                                                PlaybackInterval(state.cursor))) return;
-  SetPosition(next, {}, true);
+  if (live) {
+    // A tick admits exactly one new sensor frame. Keep the last complete
+    // view intact until this tick's detections are ready to display with it.
+    if (!state.processing_frame) {
+      state.live.AllowFrame(next);
+      state.processing_frame = next;
+      state.sensors.Prefetch(FrameAt(next));
+    }
+    const auto index = state.scene->frames.at(next);
+    if (!state.live.HasFrame(index)) {
+      if (!state.live.Running()) {
+        state.playing = false;
+        state.processing_frame.reset();
+        state.error = state.live.Status();
+      }
+      return;
+    }
+    auto result = state.live.Frame(FrameAt(next), index);
+    if (!result) return;
+    state.processing_frame.reset();
+    SetPosition(next, {}, true);
+    state.live_result = std::move(result);
+  } else SetPosition(next, {}, true);
   if (next + 1 < state.scene->frames.size()) {
     state.next_frame_time = std::max(state.next_frame_time + PlaybackInterval(next), now);
     if (!live) state.sensors.Prefetch(FrameAt(next + 1));
@@ -1387,7 +1408,7 @@ void DrawAnalysisPanel(const fs::path& datasets)
       ImGui::TextDisabled("%zu / %zu frames analyzed", state.replay.Count(), scene.frames.size());
     if (!state.replay.Status().empty()) ImGui::TextWrapped("%s", state.replay.Status().c_str());
   }
-  const auto& shown = state.live_result ? state.live_result : state.result;
+  const auto& shown = state.live_result;
   if (shown && state.sensors.Details()) {
     const auto& frame = *shown;
     ImGui::TextDisabled("%.0f ms  ·  %zu cameras  ·  %zu LiDAR points", frame.processing_ms, frame.camera_views, frame.lidar_points);
@@ -2440,6 +2461,7 @@ void DrawReviewPanel(const fs::path& datasets)
       DrawSceneComparisons(datasets);
       break;
     case CheckTab::Road:
+      state.road.DrawOverlays(state.sensors.Channel());
       if (const auto next = state.road.DrawReview(*state.scene, state.cursor, state.sensors.Channel(), state.sensors.Details())) {
         state.playing = false;
         state.selected.clear();
@@ -2452,7 +2474,6 @@ void DrawReviewPanel(const fs::path& datasets)
 void DrawViewOptions()
 {
   if (state.scene->paired_frames) state.sensors.DrawDetailControls();
-  if (state.scene->paired_frames) state.road.DrawOverlays(state.sensors.Channel());
   if (const auto& profile = state.calibration.Active())
     ImGui::TextWrapped("TF profile · %s", profile->name.c_str());
 }
@@ -2489,7 +2510,7 @@ void SelectPanel(PlaybackPanel next);
 
 bool DrawPerceptionStatus(float header_space = -1.f)
 {
-  const bool checking = state.panels.Checking();
+  const bool checking = state.panels.AllowReviewLayers(state.playing);
   std::string status;
   bool inference = false;
   if (checking && state.selected_incident && !state.checked_result) {
@@ -2501,7 +2522,7 @@ bool DrawPerceptionStatus(float header_space = -1.f)
       status = state.cursor < incident.First() ? "Before" : state.cursor > incident.Last() ? "After" :
                item.kind == DetectionCaseKind::FalsePositive ? "False positive" :
                item.kind == DetectionCaseKind::Missed ? "Missed" : "ID change";
-      status += " · " + item.label + (state.checking_live ? " · Live" : " · Saved");
+      status += " · " + item.label + " · Saved";
     } else status = state.sensor_fault_case ? "Sensor fault comparison" : "Pedestrian comparison";
   } else if (state.replay.Running()) {
     status = "Analyzing " + std::to_string(state.replay.Count()) + " / " + std::to_string(state.scene->frames.size());
@@ -2519,6 +2540,16 @@ bool DrawPerceptionStatus(float header_space = -1.f)
     if (!status.empty()) status += " · ";
     status += text;
   };
+  if (!checking && inference) {
+    if (state.playing && state.processing_frame)
+      status += " · Processing frame " + std::to_string(*state.processing_frame + 1);
+    else {
+      char duration[32];
+      std::snprintf(duration, sizeof(duration), "%.0f ms", state.live_result->processing_ms);
+      append(duration);
+    }
+    if (!state.live_result->road_status.empty()) append(state.live_result->road_status.c_str());
+  }
   if (checking && state.check_tab == CheckTab::Labels &&
       SceneLabelBoxes(*state.base_scene->recording, state.scene->frames.at(state.cursor))) append("3D box editor");
   else if (checking && state.show_reference && state.scene->official_labels)
@@ -2707,7 +2738,7 @@ void DrawPerceptionCanvas(bool sensors_only = false)
   const auto index = scene.frames.at(state.cursor);
   if (state.sensors.IsScene3D() && !state.alpamayo_status.empty())
     ImGui::TextWrapped("%s", state.alpamayo_status.c_str());
-  const bool reviewing = state.panels.Checking();
+  const bool reviewing = state.panels.AllowReviewLayers(state.playing);
   const bool comparing_sweeps = reviewing && state.sweep_baseline.has_value();
   const bool checked = reviewing && (state.selected_incident.has_value() || comparing_sweeps);
   if (!checked && state.live_active && !state.live_result && state.live.HasFrame(index))
@@ -2724,10 +2755,10 @@ void DrawPerceptionCanvas(bool sensors_only = false)
     state.reference_checked = true;
     state.reference = ReadSceneReference(FrameAt(state.cursor));
   }
-  const bool road_review = !checked && !state.playing &&
-    (saved || state.panels.Checking() || state.panels.Current() == PlaybackPanel::Analysis ||
-     state.panels.Current() == PlaybackPanel::ViewOptions);
+  const bool road_review = reviewing && !checked && state.check_tab == CheckTab::Road;
   if (road_review) state.road.UpdateFrame(scene, state.cursor, state.sensors.Channel());
+  const auto* road = road_review ? state.road.Layer() :
+                     !reviewing && prediction && prediction->current_playback ? prediction->road.get() : nullptr;
   std::vector<ReviewBox> case_reference;
   const auto* reference = use_reference && state.reference ? &*state.reference : nullptr;
   if (reference && checked && !state.show_reference) {
@@ -2774,14 +2805,14 @@ void DrawPerceptionCanvas(bool sensors_only = false)
       picked_scan = state.mapping->DrawSceneResult(ImGui::GetFontSize() / 13.f);
     }
   };
-  state.sensors.Draw(*scene.recording, index, prediction,
+  state.sensors.Draw(FrameAt(state.cursor), index, prediction,
                      state.selected, reference,
                      comparing_sweeps ? &*state.sweep_baseline :
                        saved && state.comparison_result ? &*state.comparison_result : nullptr,
-                     road_review ? state.road.Layer() : nullptr,
+                     road,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
                      state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only,
-                     !sensors_only && scene.scans >= 2 ? &map : nullptr);
+                     !state.playing && !sensors_only && scene.scans >= 2 ? &map : nullptr);
   if (picked_scan && *picked_scan > 0 && *picked_scan <= state.mapping_positions.size()) {
     state.playing = false;
     SetPosition(state.mapping_positions[*picked_scan - 1]);
@@ -2879,7 +2910,10 @@ void SelectPanel(PlaybackPanel next)
   state.panels.Open(next);
   const auto& frame = FrameAt(state.cursor);
   if (next == PlaybackPanel::Camera) sensors.OpenCameraTools(frame);
-  if (next == PlaybackPanel::Map) sensors.OpenMapTools(frame);
+  if (next == PlaybackPanel::Map) {
+    state.playing = false;
+    sensors.OpenMapTools(frame);
+  }
   if (next == PlaybackPanel::LiDAR) sensors.OpenLidarTools(frame);
   if (next == PlaybackPanel::Review || next == PlaybackPanel::Analysis) sensors.ShowScans();
   if (next == PlaybackPanel::Review) {
@@ -2937,7 +2971,7 @@ void DrawSceneRail()
     if (state.scene->paired_frames) {
       const float bottom = ImGui::GetContentRegionAvail().y - height - 2.f;
       if (bottom > 0.f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + bottom);
-      tab(PlaybackPanel::ViewOptions, "View", "Sensor details and road overlays");
+      tab(PlaybackPanel::ViewOptions, "View", "Sensor details");
     }
   }
   ImGui::EndChild();
@@ -4299,7 +4333,6 @@ void ReleaseDrivingStudio()
   state.road.Reset();
   state.sensors.Reset();
   state.calibration_preview.Reset();
-  state.sensors.SetRoadMap({});
   state.playing = false;
   state.picker.Cancel();
   state.replay.Cancel();

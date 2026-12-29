@@ -15,7 +15,6 @@
 #include <imgui.h>
 #include <lidar_viewer/config.hpp>
 #include <algorithm>
-#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <limits>
@@ -192,17 +191,6 @@ std::array<double, 3> PositionContour(const std::array<double, 3>& covariance)
   constexpr double Gaussian95 = 5.991464547;
   return {std::sqrt(Gaussian95 * (average + half_gap)), std::sqrt(Gaussian95 * std::max(0., average - half_gap)),
           .5 * std::atan2(2. * xy, xx - yy)};
-}
-
-ImU32 RoadColor(RoadLayer layer)
-{
-  switch (layer) {
-    case RoadLayer::LaneDivider: return IM_COL32(140, 174, 198, 150);
-    case RoadLayer::RoadDivider: return IM_COL32(246, 209, 116, 200);
-    case RoadLayer::Crossing: return IM_COL32(82, 210, 187, 210);
-    case RoadLayer::DrivableBoundary: return IM_COL32(108, 144, 236, 190);
-  }
-  return IM_COL32_WHITE;
 }
 }
 
@@ -446,18 +434,6 @@ void DrivingSensorView::Poll()
     lidar_setup_.reset();
     lidar_detector_->Start(lidar_viewer::ProjectResourcePath("python"), lidar_options_.model, lidar_options_.cpu_threads);
   }
-  if (map_load_.valid() && map_load_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
-    try {
-      auto map = map_load_.get();
-      if (loading_map_ == map_file_) road_map_ = std::move(map);
-    } catch (const std::exception& error) {
-      if (loading_map_ == map_file_) map_error_ = error.what();
-    }
-  }
-  if ((show_road_map_ || IsScene3D()) && !map_file_.empty() && !road_map_ && map_error_.empty() && !map_load_.valid()) {
-    loading_map_ = map_file_;
-    map_load_ = std::async(std::launch::async, [file = loading_map_] { return ReadDrivingRoadMap(file); });
-  }
   if (!request_) return;
   auto result = loader_->Poll(*request_);
   if (!result) return;
@@ -480,14 +456,6 @@ void DrivingSensorView::Poll()
     auto& target = result->gallery.empty() ? texture_ : gallery_texture_;
     target = renderer_->UploadImage({rgb.datastart, rgb.dataend}, rgb.cols, rgb.rows);
   } catch (const std::exception& error) { error_ = error.what(); }
-}
-
-void DrivingSensorView::SetRoadMap(const std::filesystem::path& file)
-{
-  if (file == map_file_) return;
-  map_file_ = file;
-  road_map_.reset();
-  map_error_.clear();
 }
 
 std::optional<DrivingAlignmentLandmark> DrivingSensorView::DrawCalibrationPreview(const SessionFrame& frame,
@@ -1416,28 +1384,6 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, co
   if (area.x > label_width + 18.f)
     draw->AddText({high.x - label_width - 9.f, low.y + 8.f}, tick_text, grid_label.c_str());
   draw->PushClipRect(grid_low, grid_high, true);
-  if (show_road_map_ && road_map_ && frame.world_from_ego) {
-    const auto& pose = *frame.world_from_ego;
-    const double x = pose[3], y = pose[7], forward = std::hypot(pose[0], pose[4]);
-    if (forward > 1.e-8 && std::abs(x) <= 1.e6 && std::abs(y) <= 1.e6) {
-      const double fx = pose[0] / forward, fy = pose[4] / forward;
-      const double extent = std::sqrt(2.) * range_ + .5 * DrivingRoadMap::CellMeters;
-      const auto cell = [](double q) { return static_cast<int>(std::floor(q / DrivingRoadMap::CellMeters)); };
-      const auto place = [&](const std::array<double, 2>& point) {
-        const double dx = point[0] - x, dy = point[1] - y;
-        return screen(fx * dx + fy * dy, fx * dy - fy * dx);
-      };
-      for (int bx = cell(x - extent); bx <= cell(x + extent); ++bx) {
-        for (int by = cell(y - extent); by <= cell(y + extent); ++by) {
-          const auto found = road_map_->cells.find({bx, by});
-          if (found == road_map_->cells.end()) continue;
-          for (const auto& edge : found->second)
-            draw->AddLine(place(edge.from), place(edge.to),
-                          edge.crossing_stripe ? IM_COL32(196, 223, 231, 188) : RoadColor(edge.layer), 1.2f);
-        }
-      }
-    }
-  }
   const bool editing_crop = cloud_view_.DrawTop(*draw, center, grid_low, grid_high, factor, points_);
   if (road && road->channel == shown_channel_ && !mount_only_ && follow_id_.empty()) {
     if (road->show_cones) for (const auto& cone : road->cones) {
@@ -2120,16 +2066,7 @@ void DrivingSensorView::DrawLidarToolSidebar(const SessionFrame& frame, std::siz
       const bool was_rgb = cloud_view_.UsesCameraRgb();
       cloud_view_.DrawViewControls(has_camera_, Loading());
       if (!was_rgb && cloud_view_.UsesCameraRgb()) Select(frame);
-      if (!cloud_view_.Is3D()) {
-        ImGui::Checkbox("Points", &points_);
-        if (!cloud_view_.IsPanoramic() && !map_file_.empty()) {
-          SameLineIfFits("HD map");
-          ImGui::Checkbox("HD map", &show_road_map_);
-          ImGui::SetItemTooltip("Draw lane edges, road dividers, crossings and drivable boundaries from the official map.");
-          if (show_road_map_ && (!map_error_.empty() || !road_map_ || !frame.world_from_ego))
-            ImGui::TextWrapped("%s", !map_error_.empty() ? map_error_.c_str() : !road_map_ ? "Loading HD map…" : "No ego pose for map alignment");
-        }
-      }
+      if (!cloud_view_.Is3D()) ImGui::Checkbox("Points", &points_);
     }
     const bool roi_open = ImGui::CollapsingHeader("ROI");
     if (roi_tools_open_ && !roi_open) cloud_view_.EndPointerTools();
@@ -2324,13 +2261,12 @@ void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
   pedestrian_proposal_ = box;
 }
 
-void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
+void DrivingSensorView::Draw(const SessionFrame& frame, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                               const RoadObservation* road, const SessionFrame* previous,
                               const AlpamayoPlan* plan, bool sensors_only,
                               const SceneMapPanels* mapping)
 {
-  const auto& frame = session.frames.at(index);
   if (frame.capture) imu_.UseFrame(capture_imu_);
   else imu_.UpdateRecording(frame);
   previous_frame_ = previous;
@@ -2430,12 +2366,9 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
   const auto scene_pane = [&](float height) {
     if (ImGui::BeginChild("##SceneObjects3D", {0.f, height}, ImGuiChildFlags_Borders)) {
       pane_control(SceneLayout, "Scene 3D");
-      const char* map_status = map_file_.empty() ? "" : !map_error_.empty() ? "HD map unavailable" :
-                               !road_map_ ? "Loading HD map…" : "";
       const bool same_image = texture_.handle && road && road->channel == shown_channel_ && frame.scene == scene_ && frame.token == token_ &&
                               camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
-      scene_view_.Draw(session, index, prediction, selected, reference, comparison,
-                       road_map_ ? &*road_map_ : nullptr, map_status, road, same_image ? &texture_ : nullptr, ground,
+      scene_view_.Draw(frame, prediction, selected, reference, comparison, road, same_image ? &texture_ : nullptr, ground,
                        plan, detection_focus_ ? &*detection_focus_ : nullptr);
     }
     ImGui::EndChild();

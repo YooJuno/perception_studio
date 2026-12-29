@@ -125,45 +125,6 @@ std::string SceneSplit(const SessionFrame& frame, const Json& receipt, const Jso
   return "Unspecified";
 }
 
-fs::path FindRoadMap(const PreparedSession& session, const SessionFrame& frame, const Json& receipt)
-{
-  if (frame.dataset == "argoverse2") {
-    const auto base = session.manifest.parent_path();
-    const auto local = base / "map";
-    const auto raw = base.parent_path().parent_path() / "raw" / frame.scene / "map";
-    for (const auto& folder : {local, raw}) {
-      if (folder == raw && !HasType(receipt, "Argoverse2Import")) continue;
-      std::error_code error;
-      for (const auto& asset : fs::directory_iterator(folder, fs::directory_options::skip_permission_denied, error)) {
-        const auto path = asset.path();
-        if (path.extension() == ".json" && path.filename().u8string().find("log_map_archive_" + frame.scene + "_") == 0 &&
-            IsFile(path)) return path;
-      }
-    }
-  }
-  if (frame.dataset == "nuscenes" && HasType(receipt, "NuScenesImport") && receipt.contains("source")) {
-    const auto& source = receipt.at("source");
-    const auto dataset = fs::u8path(Text(source, "dataset"));
-    const auto release = Text(source, "release");
-    if (!dataset.empty() && (release == "v1.0-mini" || release == "v1.0-trainval" || release == "v1.0-test")) {
-      const auto scenes = ReadMetadata(dataset / release / "scene.json", 4 * 1024 * 1024);
-      const auto scene = std::find_if(scenes.begin(), scenes.end(), [&](const auto& row) { return Text(row, "name") == frame.scene; });
-      if (scene == scenes.end()) return {};
-      const auto log_id = Text(*scene, "log_token");
-      if (log_id.empty()) return {};
-      const auto logs = ReadMetadata(dataset / release / "log.json", 4 * 1024 * 1024);
-      const auto log = std::find_if(logs.begin(), logs.end(), [&](const auto& row) { return Text(row, "token") == log_id; });
-      if (log == logs.end()) return {};
-      const auto location = Text(*log, "location");
-      if (location != "boston-seaport" && location != "singapore-onenorth" &&
-          location != "singapore-hollandvillage" && location != "singapore-queenstown") return {};
-      const auto map = dataset / "maps" / "expansion" / (location + ".json");
-      if (IsFile(map)) return map;
-    }
-  }
-  return {};
-}
-
 void CollectManifests(const fs::path& datasets, std::set<fs::path>& manifests)
 {
   const auto add = [&](const fs::path& directory) {
@@ -248,7 +209,6 @@ std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const Prepar
       scene.dataset = DatasetTitle(frame);
       scene.scene = frame.scene;
       scene.split = SceneSplit(frame, receipt, source);
-      scene.road_map = FindRoadMap(*session, frame, receipt);
       results.push_back(std::move(scene));
       assets.emplace_back();
     }
