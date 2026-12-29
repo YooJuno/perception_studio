@@ -45,6 +45,7 @@ namespace perception {
 namespace {
 namespace fs = std::filesystem;
 enum class Tab { Recordings, Scene };
+enum class SceneShortcut { PointCloud, Live, Mapping };
 enum class PlaybackPanel { Analysis, Review, ViewOptions, Map, Calibration, Evaluation };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class SensorFilter { All, CameraLidar, LidarOnly, CameraOnly };
@@ -164,8 +165,10 @@ struct State {
   DrivingSensorView live_sensors;
   DrivingLiveLidar lidar_input;
   bool live_canvas_open{}, open_live_without_recording{};
+  std::optional<SceneShortcut> scene_shortcut;
   std::optional<std::tuple<fs::path, std::string, std::string>> calibration_preview_key;
   lidar_viewer::FileDialog picker;
+  std::future<PreparedSession> opening_recording;
   std::unique_ptr<lidar_viewer::DetectorSetup> model_setup;
   std::optional<ModelSetupGoal> model_setup_goal;
   lidar_viewer::TrainingJob acquisition;
@@ -550,16 +553,18 @@ void HandleOpen(const fs::path& datasets, const std::shared_ptr<const PreparedSe
   if (const auto picked = state.picker.Poll()) {
     if (!picked->error.empty()) throw std::runtime_error(picked->error);
     if (!picked->path.empty()) {
-      const auto manifest = picked->path.extension() == ".jsonl" || fs::is_regular_file(picked->path / "frames.jsonl")
-        ? picked->path : PrepareLocalDrivingScans(datasets, picked->path);
-      const auto local = std::make_shared<PreparedSession>(ReadPreparedSession(manifest));
-      const auto scenes = IndexDrivingRecording(local);
-      const auto playable = std::find_if(scenes.begin(), scenes.end(), [](const auto& scene) { return scene.Playable(); });
-      if (playable == scenes.end()) throw std::runtime_error("No local images or scans from this recording are available.");
-      RegisterDrivingRecording(datasets, local->manifest);
-      Refresh(datasets, active);
-      UseScene(*playable, datasets);
+      state.error.clear();
+      state.opening_recording = std::async(std::launch::async, OpenLocalDrivingRecording, datasets, picked->path);
     }
+  }
+  if (state.opening_recording.valid() && state.opening_recording.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
+    const auto local = std::make_shared<PreparedSession>(state.opening_recording.get());
+    const auto scenes = IndexDrivingRecording(local);
+    const auto playable = std::find_if(scenes.begin(), scenes.end(), [](const auto& scene) { return scene.Playable(); });
+    if (playable == scenes.end()) throw std::runtime_error("No local images or scans from this recording are available.");
+    RegisterDrivingRecording(datasets, local->manifest);
+    Refresh(datasets, active);
+    UseScene(*playable, datasets);
   }
   if (!std::exchange(state.open, false)) return;
   state.error.clear();
@@ -645,10 +650,12 @@ void DrawRecordingSize(const DrivingSceneData& scene)
 
 void DrawAddRecording(const fs::path& datasets)
 {
+  ImGui::BeginDisabled(state.opening_recording.valid());
   if (ImGui::Button("Add recording")) ImGui::OpenPopup("##AddRecording");
+  ImGui::EndDisabled();
   if (ImGui::BeginPopup("##AddRecording")) {
     if (ImGui::MenuItem("Open recording or scan…")) state.picker.OpenFile(datasets);
-    ImGui::SetItemTooltip("Add a frames.jsonl recording or a PCD, NPY, or XYZI BIN scan.");
+    ImGui::SetItemTooltip("Add a frames.jsonl recording, a PCD, NPY, or XYZI BIN scan, or a LiDAR PCAP capture.");
     if (ImGui::MenuItem("Add point cloud folder…")) state.picker.OpenDirectory(datasets);
     ImGui::Separator();
     if (ImGui::MenuItem("Analyze video file…")) {
@@ -694,6 +701,7 @@ void DrawPublicDatasets(const fs::path& datasets)
 
 void DrawRecordingDownload()
 {
+  if (state.opening_recording.valid()) ImGui::TextDisabled("Opening recording…");
   if (state.acquisition.Running()) {
     const auto progress = LastLine(state.acquisition.LogTail(500));
     ImGui::TextWrapped("%s", progress.empty() ? "Preparing public data…" : progress.c_str());
@@ -1530,6 +1538,7 @@ void OpenSceneTool(PlaybackPanel tool)
   state.playing = false;
   StopLiveInference();
   ClearDetectionCase();
+  state.sensors.CloseSensorTools();
   state.playback_panel = tool;
 }
 
@@ -3516,6 +3525,24 @@ void OpenDrivingLibrary()
   state.open_tab = Tab::Recordings;
 }
 
+void OpenDrivingPointCloudTools()
+{
+  OpenDrivingStudio(!state.scene);
+  state.scene_shortcut = SceneShortcut::PointCloud;
+}
+
+void OpenDrivingLiveTools()
+{
+  OpenDrivingStudio();
+  state.scene_shortcut = SceneShortcut::Live;
+}
+
+void OpenDrivingMapping()
+{
+  OpenDrivingStudio(!state.scene);
+  state.scene_shortcut = SceneShortcut::Mapping;
+}
+
 void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const PreparedSession>& active, std::size_t active_frame)
 {
   if (state.recent_file.empty() && !datasets.empty()) state.recent_file = datasets.parent_path() / "driving-recent.json";
@@ -3559,6 +3586,25 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     PollEventSearch();
     PollAcquisition(datasets, active);
     HandleOpen(datasets, active, active_frame);
+    if (const auto shortcut = std::exchange(state.scene_shortcut, {})) {
+      state.video_review = false;
+      state.open_tab = Tab::Scene;
+      if (*shortcut == SceneShortcut::Live) {
+        if (ActiveSceneToolLabel()) state.playback_panel.reset();
+        state.open_live_without_recording = !state.scene;
+        if (state.lidar_input.Connected() || !state.scene) state.live_sensors.OpenLiveTools();
+        else state.sensors.OpenLiveTools();
+      } else if (state.lidar_input.Connected()) {
+        if (*shortcut == SceneShortcut::PointCloud) state.live_sensors.OpenLidarTools();
+        else state.error = "Disconnect live LiDAR to map a recording.";
+      } else if (state.scene && state.scene->scans >= (*shortcut == SceneShortcut::Mapping ? 2u : 1u)) {
+        if (*shortcut == SceneShortcut::Mapping) OpenSceneTool(PlaybackPanel::Map);
+        else {
+          if (ActiveSceneToolLabel()) state.playback_panel.reset();
+          state.sensors.OpenLidarTools(&FrameAt(state.cursor));
+        }
+      } else state.open_tab = Tab::Recordings;
+    }
     if (state.scan.valid() && state.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       state.catalog = state.scan.get();
       state.catalog_ready = true;

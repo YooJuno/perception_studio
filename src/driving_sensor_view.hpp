@@ -28,6 +28,9 @@ public:
   void SetRoadMap(const std::filesystem::path& file);
   void UseImuRecording(const std::filesystem::path& manifest) { imu_.UseRecording(manifest); }
   void BeginLive();
+  void OpenLidarTools(const SessionFrame* frame = nullptr);
+  void OpenLiveTools();
+  void CloseSensorTools();
   void DrawLive(DrivingLiveLidar& live, const std::filesystem::path& export_root);
   void FocusReference(std::string_view id = {});
   void FocusDetectionCase(DetectionCaseFocus focus);

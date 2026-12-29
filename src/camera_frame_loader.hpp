@@ -17,6 +17,7 @@ enum class CameraPointOverlay { CaptureAligned, MountOnly };
 struct CameraFrameExtras {
   std::vector<SessionCamera> cameras;
   bool gallery{}, color_scan{};
+  std::optional<SessionFrame> capture;
 };
 
 struct CameraThumbnail {

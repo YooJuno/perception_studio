@@ -34,7 +34,8 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 | Perception Studio 화면 | 기능 |
 | --- | --- |
-| **Tools → Point cloud viewer** | BIN·NPY·PCD·PCAP와 녹화 폴더, 3D·2D·파노라마, 센서 정렬·IMU 레벨링, 지면 분리, 클러스터링, 모델 검출과 추적, ROI 편집과 내보내기 |
+| **Scene → 왼쪽 LiDAR** | BIN·NPY·PCD·PCAP 재생, 3D·2D·파노라마, 점 검사·IMU 레벨링, 지면 분리, 클러스터링, 모델 검출과 추적, ROI 편집과 내보내기 |
+| **Tools → Maps & odometry → ROS 2 bag and alignment** | 원본 ROS 2 bag과 수동 스캔 정합을 다루는 편집기 |
 | **Scene → Scene tools → Mapping** | ICP·GICP·NDT·KISS-ICP·LOAM·Continuous-time ICP, RKO-LIO·ESKF-LIO·Elevator-LIO, Kinematic-ICP, 지도와 궤적, 2D 점유 내보내기, Local driving 리플레이 |
 | **Tools → LiDAR samples** | SemanticKITTI·KITTI Object·nuScenes 원본 구조, 포인트 및 3D 박스 라벨 검수, 샘플 편집 |
 | **Tools → Train LiDAR detector** | 리뷰한 점군 데이터셋이나 원본 학습 자료로 LitePT·CenterPoint 학습 |
@@ -49,7 +50,7 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 
 #### 카메라 영상으로 3D 점군 색칠하기
 
-보정된 카메라와 LiDAR가 함께 있는 녹화를 열고 **Tools → Point cloud viewer → View → Color by → Camera RGB**를 선택한다. **All cameras**는 여러 영상에 잡힌 점을 광축에 가장 가까운 카메라의 색으로 표시한다. 카메라 이름을 선택하면 해당 영상에 대응하는 점만 색칠한다. 회색은 영상과 연결되지 않은 점이다. **Matched points only**로 회색 점을 숨길 수 있다.
+보정된 카메라와 LiDAR가 함께 있는 녹화를 열고 **Scene → 왼쪽 LiDAR → View → Display → Color by → Camera RGB**를 선택한다. 여러 영상에 잡힌 점은 광축에 가장 가까운 카메라의 색으로 표시한다. **Matched only**로 영상과 연결되지 않은 회색 점을 숨길 수 있다.
 
 프레임별 보정 행렬과 영상 해상도를 사용한다. 같은 픽셀에는 카메라에서 가장 가까운 점만 연결하므로 보이지 않는 면이나 빈 공간을 채우지 않는다. 점이 드문 경계에서는 가림을 완전히 구분할 수 없다. 원본 좌표, 반사 강도, 라벨과 검출 결과는 그대로 유지된다.
 
@@ -58,6 +59,8 @@ Perception Studio는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰�
 앱을 실행하면 **Scene**이 열린다. 라이브러리에 최근 녹화가 있으면 마지막 프레임을 표시한다. 첫 실행에서는 설치된 녹화 중 카메라와 LiDAR가 함께 있는 연속 장면을 우선 열고, 사용자가 재생을 누를 때까지 정지 상태로 둔다. **Add recording**에서 `frames.jsonl`, PCD·NPY·XYZI BIN 파일 또는 점군 폴더를 추가하고, **Public datasets**에서 공개 녹화를 받는다. **Sensors** 필터로 카메라+LiDAR, LiDAR 단독, 카메라 단독을 고른다. 분할, 공식 3D 주석, 자차 자세, HD 지도와 객체 클래스는 **Filters**에서 고른다. **Duration**은 첫 스캔과 마지막 스캔의 시각 차이이며, **Local size**는 녹화에 연결된 로컬 카메라·LiDAR 파일의 중복을 뺀 합계다. 녹화 행에 마우스를 올리면 프레임 수, 데이터 분할, 동기화 수, 자차 자세와 HD 지도 정보를 확인할 수 있다.
 
 **Public datasets → KAIST K-Radar → 한 프레임 예제**는 전방 카메라 두 대와 OS2-64 점군의 정적 예제를 연다. 촬영 프레임 사이를 이동하거나 추적을 비교하려면 카메라·LiDAR·타임스탬프가 들어 있는 별도 시퀀스가 필요하다. [KAIST 시퀀스 배포 안내](https://github.com/kaist-avelab/K-Radar/blob/main/docs/dataset.md#preparing-the-dataset)
+
+**Recordings → Add recording → Open recording or scan**에서 LiDAR PCAP을 선택하면 녹화 목록에 등록되고 같은 Scene에서 재생된다. 앱은 원본 캡처를 참조하고 스캔 인덱스를 사용해 선택한 프레임을 읽는다. Ouster 캡처에는 녹화와 일치하는 보정 JSON이 필요하다.
 
 라이브러리에서 클릭하면 **Scene**이 열린다. 카메라와 LiDAR가 있는 녹화는 기본적으로 두 센서를 함께 표시한다. 가운데 경계를 드래그해 너비를 조정하고, 더블클릭해 기본 너비로 되돌린다. 창이 좁으면 영상 아래에 점군이 배치된다. LiDAR 단독은 전체 3D 점군으로, 카메라 단독은 영상으로 표시한다. 두 센서가 있는 녹화에서는 **Scene 3D**에서도 객체 장면 옆에 같은 프레임의 카메라와 점군을 볼 수 있다. 하단에서 재생, 프레임 이동, 배속을 조작한다. 연속 재생 중에는 다음 카메라 영상과 LiDAR 스캔을 미리 준비한다.
 
@@ -353,7 +356,7 @@ python3 -m venv .venv-nuscenes-eval
 | --- | --- |
 | IILABS MID-360, Elevator-VIGS Office1·Office2 | **Public datasets → Point cloud examples**. LiDAR 점군과 IMU를 함께 준비한 뒤 **Mapping**에서 오도메트리를 선택 |
 | nuScenes Mini | **Vision → Tools → Driving examples → Download nuScenes Mini…** |
-| CenterPoint tiny 등 LiDAR 검출 모델 | **Tools → Point cloud viewer → Objects → Method → Install**. 지원 플랫폼에서는 전용 CPU 런타임도 함께 준비 |
+| CenterPoint tiny 등 LiDAR 검출 모델 | **Scene → 왼쪽 LiDAR → Objects**에서 모델을 고르고 **Model detection**을 켠다. 설치가 필요한 모델에는 **Install model**이 표시된다. |
 
 데이터셋과 공개 가중치는 앱이 원본 제공처에서 새 PC로 내려받는다. 직접 만든 지도·라벨·체크포인트를 이어 쓰려면 앱에서 내보낸 결과나 해당 작업 폴더를 별도로 옮긴다. AWML ShortRange 2.0 원본 서버는 이전 확인에서 주소 조회가 실패했다. 동일 모델이 필요한 경우 기존 파일을 보관하고, 첫 검출 확인에는 CenterPoint tiny를 사용한다.
 

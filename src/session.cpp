@@ -3,10 +3,12 @@
 #include <Eigen/LU>
 #include <nlohmann/json.hpp>
 #include "session_labels.hpp"
+#include "lidar_capture_index.hpp"
 
 #include <algorithm>
 #include <cmath>
 #include <fstream>
+#include <map>
 #include <set>
 #include <stdexcept>
 
@@ -237,6 +239,7 @@ PreparedSession ReadPreparedSession(const std::filesystem::path& source)
   if (!file) throw std::runtime_error("Cannot open session manifest: " + manifest.u8string());
 
   PreparedSession session{manifest, {}};
+  std::map<std::filesystem::path, std::shared_ptr<LidarCaptureIndex>> captures;
   std::set<std::pair<std::string, std::string>> seen;
   std::size_t line_number = 0;
   std::string line;
@@ -244,7 +247,16 @@ PreparedSession ReadPreparedSession(const std::filesystem::path& source)
     ++line_number;
     if (line.find_first_not_of(" \r\t") == std::string::npos) continue;
     try {
-      auto frame = ReadFrame(Json::parse(line), manifest.parent_path());
+      const auto row = Json::parse(line);
+      auto frame = ReadFrame(row, manifest.parent_path());
+      if (const auto scan = row.find("lidar_capture_index"); scan != row.end()) {
+        if (!scan->is_number_unsigned() || frame.scan.extension() != ".pcap")
+          throw std::runtime_error("A capture frame requires a PCAP file and a scan index");
+        auto& capture = captures[frame.scan];
+        if (!capture) capture = std::make_shared<LidarCaptureIndex>();
+        frame.capture = capture;
+        frame.capture_index = scan->get<std::size_t>();
+      }
       if (!seen.emplace(frame.scene, frame.token).second) {
         throw std::runtime_error("Repeated scene and frame ID");
       }

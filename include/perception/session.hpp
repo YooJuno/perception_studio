@@ -5,12 +5,14 @@
 #include <array>
 #include <cstdint>
 #include <filesystem>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
 
 namespace perception {
+struct LidarCaptureIndex;
 enum class MetadataState { Missing, Invalid, Available };
 
 struct SessionCameraGeometry {
@@ -46,6 +48,8 @@ struct SessionFrame {
   std::optional<std::array<double, 16>> world_from_lidar;
   std::optional<std::array<double, 16>> world_from_ego;
   std::optional<std::array<double, 16>> detector_from_lidar;
+  std::shared_ptr<LidarCaptureIndex> capture;
+  std::size_t capture_index{};
 };
 
 struct PreparedSession {

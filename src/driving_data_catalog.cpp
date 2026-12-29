@@ -1,6 +1,7 @@
 #include "driving_data_catalog.hpp"
 
 #include "perception/runtime_paths.hpp"
+#include "lidar_capture_index.hpp"
 #include "session_labels.hpp"
 
 #include <lidar_viewer/data_io.hpp>
@@ -334,26 +335,30 @@ DrivingDataCatalog ReadDrivingDataCatalog(const fs::path& datasets, std::shared_
   return catalog;
 }
 
-fs::path PrepareLocalDrivingScans(const fs::path& datasets, const fs::path& input)
+PreparedSession OpenLocalDrivingRecording(const fs::path& datasets, const fs::path& input)
 {
   if (datasets.empty()) throw std::runtime_error("The datasets folder is unavailable.");
   const auto source = fs::canonical(input);
+  if (source.extension() == ".jsonl" || IsFile(source / "frames.jsonl")) return ReadPreparedSession(source);
   const auto allowed = [](const fs::path& path) {
     const auto extension = path.extension().u8string();
-    return extension == ".pcd" || extension == ".npy" || extension == ".bin";
+    return extension == ".pcd" || extension == ".npy" || extension == ".bin" || extension == ".pcap";
   };
   if (fs::is_regular_file(source) && !allowed(source))
-    throw std::runtime_error("Choose a frames.jsonl recording, a PCD, NPY, or XYZI BIN scan.");
-  const auto frames = ResolveInputFrames(source);
+    throw std::runtime_error("Choose a frames.jsonl recording, a PCD, NPY, or XYZI BIN scan, or a LiDAR PCAP capture.");
+  auto frames = ResolveInputFrames(source);
   std::string contents;
-  std::size_t index = 0;
-  for (const auto& frame : frames) {
-    if (frame.format != InputFormat::Pcd && frame.format != InputFormat::Numpy && frame.format != InputFormat::KittiXyzi)
-      throw std::runtime_error("Add PCD, NPY, or XYZI BIN scans here. Open packet captures or ROS bags with the full point cloud viewer.");
+  for (std::size_t index = 0; index < frames.size(); ++index) {
+    const auto& frame = frames[index];
+    const bool capture = frame.format == InputFormat::LidarPcap;
+    if (!capture && frame.format != InputFormat::Pcd && frame.format != InputFormat::Numpy && frame.format != InputFormat::KittiXyzi)
+      throw std::runtime_error("Choose PCD, NPY, XYZI BIN or a LiDAR PCAP. Use the ROS 2 bag and alignment tool for other native inputs.");
     Json row{{"dataset", "local-lidar"}, {"scene", source.filename().u8string()},
-             {"frame", std::to_string(++index)}, {"lidar", fs::absolute(frame.path).u8string()}, {"cameras", Json::array()}};
-    if (frame.scan_timestamp_ns && *frame.scan_timestamp_ns > 0) {
-      row["timestamp_ns"] = *frame.scan_timestamp_ns;
+             {"frame", std::to_string(index + 1)}, {"lidar", fs::absolute(frame.path).u8string()}, {"cameras", Json::array()}};
+    if (capture) row["lidar_capture_index"] = index;
+    const auto timestamp = capture ? frame.bag_timestamp_ns : frame.scan_timestamp_ns.value_or(0);
+    if (timestamp > 0) {
+      row["timestamp_ns"] = timestamp;
       row["timestamp_domain"] = "lidar_capture";
     }
     contents += row.dump() + '\n';
@@ -363,7 +368,10 @@ fs::path PrepareLocalDrivingScans(const fs::path& datasets, const fs::path& inpu
   fs::create_directories(directory);
   const auto manifest = directory / "frames.jsonl";
   lidar_viewer::settings::AtomicWriteText(manifest, contents);
-  return manifest;
+  auto session = ReadPreparedSession(manifest);
+  if (const auto& capture = session.frames.front().capture)
+    std::call_once(capture->indexed, [&] { capture->scans = std::move(frames); });
+  return session;
 }
 
 void RegisterDrivingRecording(const fs::path& datasets, const fs::path& manifest)

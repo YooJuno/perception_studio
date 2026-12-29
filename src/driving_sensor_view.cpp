@@ -224,15 +224,18 @@ std::uint64_t DrivingSensorView::RequestFrame(CameraFrameLoader& loader, const S
                                              const SessionCamera* camera, const PreviewScan& scan) const
 {
   std::optional<FrameHandle> lidar;
+  CameraFrameExtras extras;
   if (!scan && HasDrivingScan(frame)) {
-    try { lidar = MakeLidarFrame(frame); }
-    catch (const std::exception&) { if (!camera) throw; }
+    if (frame.capture) extras.capture = frame;
+    else {
+      try { lidar = MakeLidarFrame(frame); }
+      catch (const std::exception&) { if (!camera) throw; }
+    }
   }
   const auto geometry = camera ? camera->geometry : std::nullopt;
   const auto overlay = mount_only_ && camera && MountCalibration(frame, *camera) ? CameraPointOverlay::MountOnly
                                                                                  : CameraPointOverlay::CaptureAligned;
   const auto resolution = follow_id_.empty() && !detail_index_ ? CameraImageResolution::Playback : CameraImageResolution::Detail;
-  CameraFrameExtras extras;
   extras.gallery = GalleryVisible();
   extras.color_scan = CameraColorsVisible();
   if (extras.gallery || extras.color_scan) {
@@ -391,6 +394,27 @@ void DrivingSensorView::BeginLive()
   live_frame_.dataset = "live_lidar";
   live_frame_.scene = "Live LiDAR";
   live_frame_.timestamp_domain = "live_sensor";
+}
+
+void DrivingSensorView::OpenLidarTools(const SessionFrame* frame)
+{
+  if (layout_ == CameraLayout && has_lidar_) {
+    layout_ = SplitLayout;
+    if (frame && CameraColorsVisible()) Select(*frame);
+  }
+  tool_tab_ = ToolTab::LiDAR;
+}
+
+void DrivingSensorView::OpenLiveTools()
+{
+  cloud_view_.EndPointerTools();
+  tool_tab_ = ToolTab::Live;
+}
+
+void DrivingSensorView::CloseSensorTools()
+{
+  cloud_view_.EndPointerTools();
+  tool_tab_ = ToolTab::Closed;
 }
 
 void DrivingSensorView::DrawLive(DrivingLiveLidar& live, const std::filesystem::path& export_root)

@@ -1,4 +1,5 @@
 #include "camera_frame_loader.hpp"
+#include "perception/lidar_session.hpp"
 #include "industrial_image.hpp"
 
 #include <opencv2/imgcodecs.hpp>
@@ -85,6 +86,7 @@ DecodedCameraFrame Decode(CameraRequest request)
     result.error = error.what();
   }
   try {
+    if (request.extras.capture) request.lidar = MakeLidarFrame(*request.extras.capture);
     if (!result.scan && request.lidar)
       result.scan = std::make_shared<const std::vector<KittiPoint>>(LoadFramePoints(*request.lidar).points);
     if (result.scan && request.geometry && !result.rgba.empty()) {

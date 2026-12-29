@@ -20,6 +20,7 @@
 #include "session_labels.hpp"
 #include "camera_lidar_preview.hpp"
 #include "driving_studio_ui.hpp"
+#include "driving_data_catalog.hpp"
 #include "vector_map_review_ui.hpp"
 #include "navsim_review_ui.hpp"
 #include "navsim_training_ui.hpp"
@@ -986,14 +987,14 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
       {"Recordings", "Add, filter and open camera and LiDAR recordings", available, OpenDrivingLibrary},
       {"Camera viewer", "Open camera imagery, stereo and RGB-D with vision model controls", available,
         [] { OpenStudioView(StudioView::Camera); }},
-      {"Point cloud viewer", "Scan alignment, ground segmentation, clustering, detection, tracking and ROI export", available,
-        [] { OpenStudioView(StudioView::PointClouds); }},
+      {"LiDAR tools", "Open the current Scene's point cloud, ground segmentation, detection, tracking and ROI controls", available,
+        OpenDrivingPointCloudTools},
       {"Camera and LiDAR preview", "Project sensor returns and review object boxes on camera images", available && paired,
         [] { OpenCurrentCameraLidarPreview(); }, "Open a recording with a LiDAR scan, camera image and calibration."},
       {"Open stereo or RGB-D", "Open native stereo, RGB-D or surround camera inputs", available,
         [] { OpenWorkspacePage("Camera datasets", Workspace::Vision); }},
-      {"Live sensors", "Connect an Ethernet LiDAR or subscribe to ROS 2", available,
-        [] { OpenWorkspacePage("Live sensors", Workspace::Lidar); }},
+      {"Live sensors", "Connect an Ethernet LiDAR or subscribe to ROS 2 from Scene", available,
+        OpenDrivingLiveTools},
       {"Examples", "Open example recordings and built-in workflows", available,
         [] { OpenStudioView(StudioView::Examples); }},
     }},
@@ -1021,8 +1022,10 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
         [] { OpenWorkspacePage("Perception benchmark", Workspace::Lidar); }},
     }},
     {"Maps & odometry", {
-      {"Map an open point cloud sequence", "Build a map from the current native Scan Viewer input", available,
-        [] { OpenStudioView(StudioView::Mapping); }},
+      {"Map the current recording", "Build and inspect LiDAR maps beside the Scene's sensor views", available,
+        OpenDrivingMapping},
+      {"ROS 2 bag and alignment", "Browse raw ROS 2 bags or register scans in the native LiDAR editor", available,
+        [] { OpenStudioView(StudioView::PointClouds); }},
       {"Camera mapping", "Open camera odometry, visual 3D maps and reconstructed scenes", available,
         [] { OpenStudioView(StudioView::CameraMapping); }},
       {"Align scans and find revisits", "Inspect loop candidates and register LiDAR scans",
@@ -1200,20 +1203,31 @@ std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy)
     }
     ImGui::TextDisabled("Save any edits before opening a different frame.");
     ImGui::BeginDisabled(busy);
-    const bool open_frame = PrimaryAction(frame_workspace == current ? "Open frame" : "Open LiDAR frame");
-    SameLineIfFits("Open LiDAR scene");
-    const bool open_scene = ImGui::Button("Open LiDAR scene");
-    bool preview = false;
-    if (!frame.cameras.empty()) {
-      const bool available = CanPreviewCameraLidar(frame);
-      SameLineIfFits("Camera + LiDAR");
-      ImGui::BeginDisabled(!available);
-      preview = ImGui::Button("Camera + LiDAR");
-      ImGui::EndDisabled();
-      if (!available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-        ImGui::SetTooltip("A readable scan and a calibrated camera image are needed.");
+    const bool playable = HasDrivingScan(frame) || std::any_of(frame.cameras.begin(), frame.cameras.end(), HasDrivingCameraImage);
+    ImGui::BeginDisabled(!playable);
+    const bool open_in_scene = PrimaryAction("Open in Scene");
+    ImGui::EndDisabled();
+    bool open_frame = false, open_scene = false, preview = false;
+    SameLineIfFits("Editors");
+    if (ImGui::Button("Editors")) ImGui::OpenPopup("##PreparedEditors");
+    if (ImGui::BeginPopup("##PreparedEditors")) {
+      open_frame = ImGui::MenuItem(frame_workspace == Workspace::Lidar ? "Edit LiDAR frame" : "Edit camera frame");
+      open_scene = ImGui::MenuItem("Open native LiDAR sequence");
+      preview = ImGui::MenuItem("Camera and LiDAR label preview", nullptr, false, CanPreviewCameraLidar(frame));
+      ImGui::EndPopup();
     }
-    if (preview) {
+    if (open_in_scene) {
+      active_session = session;
+      pending_session.reset();
+      active_frame = index;
+      active_camera.clear();
+      active_vision_review = false;
+      active_review_root = pending_review_root;
+      active_lidar_scene = false;
+      active_scene_indices.clear();
+      next_lidar_scene.reset();
+      OpenDrivingStudio(true);
+    } else if (preview) {
       try {
         OpenCameraLidarPreview(session, index);
         pending_session.reset();
