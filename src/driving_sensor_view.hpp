@@ -19,9 +19,7 @@
 
 namespace perception {
 struct RoadObservation;
-class DrivingLiveLidar;
 struct SceneMapPanels {
-  std::function<void()> settings;
   std::function<bool()> has_output;
   std::function<void()> canvas;
 };
@@ -34,13 +32,14 @@ public:
   void Poll();
   void SetRoadMap(const std::filesystem::path& file);
   void UseImuRecording(const std::filesystem::path& manifest) { imu_.UseRecording(manifest); }
-  void BeginLive();
-  void OpenLidarTools(const SessionFrame* frame = nullptr);
+  void OpenLidarTools(const SessionFrame& frame);
+  void ShowScans() { show_map_ = map_output_ = false; }
   void OpenFusionTools(const SessionFrame& frame);
   void OpenMapTools(const SessionFrame& frame);
-  void OpenLiveTools();
+  void OpenCameraTools(const SessionFrame& frame);
   void CloseSensorTools();
-  void DrawLive(DrivingLiveLidar& live, const std::filesystem::path& export_root);
+  void DrawCameraToolSidebar(const SessionFrame& frame, const SessionFrame* previous);
+  void DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root);
   void FocusReference(std::string_view id = {});
   void FocusDetectionCase(DetectionCaseFocus focus);
   void ClearDetectionFocus() { detection_focus_.reset(); }
@@ -55,12 +54,13 @@ public:
   std::string_view Channel() const { return shown_channel_; }
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
             const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-            const std::filesystem::path& export_root, const RoadObservation* road = nullptr,
+            const RoadObservation* road = nullptr,
             const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false,
-            DrivingLiveLidar* live = nullptr, const SceneMapPanels* mapping = nullptr);
+            const SceneMapPanels* mapping = nullptr);
   void SetSensors(bool camera, bool lidar);
-  float PreferredDockedCanvasWidth() const;
-  void DrawLayoutControls(const SessionFrame& frame);
+  bool CameraVisible() const { return layout_ != LidarLayout; }
+  bool LidarVisible() const { return layout_ != CameraLayout; }
+  bool DrawLayoutControls(const SessionFrame& frame, float width);
   void DrawDetailControls();
   bool IsScene3D() const { return layout_ == SceneLayout; }
   std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
@@ -71,22 +71,17 @@ public:
 
 private:
   enum Layout { SplitLayout, CameraLayout, LidarLayout, SceneLayout };
-  enum class ToolTab { Closed, Camera, LiDAR, Map, Live };
   bool GalleryVisible() const { return camera_gallery_ && layout_ != LidarLayout; }
   bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && layout_ != CameraLayout; }
   std::size_t road_pick_{};
   int layout_ = SplitLayout;
   bool has_camera_{true}, has_lidar_{true};
-  ToolTab tool_tab_ = ToolTab::Closed;
   bool show_map_{}, map_output_{};
   bool camera_gallery_{};
-  std::optional<float> tools_fraction_, split_fraction_, stack_fraction_, context_fraction_;
+  std::optional<float> split_fraction_, stack_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
   DrivingCloudView cloud_view_;
   DrivingLidarImu imu_;
-  SessionFrame live_frame_;
-  std::size_t live_sequence_{};
-  bool live_connected_{};
   bool roi_tools_open_{};
   DrivingCameraTools camera_tools_;
   const SessionFrame* previous_frame_{};
@@ -104,10 +99,6 @@ private:
                   const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison, bool controls = true,
                   const RoadObservation* road = nullptr, const SessionCamera* source_camera = nullptr);
   void DrawCameraGallery(const SessionFrame& frame);
-  void DrawSensorTools(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root,
-                       bool sensors_only, DrivingLiveLidar* live, const SceneMapPanels* mapping = nullptr);
-  void DrawCameraToolSidebar(const SessionFrame& frame);
-  void DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root);
   void DrawCalibrationCheck(const SessionFrame& frame, const SessionCamera& camera, const SessionCamera* source_camera);
   void DrawCalibrationMarkers(const SessionFrame& frame, const SessionCamera& camera,
                               const SessionCamera* source_camera, const ImagePlacement& placement);

@@ -512,7 +512,7 @@ void DrivingRoadReview::DrawOverlays(std::string_view channel)
   ImGui::Checkbox("Signs", &signs_);
   ImGui::SetItemTooltip(korean_ ? "같은 표지판에서 한글 문구가 3회 이상 일치할 때 표시합니다." :
                         "English text appears after the full reading agrees in at least three views.\n"
-                        "Open Scene tools → View options to show sensor details and inspect excluded candidates.");
+                        "Turn on Sensor details in View to inspect excluded candidates.");
   SameLineIfFits("Cones");
   ImGui::Checkbox("Cones", &cones_);
   ImGui::SetItemTooltip("Orange cone detections. The top and 3D views use LiDAR-supported positions.");

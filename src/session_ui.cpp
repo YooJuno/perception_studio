@@ -1001,8 +1001,6 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
         OpenDrivingFusionTools, "Open a recording with a LiDAR scan, camera image and calibration."},
       {"Open stereo or RGB-D", "Open native stereo, RGB-D or surround camera inputs", available,
         [] { OpenWorkspacePage("Camera datasets", Workspace::Vision); }},
-      {"Live sensors", "Connect an Ethernet LiDAR or subscribe to ROS 2 from Scene", available,
-        OpenDrivingLiveTools},
       {"Camera examples", "Open stereo, RGB-D and surround camera examples", available,
         [] { OpenStudioView(StudioView::Examples); }},
     }},

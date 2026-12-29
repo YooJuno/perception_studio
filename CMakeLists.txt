@@ -56,7 +56,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/camera_frame_loader.cpp src/camera_box_support.cpp
   src/driving_data_catalog.cpp src/driving_perception_results.cpp src/driving_road_review.cpp src/driving_dashcam.cpp
   src/driving_sensor_view.cpp src/driving_camera_tools.cpp src/driving_cloud_view.cpp src/driving_cloud_analysis.cpp src/driving_cloud_roi.cpp
-  src/driving_lidar_imu.cpp src/driving_live_lidar.cpp src/driving_lidar_library.cpp src/driving_scene_view.cpp src/driving_studio_ui.cpp
+  src/driving_lidar_imu.cpp src/driving_lidar_library.cpp src/driving_scene_view.cpp src/driving_studio_ui.cpp
   src/driving_calibration.cpp src/driving_calibration_ui.cpp src/driving_alignment_landmarks.cpp src/driving_road_map.cpp
   src/failure_review_ui.cpp src/sensor_fault_ab_ui.cpp
   src/lidar_camera_rgb.cpp src/lidar_camera_rgb_ui.cpp

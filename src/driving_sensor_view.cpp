@@ -1,6 +1,5 @@
 #include "driving_sensor_view.hpp"
 #include "driving_road_review.hpp"
-#include "driving_live_lidar.hpp"
 #include "driving_pane_divider.hpp"
 
 #include "perception/driving_ground.hpp"
@@ -335,14 +334,11 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
 void DrivingSensorView::Reset()
 {
   show_map_ = map_output_ = false;
-  if (tool_tab_ == ToolTab::Map) tool_tab_ = ToolTab::Closed;
   ClearDetectionFocus();
   scene_view_.Reset();
   cloud_view_.Reset();
   imu_.Reset();
-  live_frame_ = {};
-  live_sequence_ = 0;
-  live_connected_ = roi_tools_open_ = false;
+  roi_tools_open_ = false;
   camera_tools_.Reset();
   camera_gallery_ = false;
   previous_frame_ = nullptr;
@@ -396,24 +392,13 @@ void DrivingSensorView::Reset()
   error_.clear();
 }
 
-void DrivingSensorView::BeginLive()
-{
-  Reset();
-  SetSensors(false, true);
-  tool_tab_ = ToolTab::Live;
-  live_frame_.dataset = "live_lidar";
-  live_frame_.scene = "Live LiDAR";
-  live_frame_.timestamp_domain = "live_sensor";
-}
-
-void DrivingSensorView::OpenLidarTools(const SessionFrame* frame)
+void DrivingSensorView::OpenLidarTools(const SessionFrame& frame)
 {
   show_map_ = map_output_ = false;
   if (layout_ == CameraLayout && has_lidar_) {
     layout_ = SplitLayout;
-    if (frame && CameraColorsVisible()) Select(*frame);
+    if (CameraColorsVisible()) Select(frame);
   }
-  tool_tab_ = ToolTab::LiDAR;
 }
 
 void DrivingSensorView::OpenFusionTools(const SessionFrame& frame)
@@ -421,7 +406,6 @@ void DrivingSensorView::OpenFusionTools(const SessionFrame& frame)
   cloud_view_.EndPointerTools();
   show_map_ = map_output_ = false;
   layout_ = SplitLayout;
-  tool_tab_ = ToolTab::Camera;
   image_points_ = true;
   Select(frame);
 }
@@ -432,50 +416,22 @@ void DrivingSensorView::OpenMapTools(const SessionFrame& frame)
   const bool use_rgb = CameraColorsVisible();
   cloud_view_.EndPointerTools();
   layout_ = has_camera_ ? SplitLayout : LidarLayout;
-  tool_tab_ = ToolTab::Map;
   show_map_ = true;
   if (show_gallery != GalleryVisible() || use_rgb != CameraColorsVisible()) Select(frame);
 }
 
-void DrivingSensorView::OpenLiveTools()
+void DrivingSensorView::OpenCameraTools(const SessionFrame& frame)
 {
   cloud_view_.EndPointerTools();
-  tool_tab_ = ToolTab::Live;
+  if (layout_ == LidarLayout && has_camera_) {
+    layout_ = SplitLayout;
+    if (GalleryVisible()) Select(frame);
+  }
 }
 
 void DrivingSensorView::CloseSensorTools()
 {
   cloud_view_.EndPointerTools();
-  tool_tab_ = ToolTab::Closed;
-}
-
-void DrivingSensorView::DrawLive(DrivingLiveLidar& live, const std::filesystem::path& export_root)
-{
-  const bool connected = live.Connected();
-  if (live_connected_ && !connected) BeginLive();
-  live_connected_ = connected;
-  Poll();
-  if (!scan_ || PrepareLidarPlaybackFrame(live_frame_, live_sequence_, 0.)) {
-    if (auto latest = live.TakeLatest()) {
-      live_sequence_ = static_cast<std::size_t>(latest->sequence);
-      live_frame_.timestamp_ns = latest->frame.receipt_timestamp_ns.value_or(
-        latest->frame.timestamp_ns.value_or(0));
-      imu_.UseFrame(latest->frame.imu);
-      scan_ = std::make_shared<std::vector<KittiPoint>>(std::move(latest->frame.points));
-    }
-  }
-  DrawSensorTools(live_frame_, live_sequence_, export_root, false, &live);
-  if (ImGui::BeginChild("##LivePointCloud", {0.f, 0.f}, ImGuiChildFlags_Borders)) {
-    if (scan_) {
-      const auto ego = Eigen::Matrix4d::Identity();
-      UpdateGroundEstimate(ego);
-      DrawMap(live_frame_, live_sequence_, ego, nullptr, lidar_selection_, nullptr, nullptr, nullptr, ground_.value_or(0.));
-    } else {
-      ImGui::TextDisabled("%s", live.Connected() ? "Waiting for the first LiDAR scan" :
-                                                   "Connect a sensor using Live on the left.");
-    }
-  }
-  ImGui::EndChild();
 }
 
 void DrivingSensorView::Poll()
@@ -1401,6 +1357,12 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, co
   const int major_step = minor_step * 2;
   const auto axis = IM_COL32(80, 111, 130, 255);
   const auto tick_text = IM_COL32(153, 179, 197, 255);
+  const float font = ImGui::GetFontSize();
+  const auto grid_label = std::to_string(minor_step) + " m grid";
+  const float label_width = ImGui::CalcTextSize(grid_label.c_str()).x;
+  const bool show_heading = area.x >= ImGui::CalcTextSize("Forward up").x + label_width + 30.f;
+  const float min_tick_spacing = ImGui::CalcTextSize("+40").x + 5.f;
+  const float heading_bottom = low.y + font + 10.f;
   draw->AddRect(grid_low, grid_high, IM_COL32(59, 83, 101, 255));
   for (int meters = -static_cast<int>(range_); meters <= static_cast<int>(range_); meters += minor_step) {
     const bool major = meters % major_step == 0;
@@ -1408,18 +1370,19 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, co
     const auto along = screen(meters, meters);
     draw->AddLine({grid_low.x, along.y}, {grid_high.x, along.y}, color);
     draw->AddLine({along.x, grid_low.y}, {along.x, grid_high.y}, color);
-    if (!meters || !major || float(major_step) * factor < 23.f) continue;
+    if (!meters || !major || float(major_step) * factor < min_tick_spacing) continue;
     char tick[16];
     std::snprintf(tick, sizeof(tick), "%+d", meters);
     const auto tick_size = ImGui::CalcTextSize(tick);
     const float tick_left = grid_low.x - tick_size.x - 5.f;
     const ImVec2 forward_label = tick_left >= low.x + 3.f
       ? ImVec2{tick_left, along.y - tick_size.y * .5f} : ImVec2{grid_low.x + 3.f, along.y - tick_size.y - 1.f};
-    draw->AddText(forward_label, tick_text, tick);
-    draw->AddText({along.x - tick_size.x * .5f, grid_high.y - tick_size.y - 2.f}, tick_text, tick);
+    if (forward_label.y >= heading_bottom && forward_label.y + tick_size.y < grid_high.y - font - 3.f)
+      draw->AddText(forward_label, tick_text, tick);
+    if (grid_high.y - tick_size.y - 2.f > heading_bottom)
+      draw->AddText({along.x - tick_size.x * .5f, grid_high.y - tick_size.y - 2.f}, tick_text, tick);
   }
-  const auto grid_label = std::to_string(minor_step) + " m grid";
-  draw->AddText({low.x + 9, low.y + 8}, tick_text, "Forward up");
+  if (show_heading) draw->AddText({low.x + 9, low.y + 8}, tick_text, "Forward up");
   if (road && road->channel == shown_channel_ && !mount_only_ && follow_id_.empty() &&
       road->show_paint && road->pair) {
     const auto& pair = *road->pair;
@@ -1443,8 +1406,8 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, co
       }
     }
   }
-  const auto label_width = ImGui::CalcTextSize(grid_label.c_str()).x;
-  draw->AddText({high.x - label_width - 9.f, low.y + 8.f}, tick_text, grid_label.c_str());
+  if (area.x > label_width + 18.f)
+    draw->AddText({high.x - label_width - 9.f, low.y + 8.f}, tick_text, grid_label.c_str());
   draw->PushClipRect(grid_low, grid_high, true);
   if (show_road_map_ && road_map_ && frame.world_from_ego) {
     const auto& pose = *frame.world_from_ego;
@@ -2055,133 +2018,45 @@ void DrivingSensorView::SetSensors(bool camera, bool lidar)
   if (!camera) cloud_view_.RemoveCameraColors();
 }
 
-float DrivingSensorView::PreferredDockedCanvasWidth() const
+bool DrivingSensorView::DrawLayoutControls(const SessionFrame& frame, float width)
 {
-  const float font = ImGui::GetFontSize();
-  const float tools = tool_tab_ == ToolTab::Closed ? 5.5f * font : 15.f * font;
-  const float views = layout_ == SplitLayout || IsScene3D() ? (map_output_ ? 46.f : 40.f) * font : 29.f * font;
-  return views + tools;
-}
-
-void DrivingSensorView::DrawLayoutControls(const SessionFrame& frame)
-{
-  if (has_camera_ && has_lidar_) {
-    const bool gallery = GalleryVisible(), rgb = CameraColorsVisible();
-    const auto padding = ImGui::GetStyle().FramePadding.x * 2.f;
-    const auto arrow = ImGui::GetFrameHeight();
-    const auto width = ImGui::CalcTextSize("Camera + LiDAR").x + padding + arrow + 4.f;
-    ImGui::SetNextItemWidth(std::min(width, ImGui::GetContentRegionAvail().x));
-    constexpr const char* layouts[]{"Camera + LiDAR", "Camera only", "LiDAR only", "Scene 3D"};
+  if (!has_camera_ || !has_lidar_) return false;
+  constexpr const char* layouts[]{"Camera + LiDAR", "Camera only", "LiDAR only", "Scene 3D"};
+  constexpr const char* short_names[]{"Split", "Camera", "LiDAR", "Scene 3D"};
+  const float pad = ImGui::GetStyle().FramePadding.x * 2.f;
+  const float gap = 2.f;
+  float buttons = gap * (IM_ARRAYSIZE(layouts) - 1);
+  for (const char* name : short_names) buttons += ImGui::CalcTextSize(name).x + pad;
+  int next = -1;
+  if (!map_output_ && width >= buttons) {
+    for (int i = 0; i < IM_ARRAYSIZE(layouts); ++i) {
+      if (i) ImGui::SameLine(0.f, gap);
+      const bool selected = layout_ == i;
+      if (selected) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+      if (ImGui::Button(short_names[i])) next = i;
+      if (selected) ImGui::PopStyleColor();
+      ImGui::SetItemTooltip("%s", i == SceneLayout ? "Scene 3D with camera and LiDAR" : layouts[i]);
+    }
+  } else {
+    const float full = ImGui::CalcTextSize(layouts[0]).x + pad + ImGui::GetFrameHeight() + 4.f;
+    ImGui::SetNextItemWidth(std::min(width, full));
     const char* label = map_output_ ? (layout_ == LidarLayout ? "Map only" : "Camera + Map") : layouts[layout_];
-    if (ImGui::BeginCombo("##PanelLayout", label)) {
-      for (int item = 0; item < IM_ARRAYSIZE(layouts); ++item) {
-        if (ImGui::Selectable(layouts[item], !map_output_ && layout_ == item)) {
-          layout_ = item;
-          show_map_ = map_output_ = false;
-          if (tool_tab_ == ToolTab::Map) tool_tab_ = ToolTab::Closed;
-          if (gallery != GalleryVisible() || rgb != CameraColorsVisible()) Select(frame);
-        }
-      }
+    if (ImGui::BeginCombo("##PanelLayout", width < full ? (map_output_ ? "Map" : short_names[layout_]) : label)) {
+      for (int i = 0; i < IM_ARRAYSIZE(layouts); ++i)
+        if (ImGui::Selectable(layouts[i], !map_output_ && layout_ == i)) next = i;
       ImGui::EndCombo();
     }
-    ImGui::SetItemTooltip("Change the view at the current frame. Scene 3D includes both sensor views.");
+    ImGui::SetItemTooltip("Change layout at the current frame");
   }
+  if (next < 0 || (next == layout_ && !show_map_)) return false;
+  const bool gallery = GalleryVisible(), rgb = CameraColorsVisible();
+  layout_ = next;
+  show_map_ = map_output_ = false;
+  if (gallery != GalleryVisible() || rgb != CameraColorsVisible()) Select(frame);
+  return true;
 }
 
-void DrivingSensorView::DrawSensorTools(const SessionFrame& frame, std::size_t index,
-                                       const std::filesystem::path& export_root, bool sensors_only, DrivingLiveLidar* live,
-                                       const SceneMapPanels* mapping)
-{
-  const bool camera = has_camera_ && (sensors_only || layout_ != LidarLayout);
-  const bool lidar = has_lidar_ && (sensors_only || layout_ != CameraLayout);
-  if ((tool_tab_ == ToolTab::Camera && !camera) || (tool_tab_ == ToolTab::LiDAR && !lidar) ||
-      (tool_tab_ == ToolTab::Map && !mapping && !sensors_only)) {
-    if (tool_tab_ == ToolTab::LiDAR) cloud_view_.EndPointerTools();
-    tool_tab_ = ToolTab::Closed;
-  }
-  if (!camera && !lidar && !live) return;
-
-  const auto& style = ImGui::GetStyle();
-  const auto room = ImGui::GetContentRegionAvail();
-  const bool expanded = tool_tab_ != ToolTab::Closed && (tool_tab_ != ToolTab::Map || mapping);
-  const ImVec2 padding = expanded ? style.WindowPadding : ImVec2{6.f, 7.f};
-  const float tab_padding = std::min(expanded ? 3.f : 7.f, style.FramePadding.x);
-  const float rail = ImGui::CalcTextSize("Camera").x + 2.f * (7.f + padding.x) + 2.f;
-  const float divider = std::max(10.f, style.ItemSpacing.x);
-  const float available = room.x - divider;
-  const float min_width = std::max(mapping ? 240.f : 224.f, ImGui::GetFontSize() * (mapping ? 15.f : 14.f));
-  const float canvas_minimum = (camera && lidar ? 34.f : 17.f) * ImGui::GetFontSize();
-  const float max_width = std::min(ImGui::GetFontSize() * 22.f, available - canvas_minimum);
-  const bool beside = !sensors_only && (expanded ? max_width >= min_width : available >= rail + canvas_minimum);
-  const float preferred = tools_fraction_ ? *tools_fraction_ * available : ImGui::GetFontSize() * 15.f;
-  const float width = expanded && beside ? std::floor(std::clamp(preferred, min_width, max_width)) : rail;
-  const float tab_height = ImGui::GetFrameHeight() + 2.f * padding.y + 2.f;
-  const float height = expanded ? std::max(tab_height, std::min(240.f, room.y * .36f)) : tab_height;
-  ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, padding);
-  constexpr auto fixed_header = ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse;
-  const bool visible = ImGui::BeginChild("##SensorToolPanel", beside ? ImVec2{width, 0.f} : ImVec2{0.f, height},
-                                         ImGuiChildFlags_Borders, fixed_header);
-  if (visible) {
-    const float available = ImGui::GetContentRegionAvail().x;
-    const float tab_width = !expanded && beside ? available : 0.f;
-    const auto switch_tab = [&](ToolTab tab) {
-      if (tool_tab_ == ToolTab::LiDAR) cloud_view_.EndPointerTools();
-      if (tab == ToolTab::Map) OpenMapTools(frame);
-      else if (tab == ToolTab::LiDAR) OpenLidarTools(&frame);
-      else tool_tab_ = tab;
-    };
-    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {tab_padding, style.FramePadding.y});
-    if (expanded) ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {4.f, style.ItemSpacing.y});
-    bool has_tab = false;
-    const auto draw_tab = [&](ToolTab tab, const char* label, const char* tooltip) {
-      if (has_tab && (expanded || !beside)) ImGui::SameLine();
-      has_tab = true;
-      const bool active = tool_tab_ == tab;
-      if (active) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
-      const bool clicked = ImGui::Button(label, {tab_width, 0.f});
-      if (active) ImGui::PopStyleColor();
-      ImGui::SetItemTooltip("%s", active ? "Click again to collapse the tools." : tooltip);
-      if (clicked) switch_tab(active ? ToolTab::Closed : tab);
-    };
-    if (camera) draw_tab(ToolTab::Camera, "Camera", "Open camera tools.");
-    if (lidar || (show_map_ && mapping)) draw_tab(ToolTab::LiDAR, "LiDAR", "Show the current scan and point cloud tools.");
-    if (mapping) draw_tab(ToolTab::Map, "Map", "Show the map and mapping controls.");
-    if (live) draw_tab(ToolTab::Live, "Live", "Connect or record a LiDAR sensor.");
-    if (expanded) {
-      ImGui::SameLine();
-      if (ImGui::ArrowButton("##CollapseSensorTools", ImGuiDir_Left)) switch_tab(ToolTab::Closed);
-      ImGui::SetItemTooltip("Collapse sensor tools.");
-    }
-    ImGui::PopStyleVar(expanded ? 2 : 1);
-    if (expanded && tool_tab_ != ToolTab::Closed) {
-      ImGui::Separator();
-      if (tool_tab_ == ToolTab::LiDAR) DrawLidarToolSidebar(frame, index, export_root);
-      else if (tool_tab_ == ToolTab::Map && mapping) {
-        if (ImGui::BeginChild("##MappingControls", {0.f, 0.f})) mapping->settings();
-        ImGui::EndChild();
-      }
-      else {
-        const char* id = tool_tab_ == ToolTab::Camera ? "##CameraControls" : "##LiveControls";
-        if (ImGui::BeginChild(id, {0.f, 0.f})) {
-          if (tool_tab_ == ToolTab::Camera) DrawCameraToolSidebar(frame);
-          else if (live) live->DrawControls(export_root.empty() ? std::filesystem::path{} :
-                                            export_root.parent_path() / "live-recordings");
-        }
-        ImGui::EndChild();
-      }
-    }
-  }
-  ImGui::EndChild();
-  ImGui::PopStyleVar();
-  if (beside && expanded) {
-    ImGui::SameLine(0.f, 0.f);
-    DrawPaneDivider("##SensorToolsDivider", {divider, room.y}, PaneAxis::Width, width, available,
-                    min_width, max_width, tools_fraction_);
-    ImGui::SameLine(0.f, 0.f);
-  } else if (beside) ImGui::SameLine();
-}
-
-void DrivingSensorView::DrawCameraToolSidebar(const SessionFrame& frame)
+void DrivingSensorView::DrawCameraToolSidebar(const SessionFrame& frame, const SessionFrame* previous)
 {
   if (camera_gallery_) {
     ImGui::TextWrapped("Select a camera tile to process its image.");
@@ -2192,7 +2067,7 @@ void DrivingSensorView::DrawCameraToolSidebar(const SessionFrame& frame)
     return;
   }
   const auto& camera = frame.cameras[camera_];
-  camera_tools_.DrawControls(frame, camera, previous_frame_);
+  camera_tools_.DrawControls(frame, camera, previous);
   if (!has_lidar_ || !camera.geometry) return;
   ImGui::SeparatorText("Overlays");
   if (HasDrivingScan(frame)) {
@@ -2249,7 +2124,7 @@ void DrivingSensorView::DrawLidarToolSidebar(const SessionFrame& frame, std::siz
     const bool roi_open = ImGui::CollapsingHeader("ROI");
     if (roi_tools_open_ && !roi_open) cloud_view_.EndPointerTools();
     roi_tools_open_ = roi_open;
-    if (roi_open) cloud_view_.DrawRoiControls(frame, index, scan_, export_root, frame.dataset == "live_lidar");
+    if (roi_open) cloud_view_.DrawRoiControls(frame, index, scan_, export_root, false);
     if (ImGui::CollapsingHeader("Alignment") && imu_.DrawControls() && !cloud_view_.IsPanoramic()) {
       cloud_view_.EndPointerTools();
       cloud_view_.Set3D(true);
@@ -2440,8 +2315,8 @@ void DrivingSensorView::ShowPedestrianProposal(const ReviewBox& box)
 
 void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
-                              const std::filesystem::path& export_root, const RoadObservation* road, const SessionFrame* previous,
-                              const AlpamayoPlan* plan, bool sensors_only, DrivingLiveLidar* live,
+                              const RoadObservation* road, const SessionFrame* previous,
+                              const AlpamayoPlan* plan, bool sensors_only,
                               const SceneMapPanels* mapping)
 {
   const auto& frame = session.frames.at(index);
@@ -2483,7 +2358,6 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
     }
   }
   const auto ego = EgoFromLidar(frame);
-  DrawSensorTools(frame, index, export_root, sensors_only, live, mapping);
   const bool map_visible = mapping && show_map_ && mapping->has_output();
   if (!sensors_only) map_output_ = map_visible;
   const bool visible = ImGui::BeginChild("##SceneSensorCanvas", {0.f, 0.f});

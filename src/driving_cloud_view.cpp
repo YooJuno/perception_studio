@@ -5,6 +5,7 @@
 #include "session_labels.hpp"
 
 #include <lidar_viewer/dataset.hpp>
+#include <lidar_viewer/ui_icons.hpp>
 #include <lidar_viewer/ui_theme.hpp>
 #include <Eigen/Geometry>
 #include <opencv2/imgproc.hpp>
@@ -265,6 +266,19 @@ void DrivingCloudView::MarkPoint(ImDrawList& draw, const Sample& sample, ImVec2 
 
 void DrivingCloudView::DrawModes()
 {
+  const float room = ImGui::GetContentRegionAvail().x;
+  const auto& style = ImGui::GetStyle();
+  const float font = ImGui::GetFontSize();
+  const auto button_width = [&](const char* name) {
+    return ImGui::CalcTextSize(name).x + 2.f * style.FramePadding.x;
+  };
+  const bool reset = spatial_ && orbit_.Changed();
+  const float modes = button_width("2D") + button_width("3D") + button_width("Panorama") + 2.f * style.ItemSpacing.x;
+  const bool compact = room < modes + (reset ? style.ItemSpacing.x + button_width("Reset view") : 0.f);
+  if (compact) {
+    ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {font * .25f, style.ItemSpacing.y});
+    ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {font * .25f, style.FramePadding.y});
+  }
   if (ViewButton("2D", !spatial_ && !panoramic_)) Set3D(false);
   ImGui::SameLine();
   if (ViewButton("3D", spatial_)) {
@@ -272,16 +286,26 @@ void DrivingCloudView::DrawModes()
     if (roi_tool_ != RoiTool::None) EndPointerTools();
   }
   ImGui::SetItemTooltip("Rotate the original point cloud with left drag. Right drag pans. Scroll to zoom.");
-  SameLineIfFits("Panorama");
-  if (ViewButton("Panorama", panoramic_)) {
+  const char* panorama = compact ? "Pano" : "Panorama";
+  SameLineIfFits(panorama);
+  if (ViewButton(panorama, panoramic_)) {
     spatial_ = false;
     panoramic_ = true;
     if (roi_tool_ != RoiTool::None) EndPointerTools();
   }
+  ImGui::SetItemTooltip("Panorama · Unfold the scan by azimuth and elevation");
   if (spatial_ && orbit_.Changed()) {
-    SameLineIfFits("Reset view");
-    if (ImGui::Button("Reset view")) orbit_.Reset();
+    if (compact) {
+      SameLineIfFits("3D");
+      if (lidar_viewer::ActionButton("##ResetOrbit", lidar_viewer::UiIcon::Fit, nullptr,
+                                     {ImGui::GetFrameHeight(), 0.f}, font / 16.f)) orbit_.Reset();
+      ImGui::SetItemTooltip("Reset view");
+    } else {
+      SameLineIfFits("Reset view");
+      if (ImGui::Button("Reset view")) orbit_.Reset();
+    }
   }
+  if (compact) ImGui::PopStyleVar(2);
 }
 
 void DrivingCloudView::DrawViewControls(bool camera_rgb_available, bool loading)

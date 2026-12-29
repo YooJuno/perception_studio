@@ -374,9 +374,16 @@ void DrawStudioNavigation(StudioView)
     return clicked;
   };
   ImGui::PushID("Studio navigation");
-  if (WorkspacePageActive("Driving perception")) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Perception Studio");
+  const bool driving = WorkspacePageActive("Driving perception");
+  if (driving) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {unit * .5f, unit * .25f});
+  const char* tool_label = width >= unit * 48.f ? "Tools    Ctrl+K" : "Tools";
+  const float tool_width = ImGui::CalcTextSize(tool_label).x + 2.f * ImGui::GetStyle().FramePadding.x;
+  const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
+  // The point-cloud viewer also places its native help control at the right edge.
+  const float margin = active_backend == Workspace::Lidar ? 12.f * unit : 2.f;
+  const auto tools_left = right - tool_width - margin;
+  if (driving) {
+    DrawDrivingHeader(tools_left - ImGui::GetStyle().ItemSpacing.x);
   } else {
     if (navigation_button("Perception Studio", false)) {
       ReturnToNativeWorkspace();
@@ -384,12 +391,6 @@ void DrawStudioNavigation(StudioView)
     }
     ImGui::SetItemTooltip("Return to Scene and Recordings");
   }
-  const char* tool_label = width >= unit * 48.f ? "Tools    Ctrl+K" : "Tools";
-  const float tool_width = ImGui::CalcTextSize(tool_label).x + 2.f * ImGui::GetStyle().FramePadding.x;
-  const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
-  // The point-cloud viewer also places its native help control at the right edge.
-  const float margin = active_backend == Workspace::Lidar ? 12.f * unit : 2.f;
-  const auto tools_left = right - tool_width - margin;
   if (tools_left >= ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetStyle().ItemSpacing.x)
     ImGui::SameLine(tools_left);
   else SameLineIfFits(tool_label);
@@ -402,6 +403,7 @@ void DrawStudioNavigation(StudioView)
       OpenWorkspacePage("Workspace tools");
     }
   }
+  if (driving) ImGui::PopStyleVar();
   ImGui::PopID();
   if (!view_error.empty()) {
     ImGui::SameLine();
