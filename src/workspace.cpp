@@ -165,8 +165,11 @@ bool DrawWorkspacePage(Workspace current, bool busy)
 {
   page_drawn = false;
   if (const auto session_workspace = DrawSessionDialog(current, busy)) {
-    OpenStudioView(*session_workspace == Workspace::Vision ? StudioView::Camera : StudioView::PointClouds);
-    requested_session = session_workspace;
+    if (*session_workspace == Workspace::Lidar) OpenDrivingStudio(true);
+    else {
+      OpenStudioView(StudioView::Camera);
+      requested_session = session_workspace;
+    }
   }
   industrial::DrawWindow();
   return page_drawn || WorkspacePageActive();
@@ -394,7 +397,10 @@ void DrawStudioNavigation(StudioView)
   ImGui::SetItemTooltip("Find tools, examples, labels and training (Ctrl+K)");
   if (tools || (!ImGui::GetIO().WantTextInput && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_K, ImGuiInputFlags_RouteGlobal))) {
     if (WorkspacePageActive("Workspace tools")) CloseWorkspacePage();
-    else OpenWorkspacePage("Workspace tools");
+    else {
+      if (WorkspacePageActive("Driving perception")) UseDrivingToolContext();
+      OpenWorkspacePage("Workspace tools");
+    }
   }
   ImGui::PopID();
   if (!view_error.empty()) {
@@ -406,14 +412,12 @@ void DrawStudioNavigation(StudioView)
 
 void OpenLidarExamples()
 {
-  open_lidar_examples = true;
-  OpenWorkspacePage("LiDAR recordings", Workspace::Lidar);
+  OpenDrivingLidarExamples(false);
 }
 
 void OpenElevatorLioExamples()
 {
-  open_elevator_examples = true;
-  OpenLidarExamples();
+  OpenDrivingLidarExamples(true);
 }
 
 bool TakeElevatorLioExamplesRequest()

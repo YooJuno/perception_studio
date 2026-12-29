@@ -4,6 +4,8 @@
 #include "perception/workspace.hpp"
 #include "session_labels.hpp"
 
+#include <lidar_viewer/dataset.hpp>
+#include <lidar_viewer/ui_theme.hpp>
 #include <Eigen/Geometry>
 #include <opencv2/imgproc.hpp>
 #include <algorithm>
@@ -195,6 +197,12 @@ ImU32 DrivingCloudView::PointColor(const Sample& sample) const
   if (color_clusters_ && clustering_.enabled && analysis && !analysis->cluster_by_point.empty()) {
     const int cluster = analysis->cluster_by_point[sample.index];
     if (cluster >= 0) return ClusterColor(static_cast<std::size_t>(cluster));
+  }
+  if (point_labels_ && sample.index < point_labels_->point_labels.size()) {
+    const auto label = point_labels_->point_labels[sample.index];
+    const auto& colors = lidar_viewer::ui::LabelColors();
+    return ImGui::GetColorU32(label > 0 ? colors[(label - 1) % colors.size()]
+                                       : lidar_viewer::ui::UnlabeledPointColor());
   }
   if (color_mode_ == Height)
     return Turbo((sample.position.z() - height_min_) / std::max(.001f, height_max_ - height_min_));

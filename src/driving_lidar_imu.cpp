@@ -11,13 +11,15 @@
 namespace perception {
 namespace {
 constexpr std::int64_t MaxImuAge = 50000000;
+}
 
-lidar_viewer::FrameImuData CurrentImu(const lidar_viewer::ImuTimeline& timeline, std::int64_t stamp)
+lidar_viewer::FrameImuData ReadPrecedingImu(const lidar_viewer::ImuTimeline& timeline, std::int64_t stamp,
+                                            const std::string& lidar_frame)
 {
   lidar_viewer::FrameImuData result;
   result.topic = timeline.topic;
   result.imu_frame = timeline.frame_id;
-  result.lidar_frame = timeline.recording_lidar_frame;
+  result.lidar_frame = lidar_frame.empty() ? timeline.recording_lidar_frame : lidar_frame;
   result.imu_to_lidar = lidar_viewer::FindImuStaticRotation(timeline.static_rotations, result.imu_frame, result.lidar_frame);
   const auto next = std::upper_bound(timeline.samples.begin(), timeline.samples.end(), stamp,
     [](std::int64_t timestamp, const auto& sample) { return timestamp < sample.timestamp_ns; });
@@ -33,7 +35,6 @@ lidar_viewer::FrameImuData CurrentImu(const lidar_viewer::ImuTimeline& timeline,
     ? "IMU orientation" : "Accel/gyro gravity estimate";
   return result;
 }
-}
 
 void DrivingLidarImu::Reset()
 {
@@ -44,6 +45,7 @@ void DrivingLidarImu::Reset()
   source_ = {};
   mount_ = {};
   result_ = {};
+  alignment_ = {};
 }
 
 void DrivingLidarImu::UseRecording(const std::filesystem::path& manifest)
@@ -71,12 +73,12 @@ void DrivingLidarImu::UpdateRecording(const SessionFrame& frame)
       return loaded;
     });
   }
-  if (source_.timeline && frame.timestamp_ns) measurement_ = CurrentImu(*source_.timeline, *frame.timestamp_ns);
+  if (source_.timeline && frame.timestamp_ns) measurement_ = ReadPrecedingImu(*source_.timeline, *frame.timestamp_ns, {});
   else measurement_.reset();
   UpdateMeasurement();
 }
 
-void DrivingLidarImu::UseLive(const std::optional<lidar_viewer::FrameImuData>& imu)
+void DrivingLidarImu::UseFrame(const std::optional<lidar_viewer::FrameImuData>& imu)
 {
   measurement_ = imu;
   UpdateMeasurement();
@@ -123,18 +125,48 @@ bool DrivingLidarImu::DrawControls()
       ImGui::TreePop();
     }
   }
-  return changed && enabled_;
+  bool update_view = changed && enabled_;
+  if (ImGui::TreeNode("Manual alignment")) {
+    ImGui::TextDisabled("Roll / pitch / yaw (°)");
+    ImGui::SetNextItemWidth(-1.f);
+    float angles[]{alignment_.roll_deg, alignment_.pitch_deg, alignment_.yaw_deg};
+    if (ImGui::InputFloat3("##DisplayAngles", angles, "%.1f") &&
+        std::all_of(std::begin(angles), std::end(angles), [](float angle) { return std::isfinite(angle); })) {
+      alignment_.roll_deg = std::remainder(angles[0], 360.f);
+      alignment_.pitch_deg = std::remainder(angles[1], 360.f);
+      alignment_.yaw_deg = std::remainder(angles[2], 360.f);
+      update_view = true;
+    }
+    ImGui::TextDisabled("Vertical offset (m)");
+    ImGui::SetNextItemWidth(-1.f);
+    float height = alignment_.z_m;
+    if (ImGui::InputFloat("##DisplayHeight", &height, .1f, 1.f, "%.2f") && std::isfinite(height)) {
+      alignment_.z_m = height;
+      update_view = true;
+    }
+    if (Active()) ImGui::TextWrapped("IMU controls roll and pitch while auto leveling is active.");
+    if (ImGui::SmallButton("Reset alignment")) alignment_ = {};
+    ImGui::TreePop();
+  }
+  return update_view;
 }
 
 Eigen::Matrix4d DrivingLidarImu::Level(const Eigen::Matrix4d& ego) const
 {
-  if (!Active()) return ego;
-  const double yaw = std::atan2(ego(1,0), ego(0,0));
   constexpr double Degrees = 0.017453292519943295;
-  const auto roll = Eigen::AngleAxisd(result_.roll_deg * Degrees, Eigen::Vector3d::UnitX());
-  const auto pitch = Eigen::AngleAxisd(result_.pitch_deg * Degrees, Eigen::Vector3d::UnitY());
+  const auto resolved = lidar_viewer::ResolveDisplayAlignment(alignment_, enabled_, result_);
+  const auto& display = resolved.effective;
+  const auto yaw = Eigen::AngleAxisd(display.yaw_deg * Degrees, Eigen::Vector3d::UnitZ());
+  const auto roll = Eigen::AngleAxisd(display.roll_deg * Degrees, Eigen::Vector3d::UnitX());
+  const auto pitch = Eigen::AngleAxisd(display.pitch_deg * Degrees, Eigen::Vector3d::UnitY());
   Eigen::Matrix4d leveled = ego;
-  leveled.topLeftCorner<3, 3>() = (Eigen::AngleAxisd(yaw, Eigen::Vector3d::UnitZ()) * pitch * roll).toRotationMatrix();
+  if (resolved.imu_active) {
+    const auto heading = Eigen::AngleAxisd(std::atan2(ego(1, 0), ego(0, 0)), Eigen::Vector3d::UnitZ());
+    leveled.topLeftCorner<3, 3>() = (heading * yaw * pitch * roll).toRotationMatrix();
+  } else {
+    leveled.topLeftCorner<3, 3>() = (yaw * pitch * roll).toRotationMatrix() * ego.topLeftCorner<3, 3>();
+  }
+  leveled(2, 3) += display.z_m;
   return leveled;
 }
 }

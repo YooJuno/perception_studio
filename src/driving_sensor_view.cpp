@@ -283,6 +283,10 @@ void DrivingSensorView::Select(const SessionFrame& frame, std::string_view wante
     if (detail_index_) viewport_.Reset();
     detail_index_.reset();
     scan_.reset();
+    sample_.reset();
+    sample_annotations_.reset();
+    capture_imu_.reset();
+    ShowPointLabels(false);
     calibration_sample_.reset();
   }
   scan_path_ = frame.scan;
@@ -352,6 +356,10 @@ void DrivingSensorView::Reset()
   camera_tiles_.clear();
   renderer_.reset();
   scan_.reset();
+  sample_.reset();
+  sample_annotations_.reset();
+  capture_imu_.reset();
+  ShowPointLabels(false);
   lidar_detector_.reset();
   lidar_options_.enabled = false;
   lidar_tracker_.reset();
@@ -408,6 +416,16 @@ void DrivingSensorView::OpenLidarTools(const SessionFrame* frame)
   tool_tab_ = ToolTab::LiDAR;
 }
 
+void DrivingSensorView::OpenFusionTools(const SessionFrame& frame)
+{
+  cloud_view_.EndPointerTools();
+  show_map_ = map_output_ = false;
+  layout_ = SplitLayout;
+  tool_tab_ = ToolTab::Camera;
+  image_points_ = true;
+  Select(frame);
+}
+
 void DrivingSensorView::OpenMapTools(const SessionFrame& frame)
 {
   const bool show_gallery = GalleryVisible();
@@ -442,7 +460,7 @@ void DrivingSensorView::DrawLive(DrivingLiveLidar& live, const std::filesystem::
       live_sequence_ = static_cast<std::size_t>(latest->sequence);
       live_frame_.timestamp_ns = latest->frame.receipt_timestamp_ns.value_or(
         latest->frame.timestamp_ns.value_or(0));
-      imu_.UseLive(latest->frame.imu);
+      imu_.UseFrame(latest->frame.imu);
       scan_ = std::make_shared<std::vector<KittiPoint>>(std::move(latest->frame.points));
     }
   }
@@ -483,6 +501,11 @@ void DrivingSensorView::Poll()
   auto result = loader_->Poll(*request_);
   if (!result) return;
   request_.reset();
+  if (result->scan != scan_) {
+    sample_ = std::move(result->sample);
+    sample_annotations_ = std::move(result->annotations);
+    capture_imu_ = std::move(result->imu);
+  }
   scan_ = std::move(result->scan);
   cloud_view_.SetCameraColors(std::move(result->colors));
   projection_ = std::move(result->projection);
@@ -2227,7 +2250,7 @@ void DrivingSensorView::DrawLidarToolSidebar(const SessionFrame& frame, std::siz
     if (roi_tools_open_ && !roi_open) cloud_view_.EndPointerTools();
     roi_tools_open_ = roi_open;
     if (roi_open) cloud_view_.DrawRoiControls(frame, index, scan_, export_root, frame.dataset == "live_lidar");
-    if (ImGui::CollapsingHeader("IMU leveling") && imu_.DrawControls() && !cloud_view_.IsPanoramic()) {
+    if (ImGui::CollapsingHeader("Alignment") && imu_.DrawControls() && !cloud_view_.IsPanoramic()) {
       cloud_view_.EndPointerTools();
       cloud_view_.Set3D(true);
     }
@@ -2422,7 +2445,8 @@ void DrivingSensorView::Draw(const PreparedSession& session, std::size_t index, 
                               const SceneMapPanels* mapping)
 {
   const auto& frame = session.frames.at(index);
-  imu_.UpdateRecording(frame);
+  if (frame.capture) imu_.UseFrame(capture_imu_);
+  else imu_.UpdateRecording(frame);
   previous_frame_ = previous;
   if (!selected.empty()) {
     FocusReference();

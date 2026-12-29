@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <functional>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -66,6 +67,7 @@ bool TakeLidarExamplesRequest();
 void OpenIndustrialWorkspace();
 void SetPreparedSession(PreparedSession session, std::size_t frame, Workspace workspace,
                         std::filesystem::path review_root = {}, bool open_scene = false);
+void SelectSessionToolContext(std::shared_ptr<const PreparedSession> session, std::size_t frame, std::string_view camera);
 void OpenPreparedSessionReview(SessionReview review);
 void OpenPreparedRoadLabels(const std::filesystem::path& report);
 void OpenPreparedTrackCoverage(const std::filesystem::path& run);

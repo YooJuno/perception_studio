@@ -38,6 +38,7 @@ struct CaseEditor {
 std::optional<CaseEditor> case_editor;
 bool draft{};
 bool show_review{};
+bool inline_review{};
 bool camera_load_failed{};
 bool reveal_selected_box{};
 
@@ -322,6 +323,8 @@ void DrawBoxEditor()
 void OpenLabelReview(std::shared_ptr<const PreparedSession> source, std::size_t frame,
                      const std::filesystem::path& root, const std::filesystem::path& comparison)
 {
+  if (inline_review && draft) throw std::runtime_error("Finish the open Scene label draft first.");
+  inline_review = false;
   session = std::move(source);
   label_root = root;
   comparison_root = comparison;
@@ -355,6 +358,7 @@ void OpenProjectedLabelReview(std::shared_ptr<const PreparedSession> source, std
                               std::function<void(std::size_t,std::string_view)> resume)
 {
   if (draft) throw std::runtime_error("Finish the open 3D label draft before reviewing another object.");
+  inline_review = false;
   auto next = LoadLabelReview(source->frames.at(frame),root);
   const auto view = std::find_if(next.cameras.begin(),next.cameras.end(),[&](const auto& entry) {
     return entry.stream.channel == camera;
@@ -381,6 +385,7 @@ void OpenCaseLabelReview(std::shared_ptr<const PreparedSession> source, std::siz
                          const std::filesystem::path& root, std::string case_id, std::function<void()> resume)
 {
   if (draft) throw std::runtime_error("Finish the open 3D label draft first.");
+  inline_review = false;
   const auto& capture = source->frames.at(frame);
   auto next = LoadLabelReview(capture, root);
   if (next.archived || IsGroundTruth(next)) throw std::runtime_error("The case needs the detector's editable labels.");
@@ -493,6 +498,65 @@ void DrawLabelReview()
   }
   if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
   EndWorkspacePage();
+}
+
+void OpenSceneLabelEditor(std::shared_ptr<const PreparedSession> source, std::size_t frame,
+                          const std::filesystem::path& root)
+{
+  if (draft) throw std::runtime_error("Finish the open 3D label draft first.");
+  auto next = LoadLabelReview(source->frames.at(frame), root);
+  session = std::move(source);
+  resume_camera = {};
+  case_editor.reset();
+  ApplyFrame(std::move(next), frame);
+  inline_review = true;
+  show_review = false;
+}
+
+bool SceneLabelEditorOpen()
+{
+  return inline_review;
+}
+
+const std::vector<ReviewBox>* SceneLabelBoxes(const PreparedSession& source, std::size_t frame)
+{
+  if (!inline_review || !review || source.manifest != session->manifest || frame != frame_index) return nullptr;
+  return &review->boxes;
+}
+
+void DrawSceneLabelEditor(const PreparedSession& source, std::size_t frame)
+{
+  if (!inline_review) return;
+  ImGui::SeparatorText("3D box editor");
+  if (SceneLabelBoxes(source, frame)) {
+    ImGui::TextDisabled("%s", IsGroundTruth(*review) ? "Dataset annotations" : "Detector predictions");
+    DrawBoxEditor();
+    if (!review->archived) {
+      ImGui::BeginDisabled(!draft);
+      if (ImGui::SmallButton("Save label revision")) {
+        try {
+          saved_path = ExportLabelReview(*review).u8string();
+          draft = false;
+          error.clear();
+        } catch (const std::exception& problem) { error = problem.what(); }
+      }
+      ImGui::EndDisabled();
+      SameLineIfFits(draft ? "Discard draft" : "Close editor");
+    }
+  } else {
+    ImGui::TextWrapped("Editor paused on frame %zu of %s.", frame_index + 1,
+                       review->frame.scene.c_str());
+  }
+  if (ImGui::SmallButton(draft ? "Discard draft" : "Close editor")) {
+    inline_review = draft = false;
+    saved_path.clear();
+    error.clear();
+    review.reset();
+    session.reset();
+    ReleaseLabelReviewImages();
+  }
+  if (!saved_path.empty()) ImGui::TextWrapped("%s", saved_path.c_str());
+  if (!error.empty()) ImGui::TextWrapped("%s", error.c_str());
 }
 
 void ReleaseLabelReviewImages()

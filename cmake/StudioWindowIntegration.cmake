@@ -90,7 +90,16 @@ function(perception_vision_studio_window source)
 endfunction()
 
 function(perception_lidar_studio_window source)
-  string(PREPEND ${source} "#include \"perception/hangul_font.hpp\"\n")
+  string(PREPEND ${source} "#include \"perception/hangul_font.hpp\"\n#include \"perception/lidar_input.hpp\"\n")
+  string(APPEND ${source} [=[
+
+std::vector<FrameHandle> perception::ResolveNativeLidarInput(const LidarInput& input)
+{
+  if (input.inspect_samples) return lidar_viewer::ResolveDatasetFrames(input.path,nullptr,true);
+  const auto topic = input.points_topic.empty() ? "/b2/points" : input.points_topic;
+  return ResolveViewerInput(input.path,topic,input.imu_topic);
+}
+]=])
   perception_change(${source} [=[  const char * cjk = "/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc";
   if (fs::exists(cjk)) {
     ImFontConfig merged;

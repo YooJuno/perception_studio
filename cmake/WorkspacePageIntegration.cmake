@@ -359,19 +359,88 @@ function(perception_lidar_native_panel source tool subsequent)
 endfunction()
 
 function(perception_lidar_benchmark_page source)
-  perception_change(${source} [=[  if (!open) return;
+  perception_change(${source} [=[void BenchmarkWorkspace::Draw(bool & open, float scale)
+{
+  auto & state = *impl_;
+  state.Poll();
+  if (!open) return;
   const ImVec2 display = ImGui::GetIO().DisplaySize;
   ImGui::SetNextWindowSize({std::min(900.f * scale, display.x - 24.f * scale),
     std::min(720.f * scale, display.y - 24.f * scale)}, ImGuiCond_FirstUseEver);
   if (ImGui::Begin("Perception benchmark", &open, ImGuiWindowFlags_NoCollapse)) {]=]
-    [=[  if (std::exchange(open,false)) perception::OpenWorkspacePage("Perception benchmark");
-  if (perception::BeginWorkspacePage("Perception benchmark")) {]=])
+    [=[void BenchmarkWorkspace::Draw(bool & open, float scale)
+{
+  if (std::exchange(open,false)) perception::OpenWorkspacePage("Perception benchmark");
+  if (perception::BeginWorkspacePage("Perception benchmark")) {
+    DrawInline(scale);
+    perception::EndWorkspacePage();
+  } else impl_->Poll();
+}
+
+void BenchmarkWorkspace::DrawInline(float scale)
+{
+    auto & state = *impl_;
+    state.Poll();]=])
   perception_change(${source} [=[  }
   ImGui::End();
 }
-}  // namespace lidar_viewer]=] [=[    perception::EndWorkspacePage();
-  }
-}
+}  // namespace lidar_viewer]=] [=[}
 }  // namespace lidar_viewer]=])
   set(${source} "${${source}}" PARENT_SCOPE)
+endfunction()
+
+function(perception_lidar_training_inline source)
+  perception_change(${source} [=[void TrainingWorkspace::Draw(bool open,const UiLayout & layout,const fs::path & active_dataset,
+  const DatasetAnnotations * sample_annotations,bool select_dataset)
+{]=] [=[void TrainingWorkspace::Draw(bool open,const UiLayout & layout,const fs::path & active_dataset,
+  const DatasetAnnotations * sample_annotations,bool select_dataset)
+{
+  DrawContent(open,layout,active_dataset,sample_annotations,select_dataset,false);
+}
+
+void TrainingWorkspace::DrawInline(bool open,float scale,const fs::path & active_dataset,
+  const DatasetAnnotations * sample_annotations,bool select_dataset)
+{
+  UiLayout layout{};
+  layout.scale=scale;
+  DrawContent(open,layout,active_dataset,sample_annotations,select_dataset,true);
+}
+
+void TrainingWorkspace::DrawContent(bool open,const UiLayout & layout,const fs::path & active_dataset,
+  const DatasetAnnotations * sample_annotations,bool select_dataset,bool in_scene)
+{]=])
+  perception_change(${source} "  const auto & rect = layout.workspace;" "  if (!in_scene) {\n  const auto & rect = layout.workspace;")
+  perception_change(${source} [=[    ImGuiWindowFlags_NoSavedSettings)) {ImGui::End();return;}
+  if(state.recipes.empty()) {]=] [=[    ImGuiWindowFlags_NoSavedSettings)) {ImGui::End();return;}
+  }
+  if(state.recipes.empty()) {]=])
+  perception_change(${source} [=[    ImGui::End();return;
+  }
+  const auto & recipe]=] [=[    if (!in_scene) ImGui::End();
+    return;
+  }
+  const auto & recipe]=])
+  perception_change(${source} "  ImGui::End();\n}\n}  // namespace lidar_viewer"
+    "  if (!in_scene) ImGui::End();\n}\n}  // namespace lidar_viewer")
+  set(${source} "${${source}}" PARENT_SCOPE)
+endfunction()
+
+function(perception_lidar_detail_headers original generated)
+  foreach(name IN ITEMS training_ui benchmark_ui)
+    set(header_file "${original}/${name}.hpp")
+    set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${header_file}")
+    file(READ "${header_file}" header)
+    if(name STREQUAL "training_ui")
+      perception_change(header "  bool Running() const;" [=[  void DrawInline(bool open,float scale,const std::filesystem::path & dataset,
+    const DatasetAnnotations * sample_annotations,bool select_dataset);
+  bool Running() const;]=])
+      perception_change(header "private:" [=[private:
+  void DrawContent(bool open,const UiLayout & layout,const std::filesystem::path & dataset,
+    const DatasetAnnotations * sample_annotations,bool select_dataset,bool in_scene);]=])
+    else()
+      perception_change(header "  void Draw(bool & open, float scale);"
+        "  void Draw(bool & open, float scale);\n  void DrawInline(float scale);")
+    endif()
+    file(CONFIGURE OUTPUT "${generated}/${name}.hpp" CONTENT "@header@" @ONLY)
+  endforeach()
 endfunction()

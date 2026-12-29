@@ -68,5 +68,10 @@ void OpenProjectedLabelReview(std::shared_ptr<const PreparedSession> session, st
 void OpenCaseLabelReview(std::shared_ptr<const PreparedSession> session, std::size_t frame,
                          const std::filesystem::path& root, std::string case_id, std::function<void()> resume);
 void DrawLabelReview();
+void OpenSceneLabelEditor(std::shared_ptr<const PreparedSession> session, std::size_t frame,
+                          const std::filesystem::path& root);
+bool SceneLabelEditorOpen();
+const std::vector<ReviewBox>* SceneLabelBoxes(const PreparedSession& session, std::size_t frame);
+void DrawSceneLabelEditor(const PreparedSession& session, std::size_t frame);
 void ReleaseLabelReviewImages();
 }

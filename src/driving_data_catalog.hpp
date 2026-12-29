@@ -1,6 +1,7 @@
 #pragma once
 
 #include "perception/session.hpp"
+#include "perception/lidar_input.hpp"
 
 #include <memory>
 #include <map>
@@ -36,7 +37,7 @@ struct DrivingDataCatalog {
 DrivingDataCatalog ReadDrivingDataCatalog(const std::filesystem::path& datasets,
                                           std::shared_ptr<const PreparedSession> active = {});
 std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const PreparedSession> session);
-PreparedSession OpenLocalDrivingRecording(const std::filesystem::path& datasets, const std::filesystem::path& input);
+PreparedSession OpenLocalDrivingRecording(const std::filesystem::path& datasets, LidarInput input);
 void RegisterDrivingRecording(const std::filesystem::path& datasets, const std::filesystem::path& manifest);
 bool IsRegisteredDrivingRecording(const std::filesystem::path& datasets, const std::filesystem::path& manifest);
 void UnregisterDrivingRecording(const std::filesystem::path& datasets, const std::filesystem::path& manifest);

@@ -34,6 +34,7 @@ public:
   void UpdateAnalysis(double ground);
   void UpdateSamples(const PreviewScan& scan, const Eigen::Matrix4d& ego);
   void SetCameraColors(std::optional<CameraRgb> colors) { camera_colors_ = std::move(colors); }
+  void SetPointLabels(std::shared_ptr<const lidar_viewer::DatasetAnnotations> labels) { point_labels_ = std::move(labels); }
   bool UsesCameraRgb() const { return color_mode_ == CameraColor; }
   void RemoveCameraColors() { if (UsesCameraRgb()) color_mode_ = Uniform; }
   bool DrawTop(ImDrawList& draw, ImVec2 center, ImVec2 low, ImVec2 high, float factor, bool show_points);
@@ -93,6 +94,7 @@ private:
   float point_size_{1.5f}, height_min_{-1.f}, height_max_{4.f};
   int color_mode_ = Uniform;
   bool matched_only_{};
+  std::shared_ptr<const lidar_viewer::DatasetAnnotations> point_labels_;
   int ground_mode_ = AllPoints;
   int ground_method_{};
   float ground_offset_{};

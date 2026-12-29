@@ -5,9 +5,17 @@
 
 namespace perception {
 void OpenDrivingStudio(bool use_active = false);
+void OpenDrivingLidarExamples(bool motion_only);
+void OpenDrivingRecordingPicker(const std::filesystem::path& datasets, bool folder = false);
+void OpenDrivingSamplePicker(const std::filesystem::path& datasets);
+void OpenDrivingLidarTraining();
+void OpenDrivingLidarBenchmark();
 void OpenDrivingPointCloudTools();
+void OpenDrivingFusionTools();
 void OpenDrivingLiveTools();
 void OpenDrivingMapping();
+void OpenDrivingLabels();
+void UseDrivingToolContext();
 void DrawDrivingStudio(const std::filesystem::path& datasets, const std::shared_ptr<const PreparedSession>& active,
                        std::size_t active_frame);
 void ReleaseDrivingStudio();

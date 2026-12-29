@@ -1,10 +1,11 @@
 #pragma once
 
-#include <lidar_viewer/data_io.hpp>
+#include "perception/lidar_input.hpp"
 #include <mutex>
 
 namespace perception {
 struct LidarCaptureIndex {
+  LidarInput input;
   std::once_flag indexed;
   std::vector<FrameHandle> scans;
 };

@@ -1,18 +1,21 @@
 #pragma once
 
 #include "perception/session.hpp"
-#include "lidar_viewer/imu_alignment.hpp"
+#include "lidar_viewer/display_alignment.hpp"
 
 #include <Eigen/Core>
 #include <future>
 
 namespace perception {
+lidar_viewer::FrameImuData ReadPrecedingImu(const lidar_viewer::ImuTimeline& timeline, std::int64_t stamp,
+                                            const std::string& lidar_frame);
+
 class DrivingLidarImu {
 public:
   void Reset();
   void UpdateRecording(const SessionFrame& frame);
   void UseRecording(const std::filesystem::path& manifest);
-  void UseLive(const std::optional<lidar_viewer::FrameImuData>& imu);
+  void UseFrame(const std::optional<lidar_viewer::FrameImuData>& imu);
   bool DrawControls();
   Eigen::Matrix4d Level(const Eigen::Matrix4d& ego) const;
   bool Active() const { return enabled_ && result_.applied; }
@@ -33,5 +36,6 @@ private:
   std::optional<lidar_viewer::FrameImuData> measurement_;
   lidar_viewer::ImuMountSettings mount_;
   lidar_viewer::ImuLevelingResult result_;
+  lidar_viewer::DisplayAlignment alignment_;
 };
 }

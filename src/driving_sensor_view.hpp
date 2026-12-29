@@ -36,6 +36,7 @@ public:
   void UseImuRecording(const std::filesystem::path& manifest) { imu_.UseRecording(manifest); }
   void BeginLive();
   void OpenLidarTools(const SessionFrame* frame = nullptr);
+  void OpenFusionTools(const SessionFrame& frame);
   void OpenMapTools(const SessionFrame& frame);
   void OpenLiveTools();
   void CloseSensorTools();
@@ -47,6 +48,9 @@ public:
   void ShowPedestrianProposal(const ReviewBox& box);
   bool HasSensorData() const { return texture_.handle || gallery_texture_.handle || scan_; }
   bool Loading() const { return request_.has_value(); }
+  const auto& Sample() const { return sample_; }
+  const auto& SampleAnnotations() const { return sample_annotations_; }
+  void ShowPointLabels(bool enabled) { cloud_view_.SetPointLabels(enabled ? sample_annotations_ : nullptr); }
   bool PrepareLidarPlaybackFrame(const SessionFrame& frame, std::size_t index, double display_interval);
   std::string_view Channel() const { return shown_channel_; }
   void Draw(const PreparedSession& session, std::size_t index, const DrivingFrameResult* prediction, std::string& selected,
@@ -142,6 +146,9 @@ private:
   std::vector<CameraThumbnail> camera_tiles_;
   ImageViewport viewport_;
   PreviewScan scan_;
+  std::shared_ptr<const lidar_viewer::DatasetSample> sample_;
+  std::shared_ptr<const lidar_viewer::DatasetAnnotations> sample_annotations_;
+  std::optional<lidar_viewer::FrameImuData> capture_imu_;
   PreviewScan ground_scan_;
   std::optional<double> ground_;
   PreviewScan leveled_scan_;

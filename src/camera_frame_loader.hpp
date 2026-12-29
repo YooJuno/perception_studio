@@ -28,6 +28,9 @@ struct CameraThumbnail {
 struct DecodedCameraFrame {
   cv::Mat rgba;
   PreviewScan scan;
+  std::shared_ptr<const lidar_viewer::DatasetSample> sample;
+  std::shared_ptr<const lidar_viewer::DatasetAnnotations> annotations;
+  std::optional<lidar_viewer::FrameImuData> imu;
   std::vector<ProjectedPoint> projection;
   std::optional<PointProjectionShift> projection_shift;
   cv::Mat gallery;

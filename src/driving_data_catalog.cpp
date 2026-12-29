@@ -5,6 +5,7 @@
 #include "session_labels.hpp"
 
 #include <lidar_viewer/data_io.hpp>
+#include <lidar_viewer/example_dataset.hpp>
 #include <lidar_viewer/settings_io.hpp>
 
 #include <openssl/sha.h>
@@ -182,9 +183,8 @@ void CollectManifests(const fs::path& datasets, std::set<fs::path>& manifests)
   add(datasets / "nuscenes-mini/prepared");
 }
 
-fs::path ReceiptPath(const fs::path& datasets, const fs::path& manifest)
+std::string RecordingKey(std::string_view identity)
 {
-  const auto identity = fs::weakly_canonical(manifest).u8string();
   std::array<unsigned char, SHA256_DIGEST_LENGTH> hash{};
   SHA256(reinterpret_cast<const unsigned char*>(identity.data()), identity.size(), hash.data());
   constexpr std::string_view digits = "0123456789abcdef";
@@ -193,7 +193,12 @@ fs::path ReceiptPath(const fs::path& datasets, const fs::path& manifest)
     name += digits[byte >> 4];
     name += digits[byte & 15];
   }
-  return datasets / "driving-library" / (name + ".json");
+  return name;
+}
+
+fs::path ReceiptPath(const fs::path& datasets, const fs::path& manifest)
+{
+  return datasets / "driving-library" / (RecordingKey(fs::weakly_canonical(manifest).u8string()) + ".json");
 }
 }
 
@@ -211,7 +216,9 @@ bool HasDrivingCameraImage(const SessionCamera& camera)
 
 bool HasDrivingScan(const SessionFrame& frame)
 {
-  return IsFile(frame.scan);
+  if (IsFile(frame.scan)) return true;
+  std::error_code status;
+  return frame.capture && fs::is_directory(frame.scan, status);
 }
 
 bool HasSynchronizedDrivingCamera(const SessionFrame& frame)
@@ -251,11 +258,21 @@ std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const Prepar
       std::error_code error;
       const auto bytes = fs::file_size(path, error);
       if (!error) scene.sensor_bytes = scene.sensor_bytes.value_or(0) + bytes;
+      else if (frame.capture && fs::is_directory(path, error)) {
+        fs::directory_iterator files(path, fs::directory_options::skip_permission_denied, error), end;
+        for (; !error && files != end; files.increment(error)) {
+          const auto suffix = files->path().extension();
+          if (suffix != ".mcap" && suffix != ".db3") continue;
+          std::error_code size_error;
+          const auto part = files->file_size(size_error);
+          if (!size_error) scene.sensor_bytes = scene.sensor_bytes.value_or(0) + part;
+        }
+      }
     };
     count_asset(frame.scan);
     for (const auto& camera : frame.cameras) count_asset(camera.image);
     scene.frames.push_back(at);
-    const bool scan = IsFile(frame.scan);
+    const bool scan = HasDrivingScan(frame);
     const auto views = std::count_if(frame.cameras.begin(), frame.cameras.end(), [](const auto& camera) {
       return camera.geometry && IsFile(camera.image);
     });
@@ -335,36 +352,36 @@ DrivingDataCatalog ReadDrivingDataCatalog(const fs::path& datasets, std::shared_
   return catalog;
 }
 
-PreparedSession OpenLocalDrivingRecording(const fs::path& datasets, const fs::path& input)
+PreparedSession OpenLocalDrivingRecording(const fs::path& datasets, LidarInput input)
 {
   if (datasets.empty()) throw std::runtime_error("The datasets folder is unavailable.");
-  const auto source = fs::canonical(input);
+  const auto source = fs::canonical(input.path);
+  input.path = source;
   if (source.extension() == ".jsonl" || IsFile(source / "frames.jsonl")) return ReadPreparedSession(source);
-  const auto allowed = [](const fs::path& path) {
-    const auto extension = path.extension().u8string();
-    return extension == ".pcd" || extension == ".npy" || extension == ".bin" || extension == ".pcap";
-  };
-  if (fs::is_regular_file(source) && !allowed(source))
-    throw std::runtime_error("Choose a frames.jsonl recording, a PCD, NPY, or XYZI BIN scan, or a LiDAR PCAP capture.");
-  auto frames = ResolveInputFrames(source);
+  const auto* example = lidar_viewer::FindExampleAtPath(source);
+  const auto title = example ? std::string(example->title) : source.filename().u8string();
+  auto frames = ResolveNativeLidarInput(input);
+  const Json descriptor{{"path", source.u8string()}, {"points_topic", input.points_topic},
+                       {"imu_topic", input.imu_topic}, {"inspect_samples", input.inspect_samples}};
   std::string contents;
+  const auto stamp_domain = !input.points_topic.empty() ? "rosbag_receipt" : "lidar_capture";
   for (std::size_t index = 0; index < frames.size(); ++index) {
     const auto& frame = frames[index];
-    const bool capture = frame.format == InputFormat::LidarPcap;
-    if (!capture && frame.format != InputFormat::Pcd && frame.format != InputFormat::Numpy && frame.format != InputFormat::KittiXyzi)
-      throw std::runtime_error("Choose PCD, NPY, XYZI BIN or a LiDAR PCAP. Use the ROS 2 bag and alignment tool for other native inputs.");
-    Json row{{"dataset", "local-lidar"}, {"scene", source.filename().u8string()},
+    Json row{{"dataset", "local-lidar"}, {"scene", title},
              {"frame", std::to_string(index + 1)}, {"lidar", fs::absolute(frame.path).u8string()}, {"cameras", Json::array()}};
-    if (capture) row["lidar_capture_index"] = index;
-    const auto timestamp = capture ? frame.bag_timestamp_ns : frame.scan_timestamp_ns.value_or(0);
+    row["lidar_capture_index"] = index;
+    row["lidar_input"] = descriptor;
+    const auto timestamp = LidarInputStamp(frame);
     if (timestamp > 0) {
       row["timestamp_ns"] = timestamp;
-      row["timestamp_domain"] = "lidar_capture";
+      row["timestamp_domain"] = stamp_domain;
     }
     contents += row.dump() + '\n';
   }
   if (contents.empty()) throw std::runtime_error("No supported point cloud files were found.");
-  const auto directory = datasets / "local-point-clouds" / ReceiptPath(datasets, source).stem();
+  const auto key = input.points_topic.empty() && !input.inspect_samples ? RecordingKey(source.u8string()) :
+                                                                        RecordingKey(descriptor.dump());
+  const auto directory = datasets / "local-point-clouds" / key;
   fs::create_directories(directory);
   const auto manifest = directory / "frames.jsonl";
   lidar_viewer::settings::AtomicWriteText(manifest, contents);

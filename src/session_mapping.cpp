@@ -2,7 +2,6 @@
 #include "lidar_capture_index.hpp"
 
 #include <lidar_viewer/lio_mapping.hpp>
-#include <lidar_viewer/pcap_io.hpp>
 
 #include <algorithm>
 #include <charconv>
@@ -52,24 +51,25 @@ InputFormat ScanFormat(const SessionFrame& frame)
 
 FrameHandle MakeLidarFrame(const SessionFrame& frame)
 {
-  if (!std::filesystem::is_regular_file(frame.scan)) {
+  if (!std::filesystem::exists(frame.scan)) {
     throw std::runtime_error("LiDAR scan is missing: " + frame.scan.u8string());
   }
   FrameHandle input;
   if (frame.capture) {
     auto& capture = *frame.capture;
-    std::call_once(capture.indexed, [&] { capture.scans = lidar_viewer::IndexLidarPcap(frame.scan); });
+    std::call_once(capture.indexed, [&] { capture.scans = ResolveNativeLidarInput(capture.input); });
     if (frame.capture_index >= capture.scans.size())
       throw std::runtime_error("LiDAR capture scan is missing: " + frame.token);
     input = capture.scans[frame.capture_index];
-    if (frame.timestamp_ns && *frame.timestamp_ns != input.bag_timestamp_ns)
-      throw std::runtime_error("LiDAR capture changed. Add the capture again from Recordings.");
+    if (input.path.lexically_normal() != frame.scan.lexically_normal() ||
+        (frame.timestamp_ns && *frame.timestamp_ns != LidarInputStamp(input)))
+      throw std::runtime_error("LiDAR source changed. Add the recording again from Recordings.");
   } else {
     input.path = frame.scan;
     input.format = ScanFormat(frame);
   }
-  input.scan_timestamp_ns = frame.timestamp_ns;
-  input.bag_timestamp_ns = frame.timestamp_ns.value_or(0);
+  if (!input.scan_timestamp_ns) input.scan_timestamp_ns = frame.timestamp_ns;
+  if (!frame.capture) input.bag_timestamp_ns = frame.timestamp_ns.value_or(0);
   input.label = frame.token;
   return input;
 }

@@ -1,4 +1,6 @@
 #include "camera_frame_loader.hpp"
+#include "driving_lidar_imu.hpp"
+#include "perception/lidar_input.hpp"
 #include "perception/lidar_session.hpp"
 #include "industrial_image.hpp"
 
@@ -87,8 +89,15 @@ DecodedCameraFrame Decode(CameraRequest request)
   }
   try {
     if (request.extras.capture) request.lidar = MakeLidarFrame(*request.extras.capture);
-    if (!result.scan && request.lidar)
-      result.scan = std::make_shared<const std::vector<KittiPoint>>(LoadFramePoints(*request.lidar).points);
+    if (!result.scan && request.lidar) {
+      auto frame = LoadFramePoints(*request.lidar);
+      result.scan = std::make_shared<const std::vector<KittiPoint>>(std::move(frame.points));
+      result.sample = request.lidar->dataset_sample;
+      result.annotations = std::move(frame.annotations);
+      const auto stamp = LidarInputStamp(*request.lidar);
+      if (request.lidar->imu_timeline && stamp > 0)
+        result.imu = ReadPrecedingImu(*request.lidar->imu_timeline, stamp, frame.frame_id);
+    }
     if (result.scan && request.geometry && !result.rgba.empty()) {
       const auto& camera = *request.geometry;
       const bool mount = request.overlay == CameraPointOverlay::MountOnly && camera.camera_from_lidar_same_time;

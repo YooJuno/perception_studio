@@ -239,7 +239,7 @@ PreparedSession ReadPreparedSession(const std::filesystem::path& source)
   if (!file) throw std::runtime_error("Cannot open session manifest: " + manifest.u8string());
 
   PreparedSession session{manifest, {}};
-  std::map<std::filesystem::path, std::shared_ptr<LidarCaptureIndex>> captures;
+  std::map<std::string, std::shared_ptr<LidarCaptureIndex>> captures;
   std::set<std::pair<std::string, std::string>> seen;
   std::size_t line_number = 0;
   std::string line;
@@ -250,10 +250,22 @@ PreparedSession ReadPreparedSession(const std::filesystem::path& source)
       const auto row = Json::parse(line);
       auto frame = ReadFrame(row, manifest.parent_path());
       if (const auto scan = row.find("lidar_capture_index"); scan != row.end()) {
-        if (!scan->is_number_unsigned() || frame.scan.extension() != ".pcap")
-          throw std::runtime_error("A capture frame requires a PCAP file and a scan index");
-        auto& capture = captures[frame.scan];
-        if (!capture) capture = std::make_shared<LidarCaptureIndex>();
+        if (!scan->is_number_unsigned() || frame.scan.empty())
+          throw std::runtime_error("A LiDAR recording frame requires a source and a scan index");
+        const auto source = row.find("lidar_input");
+        if (source == row.end() && frame.scan.extension() != ".pcap")
+          throw std::runtime_error("The LiDAR recording index is missing its source");
+        const auto key = source == row.end() ? frame.scan.u8string() : source->dump();
+        auto& capture = captures[key];
+        if (!capture) {
+          capture = std::make_shared<LidarCaptureIndex>();
+          capture->input.path = source == row.end() ? frame.scan : SensorPath(source->at("path"), manifest.parent_path());
+          if (source != row.end()) {
+            capture->input.points_topic = source->value("points_topic", "");
+            capture->input.imu_topic = source->value("imu_topic", "");
+            capture->input.inspect_samples = source->value("inspect_samples", false);
+          }
+        }
         frame.capture = capture;
         frame.capture_index = scan->get<std::size_t>();
       }
