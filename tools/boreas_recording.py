@@ -20,8 +20,10 @@ import certifi
 import numpy as np
 
 if __package__:
+    from .recording_progress import report_progress
     from .perception_data import driving_ego_pose, rectified_camera, save_scene, transform
 else:
+    from recording_progress import report_progress
     from perception_data import driving_ego_pose, rectified_camera, save_scene, transform
 
 BASE = "https://boreas.s3.us-west-2.amazonaws.com/"
@@ -154,6 +156,7 @@ def prepare(window, cache, output, max_frames=None, *, continuous=False, detecto
 
     if output.exists():
         raise ValueError(f"Prepared output already exists: {output}")
+    report_progress("Reading frame list")
     labelled = labelled_times(*WINDOWS[window])
     if not labelled:
         raise ValueError("No annotated Boreas frames in the selected window")
@@ -214,6 +217,7 @@ def prepare(window, cache, output, max_frames=None, *, continuous=False, detecto
         with (staging / "frames.jsonl").open("w") as manifest, ThreadPoolExecutor(max_workers=8) as pool:
             for index, frame in enumerate(pool.map(convert, times), 1):
                 manifest.write(json.dumps(frame, allow_nan=False, separators=(",", ":")) + "\n")
+                report_progress("Preparing recording", index, len(times), "frames")
                 if index % 25 == 0:
                     print(f"{scene}: {index}/{len(times)}", flush=True)
         summary = {"dataset": SEQUENCE, "window_us": list(WINDOWS[window]), "frames": len(times),

@@ -13,8 +13,10 @@ import numpy as np
 from scipy.spatial.transform import Rotation
 
 if __package__:
+    from .recording_progress import report_progress
     from .perception_data import write_recording
 else:
+    from recording_progress import report_progress
     from perception_data import write_recording
 
 
@@ -102,9 +104,19 @@ def rectify(pixels, config):
 
 def prepare_kradar(output):
     print("KAIST K-Radar · 전방 카메라 두 대와 OS2-64 한 프레임", flush=True)
-    lidar, cam, stamp = keyframe(download("imgs/frame/label_example.txt").decode("ascii").splitlines()[0])
-    points, height = scan(download("imgs/frame/pc_example.pcd"))
-    raw = np.frombuffer(download("imgs/frame/img_example.png"), dtype=np.uint8)
+    received = 0
+    total = sum(size for size, _ in FILES.values())
+
+    def fetch(name):
+        nonlocal received
+        data = download(name)
+        received += len(data)
+        report_progress("Downloading", received, total)
+        return data
+
+    lidar, cam, stamp = keyframe(fetch("imgs/frame/label_example.txt").decode("ascii").splitlines()[0])
+    points, height = scan(fetch("imgs/frame/pc_example.pcd"))
+    raw = np.frombuffer(fetch("imgs/frame/img_example.png"), dtype=np.uint8)
     pair = cv2.imdecode(raw, cv2.IMREAD_COLOR)
     if pair is None or pair.shape != (720, 2560, 3):
         raise ValueError("Missing K-Radar stereo image")
@@ -115,7 +127,7 @@ def prepare_kradar(output):
         cameras = []
         for i, original in enumerate(np.hsplit(pair, 2)):
             key = f"cam_front{i}"
-            pixels, k, mount = rectify(original, download(f"cam_calib/common/{key}.yml"))
+            pixels, k, mount = rectify(original, fetch(f"cam_calib/common/{key}.yml"))
             filename = f"{key}-{cam}.png"
             ok, encoded = cv2.imencode(".png", pixels)
             if not ok:

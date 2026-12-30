@@ -16,6 +16,11 @@ import time
 from urllib.request import Request, urlopen
 from urllib.error import HTTPError
 
+if __package__:
+    from .recording_progress import report_progress
+else:
+    from recording_progress import report_progress
+
 URL = "https://www.nuscenes.org/data/v1.0-mini.tgz"
 MAX_ARCHIVE = 6 * 1024**3
 MAX_EXTRACTED = 20 * 1024**3
@@ -87,12 +92,14 @@ def download(path, url, *, label="nuScenes Mini", max_bytes=MAX_ARCHIVE):
         pending.write_text(json.dumps({"url": url, "validator": validator, "bytes": total}))
         pending.replace(state_path)
         done, announced = offset, 0.
+        report_progress("Downloading", done, total)
         with path.open("ab" if offset else "wb") as output:
             while block := response.read(1024 * 1024):
                 done += len(block)
                 if done > total:
                     raise ValueError("The download exceeds the announced size")
                 output.write(block)
+                report_progress("Downloading", done, total)
                 if time.monotonic() - announced > 1:
                     print(f"Downloading {label} · {done / 1024**2:.0f} / {total / 1024**2:.0f} MB", flush=True)
                     announced = time.monotonic()
@@ -102,6 +109,7 @@ def download(path, url, *, label="nuScenes Mini", max_bytes=MAX_ARCHIVE):
 
 
 def extract(archive, destination):
+    report_progress("Extracting archive")
     total, count = 0, 0
     with tarfile.open(archive, "r:gz") as source:
         for member in source:
@@ -149,6 +157,7 @@ def install(cache, url=URL):
             partial.with_suffix(partial.suffix + ".json").unlink(missing_ok=True)
         if shutil.disk_usage(cache).free < min(MAX_EXTRACTED, archive.stat().st_size * 3):
             raise ValueError("Not enough space to extract nuScenes Mini")
+        report_progress("Verifying archive")
         checksum = hashlib.sha256()
         with archive.open("rb") as source:
             for block in iter(lambda: source.read(4 * 1024 * 1024), b""):

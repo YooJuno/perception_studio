@@ -6,6 +6,11 @@ from pathlib import Path
 import sys
 from tempfile import NamedTemporaryFile
 
+if __package__:
+    from .recording_progress import report_progress, report_transfer
+else:
+    from recording_progress import report_progress, report_transfer
+
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "modules/vision/python"))
 
 
@@ -57,6 +62,7 @@ def prepare_camera(datasets, source, path=None):
 
         def progress(event):
             nonlocal last
+            report_transfer(event)
             # Emit at most one line per 100 kB for the dataset status bar.
             current = event["bytes_done"] // 100_000
             if current > last:
@@ -71,6 +77,7 @@ def prepare_camera(datasets, source, path=None):
         path = path.resolve(strict=True)
         title = path.name
         folder = datasets / "local-cameras" / sha256(str(path).encode()).hexdigest()
+    report_progress("Indexing images")
     reader = FileSource(path)
     temporary = None
     try:

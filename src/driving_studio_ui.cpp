@@ -185,6 +185,28 @@ struct PinnedFrame {
   }
 };
 
+struct DatasetProgress {
+  std::string stage{"Checking files"};
+  std::uintmax_t done{}, total{}, received{};
+  std::string unit{"bytes"};
+
+  float Fraction() const
+  {
+    return total ? static_cast<float>(std::min(done, total)) / static_cast<float>(total) :
+                   -static_cast<float>(ImGui::GetTime()) - 1.f;
+  }
+};
+
+struct DatasetAction {
+  DrivingDatasetEntry row;
+  // Catalog refreshes can replace every row while the popup is open.
+  std::optional<DrivingSceneData> local;
+  std::size_t length{};
+  bool started{}, cancelled{}, open_after{true};
+  DatasetProgress progress;
+  double next_poll{};
+};
+
 struct State {
   std::optional<PinnedFrame> pin;
   DrivingDataCatalog catalog;
@@ -271,8 +293,7 @@ struct State {
   DataFilter capability = DataFilter::All;
   SensorGroup sensor_filter = SensorGroup::All;
   bool local_only{}, motion_only{}, focus_search{};
-  std::string download_selection;
-  std::size_t download_length{};
+  std::optional<DatasetAction> dataset_action;
   Tab tab = Tab::Scene;
   bool plan_requested{}, compact_header{}, status_in_header{}, sidebar_hidden{};
   bool show_road_mask{}, access_lane{};
@@ -581,10 +602,16 @@ void Acquire(const fs::path& datasets, const std::string& source, const fs::path
   state.public_report = job / "report.json";
   std::vector<std::string> command{PythonExecutable().u8string(), "-u",
       (ToolsDirectory() / "driving_public_recording.py").u8string(), datasets.u8string(), source,
-      "--report", state.public_report.u8string()};
+      "--report", state.public_report.u8string(), "--progress", (job / "progress.json").u8string()};
   if (!camera.empty()) command.insert(command.end(), {"--camera-path", camera.u8string()});
   state.acquisition.StartCommand(command, job / "run.log");
   state.error.clear();
+}
+
+bool OpenAfterImport()
+{
+  const auto& action = state.dataset_action;
+  return state.tab == Tab::Recordings && (!action || !action->started || (action->open_after && !action->cancelled));
 }
 
 void PollAcquisition(const fs::path& datasets, const std::shared_ptr<const PreparedSession>& active)
@@ -608,7 +635,7 @@ void PollAcquisition(const fs::path& datasets, const std::shared_ptr<const Prepa
     throw std::runtime_error("The imported manifest is not in the dataset library.");
   if (*relative.begin() == "local-cameras") RegisterDrivingRecording(datasets, manifest);
   Refresh(datasets, active);
-  if (state.tab == Tab::Recordings && !state.replay.Running() && !state.evaluator.Running()) {
+  if (OpenAfterImport() && !state.replay.Running() && !state.evaluator.Running()) {
     const auto scenes = IndexDrivingRecording(std::make_shared<PreparedSession>(ReadPreparedSession(manifest)));
     const auto first = std::find_if(scenes.begin(), scenes.end(), [](const auto& scene) { return scene.Playable(); });
     if (first != scenes.end()) UseScene(*first, datasets);
@@ -647,7 +674,7 @@ void HandleOpen(const fs::path& datasets, const std::shared_ptr<const PreparedSe
     if (playable == scenes.end()) throw std::runtime_error("No local images or scans from this recording are available.");
     RegisterDrivingRecording(datasets, local->manifest);
     Refresh(datasets, active);
-    if (state.tab == Tab::Recordings) UseScene(*playable, datasets);
+    if (OpenAfterImport()) UseScene(*playable, datasets);
   }
   if (!std::exchange(state.open, false)) return;
   state.error.clear();
@@ -689,7 +716,6 @@ void ClearDatasetFilters()
   state.sensor_filter = SensorGroup::All;
   state.capability = DataFilter::All;
   state.local_only = state.motion_only = false;
-  state.download_selection.clear();
 }
 
 const char* SensorLabel(SensorGroup group)
@@ -819,23 +845,88 @@ std::size_t ExampleFrames(const lidar_viewer::ExampleDefinition& clip)
   return clip.archive ? clip.scan_count : clip.count;
 }
 
-void DrawDownloadOptions(const fs::path& datasets, const DrivingDatasetEntry& row, bool busy)
+void UpdateDatasetProgress(DatasetAction& action)
 {
-  ImGui::Separator();
-  ImGui::TextWrapped("%s · %s%s", row.dataset.c_str(), row.title.c_str(), row.imu ? " · LiDAR + IMU" : "");
+  auto& status = action.progress;
+  if (action.cancelled) { status = {"Stopping…"}; return; }
+  if (state.opening_recording.valid()) { status = {"Indexing recording"}; return; }
+  if (const auto progress = state.lidar_library.ExampleProgress()) {
+    using Stage = lidar_viewer::ExampleStage;
+    if (progress->stage == Stage::Preparing) status = {"Preparing scans", 0, 0, progress->bytes};
+    else if (progress->stage == Stage::Checking) status = {"Checking files"};
+    else status = {"Downloading", progress->bytes, progress->total_bytes};
+    return;
+  }
+  if (!state.acquisition.Running() || ImGui::GetTime() < action.next_poll) return;
+  action.next_poll = ImGui::GetTime() + .15;
+  std::ifstream input(state.public_report.parent_path() / "progress.json");
+  if (!input) return;
+  auto record = nlohmann::json::parse(input, nullptr, false);
+  if (!record.is_object() || !record["stage"].is_string() || !record["unit"].is_string() ||
+      !record["done"].is_number_unsigned() || !record["total"].is_number_unsigned() ||
+      !record["received"].is_number_unsigned()) return;
+  status = {record["stage"].get<std::string>(), record["done"].get<std::uintmax_t>(),
+            record["total"].get<std::uintmax_t>(), record["received"].get<std::uintmax_t>(),
+            record["unit"].get<std::string>()};
+}
+
+std::string DatasetProgressText(const DatasetProgress& status)
+{
+  if (status.unit != "bytes") {
+    const auto items = std::to_string(status.done) + " / " + std::to_string(status.total) + " " + status.unit;
+    return status.received ? items + "  ·  " + FormatDataSize(status.received) : items;
+  }
+  if (status.total) return FormatDataSize(status.done) + " / " + FormatDataSize(status.total);
+  return status.done || status.received ? FormatDataSize(status.done ? status.done : status.received) : "";
+}
+
+void DrawDatasetTransfer(DatasetAction& action)
+{
+  const auto& progress = action.progress;
+  ImGui::TextUnformatted(progress.stage.c_str());
+  if (progress.total) {
+    ImGui::SameLine();
+    ImGui::TextDisabled("%d%%", static_cast<int>(100.f * progress.Fraction()));
+  }
+  ImGui::ProgressBar(progress.Fraction(), {-1.f, ImGui::GetFontSize() * .65f}, "");
+  const auto detail = DatasetProgressText(progress);
+  if (!detail.empty()) ImGui::TextDisabled("%s", detail.c_str());
+  ImGui::Spacing();
+  if (ImGui::Button("Hide")) ImGui::CloseCurrentPopup();
+  if (action.cancelled || state.opening_recording.valid()) return;
+  ImGui::SameLine();
+  if (ImGui::Button("Cancel")) {
+    action.cancelled = true;
+    if (state.acquisition.Running()) state.acquisition.Cancel();
+    else state.lidar_library.CancelExample();
+  }
+}
+
+void DrawDatasetOptions(DatasetAction& action)
+{
+  const auto& row = action.row;
+  if (action.local) {
+    const auto& scene = *action.local;
+    if (scene.frames.size() == 1) ImGui::TextUnformatted("1 frame");
+    else ImGui::Text("%zu frames", scene.frames.size());
+    if (scene.duration_seconds && scene.frames.size() > 1) {
+      ImGui::SameLine(); ImGui::TextDisabled("·"); ImGui::SameLine(); DrawRecordingDuration(scene);
+    }
+    if (scene.sensor_bytes) {
+      ImGui::SameLine(); ImGui::TextDisabled("·"); ImGui::SameLine(); DrawRecordingSize(scene);
+    }
+    return;
+  }
   if (row.example) {
     const auto& info = lidar_viewer::ExampleRecordingDetails(row.example->kind);
     ImGui::TextWrapped("%s · %s · %s", row.example->sensor, info.location, row.example->license);
     ImGui::SetItemTooltip("%s\n%s", info.description, info.included_data);
-    if (info.source_url && *info.source_url) {
-      SameLineIfFits("Source");
-      ImGui::TextLinkOpenURL("Source", info.source_url);
-    }
+    if (info.source_url && *info.source_url) ImGui::TextLinkOpenURL("Source", info.source_url);
   } else if (row.source == "kradar") {
     ImGui::TextLinkOpenURL("Full sequences",
         "https://github.com/kaist-avelab/K-Radar/blob/main/docs/dataset.md#preparing-the-dataset");
   }
-  ImGui::BeginDisabled(busy);
+  if (row.Available()) return;
   if (row.lengths.size() > 1) {
     for (std::size_t i = 0; i < row.lengths.size(); ++i) {
       const auto& clip = *row.lengths[i];
@@ -844,19 +935,64 @@ void DrawDownloadOptions(const fs::path& datasets, const DrivingDatasetEntry& ro
       if (clip.frame_rate > 0. && clip.kind != lidar_viewer::ExampleKind::Quick)
         option = std::to_string(std::lround(double(frames) / clip.frame_rate)) + " s · ";
       option += std::to_string(frames) + " frames · " + FormatDataSize(clip.TotalBytes());
-      if (i) SameLineIfFits(option.c_str());
-      if (ImGui::RadioButton(option.c_str(), state.download_length == i)) state.download_length = i;
+      if (ImGui::RadioButton(option.c_str(), action.length == i)) action.length = i;
     }
-  } else if (row.download_bytes) ImGui::TextDisabled("Download · %s", FormatDataSize(row.download_bytes).c_str());
-  const bool start = PrimaryAction("Download and open");
-  ImGui::SameLine();
-  if (ImGui::Button("Cancel")) state.download_selection.clear();
-  ImGui::EndDisabled();
+  } else if (row.download_bytes) ImGui::TextDisabled("Estimated size  %s", FormatDataSize(row.download_bytes).c_str());
+  ImGui::Checkbox("Open when ready", &action.open_after);
+}
+
+void StartDatasetAction(DatasetAction& action, const fs::path& datasets)
+{
+  if (action.local) {
+    const auto& scene = *action.local;
+    if (state.base_scene && state.base_scene->recording->manifest == scene.recording->manifest &&
+        state.base_scene->scene == scene.scene) state.tab = Tab::Scene;
+    else UseScene(scene, datasets);
+    return;
+  }
+  if (action.row.example) state.lidar_library.StartExample(*action.row.lengths.at(action.length));
+  else Acquire(datasets, action.row.source);
+  action.started = true;
+}
+
+void DrawDatasetPopup(const fs::path& datasets, bool request, bool busy)
+{
+  constexpr auto popup = "##DatasetAction";
+  if (request) ImGui::OpenPopup(popup);
+  if (!state.dataset_action) return;
+  auto& action = *state.dataset_action;
+  const auto* viewport = ImGui::GetMainViewport();
+  const float width = std::min(viewport->WorkSize.x * .90f, 26.f * ImGui::GetFontSize());
+  ImGui::SetNextWindowPos(viewport->GetWorkCenter(), ImGuiCond_Always, {.5f, .5f});
+  ImGui::SetNextWindowSizeConstraints({width, 0.f}, {width, viewport->WorkSize.y * .9f});
+  if (!ImGui::BeginPopup(popup)) {
+    if (!action.started) state.dataset_action.reset();
+    return;
+  }
+  struct EndPopup { ~EndPopup() { ImGui::EndPopup(); } } end;
+  const auto& row = action.row;
+  ImGui::TextWrapped("%s", row.title.c_str());
+  ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+  ImGui::TextWrapped("%s · %s", row.dataset.c_str(), row.imu ? "LiDAR + IMU" : SensorLabel(row.sensors));
+  ImGui::PopStyleColor();
   ImGui::Separator();
-  if (start) {
-    if (row.example) state.lidar_library.StartExample(*row.lengths.at(std::min(state.download_length, row.lengths.size() - 1)));
-    else Acquire(datasets, row.source);
-    state.download_selection.clear();
+  if (action.started) {
+    DrawDatasetTransfer(action);
+    return;
+  }
+  DrawDatasetOptions(action);
+  ImGui::Spacing();
+  ImGui::BeginDisabled(busy);
+  const bool confirm = PrimaryAction(row.Available() ? "Open" : "Download");
+  ImGui::EndDisabled();
+  ImGui::SameLine();
+  if (ImGui::Button("Cancel")) ImGui::CloseCurrentPopup();
+  if (confirm) {
+    StartDatasetAction(action, datasets);
+    if (!action.started) {
+      ImGui::CloseCurrentPopup();
+      state.dataset_action.reset();
+    }
   }
 }
 
@@ -919,20 +1055,28 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     ImGui::Checkbox("With IMU", &state.motion_only);
   }
 
+  const bool transferring = state.dataset_action && state.dataset_action->started;
+  bool show_action = false;
+  if (transferring) UpdateDatasetProgress(*state.dataset_action);
   const float action_width = ImGui::CalcTextSize("Import…").x + ImGui::CalcTextSize("Refresh").x +
                              4.f * ImGui::GetStyle().FramePadding.x + ImGui::GetStyle().ItemSpacing.x;
   const float right = ImGui::GetWindowContentRegionMax().x - action_width;
   if (right > ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetStyle().ItemSpacing.x)
     ImGui::SameLine(right);
   ImGui::BeginDisabled(state.replay.Running() || state.evaluator.Running() || state.picker.Active() || SettingUpModel());
-  ImGui::BeginDisabled(state.acquisition.Running());
+  ImGui::BeginDisabled(state.acquisition.Running() || transferring);
   DrawAddRecording(datasets);
   ImGui::EndDisabled();
   SameLineIfFits("Refresh");
-  ImGui::BeginDisabled(state.scan.valid());
-  if (ImGui::Button("Refresh")) Refresh(datasets, active);
-  ImGui::EndDisabled();
-  DrawRecordingDownload();
+  if (transferring) {
+    if (ImGui::Button("Status")) show_action = true;
+    ImGui::SetItemTooltip("Show download progress");
+  } else {
+    ImGui::BeginDisabled(state.scan.valid());
+    if (ImGui::Button("Refresh")) Refresh(datasets, active);
+    ImGui::EndDisabled();
+    DrawRecordingDownload();
+  }
   ImGui::EndDisabled();
 
   ImGui::SetNextItemWidth(std::clamp(ImGui::GetContentRegionAvail().x, 100.f, 270.f));
@@ -982,13 +1126,6 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   const auto visible = [](const DrivingDatasetEntry& row) {
     return (state.sensor_filter == SensorGroup::All || row.sensors == state.sensor_filter) && Matches(row);
   };
-  if (!state.download_selection.empty()) {
-    const auto found = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
-      return row.source == state.download_selection && !row.Available() && visible(row);
-    });
-    if (found == rows.end()) state.download_selection.clear();
-    else DrawDownloadOptions(datasets, *found, busy);
-  }
   const auto padding = ImGui::GetStyle().CellPadding;
   ImGui::PushStyleVar(ImGuiStyleVar_CellPadding, ImVec2(padding.x, std::max(padding.y, ImGui::GetFontSize() * .4f)));
   const auto flags = ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY | ImGuiTableFlags_BordersInnerH |
@@ -1013,6 +1150,7 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   column("Status", .95f);
   ImGui::TableHeadersRow();
   const DrivingDatasetEntry* selected = nullptr;
+  const DrivingDatasetEntry* first_download = nullptr;
   bool any = false;
   for (const auto& row : rows) {
     if (!visible(row)) continue;
@@ -1024,16 +1162,16 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     ImGui::PushID(&row);
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
-    ImGui::BeginDisabled(busy || (scene && !ready));
-    const bool choosing = !row.source.empty() && row.source == state.download_selection;
-    if (ImGui::Selectable(row.dataset.c_str(), current || choosing, ImGuiSelectableFlags_SpanAllColumns)) {
-      if (ready) selected = &row;
-      else {
-        state.download_selection = choosing ? "" : row.source;
-        state.download_length = 0;
-      }
+    const bool active_transfer = transferring && row.source == state.dataset_action->row.source;
+    ImGui::BeginDisabled((busy && !active_transfer) || (scene && !ready));
+    if (ImGui::Selectable(row.dataset.c_str(), current || active_transfer, ImGuiSelectableFlags_SpanAllColumns)) {
+      if (active_transfer) show_action = true;
+      else selected = &row;
     }
-    if (submit && !busy && ready && !selected) selected = &row;
+    if (submit && !busy && !selected) {
+      if (ready) selected = &row;
+      else if (!scene && !first_download) first_download = &row;
+    }
     ImGui::EndDisabled();
     if (ImGui::BeginItemTooltip()) {
       ImGui::Text("%s · %s", row.dataset.c_str(), row.title.c_str());
@@ -1087,7 +1225,13 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
       else ImGui::TextDisabled("—");
     }
     ImGui::TableNextColumn();
-    if (ready) ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", current ? "In Scene" : "On disk");
+    if (active_transfer) {
+      const auto& progress = state.dataset_action->progress;
+      const auto label = progress.total ? std::to_string(static_cast<int>(100.f * progress.Fraction())) + "%" :
+                         progress.done ? FormatDataSize(progress.done) : "…";
+      ImGui::ProgressBar(progress.Fraction(), {-1.f, ImGui::GetTextLineHeight()}, label.c_str());
+      if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s  %s", progress.stage.c_str(), DatasetProgressText(progress).c_str());
+    } else if (ready) ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", current ? "In Scene" : "On disk");
     else ImGui::TextDisabled("%s", scene ? "Missing" : "Download");
     ImGui::PopID();
   }
@@ -1098,15 +1242,14 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   }
   ImGui::EndTable();
   ImGui::PopStyleVar();
-  if (!selected) return;
-  state.download_selection.clear();
-  if (selected->local) {
-    const auto& scene = state.catalog.scenes[*selected->local];
-    if (state.base_scene && state.base_scene->recording->manifest == scene.recording->manifest &&
-        state.base_scene->scene == scene.scene) state.tab = Tab::Scene;
-    else UseScene(scene, datasets);
-  } else if (selected->example) state.lidar_library.StartExample(*selected->example);
-  else Acquire(datasets, selected->source);
+  if (!selected) selected = first_download;
+  if (selected) {
+    auto& action = state.dataset_action.emplace();
+    action.row = *selected;
+    if (selected->local) action.local = state.catalog.scenes[*selected->local];
+    show_action = true;
+  }
+  DrawDatasetPopup(datasets, show_action, busy);
 }
 
 bool CanAnalyzePerception(const DrivingSceneData& scene)
@@ -5010,6 +5153,8 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       if (std::exchange(state.refresh_queued, false)) Refresh(datasets, active);
     }
   } catch (const std::exception& problem) { state.error = problem.what(); }
+  if (state.dataset_action && state.dataset_action->started && !state.acquisition.Running() &&
+      !state.opening_recording.valid() && !state.lidar_library.Pending()) state.dataset_action.reset();
   if (BeginWorkspacePage("Driving perception")) {
     const float scale = ImGui::GetFontSize() / 16.f;
     ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {7.f * scale, 4.f * scale});

@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import tarfile
 from tempfile import TemporaryDirectory
@@ -52,8 +53,12 @@ class MiniDownloadTests(unittest.TestCase):
             partial.write_bytes(b"abc")
             partial.with_suffix(".part.json").write_text(json.dumps({
                 "url": "https://dataset.example/mini", "validator": '"release-1"', "bytes": 6}))
-            with patch("tools.nuscenes_download.urlopen", return_value=Response(b"def")) as request:
+            progress = Path(directory) / "progress.json"
+            with patch.dict(os.environ, MOBIUS_RECORDING_PROGRESS=str(progress)), \
+                    patch("tools.nuscenes_download.urlopen", return_value=Response(b"def")) as request:
                 self.assertEqual(download(partial, "https://dataset.example/mini"), 6)
+            snapshot = json.loads(progress.read_text(encoding="utf-8"))
+            self.assertEqual((snapshot["done"], snapshot["total"]), (6, 6))
             self.assertEqual(request.call_args.args[0].get_header("Range"), "bytes=3-")
             self.assertEqual(request.call_args.args[0].get_header("If-range"), '"release-1"')
             self.assertEqual(partial.read_bytes(), b"abcdef")

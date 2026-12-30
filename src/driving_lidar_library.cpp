@@ -90,6 +90,17 @@ void DrivingLidarLibrary::Draw()
   }
 }
 
+std::optional<lv::ExampleProgress> DrivingLidarLibrary::ExampleProgress() const
+{
+  if (example_) return example_->Progress();
+  return {};
+}
+
+void DrivingLidarLibrary::CancelExample()
+{
+  if (example_) example_->Cancel();
+}
+
 void DrivingLidarLibrary::DrawProgress()
 {
   if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());

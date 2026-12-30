@@ -19,6 +19,8 @@ public:
   std::optional<LidarInput> TakeRecording();
   void Draw();
   void DrawProgress();
+  std::optional<lidar_viewer::ExampleProgress> ExampleProgress() const;
+  void CancelExample();
 
 private:
   std::array<char, 256> imu_topic_{};

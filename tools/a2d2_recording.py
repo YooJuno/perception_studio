@@ -13,9 +13,11 @@ import ijson
 import numpy as np
 
 if __package__:
+    from .recording_progress import report_progress
     from .nuscenes_download import download, install_lock
     from .perception_data import write_recording
 else:
+    from recording_progress import report_progress
     from nuscenes_download import download, install_lock
     from perception_data import write_recording
 
@@ -35,6 +37,7 @@ OPTICAL_FROM_FLU = np.array([[0., -1., 0., 0.], [0., 0., -1., 0.], [1., 0., 0., 
 
 
 def verify_archive(path):
+    report_progress("Verifying archive")
     if path.stat().st_size != ARCHIVE_BYTES:
         raise ValueError("Audi A2D2 preview archive has an unexpected size.")
     with path.open("rb") as stream:
@@ -285,6 +288,7 @@ def prepare_scene(source, members, scene, config, output):
                                 ego_timestamp_ns=stamp * 1000, ego_timestamp_domain=CLOCK, lidar=cloud, cloud=cloud,
                                 world_from_ego=anchor.tolist(), world_from_lidar=world_from_cloud.tolist(),
                                 detector_from_lidar=ego_from_cloud.tolist(), cameras=views))
+            report_progress("Synchronizing", len(records), len(bundles), "frames")
             if len(records) % 10 == 0 or len(records) == len(bundles):
                 print(f"Audi A2D2 {scene} · {len(records)} / {len(bundles)} synchronized bundles", flush=True)
         count = write_recording(stage, records, detector_path_base=output)
@@ -311,6 +315,7 @@ def prepare_a2d2(datasets):
                 if outputs[scene].exists():
                     raise ValueError(f"Incomplete recording at {outputs[scene]}")
             archive, config = source_files(root)
+            report_progress("Reading camera and LiDAR files")
             cv2.setNumThreads(1)
             with tarfile.open(archive, mode="r:") as source:
                 members = {}

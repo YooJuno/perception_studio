@@ -17,9 +17,11 @@ from av2.datasets.sensor.constants import RingCameras
 from av2.utils.synchronization_database import SynchronizationDB, find_closest_integer_in_ref_arr
 
 if __package__:
+    from .recording_progress import report_progress
     from .av2_examples import SCENES, log_id as resolve_log
     from .nuscenes_download import install_lock, tls_context
 else:
+    from recording_progress import report_progress
     from av2_examples import SCENES, log_id as resolve_log
     from nuscenes_download import install_lock, tls_context
 
@@ -106,6 +108,7 @@ def download_log(home, scene, limit=None):
     prefix = f"datasets/av2/sensor/val/{log_id}/"
     context = tls_context()
     with install_lock(root / ".lock",wait=True), ThreadPoolExecutor(max_workers=10) as pool:
+        report_progress("Counting sensor files")
         print("Counting Argoverse 2 sensor files…",flush=True)
         objects = {key.removeprefix(prefix):value for key,value in list_assets(prefix,context).items()}
         lidar = capture_assets(objects,LIDAR,".feather")
@@ -127,9 +130,15 @@ def download_log(home, scene, limit=None):
         needed = sum(asset.size for asset in assets if not (root/asset.key.removeprefix(prefix)).is_file())
         if needed > shutil.disk_usage(root).free:
             raise ValueError(f"Free at least {(needed//1024**2)+1} MB for this Argoverse 2 recording")
+        total = sum(asset.size for asset in assets)
+        verified = 0
         for count,_ in enumerate(pool.map(lambda asset: fetch(root,prefix,asset,context),assets),1):
+            # pool.map yields in asset order. Include validated cache hits in the on-disk total.
+            verified += assets[count-1].size
+            report_progress("Sensor files ready", verified, total)
             if count == 1 or count % 24 == 0 or count == len(assets):
                 print(f"Argoverse 2 files {count}/{len(assets)}",flush=True)
+        report_progress("Synchronizing sensors", received=verified)
         manifest = root / f"assets-{len(times)}.json"
         content = json.dumps([dict(key=asset.key,size=asset.size,etag=asset.etag) for asset in assets],
                              separators=(",",":")).encode()
