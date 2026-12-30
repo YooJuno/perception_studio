@@ -460,6 +460,10 @@ static DrivingFrameResult ReadResult(const fs::path& folder, const std::string& 
                                           Number(*timing, "camera_ms", 0., result.processing_ms),
                                           Number(*timing, "fusion_tracking_ms", 0., result.processing_ms),
                                           Number(*timing, "mask_max_ms", 0., result.processing_ms)};
+    if (timing->contains("lidar_startup_ms"))
+      result.timing->lidar_startup_ms = Number(*timing, "lidar_startup_ms", 0., result.timing->sensor_ms);
+    if (timing->contains("road_wait_ms"))
+      result.timing->road_wait_ms = Number(*timing, "road_wait_ms", 0., result.processing_ms);
   }
   if (data.contains("alignment")) {
     const auto& stats = data.at("alignment");

@@ -204,6 +204,7 @@ struct DrivingCameraAlignment {
 
 struct DrivingPipelineTiming {
   double sensor_ms{}, camera_ms{}, fusion_tracking_ms{}, mask_max_ms{};
+  double lidar_startup_ms{}, road_wait_ms{};
 };
 
 struct RoadObservation;

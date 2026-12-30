@@ -321,6 +321,13 @@ void RunWorkspaceFrames(Workspace workspace, const std::function<void()>& bind_i
     if (const auto* view = Callbacks(active_backend)) {
       BindInput(active_backend, *view);
       view->draw_frame();
+      if (!requested_page && WorkspacePageActive("Driving perception") && !glfwWindowShouldClose(studio_window) &&
+          !ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown()) {
+        // Even a single software-rendered frame can exceed the polling
+        // interval. Always yield between unchanged frames. Input wakes GLFW.
+        const double idle = DrivingSceneIdleInterval();
+        if (idle > 0.) glfwWaitEventsTimeout(idle);
+      }
       continue;
     }
     // The second viewer registers its callbacks with the same window and runs

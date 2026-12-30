@@ -160,8 +160,12 @@ class OrinTests(unittest.TestCase):
                      gpu_models=["centerpoint", "yolox_s"], lidar_provider="TensorRT", gpu_fallback=[],
                      lidar_cached=False, camera_cache_hits=0, processing_ms=100, lidar_ms=70,
                      pipeline_timing=dict(sensor_ms=80, camera_ms=40, fusion_tracking_ms=20))
-        summary = summarize([dict(frame, processing_ms=500), frame], "tensorrt", 1)
+        first = dict(frame, processing_ms=500, pipeline_timing=dict(frame["pipeline_timing"], lidar_startup_ms=250))
+        summary = summarize([first, frame], "tensorrt", 1)
         self.assertEqual(summary["compute_fps"], 10.)
+        self.assertEqual(summary["first_frame_ms"], 500)
+        self.assertEqual(summary["first_lidar_startup_ms"], 250)
+        self.assertEqual(summary["road_wait_ms"]["mean"], 0.)
         for changed in [dict(lidar_cached=True), dict(camera_cache_hits=2), dict(camera_views_skipped=1),
                         dict(lidar_provider="CPUExecutionProvider"), dict(gpu_models=["centerpoint"]),
                         dict(gpu_fallback=["yolox_s"])]:
@@ -172,3 +176,13 @@ class OrinTests(unittest.TestCase):
         item = dict(class_name="car", ego_xy=[1., 0.])
         result = compare([dict(frame, objects=[item, item])], [dict(frame, objects=[item])])
         self.assertEqual((result["matched"], result["cpu_only"], result["tensorrt_only"]), (1, 1, 0))
+        auto = dict(frame, objects=[item], lidar_provider="CPUExecutionProvider",
+                    gpu_backend="OpenVINO", gpu_models=["yolox_s"])
+        result = compare([frame], [auto], "auto")
+        self.assertEqual(result["auto_only"], 1)
+        self.assertNotIn("tensorrt_only", result)
+        summary = summarize([auto], "auto", 0)
+        self.assertEqual(summary["lidar_frames"], {"CPUExecutionProvider": 1})
+        self.assertEqual(summary["camera_batches"], {"OpenVINO": 1})
+        with self.assertRaisesRegex(ValueError, "CPU-only"):
+            summarize([auto], "cpu", 0)

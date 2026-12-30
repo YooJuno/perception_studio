@@ -11,6 +11,8 @@ class Pipeline(NamedTuple):
 
 
 # Preserve existing IDs for completed runs and command-line callers.
+PLAYBACK_GPU_MODELS = ("yolox_s", "mobius_temporal", "transfusion_yolox_s", "mobius_transfusion")
+
 PIPELINES = {
     "detail_mini": Pipeline("Two-scan + detail (Mini)"),
     "two_sweep_mini": Pipeline("Two-scan offline (Mini)"),

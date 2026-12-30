@@ -1670,7 +1670,7 @@ void DrawAnalysisPanel(const fs::path& datasets)
                       state.live_result ? &*state.live_result : nullptr;
   if (shown && (state.sensors.Details() || ImGui::TreeNodeEx("Inference details", section))) {
     const auto& frame = *shown;
-    ImGui::TextDisabled("%.0f ms  ·  %zu cameras  ·  %zu LiDAR points", frame.processing_ms, frame.camera_views, frame.lidar_points);
+    ImGui::TextDisabled("%.0f ms  ·  %zu cams  ·  %zu pts", frame.processing_ms, frame.camera_views, frame.lidar_points);
     ImGui::SetItemTooltip("Cached sensor outputs: LiDAR %s · %zu camera views", frame.lidar_cached ? "yes" : "no",
                           frame.camera_cache_hits);
     if (!frame.gpu_models.empty() && !frame.gpu_backend.empty()) {
@@ -1685,9 +1685,16 @@ void DrawAnalysisPanel(const fs::path& datasets)
       ImGui::TextDisabled("LiDAR · %s · %.0f ms", frame.lidar_device.c_str(), frame.lidar_ms);
     if (frame.timing) {
       const auto& timing = *frame.timing;
-      ImGui::TextDisabled("Sensors %.0f ms  ·  Fusion + tracking %.0f ms", timing.sensor_ms, timing.fusion_tracking_ms);
-      ImGui::SetItemTooltip("Time spent waiting for camera and LiDAR together, followed by fusion and tracking.\n"
-                            "Camera and LiDAR can run in parallel.");
+      if (timing.lidar_startup_ms > 0.) {
+        ImGui::TextDisabled("LiDAR startup %.0f ms", timing.lidar_startup_ms);
+        ImGui::SetItemTooltip("Starting the detector and loading its model. Included in Sensors.");
+      }
+      ImGui::TextDisabled("Sensors %.0f ms  ·  Fusion %.0f ms", timing.sensor_ms, timing.fusion_tracking_ms);
+      ImGui::SetItemTooltip("Sensors includes parallel camera and LiDAR processing. Fusion includes tracking.");
+      if (timing.road_wait_ms >= 1.) {
+        ImGui::TextDisabled("Road wait %.0f ms", timing.road_wait_ms);
+        ImGui::SetItemTooltip("Extra time waiting for road observations after fusion and tracking finished.");
+      }
       if (frame.camera_views) {
         ImGui::TextDisabled("Camera batch %.0f ms", timing.camera_ms);
         if (timing.mask_max_ms > 0.)
@@ -4579,6 +4586,16 @@ void DrawCalibration(const fs::path& datasets)
   ImGui::PopID();
   ImGui::EndTable();
 }
+}
+
+double DrivingSceneIdleInterval()
+{
+  if (state.tab != Tab::Scene || !state.scene || state.sensors.Loading()) return 0.;
+  if (!state.playing) return .2;
+  // Keep normal playback and fast inference at full speed. During a slow
+  // inference the last complete frame stays visible until both sensors are ready.
+  const bool waiting = state.live_active && (!state.live_result || state.processing_frame);
+  return waiting && ImGui::GetTime() > state.next_frame_time + .1 ? .05 : 0.;
 }
 
 void OpenDrivingStudio(bool use_active)

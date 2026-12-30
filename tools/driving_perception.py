@@ -22,7 +22,7 @@ import numpy as np
 if __package__:
     from .camera_cuboid_projection import image_box
     from .driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
-    from .driving_models import PIPELINES
+    from .driving_models import PIPELINES, PLAYBACK_GPU_MODELS
     from .driving_classes import CLASSES
     from .driving_frustum import supplement as camera_frusta
     from .driving_inference_cache import InferenceCache
@@ -35,7 +35,7 @@ if __package__:
 else:
     from camera_cuboid_projection import image_box
     from driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
-    from driving_models import PIPELINES
+    from driving_models import PIPELINES, PLAYBACK_GPU_MODELS
     from driving_classes import CLASSES
     from driving_frustum import supplement as camera_frusta
     from driving_inference_cache import InferenceCache
@@ -188,7 +188,7 @@ def detector_points(frame, points):
 
 
 class LidarWorker:
-    def __init__(self, python_root, settings, native_dir, threads, model, minimum_score=RECOVERY_SCORE):
+    def __init__(self, python_root, settings, native_dir, threads, model, minimum_score=RECOVERY_SCORE, *, live=False):
         from lidar_detection.worker import REQUEST, RESPONSE, read_exact
         self.request, self.response, self.read_exact = REQUEST, RESPONSE, read_exact
         self.with_intensity = model == "transfusion"
@@ -197,6 +197,9 @@ class LidarWorker:
         command = [str(python), "-Bu", *(["-E", "-s"] if managed else []), str(python_root / "detector_worker.py"),
                    "--model", model, "--model-dir", str(self.weights), "--provider", "cpu" if cpu else "auto",
                    "--native-dir", str(native_dir), "--cpu-threads", str(threads)]
+        if live:
+            # A permitted real scan is already waiting. Do not run a dummy scan first.
+            command.append("--skip-warmup")
         self.process = subprocess.Popen(command, stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                                         creationflags=subprocess.CREATE_NO_WINDOW if os.name == "nt" else 0)
         try:
@@ -423,7 +426,7 @@ def lidar_identity(settings, python_root, threads, model, minimum_score=RECOVERY
 
 class RecordingLidar:
     """Share a single lazy detector process across keyframes and optional scan pairs."""
-    def __init__(self, config, python_root, native_dir, threads, model, minimum, cache, *, gpu=None, cpu=False):
+    def __init__(self, config, python_root, native_dir, threads, model, minimum, cache, *, gpu=None, cpu=False, live=False):
         settings = lidar_settings(config, python_root, model)
         if cpu:
             settings = (*settings[:2], True, settings[3])
@@ -437,8 +440,19 @@ class RecordingLidar:
         self.arguments = (python_root, settings, native_dir, threads, model, minimum)
         self.cache = cache
         self.worker = None
+        self.live = live
+        self.startup_ms = 0.
+
+    def _worker(self):
+        if self.worker is None:
+            started = perf_counter()
+            self.worker = LidarWorker(*self.arguments, live=self.live)
+            self.startup_ms = (perf_counter() - started) * 1000.
+        return self.worker
 
     def infer(self, frame, revision, previous=None):
+        self.startup_ms = 0.
+
         def predict():
             if self.trt is not None:
                 if previous is not None:
@@ -448,12 +462,8 @@ class RecordingLidar:
                 if result is not None:
                     return result
                 # Fall back using the exact same aligned scan, without rereading it.
-                if self.worker is None:
-                    self.worker = LidarWorker(*self.arguments)
-                return self.worker.predict_points(points, revision)
-            if self.worker is None:
-                self.worker = LidarWorker(*self.arguments)
-            return self.worker.infer(frame, revision, previous)
+                return self._worker().predict_points(points, revision)
+            return self._worker().infer(frame, revision, previous)
 
         if previous is not None:
             if __package__:
@@ -605,6 +615,23 @@ class SceneTracker:
         return sorted(result, key=lambda box: (box["range_m"], int(box["id"])))
 
 
+def playback_resources(model, mode, threads, *, live):
+    """Select camera acceleration independently of the LiDAR detector."""
+    supported = live and model in PLAYBACK_GPU_MODELS
+    if mode != "auto" and not supported:
+        raise ValueError("Accelerator selection requires live YOLOX-s fusion.")
+    transfusion = PIPELINES[model].lidar == "transfusion"
+    if mode == "tensorrt" and transfusion:
+        raise ValueError("Explicit TensorRT requires CenterPoint tiny.")
+    gpu = live_gpu(mode) if supported else None
+    if threads == 0:
+        # TransFusion dominates even with CPU cameras. Bound its ONNX pool
+        # so that it does not take every core away from decoding and the UI.
+        parallel = gpu is not None or (live and transfusion)
+        threads = max(1, min(3, (os.cpu_count() or 1) - 1)) if parallel else 1
+    return gpu, threads
+
+
 def run(args, *, alter_cameras=None):
     # Release engine allocations even when setup of the second model fails.
     with ExitStack() as resources:
@@ -702,16 +729,14 @@ def _run(args, alter_cameras, resources):
         pair_sources = scan_sources(history)
     cache = InferenceCache(args.inference_cache)
     mode = getattr(args, "accelerator", "auto")
-    supported = live and args.camera_model in ("yolox_s", "mobius_temporal")
-    if mode != "auto" and not supported:
-        raise ValueError("Accelerator selection requires live YOLOX-s or Mobius temporal fusion.")
-    gpu = live_gpu(mode) if supported else None
+    gpu, threads = playback_resources(args.camera_model, mode, args.lidar_threads, live=live)
     if isinstance(gpu, TensorRTBackend):
         resources.callback(gpu.close)
-    # With camera inference offloaded, leave one core for decoding and the UI.
-    threads = args.lidar_threads or (max(1, min(3, (os.cpu_count() or 1) - 1)) if gpu else 1)
+    # TensorRT only has a CenterPoint LiDAR engine. TransFusion stays on its
+    # configured ONNX provider even when the cameras use a GPU.
     lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, threads,
-                           lidar_model, minimum, cache, gpu=gpu, cpu=mode == "cpu")
+                           lidar_model, minimum, cache, gpu=gpu if lidar_model == "tiny" else None,
+                           cpu=mode == "cpu", live=live)
     camera_name = pipeline.camera
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive, gpu=gpu)
     provider = None
@@ -846,14 +871,18 @@ def _run(args, alter_cameras, resources):
                 camera_hits += image_hits
                 road = None
                 road_status = road_error
+                road_wait_ms = 0.
                 if road_model and road_job is None:
                     road_status = "No current front camera"
                 if road_job:
+                    # Only the outstanding part of the parallel road job delays this frame.
+                    waiting = perf_counter()
                     try:
                         road = road_job.result()
                     except Exception as error:
                         print(f"Road inference failed on {frame['frame']}: {error}", flush=True)
                         road_status = "Road inference failed"
+                    road_wait_ms = (perf_counter() - waiting) * 1000.
                 processing_ms = (perf_counter() - started) * 1000.
                 frame_data = dict(type="DrivingPerceptionFrame", schema_version=1, scene=args.scene, frame=frame["frame"],
                                   timestamp_ns=frame["timestamp_ns"], frame_index=frame["index"], objects=objects,
@@ -879,7 +908,9 @@ def _run(args, alter_cameras, resources):
                     frame_data["mask_scan_ages_ns"] = mask_scan_ages
                 if live or mask_recovery is not None:
                     frame_data["pipeline_timing"] = dict(sensor_ms=sensor_ms, camera_ms=camera_ms,
-                                                         fusion_tracking_ms=processing_ms - sensor_ms,
+                                                         lidar_startup_ms=lidar.startup_ms,
+                                                         road_wait_ms=road_wait_ms,
+                                                         fusion_tracking_ms=max(0., processing_ms - sensor_ms - road_wait_ms),
                                                          mask_max_ms=max((item.mask_ms for item in detected), default=0.))
                 if offline:
                     buffered.append((frame_data, people))

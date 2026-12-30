@@ -1,6 +1,8 @@
 # Jetson Orin Nano
 
-**Scene → Analysis**에서 **Camera**는 **YOLOX-s**, **LiDAR**는 **CenterPoint tiny**, **Fusion**은 **Standard** 또는 **Mobius temporal**을 고르고 **Infer during playback**를 켠다. 이 두 조합에서만 재생 중 TensorRT 자동 가속을 사용한다. Orin 보드에서는 YOLOX-s와 CenterPoint tiny의 신경망을 TensorRT 10으로 실행한다. FP16을 허용하되 레이어마다 실제 연산 정밀도는 TensorRT가 결정한다. 점군 전처리, 박스 디코딩, 도로 인식, 퓨전과 추적은 기존 CPU 경로를 유지한다.
+**Scene → Analysis**에서 **Camera**는 **YOLOX-s**, **LiDAR**는 **CenterPoint tiny**, **Fusion**은 **Standard** 또는 **Mobius temporal**을 고르고 **Infer during playback**을 켠다. Orin 보드에서는 YOLOX-s와 CenterPoint tiny의 신경망을 TensorRT 10으로 실행한다. FP16을 허용하되 레이어마다 실제 연산 정밀도는 TensorRT가 결정한다. 점군 전처리, 박스 디코딩, 도로 인식, 퓨전과 추적은 기존 CPU 경로를 유지한다.
+
+**TransFusion**을 선택하면 YOLOX-s만 TensorRT를 사용한다. TransFusion은 설정된 ONNX Runtime에서 실행한다. **Inference details**의 LiDAR 항목에서 실제 사용한 CPU 또는 CUDA를 확인한다.
 
 ## 보드 준비
 
@@ -26,9 +28,11 @@ build-orin/runtime/bin/python tools/benchmark_orin.py "$recording" \
 ```
 
 - **compare**는 TensorRT와 CPU 순으로 같은 장면의 같은 프레임을 새로 추론한다. `--start`는 장면 안에서 0부터 센다. 준비 프레임도 추적 이력에 들어간다. 현재 LiDAR 시각보다 늦은 영상과 정답은 추론에 사용하지 않는다.
+- **compare-auto**는 자동 가속과 CPU 전용 실행을 비교한다. `--pipeline`은 CenterPoint의 경우 `yolox_s` 또는 `mobius_temporal`(기본값), TransFusion의 경우 `transfusion_yolox_s` 또는 `mobius_transfusion`을 사용한다. 양쪽 모두 LiDAR 스레드 3개를 요청하고 CPU 카메라 작업은 최대 3개를 병렬 처리한다. 자동 실행도 CPU만 사용할 수 있어 `camera_batches`와 `lidar_frames`에서 실제 장치를 확인한다. 자동 실행에만 대응된 박스 수는 `auto_only`에 기록한다.
 - **tensorrt**와 **cpu**는 한 경로만 측정한다. TensorRT 전용 측정은 엔진 오류, CPU 대체 실행, 누락된 영상, 검출 캐시 사용 시 중단한다. **auto**는 Scene처럼 사용 가능한 장치를 선택하며 실행 도중 실패한 모델은 동일한 입력으로 기존 경로에서 다시 처리한다.
 - **benchmark.json**에 준비 구간 이후 처리 FPS, 단계별 평균·중앙값·95백분위 지연, 사용 장치와 엔진 준비 시간이 기록된다. 설치 시 보드 전용 엔진을 만들며, 캐시가 없으면 첫 실행에서 다시 생성한다. 이후에는 모델, 실행 환경, 입력 프로필이 같은 경우에만 `~/.cache/perception-studio/tensorrt`에서 재사용한다. 이 캐시에 센서 결과는 저장하지 않는다.
-- **processing_ms**는 녹화 입력부터 퓨전·추적까지의 시간이다. 카메라와 LiDAR가 병렬로 실행되므로 두 시간을 더하면 안 된다. GUI 렌더링, 도로 모델, 결과 파일 저장은 이 벤치마크의 처리 FPS에서 제외된다. 전체 프로세스 시간에는 초기화와 저장도 포함된다.
+- **processing_ms**는 프레임 처리 시간이다. 카메라와 LiDAR가 병렬로 실행되므로 두 시간을 더하면 안 된다. GUI 렌더링과 파일 저장은 처리 FPS에서 제외된다. 도로 인식은 `--road-models`로 모델 폴더를 지정해야 포함된다. 이때 모든 프레임에 현재 시점의 전방 영상과 새 도로 추론 결과가 필요하다.
+- **first_frame_ms**는 준비 구간을 제외하기 전 첫 프레임 처리 시간이다. 이 중 ONNX 검출기 시작 시간은 `first_lidar_startup_ms`로 확인한다. 전체 프로세스 시간에는 프레임 처리 전 초기화와 파일 저장도 포함된다.
 - **box_agreement**는 두 경로의 출력 중 같은 클래스이며 수평 중심 간 거리가 2m 이내인 박스를 일대일로 대응시킨다. `cpu_only`와 `tensorrt_only`는 두 출력이 다른 건수다. 정확도는 정답이 있는 전체 녹화를 따로 평가해야 한다.
 
 ## Scene에서 확인

@@ -12,10 +12,10 @@
 
 ### Intel GPU 가속
 
-**Analysis → YOLOX-s + CenterPoint**에서 **Infer during playback**를 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **View → Sensor details**를 켜고 **Analysis**를 열면 현재 프레임에서 GPU로 실행한 모델이 표시된다.
+**Analysis**에서 카메라는 **YOLOX-s**, LiDAR는 **CenterPoint tiny** 또는 **TransFusion**을 선택한다. **Standard**와 **Mobius temporal** 모두 **Infer during playback**을 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **Inference details**에서 현재 프레임에 사용한 GPU 모델 목록과 LiDAR 실행 장치를 각각 확인할 수 있다.
 
 - **GPU** — YOLOX-s, 라바콘, YOLOP, 선택한 경우 ACCESS Lab을 OpenVINO FP32로 실행한다. 전방 카메라 영상은 한 번만 디코딩한다.
-- **CPU** — 표지판과 신호등은 기존 검출기와 OCR을 유지한다. GPU를 쓰는 경우 CenterPoint의 CPU 작업에 최대 세 스레드를 배정한다.
+- **CPU** — 표지판과 신호등은 기존 검출기와 OCR을 유지한다. 재생 중 TransFusion의 CPU 추론에 최대 세 스레드를 자동 배정한다. CenterPoint는 카메라를 GPU로 처리할 때 최대 세 스레드를 쓴다.
 - **오류 처리** — GPU를 쓸 수 없으면 CPU로 실행한다. 실행 중 한 모델에서 오류가 나면 해당 입력부터 그 모델만 CPU에서 다시 처리한다.
 
 Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선택 패키지를 설치한다.
@@ -24,7 +24,11 @@ Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선�
 .venv/bin/python -m pip install -r tools/requirements/intel-gpu.txt
 ```
 
-최초 실행은 GPU용 모델 컴파일로 더 오래 걸릴 수 있다. 컴파일된 모델은 사용자 캐시의 `perception-studio/openvino`에 저장한다. 센서별 추론 결과는 매 프레임 새로 계산한다. 같은 구간을 CPU로 비교하려면 앱을 시작할 때 환경 변수 `PERCEPTION_STUDIO_OPENVINO=0`을 설정한다.
+최초 실행은 GPU용 모델 컴파일로 더 오래 걸릴 수 있다. 컴파일된 모델은 사용자 캐시의 `perception-studio/openvino`에 저장한다. 센서별 추론 결과는 매 프레임 새로 계산한다. 환경 변수 `PERCEPTION_STUDIO_OPENVINO=0`은 Intel GPU 가속만 끈다.
+
+**LiDAR startup**은 첫 스캔을 처리할 때 검출기를 시작하고 모델을 불러온 시간으로 **Sensors**에 포함된다. 재생에서는 빈 점군으로 예열하지 않고 첫 실제 스캔부터 추론한다. **Road wait**는 퓨전과 추적이 끝난 뒤 도로 인식을 추가로 기다린 시간이다. 1ms 이상일 때 표시된다.
+
+같은 녹화 구간의 CPU 전용 실행과 자동 가속을 [비교](jetson-orin.md)하려면 `tools/benchmark_orin.py`에 `--mode compare-auto --pipeline transfusion_yolox_s`를 지정한다. 도로 인식도 비교할 때는 `--road-models`에 모델 폴더를 전달한다. 실행 장치에 따라 경계 부근의 점수나 도로 마스크가 조금 달라질 수 있다.
 
 ### 재생 중 차선 모델 비교
 

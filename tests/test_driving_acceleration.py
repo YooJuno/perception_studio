@@ -1,4 +1,5 @@
 import os
+from pathlib import Path
 import sys
 import unittest
 from unittest.mock import Mock, patch
@@ -7,10 +8,59 @@ import numpy as np
 
 from tools.driving_acceleration import LiveGPU, live_gpu, shared_yolox
 from tools.driving_inference_cache import InferenceCache
-from tools.driving_perception import infer_camera_inputs
+from tools.driving_perception import LidarWorker, RecordingLidar, infer_camera_inputs, playback_resources
 
 
 class LiveAccelerationTest(unittest.TestCase):
+    def test_transfusion_offloads_yolox_without_claiming_a_tensorrt_lidar_engine(self):
+        with patch("tools.driving_perception.live_gpu") as select, patch("os.cpu_count", return_value=4):
+            for model in ("transfusion_yolox_s", "mobius_transfusion"):
+                with self.subTest(model=model):
+                    gpu, threads = playback_resources(model, "auto", 0, live=True)
+                    self.assertIs(gpu, select.return_value)
+                    self.assertEqual(threads, 3)
+                    with self.assertRaisesRegex(ValueError, "CenterPoint"):
+                        playback_resources(model, "tensorrt", 0, live=True)
+            self.assertEqual(select.call_count, 2)
+            self.assertEqual(playback_resources("transfusion_only", "auto", 0, live=True), (None, 3))
+            self.assertEqual(playback_resources("transfusion_yolox_s", "auto", 1, live=False), (None, 1))
+            self.assertEqual(select.call_count, 2)
+
+    def test_transfusion_cpu_budget_and_overrides(self):
+        with patch("os.cpu_count", return_value=4):
+            for threads, expected in ((0, 3), (1, 1), (5, 5)):
+                self.assertEqual(playback_resources("transfusion_yolox_s", "cpu", threads, live=True),
+                                 (None, expected))
+            self.assertEqual(playback_resources("yolox_s", "cpu", 0, live=True), (None, 1))
+        with patch("os.cpu_count", return_value=1):
+            self.assertEqual(playback_resources("transfusion_only", "auto", 0, live=True), (None, 1))
+
+    def test_only_playback_skips_dummy_scan(self):
+        root = Path(__file__).resolve().parents[1] / "modules/lidar/python"
+        with patch.object(sys, "path", [str(root), *sys.path]), \
+                patch("tools.driving_perception.subprocess.Popen") as launch, \
+                patch.object(LidarWorker, "reply", return_value=([], 0, "CPUExecutionProvider")):
+            for live in (False, True):
+                worker = LidarWorker(root, ("python", "model", True, False), ".", 1, "tiny", live=live)
+                self.assertEqual("--skip-warmup" in launch.call_args.args[0], live)
+                worker.close()
+
+    def test_live_worker_startup_is_counted_once_and_each_scan_is_inferred(self):
+        frame = dict(detector_from_lidar=np.eye(4), dataset="nuscenes", cloud=Path("lidar.bin"))
+        with patch("tools.driving_perception.lidar_settings"), \
+                patch("tools.driving_perception.lidar_identity", return_value={}), \
+                patch("tools.driving_perception.perf_counter", side_effect=[1., 1.25]), \
+                patch("tools.driving_perception.LidarWorker") as worker:
+            lidar = RecordingLidar(None, None, None, 3, "transfusion", .15, InferenceCache(None), live=True)
+            for revision, setup in ((1, 250.), (2, 0.)):
+                _, hit = lidar.infer(frame, revision)
+                self.assertFalse(hit)
+                self.assertEqual(lidar.startup_ms, setup)
+                worker.return_value.infer.assert_called_with(frame, revision, None)
+            worker.assert_called_once()
+            self.assertTrue(worker.call_args.kwargs["live"])
+            lidar.close()
+
     def test_optional_runtime(self):
         with patch.dict(os.environ, PERCEPTION_STUDIO_OPENVINO="0"):
             self.assertIsNone(live_gpu())
