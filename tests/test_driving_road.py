@@ -29,6 +29,29 @@ def boxes():
 
 
 class PlaybackRoadTest(unittest.TestCase):
+    def test_ocr_loads_once_on_the_first_readable_sign(self):
+        frame, camera = setup_camera()
+        image = np.zeros((90, 160, 3), np.uint8)
+        empty = np.zeros(image.shape[:2], np.uint8)
+        runner = LiveRoad.__new__(LiveRoad)
+        runner.access_lane, runner.lane = False, None
+        runner.model, runner._make_reader = Mock(), Mock()
+        runner._make_reader.return_value.read.return_value = "50"
+
+        def infer(hits):
+            runner.model.infer.return_value = hits, (empty, empty)
+            return runner.infer(frame, camera, image, np.empty((0, 3)))
+
+        self.assertFalse(infer([])["ocr_unavailable"])
+        small = infer([dict(kind="sign", score=.82, bounds=[65., 30., 75., 38.])])
+        self.assertEqual(small["objects"][0]["kind"], "sign")
+        self.assertNotIn("live_reading", small["objects"][0])
+        runner._make_reader.assert_not_called()
+        for _ in range(2):
+            self.assertEqual(infer(boxes())["objects"][0]["live_reading"], "50")
+        runner._make_reader.assert_called_once()
+        self.assertEqual(runner.reader.read.call_count, 2)
+
     def test_access_lane_uses_rgb_logits_and_preserves_camera_mapping(self):
         logits = np.full((1, 1, 384, 640), -1., np.float32)
         logits[:, :, :, 320:] = -.8

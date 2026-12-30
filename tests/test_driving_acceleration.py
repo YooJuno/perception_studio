@@ -8,10 +8,68 @@ import numpy as np
 
 from tools.driving_acceleration import LiveGPU, live_gpu, shared_yolox
 from tools.driving_inference_cache import InferenceCache
-from tools.driving_perception import LidarWorker, RecordingLidar, infer_camera_inputs, playback_resources
+from tools.driving_perception import LidarWorker, RecordingLidar, infer_camera_inputs, lidar_identity, playback_resources
 
 
 class LiveAccelerationTest(unittest.TestCase):
+    def test_live_scan_keeps_sensor_coordinates_and_reflectivity_for_other_consumers(self):
+        pose = np.eye(4)
+        pose[:3, 3] = [2., -1., 1.5]
+        scan = np.array([[1., 4., 0., 173.]], dtype=np.float32)
+        scan.flags.writeable = False
+        with patch("tools.driving_perception.lidar_settings"), \
+                patch("tools.driving_perception.lidar_identity", return_value={}), \
+                patch("tools.driving_perception.read_points") as read, \
+                patch("tools.driving_perception.LidarWorker") as worker:
+            lidar = RecordingLidar(None, None, None, 3, "transfusion", .15, InferenceCache(None), live=True)
+            _, hit = lidar.infer(dict(detector_from_lidar=pose), 1, scan=scan)
+            self.assertFalse(hit)
+            read.assert_not_called()
+            aligned, revision = worker.return_value.predict_points.call_args.args
+            self.assertEqual(revision, 1)
+            np.testing.assert_equal(aligned, [[3., 3., 1.5, 173.]])
+            np.testing.assert_equal(scan, [[1., 4., 0., 173.]])
+            lidar.close()
+            with self.assertRaisesRegex(ValueError, "detection cache"):
+                RecordingLidar(None, None, None, 3, "tiny", .15, InferenceCache(Path("cache")), live=True)
+
+    def test_live_loader_verifies_weights_without_extra_cache_key_reads(self):
+        root = Path(__file__).resolve().parents[1] / "modules/lidar/python"
+        settings = (Path("python"), Path("weights"), True, False)
+        with patch.object(sys, "path", [str(root), *sys.path]), \
+                patch("tools.driving_perception.file_sha256", return_value="measured") as digest:
+            from lidar_detection.models import MODELS
+            for model in ("tiny", "transfusion"):
+                digest.reset_mock()
+                key = lidar_identity(settings, root, 3, model, live=True)
+                digest.assert_not_called()
+                expected = {k: v for k, _, v in MODELS[model].files if k.endswith(".onnx")}
+                self.assertTrue(expected)
+                self.assertEqual(key["weights_sha256"], expected)
+                key = lidar_identity(settings, root, 3, model)
+                self.assertEqual(key["weights_sha256"], dict.fromkeys(expected, "measured"))
+                self.assertEqual(digest.call_count, len(expected) + 1)
+
+    def test_offline_sweep_pair_aligns_prior_scan_before_detector_mount(self):
+        from tools.fusion_sweeps import PreviousSweep
+        previous_pose = np.eye(4)
+        previous_pose[0, 3] = -2.
+        mount = np.eye(4)
+        mount[2, 3] = 1.5
+        previous = PreviousSweep(Path(__file__), 50_000_000, previous_pose)
+        frame = dict(detector_from_lidar=mount, dataset="nuscenes", cloud=Path("current.bin"))
+        inputs = [np.array([[4., 1., 0.]], np.float32), np.array([[5., 2., 0.]], np.float32)]
+        with patch("tools.driving_perception.lidar_settings"), \
+                patch("tools.driving_perception.lidar_identity", return_value={}), \
+                patch("tools.driving_perception.read_points", side_effect=inputs), \
+                patch("tools.driving_perception.LidarWorker") as worker:
+            lidar = RecordingLidar(None, None, None, 1, "tiny", .15, InferenceCache(None))
+            lidar.infer(frame, 1, previous)
+            points, _ = worker.return_value.predict_points.call_args.args
+            np.testing.assert_array_equal(points, [[4., 1., 1.5], [3., 2., 1.5]])
+            self.assertEqual(points.dtype, np.dtype("<f4"))
+            lidar.close()
+
     def test_transfusion_offloads_yolox_without_claiming_a_tensorrt_lidar_engine(self):
         with patch("tools.driving_perception.live_gpu") as select, patch("os.cpu_count", return_value=4):
             for model in ("transfusion_yolox_s", "mobius_transfusion"):
@@ -50,13 +108,16 @@ class LiveAccelerationTest(unittest.TestCase):
         with patch("tools.driving_perception.lidar_settings"), \
                 patch("tools.driving_perception.lidar_identity", return_value={}), \
                 patch("tools.driving_perception.perf_counter", side_effect=[1., 1.25]), \
+                patch("tools.driving_perception.read_points", return_value=np.zeros((1, 4), np.float32)) as read, \
                 patch("tools.driving_perception.LidarWorker") as worker:
             lidar = RecordingLidar(None, None, None, 3, "transfusion", .15, InferenceCache(None), live=True)
             for revision, setup in ((1, 250.), (2, 0.)):
                 _, hit = lidar.infer(frame, revision)
                 self.assertFalse(hit)
                 self.assertEqual(lidar.startup_ms, setup)
-                worker.return_value.infer.assert_called_with(frame, revision, None)
+                read.assert_called_with(frame, True)
+                self.assertEqual(worker.return_value.predict_points.call_args.args[1], revision)
+            self.assertEqual(read.call_count, 2)
             worker.assert_called_once()
             self.assertTrue(worker.call_args.kwargs["live"])
             lidar.close()

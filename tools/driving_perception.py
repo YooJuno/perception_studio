@@ -219,17 +219,6 @@ class LidarWorker:
         flat = self.read_exact(stream, count * 9 * 4)
         return np.frombuffer(flat, dtype="<f4").reshape(count, 9), elapsed, message
 
-    def infer(self, frame, revision, previous=None):
-        points = read_points(frame, self.with_intensity)
-        if previous is not None:
-            if self.with_intensity or frame["dataset"] != "nuscenes":
-                raise ValueError("Two-scan inference uses nuScenes with CenterPoint tiny.")
-            past = read_points(dict(frame, cloud=previous.path))
-            if len(points) + len(past) > MAX_POINT_COUNT:
-                raise ValueError("Too many returns in the selected LiDAR pair.")
-            points = np.asarray(np.concatenate((points, previous.align(past))), dtype="<f4")
-        return self.predict_points(detector_points(frame, points), revision)
-
     def predict_points(self, points, revision):
         stream = self.process.stdin
         stream.write(self.request.pack(b"LDQ2" if self.with_intensity else b"LDQ1", revision, len(points), self.minimum_score))
@@ -411,13 +400,15 @@ def camera_silhouette(camera):
     return segment
 
 
-def lidar_identity(settings, python_root, threads, model, minimum_score=RECOVERY_SCORE):
+def lidar_identity(settings, python_root, threads, model, minimum_score=RECOVERY_SCORE, *, live=False):
     python, weights, cpu, _ = settings
     from lidar_detection.models import MODELS
-    names = [name for name, _, _ in MODELS[model].files if name.endswith(".onnx")]
-    hashes = {}
-    for name in names:
-        hashes[name] = file_sha256(weights / name)
+    expected = {name: digest for name, _, digest in MODELS[model].files if name.endswith(".onnx")}
+    # Both the ONNX worker and the TensorRT loader verify these exact digests
+    # before inference. Only offline cache keys need a separate pre-load read.
+    if live:
+        return dict(weights_sha256=expected)
+    hashes = {name: file_sha256(weights / name) for name in expected}
     adapter = "transfusion" if model == "transfusion" else "centerpoint"
     code = file_sha256(python_root / "lidar_detection/adapters" / f"{adapter}.py")
     return dict(model="centerpoint-tiny" if model == "tiny" else model, weights_sha256=hashes, implementation=code, python=str(python),
@@ -436,7 +427,10 @@ class RecordingLidar:
                 raise ValueError("TensorRT requires live CenterPoint tiny input without a detection cache.")
             self.trt.prepare_lidar(settings[1], native_dir)
         self.minimum = minimum
-        self.key = lidar_identity(settings, python_root, threads, model, minimum)
+        self.with_intensity = model == "transfusion"
+        if live and cache.root is not None:
+            raise ValueError("Live LiDAR inference cannot use a detection cache.")
+        self.key = lidar_identity(settings, python_root, threads, model, minimum, live=live)
         self.arguments = (python_root, settings, native_dir, threads, model, minimum)
         self.cache = cache
         self.worker = None
@@ -450,21 +444,28 @@ class RecordingLidar:
             self.startup_ms = (perf_counter() - started) * 1000.
         return self.worker
 
-    def infer(self, frame, revision, previous=None):
+    def infer(self, frame, revision, previous=None, *, scan=None):
         self.startup_ms = 0.
+        if previous is not None and (self.live or self.trt is not None or self.with_intensity or frame["dataset"] != "nuscenes"):
+            raise ValueError("Two-scan inference uses offline nuScenes with CenterPoint tiny.")
 
         def predict():
+            # Alignment is in place. Road projection and fusion keep the original LiDAR axes.
+            points = scan.copy() if scan is not None else read_points(frame, self.with_intensity)
+            if previous is not None:
+                past = read_points(dict(frame, cloud=previous.path))
+                if len(points) + len(past) > MAX_POINT_COUNT:
+                    raise ValueError("Too many returns in the selected LiDAR pair.")
+                points = np.concatenate((points, previous.align(past)), dtype="<f4")
+            points = detector_points(frame, points)
             if self.trt is not None:
-                if previous is not None:
-                    raise ValueError("TensorRT expects one current scan.")
-                points = detector_points(frame, read_points(frame))
                 result = self.trt.lidar(points, self.minimum)
                 if result is not None:
                     return result
-                # Fall back using the exact same aligned scan, without rereading it.
-                return self._worker().predict_points(points, revision)
-            return self._worker().infer(frame, revision, previous)
+            return self._worker().predict_points(points, revision)
 
+        if self.live:
+            return predict(), False
         if previous is not None:
             if __package__:
                 from .fusion_sweeps import infer_pair
@@ -743,22 +744,28 @@ def _run(args, alter_cameras, resources):
     lidar_hits = camera_hits = pair_hits = 0
     mask_hits = 0
     mask_inputs = {}
+    road_enabled = live and infer_camera is not None and bool(getattr(args, "road_models", None))
     road_model = None
     road_error = ""
-    if live and infer_camera and getattr(args, "road_models", None):
+    if road_enabled:
         if __package__:
             from .driving_live_road import LiveRoad, forward_camera
         else:
             from driving_live_road import LiveRoad, forward_camera
-        try:
-            road_model = LiveRoad(args.road_models, korean=args.korean_road, access_lane=args.access_lane, gpu=gpu)
-        except Exception as error:
-            # Road models are optional. Keep the object detector usable offline.
-            print(f"Road models unavailable: {error}", flush=True)
-            road_error = "Road models unavailable"
 
-    def infer_road(frame, camera, pixels):
-        return road_model.infer(frame, camera, pixels.result(), read_points(frame))
+    def infer_road(frame, camera, pixels, xyz):
+        nonlocal road_model, road_error
+        image = pixels.result()
+        # This job finishes before the next frame. Initialize once, in parallel
+        # with the other detectors, only after receiving a valid forward image.
+        if road_model is None:
+            try:
+                road_model = LiveRoad(args.road_models, korean=args.korean_road, access_lane=args.access_lane, gpu=gpu)
+            except Exception as error:
+                print(f"Road models unavailable: {error}", flush=True)
+                road_error = "Road models unavailable"
+                return None
+        return road_model.infer(frame, camera, image, xyz)
 
     def infer_image(camera, pixels):
         try:
@@ -795,19 +802,33 @@ def _run(args, alter_cameras, resources):
         tracker = SceneTracker(first["timestamp_ns"], pedestrian_tiebreak=use_pedestrian_masks)
     try:
         camera_workers = 1 if gpu else args.camera_workers
-        with ThreadPoolExecutor(max_workers=camera_workers + 1 + int(road_model is not None)) as pool:
+        fusion_scan = adaptive or frustum or temporal is not None or sweeps is not None or mask_recovery is not None
+
+        def current_scan(frame):
+            if adaptive and tracker.tracker.policy.vehicle_surface_motion:
+                return read_points(frame, with_timing=True)
+            return read_points(frame, with_intensity=live and lidar.with_intensity), None
+
+        with ThreadPoolExecutor(max_workers=camera_workers + 1 + int(road_enabled)) as pool:
             for revision, frame in enumerate(frames, 1):
                 started = perf_counter()
                 if gpu:
                     gpu.used.clear()
-                prediction = pool.submit(lidar.infer, frame, revision)
                 available = frame["cameras"] if infer_camera else []
                 if alter_cameras is not None:
                     available = alter_cameras(revision + args.playback_start, available)
-                forward = forward_camera(frame, available) if road_model else None
+                forward = forward_camera(frame, available) if road_enabled and not road_error else None
+                # Read a shared scan once, strictly after this frame's playback permit.
+                # Leave offline cache hits and single-consumer frames lazy.
+                scan = xyz = offsets = None
+                if live and (forward is not None or fusion_scan):
+                    scan, offsets = current_scan(frame)
+                    xyz = scan[:, :3]
+                    xyz.flags.writeable = False
+                prediction = pool.submit(lidar.infer, frame, revision, scan=scan)
                 # Schedule the shared decode first. Neither consumer can block its producer.
                 pixels = pool.submit(read_calibrated_camera, forward) if forward is not None else None
-                road_job = pool.submit(infer_road, frame, forward, pixels) if pixels is not None else None
+                road_job = pool.submit(infer_road, frame, forward, pixels, xyz) if pixels is not None else None
                 camera_started = perf_counter()
                 images = (pixels if camera is forward else None for camera in available)
                 detected = [result for result in pool.map(infer_image, available, images) if result is not None]
@@ -828,24 +849,23 @@ def _run(args, alter_cameras, resources):
                     pair, pair_hit = lidar.infer(frame, revision + frame_count, previous)
                     pair_hits += pair_hit
                     paired = decode_boxes(frame, np.asarray(pair["raw"], dtype=float).reshape(-1, 9))
+                if fusion_scan and xyz is None:
+                    scan, offsets = current_scan(frame)
+                    xyz = scan[:, :3]
                 if adaptive:
-                    if tracker.tracker.policy.vehicle_surface_motion:
-                        points, offsets = read_points(frame, with_timing=True)
-                    else:
-                        points, offsets = read_points(frame), None
-                    objects = tracker.update(frame, boxes, cameras, observations, points, paired=paired,
+                    objects = tracker.update(frame, boxes, cameras, observations, xyz, paired=paired,
                                              point_offsets=offsets)
                     alignment = tracker.alignment
                 else:
                     fused = fuse(boxes, cameras, observations)
                     appearance = None
                     if frustum:
-                        fused = camera_frusta(read_points(frame), frame["detector_from_lidar"], fused, cameras, observations,
+                        fused = camera_frusta(xyz, frame["detector_from_lidar"], fused, cameras, observations,
                                               segmenter=segmenter, inspect=True)
                     if sweeps is not None:
-                        fused = sweeps.supplement(frame, read_points(frame), fused, cameras, people)
+                        fused = sweeps.supplement(frame, xyz, fused, cameras, people)
                     if temporal is not None:
-                        fused = temporal.supplement(frame, read_points(frame), boxes, fused, cameras, people)
+                        fused = temporal.supplement(frame, xyz, boxes, fused, cameras, people)
                     if mask_recovery is not None:
                         pairs = vehicle_correspondences(boxes, cameras, observations)
                         alignment = mask_alignment.update(frame["timestamp_ns"], pairs)
@@ -858,7 +878,7 @@ def _run(args, alter_cameras, resources):
                             if sweep.path not in mask_inputs:
                                 mask_inputs[sweep.path] = (sweep, mask_scan_sources((sweep,))[0])
                         recovered, mask_scan_ages = mask_recovery.recover(
-                            frame, read_points(frame), fused, boxes, views, linked, read_points)
+                            frame, xyz, fused, boxes, views, linked, read_points)
                         fused += recovered
                         appearance = describe_pedestrian_boxes(fused, detected)
                     objects = tracker.update(frame, fused, appearance=appearance)
@@ -872,13 +892,14 @@ def _run(args, alter_cameras, resources):
                 road = None
                 road_status = road_error
                 road_wait_ms = 0.
-                if road_model and road_job is None:
+                if road_enabled and not road_error and road_job is None:
                     road_status = "No current front camera"
                 if road_job:
                     # Only the outstanding part of the parallel road job delays this frame.
                     waiting = perf_counter()
                     try:
                         road = road_job.result()
+                        road_status = road_error
                     except Exception as error:
                         print(f"Road inference failed on {frame['frame']}: {error}", flush=True)
                         road_status = "Road inference failed"

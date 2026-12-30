@@ -1,4 +1,6 @@
 """Frame-local road inference. Takes only the current calibrated sensor pair."""
+from functools import cached_property
+
 import cv2
 import numpy as np
 
@@ -107,10 +109,13 @@ class SignReader:
         config = model_path(folder, "ko_alphabet" if korean else "v6_alphabet", download=True)
         self.alphabet = sign_text.vocabulary(config, korean=korean, v6=not korean)
 
+    @staticmethod
+    def readable(bounds):
+        x, y, r, b = np.rint(bounds).astype(int)
+        return r-x >= 20 and b-y >= 12
+
     def read(self, rgb, bounds):
         x, y, r, b = np.rint(bounds).astype(int)
-        if r-x < 20 or b-y < 12:
-            return None
         if self.korean:
             symbol = sign_symbol(rgb, bounds, self.reader, self.alphabet)
             if symbol:
@@ -147,16 +152,21 @@ class LiveRoad:
             return road_session(folder, name, opts, download=True, gpu=gpu)
 
         self.access_lane = access_lane
-        self.lane = self.reader = None
+        self.lane = None
+        self._make_reader = lambda: SignReader(folder, session, korean)
         if access_lane:
             try:
                 self.lane = session("access_lane")
             except Exception as error:
                 print(f"ACCESS Lab unavailable: {error}", flush=True)
+
+    @cached_property
+    def reader(self):
         try:
-            self.reader = SignReader(folder, session, korean)
+            return self._make_reader()
         except Exception as error:
             print(f"Sign reader unavailable: {error}", flush=True)
+            return None
 
     def infer(self, frame, camera, bgr, points):
         if list(bgr.shape[1::-1]) != camera["image_size"]:
@@ -173,20 +183,25 @@ class LiveRoad:
         scan = project(points, frame, camera)
         result = fuse(scan, hits, masks)
         # Filter ground markings before OCR. Prioritize larger signs with known depth.
-        ocr_unavailable = self.reader is None
-        if self.reader is not None:
-            def priority(hit):
-                x, y, r, b = hit["bounds"]
-                return "range_m" in hit, (r-x)*(b-y)
-            signs = (hit for hit in result["objects"] if hit["kind"] == "sign")
-            try:
-                for hit in sorted(signs, key=priority, reverse=True)[:4]:
-                    text = self.reader.read(rgb, hit["bounds"])
-                    if text:
-                        hit["live_reading"] = text
-            except Exception as error:
-                print(f"Sign reader failed: {error}", flush=True)
-                ocr_unavailable = True
+        def priority(hit):
+            x, y, r, b = hit["bounds"]
+            return "range_m" in hit, (r-x)*(b-y)
+
+        signs = (hit for hit in result["objects"] if hit["kind"] == "sign")
+        ocr_unavailable = False
+        try:
+            for hit in sorted(signs, key=priority, reverse=True)[:4]:
+                if not SignReader.readable(hit["bounds"]):
+                    continue
+                if self.reader is None:
+                    ocr_unavailable = True
+                    break
+                text = self.reader.read(rgb, hit["bounds"])
+                if text:
+                    hit["live_reading"] = text
+        except Exception as error:
+            print(f"Sign reader failed: {error}", flush=True)
+            ocr_unavailable = True
         ground, levels = ground_grid(scan, masks)
         surface, paint = road_strips(scan, masks, levels)
         bars = crossing_bars(bgr, scan, ground, surface)
