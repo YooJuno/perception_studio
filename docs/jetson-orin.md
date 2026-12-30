@@ -1,6 +1,6 @@
 # Jetson Orin Nano
 
-**Scene → Analysis → Mobius temporal fusion** 또는 **YOLOX-s + CenterPoint**에서 **Live inference on play**를 사용한다. Orin 보드에서는 YOLOX-s와 CenterPoint tiny의 신경망을 TensorRT 10으로 실행한다. FP16을 허용하되 레이어마다 실제 연산 정밀도는 TensorRT가 결정한다. 점군 전처리, 박스 디코딩, 도로 인식, 퓨전과 추적은 기존 CPU 경로를 유지한다.
+**Scene → Analysis**에서 **Camera**는 **YOLOX-s**, **LiDAR**는 **CenterPoint tiny**, **Fusion**은 **Standard** 또는 **Mobius temporal**을 고르고 **Live inference on play**를 켠다. 이 두 조합에서만 재생 중 TensorRT 자동 가속을 사용한다. Orin 보드에서는 YOLOX-s와 CenterPoint tiny의 신경망을 TensorRT 10으로 실행한다. FP16을 허용하되 레이어마다 실제 연산 정밀도는 TensorRT가 결정한다. 점군 전처리, 박스 디코딩, 도로 인식, 퓨전과 추적은 기존 CPU 경로를 유지한다.
 
 ## 보드 준비
 

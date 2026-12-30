@@ -24,7 +24,7 @@
 
 ## 기본 주행 화면에서 같은 추적기 사용하기
 
-**Scene → Analysis → Adaptive fusion (Mini) → Run perception**을 선택한다. nuScenes Mini에서는 이 구성이 기본이고, 다른 nuScenes 녹화에서는 직접 선택할 수 있다. 다른 데이터셋에서는 기존 모델을 사용한다. 메인 화면에서 모델을 바꾸면 현재 앱 세션 안에서 호환되는 다음 씬에도 그 선택을 유지한다.
+nuScenes 녹화에서 **Camera**를 **YOLOX-s**, **LiDAR**를 **CenterPoint tiny**로 놓고 **Scene → Analysis → Fusion → Adaptive fusion**을 선택한다. **Play**로 재생하거나 **Saved analysis → Analyze recording**으로 녹화 전체를 분석한다.
 
 이 구성은 장애 실험의 **Adaptive 3D + Mini tuned + Camera + sparse LiDAR**와 같은 점수 보정, 후보 복원 및 추적 코드를 사용한다. 동기화된 카메라의 영상 관측이 LiDAR보다 늦으면 해당 시점의 센서 자세와 함께 저장했다가 다음 스캔 전에 시간 순으로 반영한다. 탑뷰의 궤적은 최근 최대 10회 위치를 현재 자차 좌표로 바꿔 그린다. 새 관측이 없어 예측만 한 프레임에는 이전 카메라 박스를 표시하지 않는다.
 
@@ -371,7 +371,7 @@ Mini 10개 장면의 정상 재생 10건과 LiDAR 누락 재생 60건을 비교�
 
 - 기존 위치·영상·정차 차량 연관 뒤 남은 실측 승용차를 비교한다. 측정 박스 내부의 점을 차체 좌표로 옮겨 길이 방향 위치와 바닥 기준 높이로 표현한다. 두 스캔이 함께 관측한 영역에서 상호 최근접점과 지붕 윤곽을 비교한다. [차량 표면 특징을 이용한 LiDAR 재식별 연구](https://arxiv.org/abs/2510.14576)
 - 서로 대응하는 점 14개 이상과 충분한 길이 범위가 필요하다. 위치·크기·방향의 조건을 통과하고, 후보가 여러 개면 양쪽 차순위와 충분히 떨어져야 연결한다. 이전 카메라 관측이 있는 ID는 최대 4.8초까지 보존한다. LiDAR 이력만 있을 때는 최대 2.55초와 더 작은 지붕 높이 오차를 적용한다.
-- **Scene → Analysis → Vehicle re-ID (Mini)**에서 복귀한 차량을 선택하면 `ID recovered`에 대응점 수, 길이 범위, 지붕 높이 오차가 나온다. 재생 집계의 `vehicle_shape_links`가 이 방식으로 연결한 건수다.
+- **Scene → Analysis → Fusion → Vehicle re-ID**에서 복귀한 차량을 선택하면 `ID recovered`에 대응점 수, 길이 범위, 지붕 높이 오차가 나온다. 재생 집계의 `vehicle_shape_links`가 이 방식으로 연결한 건수다.
 - **Sensor fault A/B → Velocity error → LiDAR shape re-links**에는 B에서 차체 윤곽으로 연결한 복귀 프레임의 속도 벡터 오차가 나온다. 두 재생에 같은 시각의 정답 연결이 있고 앞뒤 주석으로 기준 속도를 계산할 수 있는 경우를 집계한다. 오차가 가장 많이 증가한 프레임을 누르면 **Failure review**에서 A/B 결과를 비교할 수 있다.
 - 차체 윤곽으로 연결한 뒤, 마지막 실측 속도가 0.70 m/s 이하이고 2.8초 이내의 박스 중심 변화가 위치 오차 범위 안에 있으면 속도 추정에 정지 근거를 더한다. 검출 중심 오차는 기존 추적 필터의 관측 오차 모델로 근사했다. `ID recovered`에 중심 변위와 보정 전후 속도가 나온다. 속도 갱신만 비교할 때는 두 설정 모두 `vehicle_shape_recovery`를 켜고 `vehicle_shape_velocity`만 바꾼다. [Taming Perception Jitter, 2026, §III-B](https://arxiv.org/html/2606.09350v1#S3.SS2)
 
@@ -416,7 +416,7 @@ mini_train 8개 씬에서 232개 후보로 학습했다. 기존 융합 검출 �
 
 ### 녹화가 끝난 뒤 트랙 보정하기
 
-**Scene → Analysis → Offline fusion (Mini)** 또는 **Sensor fault A/B → Tracker → Mini offline**에서 선택한다. 명령행은 `--tracker-preset mini-offline --sparse-recovery`를 사용한다. 이후 프레임을 보는 실험이므로 실시간 추적 성능과 구분한다. 스캔 처리 중에는 원본 센서를 표시하고 씬 전체를 분석한 뒤 보정된 결과를 보여 준다.
+**Scene → Analysis → Fusion → Offline fusion** 또는 **Sensor fault A/B → Tracker → Mini offline**에서 선택한다. 명령행은 `--tracker-preset mini-offline --sparse-recovery`를 사용한다. 이후 프레임을 보는 실험이므로 실시간 추적 성능과 구분한다. 스캔 처리 중에는 원본 센서를 표시하고 씬 전체를 분석한 뒤 보정된 결과를 보여 준다.
 
 [Offline-Poly, 2026, §IV-B/C/E](https://arxiv.org/html/2602.13772v1)의 짧은 궤적 필터, 양방향 위치 예측 및 국소 운동 최적화를 참고해 단일 추적기에 맞춰 구현했다. 여러 추적기를 융합하는 단계는 사용하지 않는다.
 
@@ -456,7 +456,7 @@ mini_train 8개 씬에서 232개 후보로 학습했다. 기존 융합 검출 �
 
 ### 직전 라이다 스캔으로 놓친 객체 보완하기
 
-**Scene → Analysis → Two-scan offline (Mini)**는 원본 nuScenes의 `sweeps/LIDAR_TOP`이 있는 녹화용 실험 모드다. **Sensor fault A/B**에서도 **Mini offline → Sparse + prior scan**을 선택할 수 있다. 기본 분석은 한 스캔을 사용한다. 명령행은 주행 분석에 `--camera-model two_sweep_mini`, 장애 재생에 `--tracker-preset mini-offline --sparse-recovery --previous-sweep`을 쓴다. **Mini tuned**에서도 같은 복원 방식을 따로 시험할 수 있다.
+**Scene → Analysis → Fusion → Two scans**는 원본 nuScenes의 `sweeps/LIDAR_TOP`이 있는 녹화용 실험 모드다. **Sensor fault A/B**에서도 **Mini offline → Sparse + prior scan**을 선택할 수 있다. 기본 분석은 한 스캔을 사용한다. 명령행은 주행 분석에 `--camera-model two_sweep_mini`, 장애 재생에 `--tracker-preset mini-offline --sparse-recovery --previous-sweep`을 쓴다. **Mini tuned**에서도 같은 복원 방식을 따로 시험할 수 있다.
 
 [TempoCross의 객체별 시간 정보 활용](https://www.nature.com/articles/s41598-026-62822-7)을 참고했다. 여기서는 원 논문의 신경망 대신 기존 CPU 검출기를 두 번 실행한다.
 

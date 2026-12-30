@@ -1,6 +1,6 @@
 # Mobius temporal fusion
 
-**Scene → Analysis → Mobius temporal fusion**에서 실행한다. 기존 YOLOX-s + CenterPoint는 비교 기준으로 남겨 뒀다. 재생 시 현재 LiDAR 시각 이후의 카메라 노출은 제외한다. 도중에 다른 프레임으로 이동하면 그 지점부터 이력을 쌓는다.
+**Scene → Analysis → Fusion → Mobius temporal**에서 실행한다. 기존 YOLOX-s + CenterPoint는 비교 기준으로 남겨 뒀다. 재생 시 현재 LiDAR 시각 이후의 카메라 노출은 제외한다. 도중에 다른 프레임으로 이동하면 그 지점부터 이력을 쌓는다.
 
 ## 동작
 

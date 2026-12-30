@@ -12,20 +12,16 @@ from tempfile import TemporaryDirectory
 import numpy as np
 
 if __package__:
+    from .driving_models import PIPELINES
     from .driving_classes import CLASSES, reference_class
     from .surround_metrics import evaluate, match_centers
 else:
+    from driving_models import PIPELINES
     from driving_classes import CLASSES, reference_class
     from surround_metrics import evaluate, match_centers
 
 
-MODELS = {"detail_mini": "Two-scan + detail (Mini)", "two_sweep_mini": "Two-scan offline (Mini)", "offline_mini": "Offline fusion (Mini)", "adaptive_mini": "Adaptive fusion (Mini)",
-          "adaptive_vehicle_mini": "Vehicle re-ID (Mini)", "none": "CenterPoint only", "yolox_s": "YOLOX-s + CenterPoint",
-          "mobius_temporal": "Mobius temporal fusion",
-          "temporal_yolox_s": "Fused + pedestrian sweeps", "rfdetr_causal": "Fusion + RF-DETR pedestrian masks",
-          "nanodet": "NanoDet + CenterPoint",
-          "yolox_frustum": "Fused + LiDAR frustums", "yolox_mask_frustum": "Fused + masked frustums",
-          "transfusion_yolox_s": "YOLOX-s + TransFusion"}
+MODELS = {key: pipeline.label for key, pipeline in PIPELINES.items()}
 RANGES_M = (15, 30, 50)
 COUNTS = ("idf1", "switches", "matched", "missed", "false_positives", "median_position_m",
           "identity_tp", "identity_fp", "identity_fn")

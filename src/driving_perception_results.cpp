@@ -81,9 +81,9 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
     for (const auto& camera : frame.cameras) append(camera.image);
   }
   // Detector inference remains reusable when only association or motion changes.
-  for (const auto* source : {"driving_perception.py", "fusion_association.py", "surround_filter.py"})
+  for (const auto* source : {"driving_perception.py", "driving_models.py", "fusion_association.py", "surround_filter.py"})
     append(ToolsDirectory() / source);
-  const bool offline = model == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model);
+  const bool offline = OfflineOnly(model);
   const bool mini = model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::VehicleMini || offline;
   if (UsesTwoSweeps(model)) {
     if (model == DrivingCameraModel::DetailMini) {
@@ -114,12 +114,12 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
       append(ToolsDirectory() / source);
   }
   if (model == DrivingCameraModel::MaskFrustum) append(ToolsDirectory() / "driving_frustum_mask.py");
-  if (model == DrivingCameraModel::MobiusTemporal) {
+  if (PipelineFor(model).fusion == FusionMethod::Temporal) {
     append(ToolsDirectory() / "driving_temporal.py");
     append(ToolsDirectory() / "driving_verification.py");
     append(ToolsDirectory() / "fusion_visibility.py");
   }
-  if (model == DrivingCameraModel::PedestrianSweeps || model == DrivingCameraModel::MobiusTemporal) {
+  if (model == DrivingCameraModel::PedestrianSweeps || PipelineFor(model).fusion == FusionMethod::Temporal) {
     for (const auto* source : {"driving_pedestrian_sweeps.py", "driving_frustum.py", "surround_depth.py"})
       append(ToolsDirectory() / source);
   }
@@ -143,7 +143,7 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
                                "fusion_scores.json", "fusion_routing.json", "camera_cuboid_projection.py"})
       append(ToolsDirectory() / source);
   }
-  const bool transfusion = model == DrivingCameraModel::TransFusion;
+  const bool transfusion = UsesTransFusion(model);
   const auto model_key = transfusion ? "transfusion_model_dir" : "model_dir";
   std::ifstream config(lidar_viewer::UserConfigurationDirectory() / "detector.cfg");
   for (std::string line; std::getline(config, line);) {
@@ -191,43 +191,9 @@ std::string LastLine(std::string log)
 }
 }
 
-const char* DrivingCameraModelID(DrivingCameraModel model)
-{
-  if (model == DrivingCameraModel::PedestrianMasks) return "rfdetr_causal";
-  if (model == DrivingCameraModel::MobiusTemporal) return "mobius_temporal";
-  if (model == DrivingCameraModel::PedestrianSweeps) return "temporal_yolox_s";
-  if (model == DrivingCameraModel::DetailMini) return "detail_mini";
-  if (UsesTwoSweeps(model)) return "two_sweep_mini";
-  if (model == DrivingCameraModel::OfflineMini) return "offline_mini";
-  if (model == DrivingCameraModel::AdaptiveMini) return "adaptive_mini";
-  if (model == DrivingCameraModel::VehicleMini) return "adaptive_vehicle_mini";
-  if (model == DrivingCameraModel::LidarOnly) return "none";
-  if (model == DrivingCameraModel::Frustum) return "yolox_frustum";
-  if (model == DrivingCameraModel::MaskFrustum) return "yolox_mask_frustum";
-  if (model == DrivingCameraModel::TransFusion) return "transfusion_yolox_s";
-  return model == DrivingCameraModel::YoloX ? "yolox_s" : "nanodet";
-}
-
-const char* DrivingCameraModelLabel(DrivingCameraModel model)
-{
-  if (model == DrivingCameraModel::PedestrianMasks) return "Fusion + RF-DETR pedestrian masks";
-  if (model == DrivingCameraModel::MobiusTemporal) return "Mobius temporal fusion";
-  if (model == DrivingCameraModel::PedestrianSweeps) return "Fused + pedestrian sweeps";
-  if (model == DrivingCameraModel::DetailMini) return "Two-scan + detail (Mini)";
-  if (UsesTwoSweeps(model)) return "Two-scan offline (Mini)";
-  if (model == DrivingCameraModel::OfflineMini) return "Offline fusion (Mini)";
-  if (model == DrivingCameraModel::AdaptiveMini) return "Adaptive fusion (Mini)";
-  if (model == DrivingCameraModel::VehicleMini) return "Vehicle re-ID (Mini)";
-  if (model == DrivingCameraModel::LidarOnly) return "CenterPoint only";
-  if (model == DrivingCameraModel::Frustum) return "Fused + LiDAR frustums";
-  if (model == DrivingCameraModel::MaskFrustum) return "Fused + masked frustums";
-  if (model == DrivingCameraModel::TransFusion) return "YOLOX-s + TransFusion";
-  return model == DrivingCameraModel::YoloX ? "YOLOX-s + CenterPoint" : "NanoDet + CenterPoint";
-}
-
 const char* DrivingLidarModelID(DrivingCameraModel model)
 {
-  return model == DrivingCameraModel::TransFusion ? "transfusion" : "tiny";
+  return UsesTransFusion(model) ? "transfusion" : "tiny";
 }
 
 bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model)
@@ -238,7 +204,8 @@ bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel mode
   if (model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::VehicleMini ||
       model == DrivingCameraModel::OfflineMini)
     return scene.recording && !scene.frames.empty() && scene.recording->frames.at(scene.frames.front()).dataset == "nuscenes";
-  if (model != DrivingCameraModel::TransFusion) return true;
+  if (!UsesTransFusion(model)) return true;
+  if (!scene.recording || scene.frames.empty()) return false;
   const auto& dataset = scene.recording->frames.at(scene.frames.front()).dataset;
   return dataset == "argoverse2" || dataset == "nuscenes";
 }
@@ -296,7 +263,7 @@ void DrivingPerceptionRun::StartLive(const DrivingSceneData& scene, const fs::pa
 {
   if (Running() || root.empty() || !scene.recording || position >= scene.frames.size())
     throw std::runtime_error("Choose a recording frame before starting live inference.");
-  if (model == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model))
+  if (OfflineOnly(model))
     throw std::runtime_error("This model requires offline track refinement.");
   manifest_ = scene.recording->manifest;
   fingerprint_ = Fingerprint(manifest_);
@@ -323,7 +290,7 @@ void DrivingPerceptionRun::Launch(const fs::path& root, bool use_inference_cache
   if (use_inference_cache) command.insert(command.end(), {"--inference-cache", inference_cache_.u8string()});
   fs::path permits;
   if (playback_start) {
-    if (model_ != DrivingCameraModel::LidarOnly) {
+    if (PipelineFor(model_).camera != CameraDetector::Off) {
       command.insert(command.end(), {"--road-models", (root.parent_path() / "road-models").u8string()});
       if (korean_road) command.emplace_back("--korean-road");
       if (access_lane) command.emplace_back("--access-lane");
@@ -391,7 +358,7 @@ void DrivingPerceptionRun::Poll()
   worker_.Poll();
   AdvanceCount();
   if (worker_.Running()) {
-    if (!cancelled && !ready_ && (model_ == DrivingCameraModel::OfflineMini || UsesTwoSweeps(model_))) {
+    if (!cancelled && !ready_ && OfflineOnly(model_)) {
       const auto message = LastLine(worker_.LogTail(300));
       if (message.rfind("Perception ", 0) == 0 || message.rfind("Refining ", 0) == 0 ||
           message.rfind("Pedestrian crops ", 0) == 0) status_ = message;

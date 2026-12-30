@@ -1,4 +1,8 @@
 #include "driving_scene_controls.hpp"
+#include "driving_models.hpp"
+
+#include <set>
+#include <string_view>
 
 #include <stdexcept>
 
@@ -8,6 +12,29 @@ using perception::ScenePanels;
 
 int main()
 {
+  using namespace perception;
+  std::set<std::string_view> run_ids;
+  for (const auto model : DrivingModels) {
+    if (ResolvePipeline(PipelineFor(model)) != model || !run_ids.insert(DrivingCameraModelID(model)).second)
+      throw std::runtime_error("Two sensor configurations share a run ID or selector state.");
+  }
+  for (const auto camera : {CameraDetector::YoloX, CameraDetector::NanoDet}) {
+    for (const auto lidar : {LidarDetector::CenterPoint, LidarDetector::TransFusion}) {
+      for (const auto fusion : {FusionMethod::Standard, FusionMethod::Temporal}) {
+        const auto selected = ResolvePipeline({camera, lidar, fusion});
+        if (!selected || OfflineOnly(*selected) || UsesTransFusion(*selected) != (lidar == LidarDetector::TransFusion))
+          throw std::runtime_error("Changing a detector lost a playback combination.");
+      }
+      if (!ResolvePipeline({CameraDetector::Off, lidar, FusionMethod::Standard}) ||
+          ResolvePipeline({CameraDetector::Off, lidar, FusionMethod::Temporal}))
+        throw std::runtime_error("LiDAR-only selection needs to bypass image fusion.");
+    }
+  }
+  if (ResolvePipeline({CameraDetector::NanoDet, LidarDetector::CenterPoint, FusionMethod::PedestrianMasks}) ||
+      !OfflineOnly(DrivingCameraModel::TwoSweepMini) || !OfflineOnly(DrivingCameraModel::OfflineMini) ||
+      !OfflineOnly(DrivingCameraModel::DetailMini))
+    throw std::runtime_error("Unsupported and offline choices must not start live inference.");
+
   ScenePanels tools;
   tools.Open(PlaybackPanel::LiDAR);
   if (tools.Checking()) throw std::runtime_error("Sensor controls opened reference results.");

@@ -11,7 +11,7 @@ import cv2
 import numpy as np
 
 from tools.a2d2_recording import can_signals, ego_poses
-from tools.driving_benchmark import summarize, verify_suite
+from tools.driving_benchmark import DEFAULT_MODELS, summarize, verify_suite
 from tools.driving_classes import reference_class
 from tools.driving_detection_failures import find_failures, group_incidents
 from tools.driving_evaluation import gather, model_regressions
@@ -20,6 +20,7 @@ from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
 from tools.driving_fusion_ab import SWEEP_MODELS, compare, frame_matches, overlap_fraction, reference_returns, strata
 from tools.driving_inference_cache import InferenceCache
+from tools.driving_models import PIPELINES
 from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
                                       fuse, infer_camera_inputs, pedestrian_label_gaps, permitted_frames,
                                       read_calibrated_camera)
@@ -32,6 +33,22 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_independent_sensor_choices_keep_their_detector_and_run_identity(self):
+        for lidar, camera, standard, temporal in (
+            ("tiny", "yolox_s", "yolox_s", "mobius_temporal"),
+            ("tiny", "nanodet", "nanodet", "mobius_nanodet"),
+            ("transfusion", "yolox_s", "transfusion_yolox_s", "mobius_transfusion"),
+            ("transfusion", "nanodet", "transfusion_nanodet", "mobius_transfusion_nanodet"),
+        ):
+            for key in (standard, temporal):
+                pipeline = PIPELINES[key]
+                self.assertEqual((pipeline.camera, pipeline.lidar, pipeline.temporal), (camera, lidar, key == temporal))
+        self.assertEqual(PIPELINES["none"].camera, "none")
+        self.assertEqual(PIPELINES["transfusion_only"].camera, "none")
+        self.assertEqual(PIPELINES["transfusion_only"].lidar, "transfusion")
+        self.assertTrue(all(PIPELINES[key].lidar == "tiny" for key in DEFAULT_MODELS))
+
+
     def test_pedestrian_appearance_only_adjusts_plausible_motion_ties(self):
         red, blue = np.eye(2)
         track = SimpleNamespace(kind="person", appearance=(red,))

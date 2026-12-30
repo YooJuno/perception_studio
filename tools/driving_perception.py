@@ -22,6 +22,7 @@ import numpy as np
 if __package__:
     from .camera_cuboid_projection import image_box
     from .driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
+    from .driving_models import PIPELINES
     from .driving_classes import CLASSES
     from .driving_frustum import supplement as camera_frusta
     from .driving_inference_cache import InferenceCache
@@ -34,6 +35,7 @@ if __package__:
 else:
     from camera_cuboid_projection import image_box
     from driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
+    from driving_models import PIPELINES
     from driving_classes import CLASSES
     from driving_frustum import supplement as camera_frusta
     from driving_inference_cache import InferenceCache
@@ -611,6 +613,7 @@ def run(args, *, alter_cameras=None):
 
 def _run(args, alter_cameras, resources):
     live = args.playback_permits is not None
+    pipeline = PIPELINES[args.camera_model]
     use_pedestrian_masks = args.camera_model == "rfdetr_causal"
     pedestrian_detail = args.camera_model == "detail_mini"
     two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
@@ -626,7 +629,7 @@ def _run(args, alter_cameras, resources):
         frame_count = args.limit
     else:
         frames = load_recording(args.recording, args.scene,
-                                causal_cameras=use_pedestrian_masks or args.camera_model in ("temporal_yolox_s", "mobius_temporal", "yolox_s"))
+                                causal_cameras=use_pedestrian_masks or pipeline.temporal or args.camera_model in ("temporal_yolox_s", "yolox_s"))
         if args.limit:
             frames = frames[:args.limit]
         first = frames[0]
@@ -637,7 +640,7 @@ def _run(args, alter_cameras, resources):
     print("Preparing camera and LiDAR models…", flush=True)
     cv2.setNumThreads(1)
     sys.path.insert(0, str(args.python_root))
-    lidar_model = "transfusion" if args.camera_model == "transfusion_yolox_s" else "tiny"
+    lidar_model = pipeline.lidar
     if lidar_model == "transfusion" and first["dataset"] not in ("argoverse2", "nuscenes"):
         raise ValueError("This TransFusion recipe needs AV2 or nuScenes recorded LiDAR reflectivity.")
     vehicle_appearance = args.camera_model == "adaptive_vehicle_mini"
@@ -649,7 +652,7 @@ def _run(args, alter_cameras, resources):
     mask_history = None
     mask_alignment = None
     appearance_settings = None
-    if args.camera_model == "mobius_temporal":
+    if pipeline.temporal:
         if __package__:
             from .driving_temporal import TemporalFusion
         else:
@@ -709,8 +712,7 @@ def _run(args, alter_cameras, resources):
     threads = args.lidar_threads or (max(1, min(3, (os.cpu_count() or 1) - 1)) if gpu else 1)
     lidar = RecordingLidar(args.detector_config, args.python_root, args.native_dir, threads,
                            lidar_model, minimum, cache, gpu=gpu, cpu=mode == "cpu")
-    camera_name = ("yolox_s" if adaptive or frustum or sweeps is not None or temporal is not None or use_pedestrian_masks
-                   or lidar_model == "transfusion" else args.camera_model)
+    camera_name = pipeline.camera
     infer_camera, camera_key = (None, {}) if camera_name == "none" else camera_detector(camera_name, adaptive=adaptive, gpu=gpu)
     provider = None
     lidar_hits = camera_hits = pair_hits = 0
@@ -946,9 +948,7 @@ if __name__ == "__main__":
     parser.add_argument("--python-root", required=True, type=Path)
     parser.add_argument("--detector-config", required=True, type=Path)
     parser.add_argument("--native-dir", required=True, type=Path)
-    parser.add_argument("--camera-model", choices=("yolox_s", "mobius_temporal", "temporal_yolox_s", "rfdetr_causal", "nanodet", "none", "yolox_frustum", "yolox_mask_frustum",
-                                                   "transfusion_yolox_s", "adaptive_mini", "adaptive_vehicle_mini", "offline_mini",
-                                                   "two_sweep_mini", "detail_mini"), default="yolox_s")
+    parser.add_argument("--camera-model", choices=tuple(PIPELINES), default="yolox_s")
     parser.add_argument("--road-models", type=Path, help="Run forward road inference during playback")
     parser.add_argument("--korean-road", action="store_true")
     parser.add_argument("--access-lane", action="store_true", help="Use ACCESS Lab for lane paint during live playback")

@@ -139,7 +139,20 @@ Scene 왼쪽의 **Checks**를 눌러 검수 패널을 열고 **Failures**, **Lab
 
 3D 격자와 자차의 높이는 현재 LiDAR 스캔에서 추정한 가까운 노면을 기준으로 표시한다. 기존 Boreas 녹화의 Applanix 좌표는 열 때 차량 전방이 +X인 좌표로 맞춘다.
 
-**Analysis**의 기본 객체 모델은 모든 녹화에서 **YOLOX-s + CenterPoint**다. 녹화를 바꿔도 직접 고른 모델과 **한국 도로** 설정을 유지한다. 녹화가 선택한 모델의 입력 조건을 충족하면 분석을 실행할 수 있다. 3D 차량은 결과에 들어 있는 클래스와 박스 제원을 사용해 그린다.
+### 검출 모델 선택
+
+Scene 상단 모델 이름이나 왼쪽 **Analysis**를 누른다. **Object detection**에서 센서별로 모델을 고른다. 선택을 바꾸면 재생이 멈추고 이전 검출 박스가 사라진다. 현재 프레임과 화면 배치는 유지된다.
+
+| 항목 | 기본값 | 선택 방법 |
+|---|---|---|
+| Camera | YOLOX-s | NanoDet으로 바꿔 카메라만 비교한다. Off는 영상은 그대로 표시하고 LiDAR로만 객체를 검출한다. |
+| LiDAR | CenterPoint tiny | 원본 반사 강도가 있는 AV2·nuScenes에서는 TransFusion을 선택할 수 있다. |
+| Fusion | Standard | 카메라 검출과 LiDAR 박스를 현재 프레임에서 대응시킨다. Mobius temporal은 이전 관측과 이동 이력도 사용한다. |
+
+- **같은 프레임 비교** — 일시 정지하고 **Infer frame**을 누른다. 모델 하나만 바꾸고 같은 버튼을 다시 누른다. 매번 추적 이력 없이 시작하므로 누적 효과를 보려면 같은 시작점부터 **Play**로 재생한다.
+- **특수 설정** — YOLOX-s와 CenterPoint tiny 조합에서 보행자, 프러스텀, nuScenes 전용 방식을 선택할 수 있다. 다른 검출기로 바꾸려면 먼저 **Fusion**을 **Standard** 또는 **Mobius temporal**로 돌린다. **Offline only**는 전체 녹화 분석용이다.
+
+녹화를 바꿔도 선택한 모델과 **한국 도로** 설정을 유지한다. 녹화가 선택한 모델의 입력 조건을 충족하면 분석을 실행할 수 있다. 3D 차량은 결과에 들어 있는 클래스와 박스 제원을 사용해 그린다.
 
 **Play**를 누르면 기본 퓨전 모델이 현재 스캔 시각까지 수신된 카메라 중 가장 정면을 향한 영상을 골라 도로를 분석한다. **Scene 3D**와 **LiDAR 2D**에는 영상과 지면점으로 확인한 차선 구간을 그린다. 횡단보도는 규칙적인 줄무늬가 확인된 부분만 표시한다. 도로면과 노면 표시 후보를 확인하려면 **Scene 3D → Analysis → Road mask**를 켠다. LiDAR로 거리가 확인된 신호등과 표지판은 해당 위치에 표시한다. 표지판 이미지는 검출된 영역을 자른 것이다. 같은 영상에서 두 번 읽은 문구가 일치하면 함께 표시한다. **Analysis → Lanes**에서 YOLOP과 ACCESS Lab 모델을 바꿔 비교할 수 있다. 위치를 알 수 없는 후보는 **Camera only**에 집계한다.
 
@@ -151,15 +164,15 @@ Scene 왼쪽의 **Checks**를 눌러 검수 패널을 열고 **Failures**, **Lab
 
 **Play**에서 기본으로 켜진 **Live inference on play**는 현재 LiDAR 스캔과 그 시각까지 들어온 카메라로 다시 추론한다. 현재 결과가 표시된 뒤 다음 프레임을 처리한다. 모델이 느리면 녹화 재생도 느려진다. 타임라인을 건너뛴 뒤 재생하면 옮긴 프레임에서 추적을 다시 시작한다. **Analysis → Saved analysis → Analyze recording**과 **Evaluation**에서는 녹화 단위로 분석한다. 결과는 **Checks**를 열면 **Saved analysis**로 표시된다. **Cold runs**는 평가 시 카메라와 LiDAR를 다시 추론한다.
 
-**Analysis → Mobius temporal fusion**을 선택한 뒤 재생한다. 현재 카메라에서 검출한 보행자와 LiDAR 점을 최근 3개 스캔까지 대조한다. 자차 자세로 좌표계를 맞추고 보행자의 이동량을 보정한다. 현재 점과 과거 두 프레임 이상의 관측이 일치해야 보행자 박스를 추가한다. 최대 이력은 1.15초이며 프레임 간격이 0.65초를 넘으면 누적을 초기화한다. 객체를 선택하면 LiDAR 화면에서 현재 점과 이전 점의 수를 확인할 수 있다.
+**Analysis → Fusion → Mobius temporal**을 선택한 뒤 재생한다. 현재 카메라에서 검출한 보행자와 LiDAR 점을 최근 3개 스캔까지 대조한다. 자차 자세로 좌표계를 맞추고 보행자의 이동량을 보정한다. 현재 점과 과거 두 프레임 이상의 관측이 일치해야 보행자 박스를 추가한다. 최대 이력은 1.15초이며 프레임 간격이 0.65초를 넘으면 누적을 초기화한다. 객체를 선택하면 LiDAR 화면에서 현재 점과 이전 점의 수를 확인할 수 있다.
 
 - **Track + LiDAR** — 이전 추적 위치와 불확실성으로 현재의 낮은 점수 후보를 확인한다. 다른 검출에 이미 연결된 ID를 가로채거나 이 후보만으로 새 ID를 만들 수 없다.
 - **Aligned scans** — 이동을 보정한 과거 점과 현재 카메라·LiDAR가 함께 지지하는 보행자다.
 - **Scene tools → Evaluation → Compare fusion** — CenterPoint 단독, YOLOX-s + CenterPoint, Mobius temporal fusion을 같은 녹화에서 비교한다. 각 모델을 펼치면 Center mAP와 HOTA를 볼 수 있다. **Temporal fusion regressions**에서 새 미검출·오검출·ID 변경을 누르면 해당 프레임에서 기존 퓨전과 대조한다. [평가 방식과 녹화별 결과](temporal-fusion.md)
 
-**Analysis**에서 **Fused + pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 누적 스캔 보완으로 예측 박스의 표시 시간을 연장하려면 현재 반사점 3개 이상이나 카메라 근거가 필요하다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
+**Analysis → Fusion**에서 **Pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 누적 스캔 보완으로 예측 박스의 표시 시간을 연장하려면 현재 반사점 3개 이상이나 카메라 근거가 필요하다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
 
-**Fusion + RF-DETR pedestrian masks**는 현재 카메라에서 보행자 마스크를 추론하고 그 안에 투영된 LiDAR 점으로 누락된 3D 박스를 보완한다. 이전 스캔이 있으면 최대 220ms 이내의 점을 보정해 깊이 후보를 확인한다. 원본 nuScenes 녹화에서는 이전 비키프레임 스캔도 입력으로 사용한다. Studio Python에 ONNX Runtime을 설치하면 첫 실행에서 RF-DETR Seg Nano 모델 파일을 받는다. 소스 빌드에서는 `.venv/bin/python -m pip install -r tools/requirements/road-cpu.txt`로 CPU 런타임을 설치할 수 있다.
+**Analysis → Fusion → RF-DETR masks**는 현재 카메라에서 보행자 마스크를 추론하고 그 안에 투영된 LiDAR 점으로 누락된 3D 박스를 보완한다. 이전 스캔이 있으면 최대 220ms 이내의 점을 보정해 깊이 후보를 확인한다. 원본 nuScenes 녹화에서는 이전 비키프레임 스캔도 입력으로 사용한다. Studio Python에 ONNX Runtime을 설치하면 첫 실행에서 RF-DETR Seg Nano 모델 파일을 받는다. 소스 빌드에서는 `.venv/bin/python -m pip install -r tools/requirements/road-cpu.txt`로 CPU 런타임을 설치할 수 있다.
 
 **YOLOX-s + CenterPoint**와 비교할 보행자 모델로 같은 녹화를 처음부터 끝까지 **Live inference on play**로 재생한다. 비교할 모델을 선택한 상태에서 **Checks → Compare → Pedestrian comparison → Compare completed runs**를 누른다. 검출이 달라진 사례, 새로 생기거나 사라진 오검출, 추적 ID 변화 중 보고 싶은 항목을 선택한다. 행을 클릭하면 같은 프레임에서 두 결과와 추적 ID를 확인할 수 있다. 공식 주석은 이 비교 단계에서 사용한다. 명령줄에서 `tools/driving_fusion_ab.py RECORDING --scene SCENE --baseline SINGLE_RUN --candidate RECOVERY_RUN --output COMPARISON`으로 생성한 `report.json`도 **Open comparison…**으로 열 수 있다.
 
@@ -192,7 +205,7 @@ scene="scene-0103"
 
 #### 프러스텀 비교
 
-- **Scene → Analysis**에서 **Fused + LiDAR frustums** 또는 **Fused + masked frustums**를 선택한다. 두 모드는 같은 YOLOX-s와 CenterPoint를 사용한다. 마스크 모드는 YOLOX-s 박스에서 GrabCut으로 전경을 분리하고, 마스크 안에 투영된 점을 깊이와 3D 연결성으로 걸러낸다. 마스크나 점 그룹의 근거가 부족하면 박스 방식으로 돌아간다.
+- **Scene → Analysis → Fusion**에서 **Box frustums** 또는 **Mask frustums**를 선택한다. 두 모드는 같은 YOLOX-s와 CenterPoint를 사용한다. 마스크 모드는 YOLOX-s 박스에서 GrabCut으로 전경을 분리하고, 마스크 안에 투영된 점을 깊이와 3D 연결성으로 걸러낸다. 마스크나 점 그룹의 근거가 부족하면 박스 방식으로 돌아간다.
 - **View → Sensor details**를 켜고 복구된 물체를 선택한다. 영상에서 청록색은 박스 피팅에 쓴 점, 회색은 2D 박스에 들어왔지만 제외된 점이다. 노면 필터를 통과한 점을 세고 화면에는 일부를 표시한다.
 - **Scene → Scene tools → Evaluation → Compare frustums**는 같은 공식 주석으로 두 모드를 평가한다. **Frustum regressions**를 열어 새 미검출·오검출·ID 변경을 확인하고, 행을 누르면 두 결과를 메인 화면에서 비교할 수 있다. 미검출과 ID 변경은 같은 정답 객체를 기준으로 비교한다.
 
@@ -202,7 +215,7 @@ CLI에서 위 명령의 `--scene "$scene"`을 `--suite docs/experiments/frustum-
 
 ### 녹화 기반 센서 장애 A/B와 실패 프레임 검수
 
-**Fusion + RF-DETR pedestrian masks**를 선택하고 **Scene → Checks → Compare → Sensor fault A/B**를 연다. 현재 프레임부터 시험할 길이와 yaw 각도를 지정한다. 같은 모델에서 정상 입력, 카메라 누락, yaw 오차를 적용해 현재 관측 박스의 미검출·오검출·ID 변경을 비교한다. 원시 센서 검출을 재사용하고 융합과 추적은 조건마다 다시 실행한다. 공식 라벨은 결과 채점에 사용한다. **Open saved findings**에서 사례를 열면 Scene에 정상 박스와 장애 입력 박스가 같이 표시된다.
+**Analysis → Fusion → RF-DETR masks**를 선택하고 **Scene → Checks → Compare → Sensor fault A/B**를 연다. 현재 프레임부터 시험할 길이와 yaw 각도를 지정한다. 같은 모델에서 정상 입력, 카메라 누락, yaw 오차를 적용해 현재 관측 박스의 미검출·오검출·ID 변경을 비교한다. 원시 센서 검출을 재사용하고 융합과 추적은 조건마다 다시 실행한다. 공식 라벨은 결과 채점에 사용한다. **Open saved findings**에서 사례를 열면 Scene에 정상 박스와 장애 입력 박스가 같이 표시된다.
 
 두 조건의 오검출을 클래스와 3D 박스의 수평 중심으로 대조한다. 총 오검출 수가 같아도 다른 위치에서 새로 생긴 박스를 기록한다. 사례를 선택하면 Scene에서 새 오검출과 그 위치를 볼 수 있는 카메라를 선택한다.
 

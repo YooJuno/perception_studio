@@ -1,6 +1,7 @@
 #pragma once
 
 #include "driving_data_catalog.hpp"
+#include "driving_models.hpp"
 #include "driving_track_history.hpp"
 #include "fusion_results.hpp"
 #include "track_review.hpp"
@@ -12,15 +13,6 @@
 #include <map>
 
 namespace perception {
-enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, MaskFrustum, TransFusion,
-                                AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini, PedestrianSweeps,
-                                PedestrianMasks, MobiusTemporal };
-constexpr bool UsesTwoSweeps(DrivingCameraModel model)
-{
-  return model == DrivingCameraModel::TwoSweepMini || model == DrivingCameraModel::DetailMini;
-}
-const char* DrivingCameraModelLabel(DrivingCameraModel model);
-const char* DrivingCameraModelID(DrivingCameraModel model);
 const char* DrivingLidarModelID(DrivingCameraModel model);
 bool SupportsDrivingModel(const DrivingSceneData& scene, DrivingCameraModel model);
 

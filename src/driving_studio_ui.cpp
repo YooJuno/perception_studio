@@ -39,7 +39,6 @@
 #include <cstdlib>
 #include <fstream>
 #include <future>
-#include <initializer_list>
 #include <optional>
 #include <map>
 #include <set>
@@ -70,14 +69,6 @@ bool InComparison(DrivingCameraModel model, ComparisonScope scope)
     return model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::VehicleMini;
   return true;
 }
-constexpr std::array DrivingModels{DrivingCameraModel::LidarOnly, DrivingCameraModel::YoloX, DrivingCameraModel::MobiusTemporal,
-                                   DrivingCameraModel::NanoDet,
-                                   DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::PedestrianMasks, DrivingCameraModel::Frustum,
-                                   DrivingCameraModel::MaskFrustum, DrivingCameraModel::AdaptiveMini,
-                                   DrivingCameraModel::VehicleMini,
-                                   DrivingCameraModel::OfflineMini, DrivingCameraModel::TwoSweepMini,
-                                   DrivingCameraModel::DetailMini, DrivingCameraModel::TransFusion};
-
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
 struct DrivingLabelReview {
@@ -224,6 +215,7 @@ struct State {
   std::optional<std::vector<ReviewBox>> reference;
   DrivingCameraModel model = DrivingCameraModel::YoloX;
   std::optional<DrivingCameraModel> preferred_model;
+  FusionMethod camera_fusion = FusionMethod::Standard;
   std::size_t cursor{};
   double next_frame_time{};
   float rate = 1.f;
@@ -248,7 +240,7 @@ struct State {
   bool preview_source_calibration{}, recent_loaded{}, open_initial_scene{}, video_review{};
   std::map<std::string_view, lidar_viewer::DetectorModelInstallation> model_installations;
   bool show_reference{}, reference_checked{}, reveal_road_review{};
-  bool live_active{};
+  bool live_active{}, infer_once{};
   std::optional<std::size_t> processing_frame;
 };
 
@@ -336,6 +328,7 @@ void StopLiveInference()
 {
   state.live.Cancel();
   state.live_active = false;
+  state.infer_once = false;
   state.processing_frame.reset();
   state.live_result.reset();
 }
@@ -955,7 +948,7 @@ bool CanAnalyzePerception(const DrivingSceneData& scene)
 
 bool CanRunLiveInference(const DrivingSceneData& scene)
 {
-  return CanAnalyzePerception(scene) && state.model != DrivingCameraModel::OfflineMini && !UsesTwoSweeps(state.model);
+  return CanAnalyzePerception(scene) && !OfflineOnly(state.model);
 }
 
 bool InspectingSavedAnalysis()
@@ -998,11 +991,12 @@ double PlaybackInterval(std::size_t position)
 
 void TogglePlayback(bool can_analyze)
 {
+  state.infer_once = false;
   if (state.playing) { state.playing = false; return; }
   const auto frames = state.scene->frames.size();
   if (frames == 1 && !can_analyze) return;
   // Infer frame requests a fresh run, even when the cursor cannot move.
-  if (frames == 1 && state.live_result) StopLiveInference();
+  if ((frames == 1 && state.live_result) || (state.live_active && !state.analyze_on_play)) StopLiveInference();
   if (frames > 1 && state.cursor + 1 == frames) SetPosition(0);
   if (state.live_active && !state.live.Running() && !state.live.HasFrame(state.scene->frames.at(state.cursor)))
     StopLiveInference();
@@ -1028,7 +1022,7 @@ void UpdatePlayback(const fs::path& datasets)
   state.sensors.Poll();
   if (!state.playing) return;
   if (state.sensors.Loading()) return;
-  const bool live = state.analyze_on_play && CanRunLiveInference(*state.scene);
+  const bool live = (state.analyze_on_play || state.infer_once) && CanRunLiveInference(*state.scene);
   if (live) {
     if (!state.live_active) {
       if (state.live.Running() || SettingUpModel()) return;
@@ -1042,12 +1036,18 @@ void UpdatePlayback(const fs::path& datasets)
     }
     if (!state.live.HasFrame(state.scene->frames.at(state.cursor))) {
       if (!state.live.Running()) {
+        state.infer_once = false;
         state.playing = false;
         state.error = state.live.Status();
       }
       return;
     }
     if (!state.live_result) return;
+    if (state.infer_once) {
+      state.infer_once = false;
+      state.playing = false;
+      return;
+    }
   }
   const auto next = state.cursor + 1;
   if (next >= state.scene->frames.size()) {
@@ -1337,96 +1337,190 @@ void DrawPedestrianLabelGaps(const fs::path& datasets)
   DrawPedestrianProposalActions(review, datasets);
 }
 
+const char* CameraName(CameraDetector camera)
+{
+  if (camera == CameraDetector::Off) return "Off";
+  return camera == CameraDetector::YoloX ? "YOLOX-s" : "NanoDet";
+}
+
+const char* LidarName(LidarDetector lidar)
+{
+  return lidar == LidarDetector::CenterPoint ? "CenterPoint tiny" : "TransFusion";
+}
+
+struct FusionOption {
+  FusionMethod method;
+  const char* name;
+  const char* description;
+};
+
+constexpr FusionOption fusion_options[]{
+  {FusionMethod::Standard, "Standard", "Match camera and LiDAR boxes at the current frame."},
+  {FusionMethod::Temporal, "Mobius temporal", "Use earlier scans and track motion to recover weak detections."},
+  {FusionMethod::PedestrianSweeps, "Pedestrian sweeps", "Check pedestrian detections against recent LiDAR returns."},
+  {FusionMethod::PedestrianMasks, "RF-DETR masks", "Use RF-DETR masks to recover pedestrians missed in 3D."},
+  {FusionMethod::Frustum, "Box frustums", "Find LiDAR points inside camera detection boxes."},
+  {FusionMethod::MaskFrustum, "Mask frustums", "Restrict projected LiDAR points to the object silhouette."},
+  {FusionMethod::AdaptiveMini, "Adaptive fusion", "Adjust sensor weights for nuScenes observations."},
+  {FusionMethod::VehicleMini, "Vehicle re-ID", "Use appearance to reconnect interrupted vehicle tracks."},
+  {FusionMethod::OfflineMini, "Offline fusion", "Refine tracks using the full recording, including later frames."},
+  {FusionMethod::TwoSweepMini, "Two scans", "Combine two scans and refine tracks using later frames."},
+  {FusionMethod::DetailMini, "Two scans + detail", "Refine offline tracks with high-resolution pedestrian crops."},
+};
+
+const FusionOption& FusionInfo(FusionMethod method)
+{
+  return *std::find_if(std::begin(fusion_options), std::end(fusion_options),
+                       [&](const auto& option) { return option.method == method; });
+}
+
+void SelectDrivingModel(const fs::path& datasets, DrivingCameraModel model)
+{
+  if (model == state.model) return;
+  state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", model);
+  state.playing = false;
+  StopLiveInference();
+  state.live_scene_manifest.clear();
+  ClearDetectionChecks();
+  if (PipelineFor(model).camera == CameraDetector::Off && PipelineFor(state.model).camera != CameraDetector::Off)
+    state.camera_fusion = PipelineFor(state.model).fusion;
+  state.model = model;
+  state.preferred_model = model;
+  if (state.comparison_model == model) SelectComparisonModel(datasets, std::nullopt);
+  state.result.reset();
+  state.selected.clear();
+}
+
+bool BeginModelRow(const char* label, const char* id, const char* preview)
+{
+  ImGui::AlignTextToFramePadding();
+  ImGui::TextUnformatted(label);
+  ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::CalcTextSize("Camera").x + ImGui::GetStyle().ItemSpacing.x * 1.5f);
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  return ImGui::BeginCombo(id, preview, ImGuiComboFlags_HeightLarge);
+}
+
 void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
 {
-  ImGui::SetNextItemWidth(-FLT_MIN);
-  const bool running = state.replay.Running();
-  ImGui::BeginDisabled(running || SettingUpModel());
-  if (ImGui::BeginCombo("##PerceptionModel", DrivingCameraModelLabel(state.model), ImGuiComboFlags_HeightLarge)) {
-    const auto choose = [&](std::initializer_list<DrivingCameraModel> models) {
-      for (const auto model : models) {
-        const bool supported = SupportsDrivingModel(scene, model);
-        if (ImGui::Selectable(DrivingCameraModelLabel(model), model == state.model,
-                              supported ? 0 : ImGuiSelectableFlags_Disabled)) {
-          state.replay.Select(scene, datasets.parent_path() / "driving-perception", model);
-          state.model = model;
-          state.preferred_model = model;
-          StopLiveInference();
-          if (state.comparison_model == model) SelectComparisonModel(datasets, std::nullopt);
-          state.result.reset();
-          state.selected.clear();
-          state.playing = false;
-        }
-        if (!supported && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-          ImGui::SetTooltip("Unavailable for this recording. Some models require a specific dataset, original reflectivity or earlier scans.");
-        } else if (model == DrivingCameraModel::DetailMini && ImGui::IsItemHovered()) {
-          ImGui::SetTooltip("Offline two-scan model with up to two native-resolution pedestrian crops per frame.");
-        } else if (UsesTwoSweeps(model) && ImGui::IsItemHovered()) {
-          ImGui::SetTooltip("Uses the previous LiDAR scan and later frames to refine offline tracks.");
-        } else if (model == DrivingCameraModel::OfflineMini && ImGui::IsItemHovered()) {
-          ImGui::SetTooltip("Refines tracks after the entire nuScenes scene is analyzed.");
-        } else if (model == DrivingCameraModel::MobiusTemporal) {
-          ImGui::SetItemTooltip("Use current camera and LiDAR measurements with past scans and track motion. No future frames.");
-        } else if (model == DrivingCameraModel::PedestrianSweeps) {
-          ImGui::SetItemTooltip("Check sparse pedestrian candidates against motion-aligned returns from recent LiDAR scans.");
-        } else if (model == DrivingCameraModel::PedestrianMasks) {
-          ImGui::SetItemTooltip("Check missed pedestrians with RF-DETR masks, current LiDAR and available earlier scans.");
-        }
+  const auto current = PipelineFor(state.model);
+  std::optional<DrivingCameraModel> next;
+  const auto choice = [&](const char* label, DrivingPipeline pipeline, const char* help) {
+    const auto model = ResolvePipeline(pipeline);
+    const bool supported = model && SupportsDrivingModel(scene, *model);
+    const bool active = model == state.model;
+    if (ImGui::Selectable(label, active, supported ? 0 : ImGuiSelectableFlags_Disabled) && supported)
+      next = model;
+    if (active) ImGui::SetItemDefaultFocus();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
+      if (!model) ImGui::SetTooltip("Switch Fusion to Standard or Mobius temporal first.");
+      else if (!supported) ImGui::SetTooltip("TransFusion needs original LiDAR reflectivity from AV2 or nuScenes.");
+      else ImGui::SetTooltip("%s", help);
+    }
+  };
+
+  ImGui::BeginDisabled(state.replay.Running() || state.evaluator.Running() || SettingUpModel());
+  if (BeginModelRow("Camera", "##CameraDetector", CameraName(current.camera))) {
+    const auto camera_choice = [&](CameraDetector camera) {
+      auto pipeline = current;
+      pipeline.camera = camera;
+      if (current.camera == CameraDetector::Off) {
+        pipeline.fusion = state.camera_fusion;
+        const auto restored = ResolvePipeline(pipeline);
+        if (!restored || !SupportsDrivingModel(scene, *restored)) pipeline.fusion = FusionMethod::Standard;
       }
+      choice(CameraName(camera), pipeline, FusionInfo(pipeline.fusion).description);
     };
-    ImGui::SeparatorText("LiDAR");
-    choose({DrivingCameraModel::LidarOnly});
-    ImGui::SeparatorText("Camera + LiDAR");
-    choose({DrivingCameraModel::YoloX, DrivingCameraModel::MobiusTemporal,
-            DrivingCameraModel::PedestrianSweeps, DrivingCameraModel::PedestrianMasks,
-            DrivingCameraModel::NanoDet, DrivingCameraModel::Frustum,
-            DrivingCameraModel::MaskFrustum, DrivingCameraModel::TransFusion});
-    ImGui::SeparatorText("nuScenes presets");
-    choose({DrivingCameraModel::AdaptiveMini, DrivingCameraModel::VehicleMini, DrivingCameraModel::OfflineMini,
-            DrivingCameraModel::TwoSweepMini, DrivingCameraModel::DetailMini});
+    camera_choice(CameraDetector::YoloX);
+    camera_choice(CameraDetector::NanoDet);
+    choice("Off · LiDAR only", {CameraDetector::Off, current.lidar, FusionMethod::Standard},
+           "Skip camera detection, fusion and lane inference. Camera images stay visible.");
     ImGui::EndCombo();
   }
+  if (BeginModelRow("LiDAR", "##LidarDetector", LidarName(current.lidar))) {
+    choice("CenterPoint tiny", {current.camera, LidarDetector::CenterPoint, current.fusion}, "Detect 3D boxes with CenterPoint tiny.");
+    choice("TransFusion", {current.camera, LidarDetector::TransFusion, current.fusion}, "Detect 3D boxes with TransFusion LiDAR v2.1.");
+    ImGui::EndCombo();
+  }
+  if (current.camera != CameraDetector::Off) {
+    if (BeginModelRow("Fusion", "##FusionMethod", FusionInfo(current.fusion).name)) {
+      bool offline = false;
+      for (const auto& option : fusion_options) {
+        const DrivingPipeline pipeline{current.camera, current.lidar, option.method};
+        const auto model = ResolvePipeline(pipeline);
+        if (!model || !SupportsDrivingModel(scene, *model)) continue;
+        if (option.method == FusionMethod::PedestrianSweeps) ImGui::SeparatorText("Recovery");
+        if (option.method == FusionMethod::AdaptiveMini) ImGui::SeparatorText("nuScenes");
+        if (!offline && OfflineOnly(*model)) {
+          offline = true;
+          ImGui::SeparatorText("Offline only");
+        }
+        choice(option.name, pipeline, option.description);
+      }
+      ImGui::EndCombo();
+    }
+    ImGui::SetItemTooltip("How camera and LiDAR detections are combined\n%s", FusionInfo(current.fusion).description);
+  }
   ImGui::EndDisabled();
-  ImGui::SetItemTooltip("Select the object detection and tracking model for this recording.");
+  if (next) SelectDrivingModel(datasets, *next);
 }
 
 void DrawAnalysisPanel(const fs::path& datasets)
 {
   const auto& scene = *state.scene;
-  const bool available = CanAnalyzePerception(scene);
   const bool running = state.replay.Running();
   const bool setting_up = SettingUpModel();
-  ImGui::SeparatorText("Object detection and tracking");
+  ImGui::SeparatorText("Object detection");
   DrawModelPicker(datasets, scene);
-  ImGui::BeginDisabled(!available);
-  if (ImGui::Checkbox("Live inference on play", &state.analyze_on_play) && !state.analyze_on_play) StopLiveInference();
-  ImGui::SetItemTooltip("Infer each displayed frame from its sensor inputs and wait for its result before advancing.");
-  ImGui::EndDisabled();
+  const bool available = CanAnalyzePerception(scene);
+  const bool offline = OfflineOnly(state.model);
+  const bool camera = PipelineFor(state.model).camera != CameraDetector::Off;
   if (!SupportsDrivingModel(scene, state.model))
-    ImGui::TextWrapped("This model cannot run on the current recording. Choose a compatible model to analyze it.");
+    ImGui::TextWrapped("%s", UsesTransFusion(state.model) ? "TransFusion needs AV2 or nuScenes reflectivity. Choose CenterPoint tiny." :
+                       "Choose Standard or Mobius temporal for this recording.");
   else if (!available)
     ImGui::TextWrapped("Object analysis needs synchronized sensor captures and detector calibration.");
-  else if (!CanRunLiveInference(scene))
-    ImGui::TextWrapped("This model refines tracks offline. Select a streaming model for live inference.");
-  if (scene.synchronized_frames && state.model != DrivingCameraModel::LidarOnly) {
-    ImGui::AlignTextToFramePadding();
-    ImGui::TextUnformatted("Lanes");
-    ImGui::SameLine();
-    ImGui::SetNextItemWidth(-FLT_MIN);
-    int selected = state.access_lane ? 1 : 0;
-    if (ImGui::Combo("##LiveLaneModel", &selected, "YOLOP\0ACCESS Lab (2026)\0")) {
-      state.access_lane = selected == 1;
-      StopLiveInference();
+  else if (offline)
+    ImGui::TextWrapped("Offline only. Analyze the recording to refine tracks using later frames.");
+  else {
+    if (ImGui::Checkbox("Live inference on play", &state.analyze_on_play)) {
       state.playing = false;
+      StopLiveInference();
+    }
+    ImGui::SetItemTooltip("Run fresh inference on each frame during playback. Turn off for sensors only.");
+    if (scene.frames.size() > 1 || !state.analyze_on_play) {
+      ImGui::BeginDisabled(state.playing || running || setting_up || state.evaluator.Running());
+      const auto label = "Infer frame " + std::to_string(state.cursor + 1) + "###InferOnce";
+      if (ImGui::Button(label.c_str(), {-FLT_MIN, 0.f})) {
+        StopLiveInference();
+        EndSceneChecks();
+        state.selected.clear();
+        state.infer_once = state.playing = true;
+      }
+      ImGui::SetItemTooltip("Start fresh at this frame and pause on the result. Earlier track history is reset.");
+      ImGui::EndDisabled();
+    }
+  }
+  if (scene.synchronized_frames && camera && !offline) {
+    ImGui::SeparatorText("Road");
+    if (BeginModelRow("Lanes", "##LiveLaneModel", state.access_lane ? "ACCESS Lab (2026)" : "YOLOP")) {
+      for (bool access : {false, true}) {
+        if (ImGui::Selectable(access ? "ACCESS Lab (2026)" : "YOLOP", state.access_lane == access) &&
+            state.access_lane != access) {
+          state.access_lane = access;
+          StopLiveInference();
+          state.playing = false;
+        }
+      }
+      ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("Press Play to run this lane model. Both use the same camera and LiDAR ground.\n"
                           "ACCESS Lab downloads 5.7 MB on first use. YOLOP still provides the road mask.");
   }
-  if (state.sensors.IsScene3D() && scene.synchronized_frames && state.model != DrivingCameraModel::LidarOnly) {
+  if (state.sensors.IsScene3D() && scene.synchronized_frames && camera && !offline) {
     ImGui::Checkbox("Road mask", &state.show_road_mask);
     ImGui::SetItemTooltip("Inspect the current road and paint masks in Scene 3D while Analysis is open.");
   }
-  if (ImGui::CollapsingHeader("Saved analysis")) {
+  if (offline || ImGui::CollapsingHeader("Saved analysis")) {
     if (running) {
       if (ImGui::Button("Stop analysis")) state.replay.Cancel();
     } else {
@@ -2609,6 +2703,9 @@ bool DrawPerceptionStatus(float header_space = -1.f)
   if (detached && status.empty()) status = "Checks";
   const float chip = detached ? close_width + 2.f * ImGui::GetStyle().FramePadding.x + 2.f : 0.f;
   if (header_space >= 0.f) {
+    if (inference && !checking && ImGui::CalcTextSize(status.c_str()).x + gap > header_space &&
+        !state.live_result->camera_views_skipped && state.live_result->road_status.empty() && !state.alpamayo.Running())
+      status = state.processing_frame ? "Processing…" : "Live inference";
     if (ImGui::CalcTextSize(status.c_str()).x + gap + chip > header_space) return false;
     ImGui::SameLine(0.f, gap);
     ImGui::AlignTextToFramePadding();
@@ -3011,7 +3108,7 @@ void DrawSceneRail()
       ImGui::Spacing();
       ImGui::Separator();
       ImGui::Spacing();
-      if (state.scene->paired_frames) tab(PlaybackPanel::Analysis, "Analysis", "Run detection and tracking");
+      if (state.scene->paired_frames) tab(PlaybackPanel::Analysis, "Analysis", "Choose camera, LiDAR and fusion models");
       tab(PlaybackPanel::Review, "Checks", "Find failures, edit labels and compare results");
     }
     if (state.scene->paired_frames) {
@@ -3424,7 +3521,7 @@ void BeginEvaluation(const fs::path& datasets)
     "--runtime-root", (root / "tracking-evaluations").u8string()};
   for (const auto& [model, result] : state.completed_models) {
     if (!InComparison(model, state.comparison_scope)) continue;
-    if (model == DrivingCameraModel::TransFusion && !state.include_transfusion) continue;
+    if (UsesTransFusion(model) && !state.include_transfusion) continue;
     arguments.push_back("--run");
     arguments.push_back(result.u8string());
   }
@@ -3463,7 +3560,10 @@ void RunModelComparison(const fs::path& datasets)
   state.model_before_comparison = state.model;
   for (const auto model : DrivingModels) {
     if (!InComparison(model, state.comparison_scope)) continue;
-    if (!SupportsDrivingModel(*state.scene, model) || (model == DrivingCameraModel::TransFusion && !state.include_transfusion)) continue;
+    if (!SupportsDrivingModel(*state.scene, model) || (UsesTransFusion(model) && !state.include_transfusion)) continue;
+    // Keep the default benchmark bounded when additional detector pairs are available.
+    if (model != state.model && (model == DrivingCameraModel::NanoTemporal ||
+        (UsesTransFusion(model) && model != DrivingCameraModel::TransFusion))) continue;
     if ((model == DrivingCameraModel::DetailMini || model == DrivingCameraModel::PedestrianMasks) && state.model != model) continue;
     if (model == DrivingCameraModel::VehicleMini && state.comparison_scope == ComparisonScope::All && state.model != model) continue;
     if (state.cold_comparison || !state.completed_models.count(model)) state.comparison_queue.push_back(model);
@@ -4218,6 +4318,41 @@ void UseDrivingToolContext()
     state.base_scene->frames.at(state.cursor), state.sensors.Channel());
 }
 
+void DrawModelShortcut(float available)
+{
+  const auto& style = ImGui::GetStyle();
+  const auto pipeline = PipelineFor(state.model);
+  const bool camera = pipeline.camera != CameraDetector::Off;
+  const float padding = style.FramePadding.x * 2.f + style.ItemSpacing.x;
+  if (available < padding + ImGui::CalcTextSize("Models").x) return;
+  // Reserve the status width even while paused, so starting inference won't shift the views.
+  const float status_width = ImGui::CalcTextSize("Running inference…").x + ImGui::GetFontSize();
+  const float budget = available - padding - status_width;
+  std::string label = camera ? std::string(CameraName(pipeline.camera)) + "  ·  " : "";
+  label += LidarName(pipeline.lidar);
+  if (!SupportsDrivingModel(*state.scene, state.model)) label = "Choose models";
+  else if (OfflineOnly(state.model)) label = "Offline · " + std::string(FusionInfo(pipeline.fusion).name);
+  else if (!state.analyze_on_play && !state.live_result && !state.infer_once) label = "Sensors only";
+  else if (pipeline.fusion != FusionMethod::Standard) {
+    const auto with_fusion = label + "  ·  " + FusionInfo(pipeline.fusion).name;
+    if (ImGui::CalcTextSize(with_fusion.c_str()).x <= budget) label = with_fusion;
+  }
+  if (ImGui::CalcTextSize(label.c_str()).x > budget) label = "Models";
+
+  const bool open = state.panels.Current() == PlaybackPanel::Analysis && !state.sidebar_hidden;
+  ImGui::SameLine();
+  if (open) ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
+  if (ImGui::Button((label + "###ObjectModels").c_str())) {
+    const bool reveal = state.sidebar_hidden && state.panels.Current() == PlaybackPanel::Analysis;
+    state.sidebar_hidden = false;
+    if (!reveal) SelectPanel(PlaybackPanel::Analysis);
+  }
+  if (open) ImGui::PopStyleColor();
+  ImGui::SetItemTooltip("Choose detection models\nCamera   %s\nLiDAR      %s\nFusion     %s",
+                        CameraName(pipeline.camera), LidarName(pipeline.lidar),
+                        camera ? FusionInfo(pipeline.fusion).name : "Off");
+}
+
 void DrawDrivingHeader(float right)
 {
   const float font = ImGui::GetFontSize();
@@ -4244,7 +4379,8 @@ void DrawDrivingHeader(float right)
     if (state.sidebar_hidden) state.sensors.CloseSensorTools();
   }
   ImGui::SameLine();
-  if (right - ImGui::GetCursorPosX() >= font * 39.f) {
+  const bool paired = state.tab == Tab::Scene && state.scene && state.scene->paired_frames;
+  if (right - ImGui::GetCursorPosX() >= font * (paired ? 62.f : 39.f)) {
     ImGui::AlignTextToFramePadding();
     ImGui::TextUnformatted("Perception Studio");
     ImGui::SameLine(0.f, font * 1.25f);
@@ -4275,7 +4411,13 @@ void DrawDrivingHeader(float right)
       ImGui::GetWindowDrawList()->AddLine({edge.x + font, edge.y - ImGui::GetFrameHeight() + 2.f},
                                           {edge.x + font, edge.y - 2.f}, ImGui::GetColorU32(ImGuiCol_Separator));
       ImGui::SameLine(0.f, 2.f * font);
-      DrawSceneLayout(right - ImGui::GetCursorPosX());
+      const bool models = state.scene->paired_frames && !ActiveSceneToolLabel();
+      const float width = right - ImGui::GetCursorPosX();
+      const float shortcut = ImGui::CalcTextSize("Models").x + 2.f * ImGui::GetStyle().FramePadding.x + gap;
+      const float status = ImGui::CalcTextSize("Running inference…").x + font;
+      const float reserve = width >= 17.f * font + shortcut + status ? shortcut + status : shortcut;
+      DrawSceneLayout(width - (models && width >= 14.f * font + shortcut ? reserve : 0.f));
+      if (models) DrawModelShortcut(space());
       state.compact_header = false;
     }
     state.status_in_header = DrawPerceptionStatus(std::max(0.f, space()));
