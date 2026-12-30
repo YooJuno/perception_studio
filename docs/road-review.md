@@ -12,7 +12,7 @@
 
 ### Intel GPU 가속
 
-**Analysis**에서 카메라는 **YOLOX-s**, LiDAR는 **CenterPoint tiny** 또는 **TransFusion**을 선택한다. **Standard**와 **Mobius temporal** 모두 **Infer during playback**을 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **Inference details**에서 현재 프레임에 사용한 GPU 모델 목록과 LiDAR 실행 장치를 각각 확인할 수 있다.
+**Analysis**에서 카메라는 **YOLOX-s**, LiDAR는 **CenterPoint tiny** 또는 **TransFusion**을 선택한다. **Standard**와 **Mobius temporal** 모두 **Run models during playback**을 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **Inference details**에서 현재 프레임에 사용한 GPU 모델 목록과 LiDAR 실행 장치를 각각 확인할 수 있다.
 
 - **GPU** — YOLOX-s, 라바콘, YOLOP, 선택한 경우 ACCESS Lab을 OpenVINO FP32로 실행한다. 전방 카메라 영상은 한 번만 디코딩한다.
 - **CPU** — 표지판과 신호등은 기존 검출기와 OCR을 유지한다. 재생 중 TransFusion의 CPU 추론에 최대 세 스레드를 자동 배정한다. CenterPoint는 카메라를 GPU로 처리할 때 최대 세 스레드를 쓴다.
@@ -32,7 +32,7 @@ Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선�
 
 ### 재생 중 차선 모델 비교
 
-**Analysis → Lanes**에서 모델을 고른 뒤 **Play**를 누른다. 같은 프레임에서 비교하려면 일시정지한 상태로 모델을 바꾸고 다시 재생한다. 한 프레임 녹화에서는 **Infer frame**을 누른다.
+**Analysis → Lanes**에서 모델을 고른 뒤 **Play**를 누른다. 같은 프레임에서 비교하려면 일시정지한 상태로 모델을 바꾸고 다시 재생한다. 한 프레임 녹화에서는 **Run models**을 누른다.
 
 - **YOLOP**은 기본 모델이다. 한 번의 추론으로 도로면과 차선 후보를 얻는다.
 - **ACCESS Lab (2026)**은 [Getahun과 Karimoddini의 논문](https://doi.org/10.1109/TIV.2026.3737152)에 공개된 차선 분할 모델을 사용한다. 전방 RGB 영상을 640×384로 변환하고 확률 0.30을 넘는 픽셀을 남긴다. 도로면은 YOLOP에서 계속 얻으므로 CPU에서 처리 시간이 늘어날 수 있다. 추가 모델을 불러오지 못하면 상태 표시줄에 YOLOP 사용을 알린다.
@@ -46,7 +46,7 @@ Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선�
 
 ## 한국 고속도로 예제로 시작하기
 
-**Recordings → Public datasets → KAIST K-Radar → 한 프레임 예제**를 선택한다. 이미 준비한 경우 목록의 **K-Radar**를 열면 된다. **Analysis → Models → Road analysis**에서 **한국 도로**를 선택하면 가로형 신호등과 한글 표지판 분석을 사용할 수 있다.
+**Datasets → Camera + LiDAR → KAIST K-Radar**를 선택한다. 이미 준비한 경우 목록의 **K-Radar**를 열면 된다. **Analysis → Models → Road analysis**에서 **한국 도로**를 선택하면 가로형 신호등과 한글 표지판 분석을 사용할 수 있다.
 
 1. **Analysis → Models → Road analysis → Analyze road**를 누른 다음 **Analysis → Road**를 연다. 전방 두 카메라가 읽은 도로 안내판의 문구와 실제 LiDAR 점이 겹친 차선 후보가 표시된다.
 2. 안내판 위에 마우스를 올리면 두 카메라에서 일치한 문구를 확인할 수 있다. 같은 표지판의 위치와 크기가 다른 쪽 영상에서 유일하게 대응해야 한다. 한쪽에만 있는 글자나 다른 표지판의 문구는 합치지 않는다.
@@ -87,7 +87,7 @@ Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선�
 
 ## 국내 블랙박스 영상
 
-**Recordings → Add recording → Analyze video file…**에서 영상을 고르고 시작 시각과 길이를 정한 다음 **분석**을 누른다. 경로를 직접 붙여 넣어도 된다. MP4, MOV, MKV, AVI, M4V를 지원하며 한 번에 최대 60초를 초당 3장씩 읽는다. 긴 파일은 시작 시각을 바꿔 이어서 검토한다. **Back to recordings**는 주행 녹화 목록으로 돌아간다.
+**Datasets → Import… → Analyze video file…**에서 영상을 고르고 시작 시각과 길이를 정한 다음 **분석**을 누른다. 경로를 직접 붙여 넣어도 된다. MP4, MOV, MKV, AVI, M4V를 지원하며 한 번에 최대 60초를 초당 3장씩 읽는다. 긴 파일은 시작 시각을 바꿔 이어서 검토한다. **Back to recordings**는 주행 녹화 목록으로 돌아간다.
 
 - **다음 신호등**은 불빛을 확인한 장면을 연다. 가로형 신호등은 검출 영역 안의 어두운 배경, 점등 위치와 색을 함께 검사한다. [도로교통법 시행규칙 별표 4](https://www.law.go.kr/flDownload.do?bylClsCd=110201&flSeq=164334555)의 가로 배열을 참고했다. 세 번째 칸에 녹색이 있거나 여러 칸이 켜진 경우는 일반 녹색등과 구분한다. 화살표 방향이나 통행 가능 여부는 판정하지 않는다.
 - **다음 한글**은 같은 표지판에서 두 장 이상 일치한 지명이 있는 장면을 연다. 여러 목적지가 적힌 안내판은 문구별로 일치 횟수를 센다. 오른쪽 목록에서 지명을 누르면 해당 표지판이 크게 보이는 장면으로 이동한다. 두 번 누르거나 **전체 보기**를 눌러 돌아간다.

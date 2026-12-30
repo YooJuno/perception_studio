@@ -8,18 +8,17 @@
 namespace perception {
 namespace lv = lidar_viewer;
 
-void DrivingLidarLibrary::OpenExamples(bool motion_only)
+void DrivingLidarLibrary::StartExample(const lv::ExampleDefinition& item)
 {
-  page_ = Page::Examples;
-  motion_only_ = motion_only;
-  search_.fill(0);
+  if (Pending()) return;
   error_.clear();
-  if (!example_ && selection_ && motion_only && !lv::DrivingExample(*selection_).HasLivoxMotion()) selection_.reset();
+  auto example = std::make_unique<lv::ExampleDataset>(item.kind);
+  example->Start(item.HasLivoxMotion());
+  example_ = std::move(example);
 }
 
 void DrivingLidarLibrary::ChooseBag(const std::filesystem::path& path)
 {
-  page_ = Page::Bag;
   bag_ = path;
   topics_.clear();
   imu_topic_.fill(0);
@@ -33,9 +32,9 @@ void DrivingLidarLibrary::ChooseBag(const std::filesystem::path& path)
 
 void DrivingLidarLibrary::Close()
 {
-  page_ = Page::None;
+  bag_.clear();
   ready_.reset();
-  if (example_) example_->Cancel();
+  error_.clear();
 }
 
 bool DrivingLidarLibrary::Pending() const
@@ -47,7 +46,7 @@ std::optional<LidarInput> DrivingLidarLibrary::TakeRecording()
 {
   if (example_ && !example_->Progress().Active()) {
     const auto progress = example_->Progress();
-    if (page_ == Page::Examples && progress.stage == lv::ExampleStage::Ready)
+    if (progress.stage == lv::ExampleStage::Ready)
       ready_ = LidarInput{example_->Directory(), {}, {}};
     else if (progress.stage == lv::ExampleStage::Failed) error_ = progress.error;
     example_.reset();
@@ -62,24 +61,18 @@ std::optional<LidarInput> DrivingLidarLibrary::TakeRecording()
     } catch (const std::exception& error) { error_ = error.what(); }
   }
   auto recording = std::exchange(ready_, {});
-  if (recording) page_ = Page::None;
+  if (recording) bag_.clear();
   return recording;
 }
 
 void DrivingLidarLibrary::Draw()
 {
-  if (ImGui::SmallButton("Back to recordings")) {
+  if (ImGui::SmallButton("Back to datasets")) {
     Close();
     return;
   }
   ImGui::Separator();
   if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-  if (page_ == Page::Bag) DrawBag();
-  else if (page_ == Page::Examples) DrawExamples();
-}
-
-void DrivingLidarLibrary::DrawBag()
-{
   ImGui::TextUnformatted(bag_.filename().u8string().c_str());
   if (topics_request_.valid()) ImGui::TextDisabled("Reading point cloud topics…");
   if (topics_.empty()) return;
@@ -97,45 +90,9 @@ void DrivingLidarLibrary::DrawBag()
   }
 }
 
-void DrivingLidarLibrary::DrawExamples()
+void DrivingLidarLibrary::DrawProgress()
 {
-  ImGui::SetNextItemWidth(std::min(320.f, ImGui::GetContentRegionAvail().x));
-  ImGui::InputTextWithHint("##ExampleSearch", "Search LiDAR recordings", search_.data(), search_.size());
-  ImGui::SameLine();
-  if (ImGui::Checkbox("LiDAR + IMU", &motion_only_) && motion_only_ && selection_ &&
-      !lv::DrivingExample(*selection_).HasLivoxMotion()) selection_.reset();
-  const ImGuiTextFilter filter(search_.data());
-  ImGui::BeginDisabled(bool(example_));
-  if (ImGui::BeginChild("##LidarExampleList", {0.f, std::max(100.f, ImGui::GetContentRegionAvail().y - 146.f)},
-                        ImGuiChildFlags_Borders)) {
-    for (const auto& item : lv::DrivingExamples()) {
-      if (motion_only_ && !item.HasLivoxMotion()) continue;
-      const auto text = std::string(item.title) + " " + item.sensor + " " + item.dataset;
-      if (!filter.PassFilter(text.c_str())) continue;
-      ImGui::PushID(item.id);
-      if (ImGui::Selectable(item.title, selection_ == item.kind)) selection_ = item.kind;
-      ImGui::SetItemTooltip("%s · %s", item.dataset, item.sensor);
-      ImGui::PopID();
-    }
-  }
-  ImGui::EndChild();
-  if (selection_) {
-    const auto& item = lv::DrivingExample(*selection_);
-    ImGui::TextUnformatted(item.title);
-    ImGui::TextDisabled("%s · %.1f MB", item.sensor, static_cast<double>(item.TotalBytes()) / 1.e6);
-    if (ImGui::Button("Open recording")) {
-      try {
-        error_.clear();
-        example_ = std::make_unique<lv::ExampleDataset>(item.kind);
-        example_->Start(item.HasLivoxMotion());
-      } catch (const std::exception& error) {
-        example_.reset();
-        error_ = error.what();
-      }
-    }
-    ImGui::SetItemTooltip("Download any missing files and open the recording in Scene.");
-  }
-  ImGui::EndDisabled();
+  if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
   if (example_) {
     const auto progress = example_->Progress();
     const auto bytes = example_->Definition().TotalBytes();

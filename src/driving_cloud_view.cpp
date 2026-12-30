@@ -638,10 +638,11 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
   }
   DrawRoi3D(draw, view);
   if (!source_) draw.AddText({low.x+10.f,low.y+9.f},TextColor,"No LiDAR scan loaded");
-  else {
-    const char* hint = "Drag rotate · Right drag pan · Wheel zoom";
+  else if (hovered && !inspect_points_ && !orbit_.Changed()) {
+    const char* hint = "Drag to rotate  ·  Right-drag to pan  ·  Scroll to zoom";
     if (area.x < ImGui::CalcTextSize(hint).x + 20.f) hint = "Drag to rotate";
-    draw.AddText({low.x + 10.f, low.y + 9.f}, TextColor, hint);
+    if (area.x >= ImGui::CalcTextSize(hint).x + 20.f)
+      draw.AddText({low.x + 10.f, low.y + 9.f}, TextColor, hint);
   }
   draw.PopClipRect();
 }

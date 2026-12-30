@@ -1,4 +1,4 @@
-"""Prepare small, synchronized public driving recordings for the data library."""
+"""Prepare sensor recordings for the Scene dataset catalog."""
 
 import argparse
 import json
@@ -8,6 +8,7 @@ import sys
 from tempfile import TemporaryDirectory
 
 if __package__:
+    from .driving_camera_recording import prepare_camera
     from .kradar_recording import prepare_kradar
     from .a2d2_recording import prepare_a2d2
     from .av2_examples import SCENES
@@ -16,6 +17,7 @@ if __package__:
     from .nuscenes_import import import_recording
     from .perception_data import Budget, align_kitti_captures, fetch_kitti, kitti_frames, write_recording
 else:
+    from driving_camera_recording import prepare_camera
     from kradar_recording import prepare_kradar
     from a2d2_recording import prepare_a2d2
     from av2_examples import SCENES
@@ -51,7 +53,9 @@ def prepare_kitti(datasets, output):
         stage.rename(output)
 
 
-def prepare(datasets, source):
+def prepare(datasets, source, camera_path=None):
+    if source.startswith("camera-"):
+        return prepare_camera(datasets, source, camera_path)
     if source == "a2d2":
         return prepare_a2d2(datasets)
     if source == "nuscenes":
@@ -87,13 +91,18 @@ def prepare(datasets, source):
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("datasets", type=Path)
-    parser.add_argument("source", choices=(*FOLDERS, "nuscenes", "a2d2", *("av2-" + name for name in SCENES)))
+    parser.add_argument("source")
+    parser.add_argument("--camera-path", type=Path)
     parser.add_argument("--report", type=Path)
     args = parser.parse_args()
     try:
         datasets = args.datasets.resolve()
         datasets.mkdir(parents=True, exist_ok=True)
-        manifest = prepare(datasets, args.source)
+        if not args.source.startswith("camera-") and args.source not in (*FOLDERS, "nuscenes", "a2d2", *("av2-" + name for name in SCENES)):
+            raise ValueError("Unknown dataset.")
+        if (args.source == "camera-local") != (args.camera_path is not None):
+            raise ValueError("A camera path is required for local camera input only.")
+        manifest = prepare(datasets, args.source, args.camera_path)
         if args.report:
             with args.report.open("x", encoding="utf-8") as stream:
                 json.dump(dict(type="DrivingPublicRecording", schema_version=1, manifest=str(manifest)), stream)

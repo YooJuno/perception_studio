@@ -11,23 +11,17 @@
 namespace perception {
 class DrivingLidarLibrary {
 public:
-  void OpenExamples(bool motion_only);
+  void StartExample(const lidar_viewer::ExampleDefinition& item);
   void ChooseBag(const std::filesystem::path& path);
-  bool Open() const { return page_ != Page::None; }
+  bool ChoosingBag() const { return !bag_.empty(); }
   void Close();
   bool Pending() const;
   std::optional<LidarInput> TakeRecording();
   void Draw();
+  void DrawProgress();
 
 private:
-  enum class Page { None, Examples, Bag };
-  void DrawExamples();
-  void DrawBag();
-  Page page_{};
-  bool motion_only_{};
-  std::array<char, 128> search_{};
   std::array<char, 256> imu_topic_{};
-  std::optional<lidar_viewer::ExampleKind> selection_;
   std::unique_ptr<lidar_viewer::ExampleDataset> example_;
   std::filesystem::path bag_;
   std::future<std::vector<BagPointTopic>> topics_request_;

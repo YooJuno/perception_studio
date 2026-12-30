@@ -6,6 +6,8 @@
 #include <memory>
 #include <map>
 
+namespace lidar_viewer { struct ExampleDefinition; }
+
 namespace perception {
 inline constexpr double DrivingCameraSyncLimitMs = 75.;
 
@@ -28,8 +30,23 @@ struct DrivingSceneData {
   bool Playable() const { return scans || images; }
 };
 
+enum class SensorGroup { All, CameraLidar, CameraOnly, LidarOnly, Missing };
+
+struct DrivingDatasetEntry {
+  std::string dataset, title;
+  SensorGroup sensors{SensorGroup::Missing};
+  std::optional<std::size_t> local;
+  std::string source, keywords;
+  const lidar_viewer::ExampleDefinition* example{};
+  std::vector<const lidar_viewer::ExampleDefinition*> lengths;
+  std::uintmax_t download_bytes{};
+  bool cached{}, imu{};
+  bool Available() const { return local.has_value() || cached; }
+};
+
 struct DrivingDataCatalog {
   std::vector<DrivingSceneData> scenes;
+  std::vector<DrivingDatasetEntry> entries;
   std::vector<std::string> problems;
 };
 

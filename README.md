@@ -33,7 +33,7 @@ cmake --build build --target perception_studio --parallel 4
 ./build/perception_studio
 ```
 
-**Recordings → Public datasets**에서 nuScenes Mini나 LiDAR 녹화를 준비할 수 있습니다. **Add recording**은 기존 `frames.jsonl`, 점군, PCAP, 라벨이 있는 LiDAR 샘플 폴더를 열며 ROS 2 지원으로 빌드하면 ROS 2 bag에도 연결됩니다. 녹화를 열면 사용 가능한 센서가 **Scene**에 표시됩니다. [macOS 빌드와 Ubuntu 설치 패키지](docs/workbench-guide.md#빌드)
+**Datasets**에서 카메라, LiDAR, 카메라 + LiDAR 중 하나를 고릅니다. 저장된 데이터는 클릭하면 **Scene**에서 열립니다. 공개 데이터는 **Download and open**, 로컬 파일과 폴더는 **Import…**를 사용합니다. [사용법과 설치](docs/workbench-guide.md#빌드)
 
 ## 문서
 

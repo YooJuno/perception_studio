@@ -992,7 +992,7 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
   };
   const std::vector<CatalogSection> sections{
     {"Recordings & sensors", {
-      {"Recordings", "Add, filter and open camera and LiDAR recordings", available, OpenDrivingLibrary},
+      {"Datasets", "Browse camera, LiDAR and combined recordings", available, OpenDrivingLibrary},
       {"Camera viewer", "Open camera imagery, stereo and RGB-D with vision model controls", available,
         [] { OpenStudioView(StudioView::Camera); }},
       {"LiDAR tools", "Open the current Scene's point cloud, ground segmentation, detection, tracking and ROI controls", available,
@@ -1002,7 +1002,7 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
       {"Open stereo or RGB-D", "Open native stereo, RGB-D or surround camera inputs", available,
         [] { OpenWorkspacePage("Camera datasets", Workspace::Vision); }},
       {"Camera examples", "Open stereo, RGB-D and surround camera examples", available,
-        [] { OpenStudioView(StudioView::Examples); }},
+        OpenDrivingCameraExamples},
     }},
     {"Detection & tracking", {
       {"Scene processing", "Run 3D detection and dataset processing queues", available && detection,
@@ -1062,9 +1062,9 @@ void DrawWorkspaceTools(bool busy, const std::filesystem::path& datasets)
     {"Labels & training", {
       {"Review 3D labels", "Inspect and edit candidate boxes for the current recording", available && labels,
         OpenDrivingLabels, "Open a recording with reference labels or saved detections."},
-      {"Open LiDAR samples", "Add a labeled point cloud dataset to Recordings", data_available,
+      {"Open LiDAR samples", "Add a labeled point cloud dataset to Datasets", data_available,
         [&] { OpenDrivingSamplePicker(datasets); }},
-      {"Train LiDAR detector", "Configure LitePT or CenterPoint training from Recordings", available,
+      {"Train LiDAR detector", "Configure LitePT or CenterPoint training from Datasets", available,
         OpenDrivingLidarTraining},
       {"Camera model library", "Find 2D detection, segmentation and optical flow models", available,
         [] { OpenStudioView(StudioView::Models); }},

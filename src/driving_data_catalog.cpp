@@ -3,6 +3,7 @@
 #include "perception/runtime_paths.hpp"
 #include "lidar_capture_index.hpp"
 #include "session_labels.hpp"
+#include "dataset_catalog.hpp"
 
 #include <lidar_viewer/data_io.hpp>
 #include <lidar_viewer/example_dataset.hpp>
@@ -13,6 +14,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
 #include <fstream>
 #include <map>
 #include <set>
@@ -75,6 +77,8 @@ void CountLabelClasses(DrivingSceneData& scene, const std::string& dataset, cons
 
 std::string DatasetTitle(const SessionFrame& frame)
 {
+  if (frame.dataset == "camera-local") return "Local images";
+  if (frame.dataset.rfind("camera-", 0) == 0) return frame.scene.substr(0, frame.scene.find(" — "));
   if (frame.dataset == "local-lidar") return "Local point clouds";
   if (frame.dataset == "argoverse2") return "Argoverse 2 Sensor";
   if (frame.dataset == "nuscenes") return "nuScenes";
@@ -87,6 +91,9 @@ std::string DatasetTitle(const SessionFrame& frame)
 
 std::string SceneTitle(const SessionFrame& frame)
 {
+  const auto separator = frame.scene.find(" — ");
+  if (frame.dataset != "camera-local" && frame.dataset.rfind("camera-", 0) == 0 && separator != std::string::npos)
+    return frame.scene.substr(separator + std::string(" — ").size());
   if (frame.dataset == "argoverse2") {
     static const auto config = ReadMetadata(ToolsDirectory().parent_path() / "config/av2_driving_examples.json");
     if (config.is_object() && config.contains("scenes")) {
@@ -279,6 +286,125 @@ std::vector<DrivingSceneData> IndexDrivingRecording(std::shared_ptr<const Prepar
   return results;
 }
 
+namespace {
+fs::path CameraCache()
+{
+#ifdef _WIN32
+  const auto* root = _wgetenv(L"VISION_STUDIO_STATE_DIR");
+#else
+  const auto* root = std::getenv("VISION_STUDIO_STATE_DIR");
+#endif
+  const auto folder = (root ? fs::path(root) : ToolsDirectory().parent_path() / "modules/vision") / ".cache";
+  const auto custom = fs::u8path(Text(ReadMetadata(folder / "settings.json"), "dataset_cache"));
+  return custom.is_absolute() ? custom : folder / "examples";
+}
+
+void IndexDatasetEntries(DrivingDataCatalog& catalog)
+{
+  std::set<std::string> installed;
+  auto& rows = catalog.entries;
+  for (std::size_t index = 0; index < catalog.scenes.size(); ++index) {
+    const auto& scene = catalog.scenes[index];
+    const auto& frame = scene.recording->frames.at(scene.frames.front());
+    const auto group = scene.images ? (scene.scans ? SensorGroup::CameraLidar : SensorGroup::CameraOnly)
+                                    : (scene.scans ? SensorGroup::LidarOnly : SensorGroup::Missing);
+    auto& row = rows.emplace_back();
+    row.dataset = scene.dataset;
+    row.title = scene.title;
+    row.sensors = group;
+    row.local = index;
+    row.keywords = scene.scene + " " + frame.dataset + " " + scene.recording->manifest.u8string();
+    if (!scene.Playable()) continue;
+    if (group == SensorGroup::CameraLidar || frame.dataset.rfind("camera-", 0) == 0)
+      installed.insert(frame.dataset == "argoverse2" ? scene.scene : frame.dataset);
+    if (frame.capture) {
+      row.imu = !frame.capture->input.imu_topic.empty();
+      if (const auto* item = lidar_viewer::FindExampleAtPath(frame.capture->input.path)) {
+        installed.insert(std::string("lidar-") + item->id);
+        row.dataset = item->dataset;
+        row.keywords += std::string(" ") + item->sensor + " " + item->scene;
+        row.imu = item->HasLivoxMotion();
+      }
+    }
+  }
+
+  const auto add = [&](std::string dataset, std::string title, SensorGroup group, std::string source,
+                       std::uintmax_t bytes = 0) -> DrivingDatasetEntry& {
+    auto& row = rows.emplace_back();
+    row.dataset = std::move(dataset);
+    row.title = std::move(title);
+    row.sensors = group;
+    row.source = std::move(source);
+    row.download_bytes = bytes;
+    return row;
+  };
+  const auto root = ToolsDirectory().parent_path();
+  const auto examples = ReadMetadata(root / "config/av2_driving_examples.json");
+  if (examples.is_object() && examples.contains("scenes")) {
+    for (const auto& [name, item] : examples.at("scenes").items()) {
+      const auto id = Text(item, "id");
+      if (installed.count(id)) continue;
+      const auto title = Text(item, "title");
+      add("Argoverse 2 Sensor", title.empty() ? id.substr(0, 8) : title, SensorGroup::CameraLidar, "av2-" + name).keywords = id;
+    }
+  }
+  if (!installed.count("k-radar-frame")) add("KAIST K-Radar", "Single frame", SensorGroup::CameraLidar, "kradar", 7400000);
+  if (!installed.count("nuscenes")) add("nuScenes", "Mini · 10 scenes", SensorGroup::CameraLidar, "nuscenes");
+  if (!installed.count("kitti-raw")) add("KITTI Raw", "City drive", SensorGroup::CameraLidar, "kitti");
+  if (!installed.count("boreas-objects-v1")) add("Boreas Objects", "Toronto", SensorGroup::CameraLidar, "boreas");
+  if (!installed.count("a2d2-preview")) add("Audi A2D2", "Preview", SensorGroup::CameraLidar, "a2d2", 4600000000ULL);
+
+  const auto cache = CameraCache();
+  for (const auto* file : {"datasets.json", "additional_datasets.json"}) {
+    const auto development = root / "modules/vision/config" / file;
+    const auto config = ReadMetadata(IsFile(development) ? development : root / "config" / file);
+    if (!config.is_object() || !config.contains("datasets")) continue;
+    for (const auto& item : config.at("datasets")) {
+      const auto source = "camera-" + Text(item, "id");
+      if (Text(item, "sampler").empty() || installed.count(source)) continue;
+      const auto name = Text(item, "name");
+      const auto split = name.find(" — ");
+      auto& row = add(name.substr(0, split), split == std::string::npos ? Text(item, "format") :
+                      name.substr(split + std::string(" — ").size()), SensorGroup::CameraOnly, source,
+                      item.value("download_estimate_bytes", std::uintmax_t{}));
+      row.cached = studio::LocalSampleReadyAt(studio::CachedDatasetPath(cache, item), item);
+      row.keywords = Text(item, "format");
+    }
+  }
+  for (const auto& item : lidar_viewer::DrivingExamples()) {
+    const auto source = std::string("lidar-") + item.id;
+    if (installed.count(source)) continue;
+    const auto info = lidar_viewer::InspectExampleCache(item.kind);
+    const bool cached = item.IsPreparedRecording() ?
+        info.scans_ready && (!item.HasLivoxMotion() || info.point_timing_ready) && info.files == item.count :
+        info.present && info.files == item.count;
+    // Keep local recordings directly playable. Group only the remaining
+    // download lengths that share the exact same source files.
+    if (!cached) {
+      const auto group = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
+        return row.example && !row.cached && item.IsExampleVariant(*row.example);
+      });
+      if (group != rows.end()) {
+        group->lengths.push_back(&item);
+        group->keywords += " " + source;
+        continue;
+      }
+    }
+    auto& row = add(item.dataset, item.scene,
+                    SensorGroup::LidarOnly, source, item.TotalBytes());
+    row.example = &item;
+    row.lengths.push_back(&item);
+    row.keywords = std::string(item.title) + " " + item.sensor;
+    row.imu = item.HasLivoxMotion();
+    row.cached = cached;
+  }
+  std::stable_sort(rows.begin(), rows.end(), [](const auto& a, const auto& b) {
+    if (a.Available() != b.Available()) return a.Available();
+    return std::tie(a.sensors, a.dataset, a.title) < std::tie(b.sensors, b.dataset, b.title);
+  });
+}
+}
+
 DrivingDataCatalog ReadDrivingDataCatalog(const fs::path& datasets, std::shared_ptr<const PreparedSession> active)
 {
   DrivingDataCatalog catalog;
@@ -309,6 +435,7 @@ DrivingDataCatalog ReadDrivingDataCatalog(const fs::path& datasets, std::shared_
   std::stable_sort(catalog.scenes.begin(), catalog.scenes.end(), [](const auto& a, const auto& b) {
     return std::tie(a.dataset, a.split, a.title) < std::tie(b.dataset, b.split, b.title);
   });
+  IndexDatasetEntries(catalog);
   return catalog;
 }
 

@@ -12,7 +12,7 @@
 
 ## 같은 입력으로 비교하기
 
-**Scene tools → Evaluation → Compare fusion**을 실행한다. 녹화 검수에서는 동일한 센서 검출 결과를 재사용할 수 있다. 각 모델의 전체 처리 시간을 비교할 때는 **Cold runs**를 켠다. **Infer during playback**는 현재 센서에서 새로 추론한다.
+**Scene tools → Evaluation → Compare fusion**을 실행한다. 녹화 검수에서는 동일한 센서 검출 결과를 재사용할 수 있다. 각 모델의 전체 처리 시간을 비교할 때는 **Cold runs**를 켠다. **Run models during playback**에서는 현재 센서에서 새로 추론한다.
 
 - **미검출·오검출·ID 변경**은 같은 클래스의 수평 중심 거리 2m 이내에서 TrackEval CLEAR로 집계한다. 같은 객체도 프레임마다 한 번씩 집계한다.
 - **Center mAP@2m**는 추적기가 내보낸 박스를 신뢰도 순으로 정렬해 프레임별로 같은 클래스의 가장 가까운 미매칭 정답에 대응시킨다. 예측 상태의 박스도 포함한다. 정답이 있는 클래스별 AP를 평균한다.

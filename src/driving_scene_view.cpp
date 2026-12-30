@@ -522,11 +522,10 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
     ImGui::SetItemTooltip("Model output kept from this frame for comparison.");
   } else if (prediction) {
     ImGui::TextUnformatted(prediction->current_playback ? "Model detections" : "Saved detections");
-    ImGui::SetItemTooltip("%s", prediction->current_playback ? "Fresh model output from the current sensor inputs." :
-                                                           "Model output from a completed or earlier recording analysis.");
+    ImGui::SetItemTooltip("%s", prediction->current_playback ? "Computed from this playback." : "From a saved analysis.");
   } else {
-    ImGui::TextUnformatted(reference ? "Dataset labels" : "No 3D detections");
-    ImGui::SetItemTooltip("%s", reference ? "Official dataset objects for this frame." : "Press Play to run live inference.");
+    ImGui::TextUnformatted(reference ? "Dataset labels" : "No 3D results");
+    ImGui::SetItemTooltip("%s", reference ? "Official annotations for this frame." : "Run a detector in Analysis → Models.");
   }
   if (!has_ego) {
     SameLineIfFits("Sensor-centered");
@@ -677,10 +676,12 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
                         cone.support);
     ImGui::EndTooltip();
   }
-  const char* controls = "Drag to rotate  ·  Right drag to pan  ·  Wheel to zoom";
-  const float controls_width = ImGui::CalcTextSize(controls).x;
-  if (controls_width + 24.f < high.x - badge_end)
-    draw.AddText({high.x - controls_width - 12.f, low.y + 11.f}, Caption, controls);
+  if (hovered && !orbit_.Changed() && !under_cursor) {
+    const char* controls = "Drag to rotate  ·  Right-drag to pan  ·  Scroll to zoom";
+    const float width = ImGui::CalcTextSize(controls).x;
+    if (width + 24.f < high.x - badge_end)
+      draw.AddText({high.x - width - 12.f, low.y + 11.f}, Caption, controls);
+  }
   draw.PopClipRect();
 }
 }

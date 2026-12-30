@@ -149,6 +149,11 @@ ImU32 EvidenceColor(const DrivingObject& object)
 const char* CameraName(const SessionCamera& camera)
 {
   const std::string_view name = camera.channel;
+  if (name == "rgb") return "RGB";
+  if (name == "left") return "Left";
+  if (name == "right") return "Right";
+  if (name == "front") return "Front";
+  if (name == "rear" || name == "back") return "Rear";
   if (name == "CAM_FRONT" || name == "ring_front_center" || name == "image_02" || name == "front_center") return "Front";
   if (name == "CAM_FRONT_LEFT" || name == "ring_front_left" || name == "front_left") return "Front left";
   if (name == "CAM_FRONT_RIGHT" || name == "ring_front_right" || name == "front_right") return "Front right";

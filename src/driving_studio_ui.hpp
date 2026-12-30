@@ -6,6 +6,7 @@
 namespace perception {
 void OpenDrivingStudio(bool use_active = false);
 void OpenDrivingLidarExamples(bool motion_only);
+void OpenDrivingCameraExamples();
 void OpenDrivingRecordingPicker(const std::filesystem::path& datasets, bool folder = false);
 void OpenDrivingSamplePicker(const std::filesystem::path& datasets);
 void OpenDrivingLidarTraining();
