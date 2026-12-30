@@ -382,7 +382,6 @@ bool TakeStudioSessionRequest(Workspace workspace)
 void DrawStudioNavigation(StudioView)
 {
   // The two rendering backends share one navigation bar and one history.
-  const float width = ImGui::GetContentRegionAvail().x;
   const float unit = ImGui::GetFontSize();
   const auto navigation_button = [](const char* label, bool selected) {
     ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{0.f, 0.f, 0.f, 0.f});
@@ -399,32 +398,17 @@ void DrawStudioNavigation(StudioView)
   ImGui::PushID("Studio navigation");
   const bool driving = WorkspacePageActive("Driving perception");
   if (driving) ImGui::PushStyleVar(ImGuiStyleVar_FramePadding, {unit * .5f, unit * .25f});
-  const char* tool_label = width >= unit * 48.f ? "Tools    Ctrl+K" : "Tools";
-  const float tool_width = ImGui::CalcTextSize(tool_label).x + 2.f * ImGui::GetStyle().FramePadding.x;
   const float right = ImGui::GetCursorPosX() + ImGui::GetContentRegionAvail().x;
   // The point-cloud viewer also places its native help control at the right edge.
   const float margin = active_backend == Workspace::Lidar ? 12.f * unit : 2.f;
-  const auto tools_left = right - tool_width - margin;
   if (driving) {
-    DrawDrivingHeader(tools_left - ImGui::GetStyle().ItemSpacing.x);
+    DrawDrivingHeader(right - margin);
   } else {
     if (navigation_button(ProductName, false)) {
       ReturnToNativeWorkspace();
       OpenDrivingStudio();
     }
-    ImGui::SetItemTooltip("Return to Scene and Recordings");
-  }
-  if (tools_left >= ImGui::GetItemRectMax().x - ImGui::GetWindowPos().x + ImGui::GetStyle().ItemSpacing.x)
-    ImGui::SameLine(tools_left);
-  else SameLineIfFits(tool_label);
-  const bool tools = navigation_button(tool_label, WorkspacePageActive("Workspace tools"));
-  ImGui::SetItemTooltip("Find tools, examples, labels and training (Ctrl+K)");
-  if (tools || (!ImGui::GetIO().WantTextInput && ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_K, ImGuiInputFlags_RouteGlobal))) {
-    if (WorkspacePageActive("Workspace tools")) CloseWorkspacePage();
-    else {
-      if (WorkspacePageActive("Driving perception")) UseDrivingToolContext();
-      OpenWorkspacePage("Workspace tools");
-    }
+    ImGui::SetItemTooltip("Return to Scene and Datasets");
   }
   if (driving) ImGui::PopStyleVar();
   ImGui::PopID();

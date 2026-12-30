@@ -9,9 +9,12 @@
 | 카메라·LiDAR 재생과 프레임별 추론 | **Scene** |
 | 같은 프레임의 모델 비교와 라벨 수정 | **Analysis → Models / Labels** |
 | 오검출·미검출·ID 변경과 센서 장애 시험 | **Analysis → Failures / Compare** |
-| 녹화 전체의 모델 성능 평가 | **Scene tools → Evaluation** |
+| 카메라와 LiDAR 보정 | **Scene → Calibrate** |
+| 녹화 전체의 모델 성능 평가 | **Analysis → Evaluation** |
 | 점군 표시, ROI, 지면 분할, 검출 및 클러스터 | **Scene → LiDAR** |
 | LiDAR·IMU 매핑 | **Scene → Map** |
+
+**Ctrl+K**로 명령을 검색하고 **Ctrl+B**로 사이드바를 접거나 펼칩니다.
 
 nuScenes Mini 10개 씬의 404프레임에서 YOLOX-s 카메라 검출로 CenterPoint의 약한 3D 후보를 확인했습니다. 정답과 대응한 검출은 **2,882 → 3,574건**, 오검출은 **441 → 485건**이었습니다. 같은 클래스의 수평 중심 거리 2 m 기준으로 비교했습니다. [장면별 결과](docs/experiments/nuscenes-camera-lidar-recovery.json)
 

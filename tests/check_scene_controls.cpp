@@ -1,4 +1,5 @@
 #include "driving_scene_controls.hpp"
+#include "workspace_commands.hpp"
 #include "driving_models.hpp"
 #include "driving_frame_compare.hpp"
 
@@ -14,6 +15,24 @@ using perception::ScenePanels;
 int main()
 {
   using namespace perception;
+  for (const auto group : {CommandGroup::Scene, CommandGroup::Datasets, CommandGroup::Examples,
+                           CommandGroup::Camera, CommandGroup::Models, CommandGroup::Analysis,
+                           CommandGroup::Map, CommandGroup::CameraMap, CommandGroup::Research, CommandGroup::Settings}) {
+    if (!IncludesCommands(CommandGroup::Search, group))
+      throw std::runtime_error("Command search skipped a sidebar section.");
+  }
+  if (!IncludesCommands(CommandGroup::Camera, CommandGroup::Models) ||
+      !IncludesCommands(CommandGroup::Settings, CommandGroup::Models) ||
+      !IncludesCommands(CommandGroup::Camera, CommandGroup::CameraMap) ||
+      !IncludesCommands(CommandGroup::Map, CommandGroup::CameraMap) ||
+      !IncludesCommands(CommandGroup::Datasets, CommandGroup::Examples) ||
+      IncludesCommands(CommandGroup::Map, CommandGroup::Models))
+    throw std::runtime_error("A contextual menu has the wrong commands.");
+  const auto matches = [](std::string_view query) {
+    return CommandMatches(query, "Trajectories", "Evaluate trajectories", "Compare LiDAR odometry with poses");
+  };
+  if (!matches("") || !matches("  lidar  EVALUATE  ") || !matches("poses traj") || matches("lidar camera"))
+    throw std::runtime_error("Command search must match every word in any order across fields.");
   std::set<std::string_view> run_ids;
   for (const auto model : DrivingModels) {
     if (ResolvePipeline(PipelineFor(model)) != model || !run_ids.insert(DrivingCameraModelID(model)).second)

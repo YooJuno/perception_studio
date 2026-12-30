@@ -1,6 +1,7 @@
 #include "product_name.hpp"
 #include "driving_studio_ui.hpp"
 #include "driving_scene_controls.hpp"
+#include "workspace_commands.hpp"
 #include "driving_frame_compare.hpp"
 #include "driving_scene_labels.hpp"
 
@@ -2888,6 +2889,16 @@ void SelectPanel(PlaybackPanel next);
 void DrawAnalysisWorkspace(const fs::path& datasets)
 {
   PollMaskFaultTest();
+  if (state.scene->paired_frames) {
+    if (ImGui::Button("Evaluation")) {
+      OpenSceneTool(PlaybackPanel::Evaluation);
+      return;
+    }
+    ImGui::SetItemTooltip("Evaluate models across the recording");
+    SameLineIfFits("Tracks & tests");
+  }
+  if (ImGui::Button("Tracks & tests")) RequestCommands(CommandGroup::Analysis);
+  ImGui::SetItemTooltip("Tracking, benchmarks, sensor faults and label files");
   const bool reveal_findings = std::exchange(state.reveal_findings, false);
   if (reveal_findings) state.check_tab = CheckTab::Failures;
   if (std::exchange(state.reveal_road_review, false)) state.check_tab = CheckTab::Road;
@@ -2984,6 +2995,16 @@ void DrawAnalysisWorkspace(const fs::path& datasets)
 
 void DrawViewOptions()
 {
+  if (state.sensors.IsScene3D()) {
+    const bool ready = CanRunSceneCommand(SceneCommand::Alpamayo);
+    ImGui::BeginDisabled(!ready);
+    if (ImGui::Button("Plan with Alpamayo")) RunSceneCommand(SceneCommand::Alpamayo);
+    ImGui::EndDisabled();
+    if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
+      ImGui::SetTooltip("%s", ready ? "Predict a path using this frame and its history" :
+        state.alpamayo.Running() ? "Planning…" : "This frame needs a synchronized ego pose.");
+    ImGui::Separator();
+  }
   if (state.scene->paired_frames) state.sensors.DrawDetailControls();
   if (const auto& profile = state.calibration.Active())
     ImGui::TextWrapped("TF profile · %s", profile->name.c_str());
@@ -2994,27 +3015,6 @@ const char* ActiveSceneToolLabel()
   if (state.panels.Current() == PlaybackPanel::Calibration) return "Calibration";
   if (state.panels.Current() == PlaybackPanel::Evaluation) return "Evaluation";
   return nullptr;
-}
-
-void DrawSceneTools()
-{
-  if (ImGui::Button("Scene tools")) ImGui::OpenPopup("##SceneTools");
-  const ImVec2 anchor{ImGui::GetItemRectMin().x, ImGui::GetItemRectMax().y + 3.f};
-  ImGui::SetNextWindowPos(anchor, ImGuiCond_Appearing);
-  if (!ImGui::BeginPopup("##SceneTools")) return;
-  if (ImGui::MenuItem("Calibration"))
-    OpenSceneTool(PlaybackPanel::Calibration);
-  if (ImGui::MenuItem("Evaluation"))
-    OpenSceneTool(PlaybackPanel::Evaluation);
-  if (state.sensors.IsScene3D()) {
-    ImGui::Separator();
-    const bool pose = HasCaptureEgoPose(FrameAt(state.cursor));
-    if (ImGui::MenuItem("Plan with Alpamayo", nullptr, false, pose && !state.alpamayo.Running()))
-      state.plan_requested = true;
-    if (!pose && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-      ImGui::SetTooltip("Alpamayo needs a synchronized ego pose at this frame.");
-  }
-  ImGui::EndPopup();
 }
 
 bool DrawPerceptionStatus(float header_space = -1.f)
@@ -3124,24 +3124,19 @@ void DrawSceneLayout(float width)
     ImGui::AlignTextToFramePadding();
     ImGui::TextDisabled("%s", tool);
     ImGui::SameLine();
-    if (ImGui::Button("Close tool")) state.panels.Close();
+    if (ImGui::Button("Close")) state.panels.Close();
     return;
   }
   const auto& scene = *state.scene;
-  const float gap = ImGui::GetStyle().ItemSpacing.x;
-  const float menu = ImGui::CalcTextSize("Scene tools").x + 2.f * ImGui::GetStyle().FramePadding.x;
   if (scene.images && scene.scans) {
-    const float layouts = width - (scene.paired_frames ? menu + gap : 0.f);
-    if (state.sensors.DrawLayoutControls(FrameAt(state.cursor), std::max(5.f * ImGui::GetFontSize(), layouts))) {
+    if (state.sensors.DrawLayoutControls(FrameAt(state.cursor), std::max(5.f * ImGui::GetFontSize(), width))) {
       if (panel == PlaybackPanel::Map || (panel == PlaybackPanel::Camera && !state.sensors.CameraVisible()) ||
           (panel == PlaybackPanel::LiDAR && !state.sensors.LidarVisible())) {
         state.sensors.CloseSensorTools();
         state.panels.Close();
       }
     }
-    if (scene.paired_frames) SameLineIfFits("Scene tools");
   }
-  if (scene.paired_frames) DrawSceneTools();
 }
 
 void PollAlpamayo()
@@ -3367,9 +3362,13 @@ void DrawRailIcon(PlaybackPanel panel, ImVec2 origin, float size, ImU32 color)
       for (const auto& bar : {ImVec2{.20f,.48f}, ImVec2{.50f,.12f}, ImVec2{.80f,.30f}})
         draw->AddRectFilled(p(bar.x-.08f,bar.y), p(bar.x+.08f,.75f), color, 1.f);
       break;
-    case PlaybackPanel::Review:
-      draw->AddRect(p(.12f,.12f), p(.88f,.88f), color, size * .14f, 0, stroke);
-      line(.28f,.51f,.44f,.65f); line(.44f,.65f,.73f,.34f);
+    case PlaybackPanel::Calibration:
+      draw->AddCircle(p(.5f,.5f), size * .32f, color, 24, stroke);
+      for (float edge : {.05f, .95f}) {
+        const float inner = .5f + (edge - .5f) * .36f;
+        line(edge,.5f,inner,.5f);
+        line(.5f,edge,.5f,inner);
+      }
       break;
     default:
       using lidar_viewer::UiIcon;
@@ -3435,7 +3434,28 @@ void DrawSidebarToggle(bool collapsed, float height)
   if (click) ToggleSceneSidebar();
 }
 
-void DrawSceneRail()
+void DrawCommandIcon(CommandGroup command, ImVec2 origin, float size, ImU32 color)
+{
+  auto* draw = ImGui::GetWindowDrawList();
+  const auto point = [&](float x, float y) { return ImVec2{origin.x + size*x, origin.y + size*y}; };
+  const float stroke = size / 13.f;
+  if (command == CommandGroup::Search) {
+    draw->AddCircle(point(.41f,.41f), size*.30f, color, 24, stroke);
+    draw->AddLine(point(.62f,.62f), point(.90f,.90f), color, stroke);
+  } else if (command == CommandGroup::Research) {
+    const ImVec2 flask[]{point(.38f,.1f), point(.38f,.4f), point(.1f,.85f),
+                        point(.9f,.85f), point(.62f,.4f), point(.62f,.1f)};
+    draw->AddPolyline(flask, 6, color, ImDrawFlags_None, stroke);
+    draw->AddLine(point(.3f,.1f), point(.7f,.1f), color, stroke);
+    draw->AddLine(point(.26f,.61f), point(.74f,.61f), color, stroke);
+  } else {
+    using lidar_viewer::UiIcon;
+    const auto icon = command == CommandGroup::Settings ? UiIcon::Settings : UiIcon::Folder;
+    lidar_viewer::DrawUiIcon(draw, icon, origin, size, color);
+  }
+}
+
+void DrawSceneRail(bool in_scene)
 {
   if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
       ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal)) ToggleSceneSidebar();
@@ -3443,16 +3463,26 @@ void DrawSceneRail()
   const auto selected = state.panels.Current();
   const float font = ImGui::GetFontSize();
   const auto area = ImGui::GetContentRegionAvail();
-  const bool compact = area.x < 59.f * font || area.y < 30.f * font;
-  const float width = std::ceil(collapsed ? 1.25f * font : compact ? 2.6f * font : ImGui::CalcTextSize("Analysis").x + 1.1f * font);
+  const bool paired = in_scene && state.scene->paired_frames;
+  const bool camera = in_scene && state.scene->images;
+  const bool lidar = in_scene && state.scene->scans;
+  const bool map = lidar && state.scene->scans >= 2;
+  const bool analysis = in_scene && (paired || lidar || state.scene->official_labels);
+  const int rows = 3 + (in_scene ? camera + lidar + map + analysis + 2 * paired : 1);
   const float toggle_height = std::ceil(1.9f * font);
-  const float height = std::floor(std::min((compact ? 2.45f : 3.35f) * font, std::max(1.8f * font, (area.y - toggle_height - 22.f) / 5.f)));
+  const float row_limit = std::floor((area.y - toggle_height - 18.f) / rows) - 2.f;
+  const bool compact = area.x < 59.f * font || row_limit < 2.95f * font;
+  const float width = std::ceil(collapsed ? 1.25f * font : compact ? 2.6f * font :
+                                ImGui::CalcTextSize("Calibrate").x + 1.0f * font);
+  const float height = std::floor(std::clamp(row_limit, 1.7f * font, (compact ? 2.4f : 3.25f) * font));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, 2.f});
   const bool visible = ImGui::BeginChild("##SceneRail", {width, 0.f}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
   if (visible && !collapsed) {
-    const auto tab = [&](PlaybackPanel panel, const char* name, const char* help) {
-      const bool active = selected == panel;
+    const auto tab = [&](std::optional<PlaybackPanel> panel, const char* name, const char* help,
+                         CommandGroup command = CommandGroup::Search) {
+      const bool active = panel && (selected == panel ||
+        (selected == PlaybackPanel::Evaluation && panel == PlaybackPanel::Analysis));
       const float w = ImGui::GetContentRegionAvail().x;
       ImGui::PushID(name);
       ImGui::PushStyleColor(ImGuiCol_Button, active ? ImGui::GetStyleColorVec4(ImGuiCol_Header) : ImVec4{});
@@ -3466,31 +3496,40 @@ void DrawSceneRail()
       if (active) draw->AddRectFilled(pos, {pos.x + std::ceil(font * .14f), pos.y + height}, accent);
       const float size = std::floor(1.35f * font);
       const float icon_y = pos.y + std::floor((height - size - (compact ? 0.f : font + 2.f)) * .5f);
-      DrawRailIcon(panel == PlaybackPanel::Review ? PlaybackPanel::Analysis : panel, {pos.x + std::floor((w - size) * .5f), icon_y}, size, active ? accent : ink);
+      const ImVec2 origin{pos.x + std::floor((w - size) * .5f), icon_y};
+      if (panel) DrawRailIcon(*panel == PlaybackPanel::Review ? PlaybackPanel::Analysis : *panel,
+                              origin, size, active ? accent : ink);
+      else DrawCommandIcon(command, origin, size, ink);
       if (!compact) {
         const float text_x = pos.x + std::floor((w - ImGui::CalcTextSize(name).x) * .5f);
         draw->AddText({text_x, icon_y + size + 2.f}, ink, name);
       }
       ImGui::SetItemTooltip("%s\n%s", name, active ? "Click again to close" : help);
-      if (click) SelectPanel(panel);
+      if (click) {
+        if (!panel) RequestCommands(command, true);
+        else if (*panel == PlaybackPanel::Calibration && !active) OpenSceneTool(*panel);
+        else SelectPanel(*panel);
+      }
       ImGui::PopID();
     };
-    if (state.scene->images) tab(PlaybackPanel::Camera, "Camera", "Image processing and overlays");
-    if (state.scene->scans) tab(PlaybackPanel::LiDAR, "LiDAR", "Inspect points, edit regions and detect objects");
-    if (state.scene->scans >= 2) tab(PlaybackPanel::Map, "Map", "Build a map from the current recording");
-    if (state.scene->paired_frames || state.scene->scans || state.scene->official_labels) {
-      ImGui::Spacing();
-      ImGui::Separator();
-      ImGui::Spacing();
-      const auto target = selected == PlaybackPanel::Review || !state.scene->paired_frames || state.panels.Checking()
+    if (!in_scene) tab({}, "Sources", "Examples, import formats and recording options", CommandGroup::Datasets);
+    if (camera) tab(PlaybackPanel::Camera, "Camera", "Image processing and overlays");
+    if (lidar) tab(PlaybackPanel::LiDAR, "LiDAR", "Inspect points, edit regions and detect objects");
+    if (paired) tab(PlaybackPanel::Calibration, "Calibrate", "Adjust camera and LiDAR alignment");
+    if (map) tab(PlaybackPanel::Map, "Map", "Build a map and compare trajectories");
+    if (analysis) {
+      const auto target = selected == PlaybackPanel::Review || !paired || state.panels.Checking()
                           ? PlaybackPanel::Review : PlaybackPanel::Analysis;
-      tab(target, "Analysis", "Choose models, compare runs and correct labels");
+      tab(target, "Analysis", "Compare models, evaluate detections and correct labels");
     }
-    if (state.scene->paired_frames) {
-      const float bottom = ImGui::GetContentRegionAvail().y - height - toggle_height - 4.f;
-      if (bottom > 0.f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + bottom);
-      tab(PlaybackPanel::ViewOptions, "View", "Sensor details");
-    }
+    if (paired) tab(PlaybackPanel::ViewOptions, "View", "Sensor details and Scene 3D path planning");
+
+    const float bottom = ImGui::GetContentRegionAvail().y - 3.f * (height + 2.f) - toggle_height - 6.f;
+    if (bottom > 0.f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + bottom);
+    ImGui::Separator();
+    tab({}, "Research", "Training, simulation and 3D perception", CommandGroup::Research);
+    tab({}, "Search", "Find a command  (Ctrl+K)");
+    tab({}, "Settings", "Appearance and model management", CommandGroup::Settings);
   }
   if (visible) DrawSidebarToggle(collapsed, toggle_height);
   ImGui::EndChild();
@@ -3519,9 +3558,14 @@ void DrawSceneInspector(const fs::path& datasets, PlaybackPanel panel, ImVec2 si
   if (!controls) return;
   switch (panel) {
     case PlaybackPanel::Camera:
+      if (ImGui::Button("Viewer & models")) RequestCommands(CommandGroup::Camera);
+      ImGui::SetItemTooltip("Standalone camera viewer and model library");
+      ImGui::Separator();
       state.sensors.DrawCameraToolSidebar(FrameAt(state.cursor), state.cursor ? &FrameAt(state.cursor - 1) : nullptr);
       break;
     case PlaybackPanel::Map:
+      if (ImGui::Button("Odometry & reports")) RequestCommands(CommandGroup::Map);
+      ImGui::Separator();
       PrepareSceneMap();
       state.mapping->DrawSceneSettings(ImGui::GetFontSize() / 13.f, state.mapping_frames);
       break;
@@ -3631,7 +3675,6 @@ void DrawFrameComparison()
 
 void DrawSceneWorkspace(const fs::path& datasets)
 {
-  DrawSceneRail();
   const bool visible = ImGui::BeginChild("##SceneContent", {0.f, 0.f});
   SceneChild end;
   if (!visible) return;
@@ -3643,6 +3686,7 @@ void DrawSceneWorkspace(const fs::path& datasets)
 
 void DrawPerceptionBody(const fs::path& datasets)
 {
+  DrawSceneRail(true);
   const auto area = ImGui::GetContentRegionAvail();
   if (ActiveSceneToolLabel()) {
     const bool beside = area.x >= 900.f;
@@ -4779,6 +4823,22 @@ void OpenDrivingLabels()
   state.scene_shortcut = SceneShortcut::Labels;
 }
 
+bool CanRunSceneCommand(SceneCommand command)
+{
+  if (!state.scene || !state.scene->paired_frames) return false;
+  return command != SceneCommand::Alpamayo ||
+         (state.sensors.IsScene3D() && !state.alpamayo.Running() && HasCaptureEgoPose(FrameAt(state.cursor)));
+}
+
+void RunSceneCommand(SceneCommand command)
+{
+  if (!CanRunSceneCommand(command)) return;
+  if (!WorkspacePageActive("Driving perception")) OpenDrivingStudio();
+  state.tab = Tab::Scene;
+  if (command == SceneCommand::Alpamayo) state.plan_requested = true;
+  else OpenSceneTool(command == SceneCommand::Calibration ? PlaybackPanel::Calibration : PlaybackPanel::Evaluation);
+}
+
 void UseDrivingToolContext()
 {
   if (state.base_scene) SelectSessionToolContext(state.base_scene->recording,
@@ -4984,10 +5044,20 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
             EndChild end;
             if (visible) DrawPlaybackTransport(inline_timeline);
           }
-        } else DrawSceneStart();
+        } else {
+          DrawSceneRail(false);
+          const bool visible = ImGui::BeginChild("##Start");
+          SceneChild end;
+          if (visible) DrawSceneStart();
+        }
       } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
     } else {
-      try { DrawCatalog(datasets, active); }
+      try {
+        DrawSceneRail(false);
+        const bool visible = ImGui::BeginChild("##DatasetContent");
+        SceneChild end;
+        if (visible) DrawCatalog(datasets, active);
+      }
       catch (const std::exception& problem) { state.error = problem.what(); }
       if (state.tab == Tab::Recordings) state.playing = false;
     }

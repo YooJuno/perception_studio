@@ -5,28 +5,30 @@
 [주행 인지 작업공간](#주행-인지-작업공간) · [공개 예제로 시작](#공개-예제로-시작하기) · [다른 컴퓨터에서 이어서 개발](#이어서-개발하기) · [스트라드비젼 서라운드 추적](#스트라드비젼-서라운드-추적) · [씨메스로보틱스 3D Vision](#씨메스로보틱스-3d-vision) · [개발 로드맵과 현재 상태](ROADMAP.md)
 
 - **Camera**의 영상 인식, 스테레오, 서라운드 뷰, 카메라 궤적, RGB-D 지도, 3D 결과 검토
-- **Scene**의 점군 재생, ROI와 LiDAR 매핑. 전용 점군 뷰어의 지면 분리·객체 검출·추적
+- **Scene**의 점군 재생, ROI와 LiDAR 매핑. 왼쪽 **LiDAR**에서 지면 분리·객체 검출·추적
 - **3D Machine Vision**의 Hand–eye 보정, RGB-D 객체 점군 추출, CAD 기반 6D 자세와 로봇 기준 좌표
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
-**Datasets**에서 녹화를 관리하고 **Scene**에서 영상·점군 재생, 인지 분석과 매핑을 수행한다. 다른 도구에서는 상단의 **Möbius**를 눌러 돌아온다. **Scene → Analysis → Failures**에서 열린 녹화의 실패 사례를 검수한다. 개별 센서 뷰어는 **Tools → Recordings & sensors**에서 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Datasets → Import…**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+**Datasets**에서 녹화를 고르면 **Scene**에 해당 센서가 표시된다. 로컬 파일은 **Import…**에서, 예제와 녹화별 명령은 왼쪽 **Sources**에서 찾을 수 있다.
 
-### 작업별 메뉴
+### 왼쪽 사이드바
 
-**Tools** 또는 **Ctrl+K**를 열어 왼쪽에서 작업을 선택한다. 검색어를 입력하면 전체 분류에서 도구 이름과 설명을 찾는다. **Back** 또는 **Esc**로 이전 페이지에 돌아간다. 녹화 관련 추가 명령은 **Recordings & sensors → Recording commands**에 있다.
-
-| 분류 | 할 수 있는 작업 |
+| 작업 | 위치 |
 | --- | --- |
-| Recordings & sensors | 녹화·파일 열기, 카메라·점군 뷰어, 센서 연결과 공개 데이터셋 |
-| Detection & tracking | 영상과 점군의 투영 확인, 씬 처리, 서라운드 추적 |
-| Testing & review | 센서 장애 A/B, 실패 프레임, 동기화 품질, 추적 ID와 성능 평가 |
-| Maps & odometry | 카메라·LiDAR 정합, 장소 재방문과 루프 검수, 정적 지도 |
-| Trajectories | 차량 궤적 평가, 저장한 보고서 확인, 폐루프 주행 |
-| Labels & training | 3D 박스 편집, 점군 학습 샘플, 카메라 모델과 주행 계획 학습 |
-| Research | 산업용 3D 비전, 점유 예측, 벡터 지도, 공간 추론과 주행 행동 |
-| Settings | 화면 배율, 외관과 패널 너비 설정 |
+| 영상 처리와 점군 투영 | Camera |
+| 점군 표시, 지면 분할, ROI, 검출·추적 | LiDAR |
+| 카메라와 LiDAR의 좌표·시각 보정 | Calibrate |
+| 지도 생성, 궤적 비교, 루프 검수 | Map → Odometry & reports |
+| 모델 비교, 오검출 확인, 라벨 편집 | Analysis → Models / Failures / Labels |
+| 녹화 전체 평가 | Analysis → Evaluation |
+| 추적 검수, 장애 시험, 라벨 폴더 연결 | Analysis → Tracks & tests |
+| 센서 표시와 경로 계획 | View |
+| 모델 학습, 주행 시뮬레이션, 점유 예측, 산업용 3D 비전 | Research |
+| 화면 배율과 카메라 모델 관리 | Settings |
 
-녹화가 필요한 도구는 준비된 세션을 열면 사용할 수 있다. 부품 자세 추정과 로봇 파지 검수는 **Tools → 3D machine vision**에서 연다.
+**Search** 또는 **Ctrl+K**로 명령을 검색한다. 방향키로 항목을 고르고 **Enter**로 실행한다. **Esc**로 검색을 닫으면 현재 화면이 유지된다. 별도 작업 화면에서는 **Back** 또는 상단 **Möbius**로 돌아온다.
+
+기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
 
 ### LiDAR Studio 기능
 
@@ -35,14 +37,14 @@ Möbius는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑
 | Möbius 화면 | 기능 |
 | --- | --- |
 | **Scene → 왼쪽 LiDAR** | BIN·NPY·PCD·PCAP 재생, 3D·2D·파노라마, 점 검사·IMU 레벨링, 지면 분리, 클러스터링, 모델 검출과 추적, ROI 편집과 내보내기 |
-| **Tools → Maps & odometry → ROS 2 bag and alignment** | 원본 ROS 2 bag과 수동 스캔 정합을 다루는 편집기 |
+| **Datasets → Sources → Open ROS 2 recording** | ROS 2 bag에서 점군과 IMU 토픽 선택 |
 | **Scene → 왼쪽 Map** | ICP·GICP·NDT·KISS-ICP·LOAM·Continuous-time ICP, RKO-LIO·ESKF-LIO·Elevator-LIO, Kinematic-ICP, 지도와 궤적, 2D 점유 내보내기, Local driving 리플레이 |
-| **Tools → LiDAR samples** | SemanticKITTI·KITTI Object·nuScenes 원본 구조, 포인트 및 3D 박스 라벨 검수, 샘플 편집 |
-| **Tools → Train LiDAR detector** | 리뷰한 점군 데이터셋이나 원본 학습 자료로 LitePT·CenterPoint 학습 |
+| **Datasets → Sources → Open LiDAR samples** | SemanticKITTI·KITTI Object·nuScenes 원본 구조, 포인트 및 3D 박스 라벨 검수, 샘플 편집 |
+| **Research → Train LiDAR detector** | 리뷰한 점군 데이터셋이나 원본 학습 자료로 LitePT·CenterPoint 학습 |
 | **Datasets → Import…** | 카메라와 LiDAR 녹화, PCAP, 점군 파일과 폴더 |
-| **Tools → Perception benchmark** | 지면 분리·객체 검출·추적의 정확도와 지연 시간, 이전 보고서 비교, 프레임별 결과·TSV |
+| **Analysis → Tracks & tests → Perception benchmark** | 지면 분리·객체 검출·추적의 정확도와 지연 시간, 이전 보고서 비교, 프레임별 결과·TSV |
 
-**Scene → 왼쪽 Map → Methods and settings → Open Elevator-LIO recordings** 또는 **Tools**에서 `Elevator-LIO`를 찾는다. Office5·Campus2 등 MID-360 예제를 열면 원본 IMU와 포인트별 시각이 준비된다. 라이브러리에 저장한 예제에는 **Prepare LIO input**을 사용할 수 있다. 같은 매핑 목록에서 Elevator-LIO, 일반 ESKF-LIO, RKO-LIO를 선택해 비교한다. Ubuntu에서 ROS 2 bag을 읽으려면 Jazzy 환경에서 CMake의 `LIDAR_VIEWER_ENABLE_ROSBAG=ON`을 사용한다.
+**Scene → 왼쪽 Map → Methods and settings → Open Elevator-LIO recordings** 또는 **Datasets → Sources → Elevator-LIO**를 선택한다. Office5·Campus2 등 MID-360 예제를 열면 원본 IMU와 포인트별 시각이 준비된다. 라이브러리에 저장한 예제에는 **Prepare LIO input**을 사용할 수 있다. 같은 매핑 목록에서 Elevator-LIO, 일반 ESKF-LIO, RKO-LIO를 선택해 비교한다. Ubuntu에서 ROS 2 bag을 읽으려면 Jazzy 환경에서 CMake의 `LIDAR_VIEWER_ENABLE_ROSBAG=ON`을 사용한다.
 
 비활성 상태인 매핑 방법에 마우스를 올리면 필요한 입력이나 빌드 조건이 표시된다. Kinematic-ICP에 필요한 휠 자세는 같은 화면에서 **Open wheel poses CSV**로 추가한다.
 
@@ -78,7 +80,7 @@ Möbius는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑
 | 모델 선택, 객체·도로 분석, 재생 시 자동 분석 | **왼쪽 Analysis → Models** |
 | 공식 3D 주석, 자동 라벨, 누락 보행자, 모델 비교, 센서 장애 A/B, 도로 관측 프레임 이동 | **왼쪽 Analysis → Labels / Compare / Road** |
 | 도로 오버레이, 센서 세부 정보 | **왼쪽 View** |
-| 카메라·LiDAR 보정과 모델 평가 | **상단 Scene tools** |
+| 카메라·LiDAR 보정과 모델 평가 | **왼쪽 Calibrate / Analysis → Evaluation** |
 
 왼쪽 탭을 누르면 해당 도구만 펼쳐지고 한 번 더 누르면 닫힌다. 왼쪽 도구 모음 하단의 이중 화살표나 **Ctrl+B**로 사이드바를 접고 펼친다. 선택한 탭과 프레임은 유지된다. 사이드바를 접으면 점 선택과 ROI 그리기는 종료된다.
 
@@ -132,10 +134,10 @@ Möbius는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑
 | KITTI Raw | City 주행 79프레임, OXTS 자세로 카메라와 LiDAR 촬영 시각 정렬 |
 | Boreas Objects | Toronto 주행 120프레임, 공식 주석 95프레임, 검출기 장착 높이 1.9m |
 
-1. **Scene tools → Calibration**에서 카메라별 원본 TF와 촬영 시각을 확인한다. 장착 회전·이동, 촬영 시각 오프셋, `fx·fy·cx·cy`를 조정할 수 있다. 원본 렌즈 영상은 **Intrinsics and lens distortion**에서 Brown–Conrady 핀홀 또는 등거리 어안 모델을 선택해 보정한다. 이미 보정된 공개 영상에는 **Already rectified**를 사용한다. 저장한 프로필을 선택하면 오른쪽 점 투영과 객체 융합이 같은 보정값을 사용한다. **Show source calibration**으로 같은 프레임의 원본 투영을 확인하고, 필요할 때 프로필을 해당 녹화의 기본값으로 지정한다.
+1. **Calibrate**에서 카메라별 원본 TF와 촬영 시각을 확인한다. 장착 회전·이동, 촬영 시각 오프셋, `fx·fy·cx·cy`를 조정할 수 있다. 원본 렌즈 영상은 **Intrinsics and lens distortion**에서 Brown–Conrady 핀홀 또는 등거리 어안 모델을 선택해 보정한다. 이미 보정된 공개 영상에는 **Already rectified**를 사용한다. 저장한 프로필을 선택하면 오른쪽 점 투영과 객체 융합이 같은 보정값을 사용한다. **Show source calibration**으로 같은 프레임의 원본 투영을 확인하고, 필요할 때 프로필을 해당 녹화의 기본값으로 지정한다.
 2. **Scene → Play**로 카메라와 LiDAR를 시간순으로 재생한다. 왼쪽 **Camera → Overlays → LiDAR on image**는 거리별 색으로 반사점을 겹쳐 표시한다. 탑뷰의 5m·10m 격자, 영상, 객체 목록이 같은 프레임과 추적 ID를 공유한다. **Mount TF only**에서 장착 보정만 적용했을 때의 점 이동을 픽셀 단위로 확인한다.
-3. **Scene tools → Evaluation → Run model comparison**으로 CenterPoint 단독, YOLOX-s·NanoDet 카메라 융합, 카메라 프러스텀 보완을 비교한다. AV2와 nuScenes에서는 **Include TransFusion**을 선택할 수 있다. 15m·30m·50m 범위에서 같은 클래스와 수평 중심 거리 2m 이내로 공식 박스와 연결한다. 오류 타임라인을 눌러 두 모델의 박스를 한 영상과 탑뷰에 겹치고, 추적 ID 변화와 위치 불확실성을 확인한다.
-4. **Scene tools → Evaluation → Driving events**에서 완료한 분석의 보행자·자전거 접근과 횡단, 전방 차량과의 거리 감소 후보를 찾아 검수 프레임으로 이동한다.
+3. **Analysis → Evaluation → Run model comparison**으로 CenterPoint 단독, YOLOX-s·NanoDet 카메라 융합, 카메라 프러스텀 보완을 비교한다. AV2와 nuScenes에서는 **Include TransFusion**을 선택할 수 있다. 15m·30m·50m 범위에서 같은 클래스와 수평 중심 거리 2m 이내로 공식 박스와 연결한다. 오류 타임라인을 눌러 두 모델의 박스를 한 영상과 탑뷰에 겹치고, 추적 ID 변화와 위치 불확실성을 확인한다.
+4. **Analysis → Evaluation → Driving events**에서 완료한 분석의 보행자·자전거 접근과 횡단, 전방 차량과의 거리 감소 후보를 찾아 검수 프레임으로 이동한다.
 
 **Scene 3D**는 자차, 차량·보행자·자전거, 도로 구조를 같은 타임라인에서 재생한다. 왼쪽 드래그로 회전하고 오른쪽 드래그로 이동하며, 휠로 확대한다. 클릭하면 객체를 선택한다. 차량의 밝은 부분은 전면, 붉은 띠는 후면이며, 방향을 확정한 객체를 선택하면 화살표가 표시된다. 재생 중에는 데이터셋 지도나 녹화된 자차 경로를 그리지 않는다. 배경 격자는 거리 눈금이다. 공식 주석은 일시 정지한 뒤 **Analysis → Labels → Show dataset labels**에서 확인한다.
 
@@ -171,7 +173,7 @@ Scene 상단 모델 이름이나 왼쪽 **Analysis**를 누른다. **Object dete
 
 - **Track + LiDAR** — 이전 추적 위치와 불확실성으로 현재의 낮은 점수 후보를 확인한다. 다른 검출에 이미 연결된 ID를 가로채거나 이 후보만으로 새 ID를 만들 수 없다.
 - **Aligned scans** — 이동을 보정한 과거 점과 현재 카메라·LiDAR가 함께 지지하는 보행자다.
-- **Scene tools → Evaluation → Compare fusion** — CenterPoint 단독, YOLOX-s + CenterPoint, Möbius temporal fusion을 같은 녹화에서 비교한다. 각 모델을 펼치면 Center mAP와 HOTA를 볼 수 있다. **Temporal fusion regressions**에서 새 미검출·오검출·ID 변경을 누르면 해당 프레임에서 기존 퓨전과 대조한다. [평가 방식과 녹화별 결과](temporal-fusion.md)
+- **Analysis → Evaluation → Compare fusion** — CenterPoint 단독, YOLOX-s + CenterPoint, Möbius temporal fusion을 같은 녹화에서 비교한다. 각 모델을 펼치면 Center mAP와 HOTA를 볼 수 있다. **Temporal fusion regressions**에서 새 미검출·오검출·ID 변경을 누르면 해당 프레임에서 기존 퓨전과 대조한다. [평가 방식과 녹화별 결과](temporal-fusion.md)
 
 **Analysis → Models → Fusion**에서 **Pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 누적 스캔 보완으로 예측 박스의 표시 시간을 연장하려면 현재 반사점 3개 이상이나 카메라 근거가 필요하다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
 
@@ -210,7 +212,7 @@ scene="scene-0103"
 
 - **Scene → Analysis → Models → Fusion**에서 **Box frustum** 또는 **Mask frustum**을 선택한다. 두 모드는 같은 YOLOX-s와 CenterPoint를 사용한다. 마스크 모드는 YOLOX-s 박스에서 GrabCut으로 전경을 분리하고, 마스크 안에 투영된 점을 깊이와 3D 연결성으로 걸러낸다. 마스크나 점 그룹의 근거가 부족하면 박스 방식으로 돌아간다.
 - **View → Sensor details**를 켜고 복구된 물체를 선택한다. 영상에서 청록색은 박스 피팅에 쓴 점, 회색은 2D 박스에 들어왔지만 제외된 점이다. 노면 필터를 통과한 점을 세고 화면에는 일부를 표시한다.
-- **Scene → Scene tools → Evaluation → Compare frustums**는 같은 공식 주석으로 두 모드를 평가한다. **Frustum regressions**를 열어 새 미검출·오검출·ID 변경을 확인하고, 행을 누르면 두 결과를 메인 화면에서 비교할 수 있다. 미검출과 ID 변경은 같은 정답 객체를 기준으로 비교한다.
+- **Scene → Analysis → Evaluation → Compare frustums**는 같은 공식 주석으로 두 모드를 평가한다. **Frustum regressions**를 열어 새 미검출·오검출·ID 변경을 확인하고, 행을 누르면 두 결과를 메인 화면에서 비교할 수 있다. 미검출과 ID 변경은 같은 정답 객체를 기준으로 비교한다.
 
 CLI에서 위 명령의 `--scene "$scene"`을 `--suite docs/experiments/frustum-regression-suite.json`으로 바꾸면 교차로·추월·비 온 뒤 야간의 세 씬을 고정해서 평가한다. 세 씬이 모두 있는 nuScenes Mini 준비 녹화를 사용한다. 프레임, 공식 주석, 트랙 주석의 해시가 달라지면 실행을 중단한다. `suite-summary.json`에 거리별 집계와 씬별 악화 사례를 저장한다. 코드 버전이 바뀌면 새로운 출력 폴더를 사용한다. 이 세 씬은 기존 Mini 개발 자료에 포함돼 있으므로 별도 데이터셋에서의 일반화 검증이 필요하다. [고정 평가 세트](experiments/frustum-regression-suite.json)
 
@@ -260,7 +262,7 @@ nuScenes Mini `scene-0061`, `scene-0916`, `scene-0103`에서 시작 박스가 �
 
 **Adaptive 3D**는 **Motion-aware** 추적과 **Camera-guided recovery**를 사용한다. 복원을 끄거나 **Baseline**을 선택해 같은 녹화에서 비교할 수 있다. **Added**는 카메라 박스와 LiDAR 반사점으로 복원한 추가 후보 수다.
 
-**Scene → Scene tools → Evaluation → Compare vehicle IDs**는 Mini 기본 추적과 차량 재식별을 켠 결과를 비교한다. **Vehicle re-ID regressions**에서 악화 프레임을 열고, **Scene**에서 차량을 선택하면 재연결 순간의 관측 공백, 영상 유사도와 예측 위치 차이를 확인할 수 있다.
+**Scene → Analysis → Evaluation → Compare vehicle IDs**는 Mini 기본 추적과 차량 재식별을 켠 결과를 비교한다. **Vehicle re-ID regressions**에서 악화 프레임을 열고, **Scene**에서 차량을 선택하면 재연결 순간의 관측 공백, 영상 유사도와 예측 위치 차이를 확인할 수 있다.
 
 [3D 융합, 비동기 추적, nuScenes 평가와 Autoware 데이터 교환](fusion-replay.md)
 
@@ -277,15 +279,11 @@ nuScenes Mini `scene-0061`, `scene-0916`, `scene-0103`에서 시작 박스가 �
 
 ## 공개 예제로 시작하기
 
-`./build/perception_studio`를 실행하고 **Tools → Examples**에서 보고 싶은 결과를 고른다.
+`./build/perception_studio`를 실행하고 **Datasets**에서 **Camera + LiDAR**, **Camera** 또는 **LiDAR**로 녹화를 필터링한다. 내려받을 예제를 선택하면 센서 구성과 출처를 볼 수 있다. 보유 파일은 **Import…**로 연다.
 
-- **Build an indoor 3D map**을 누르면 Open3D Redwood의 컬러와 깊이 영상 5장으로 실내 점군 지도를 만든다. 첫 다운로드는 약 4 MB다.
-- **Measure road depth**를 누르면 KITTI의 좌우 카메라 영상으로 도로의 거리를 계산한다. 색으로 표시된 거리 영상과 다음 프레임을 확인할 수 있다. 첫 다운로드는 약 32 MB다.
-- **Browse LiDAR recordings**를 누르면 LiDAR의 녹화 예제 목록이 열린다. 기록을 고르고 재생하면 주변 물체를 구성하는 3D 점을 볼 수 있다.
+스테레오·RGB-D 입력은 **Sources → Open stereo or RGB-D**에서, 준비된 주행 녹화는 **Sources → Driving examples**에서 고른다.
 
-보유 파일은 카메라나 점군 화면 하단 **Open**에서 열고, **What can I run?**에서 현재 데이터가 지원하는 작업을 확인한다. 네 대의 보정된 카메라가 있는 예제는 **Tools → Examples → Surround view**에서 고르면 카메라 화면에 합성 영상이 열린다.
-
-**Tools → Camera mapping**의 **Input recording**은 녹화 이름과 현재 프레임 또는 지도에 사용할 범위를 표시한다. **View input frames**에서 RGB와 실측 깊이 또는 보정된 스테레오 영상을 나란히 확인하고 **Back to map**으로 지도에 돌아간다. 준비된 nuScenes 녹화는 같은 프레임의 실측 LiDAR 점을 보여준다. 주석이 있으면 3D 박스도 표시한다. **Center scan**으로 센서 주변을 다시 화면 중앙에 놓는다. **View input frames…**에서 현재 카메라와 프레임부터 녹화를 넘겨볼 수 있다. 검토 중 **Use in 3D**를 누르면 현재 보고 있는 카메라와 프레임을 매핑 화면에 적용한다. **Close**로 닫으면 기존 프레임을 유지한다.
+**Map → Odometry & reports → Camera mapping**의 **Input recording**은 녹화 이름과 현재 프레임 또는 지도에 사용할 범위를 표시한다. **View input frames**에서 RGB와 실측 깊이 또는 보정된 스테레오 영상을 나란히 확인하고 **Back to map**으로 지도에 돌아간다. 준비된 nuScenes 녹화는 같은 프레임의 실측 LiDAR 점을 보여준다. 주석이 있으면 3D 박스도 표시한다. **Center scan**으로 센서 주변을 다시 화면 중앙에 놓는다. **View input frames…**에서 현재 카메라와 프레임부터 녹화를 넘겨볼 수 있다. 검토 중 **Use in 3D**를 누르면 현재 보고 있는 카메라와 프레임을 매핑 화면에 적용한다. **Close**로 닫으면 기존 프레임을 유지한다.
 
 **Build 3D map**을 누르면 지도 생성 중에 3D 점군과 카메라 궤적이 갱신된다. 왼쪽에는 현재 점군에 반영된 프레임의 카메라 영상과 번호가 함께 표시된다. 새 구역이 화면 안에 들어오도록 자동으로 맞추고, 시점을 직접 움직이면 그 시점을 유지한다. **Preview through frame**은 현재 화면에 반영된 마지막 프레임을 표시한다. **Stop mapping**으로 중단한 뒤에는 부분 지도를 저장하거나, 같은 입력과 범위에서 **Continue mapping**을 눌러 다음 프레임부터 이어서 만들 수 있다. **More mapping tools → Frame range → Start over**로 같은 범위를 처음부터 다시 만들 수 있다.
 
@@ -307,7 +305,7 @@ AV2와 nuScenes처럼 공통 시간 기준과 센서 장착 보정을 제공하�
 트랙 검수의 **World path**는 기록된 LiDAR 자세를 사용해 고정 좌표계에서 객체의 실제 관측 경로와 주변 프레임의 추정 속도를 표시. 관측이 끊긴 구간은 선을 잇지 않으며 경로를 눌러 해당 스캔으로 이동.
 **Export track CSV**로 기준 좌표계의 위치, 입력 타임스탬프와 시간 기준, 연결 구간 번호, 추정 속도를 저장.
 
-**Tools → Driving examples → Argoverse 2 Sensor…**에서 교차로와 자전거가 나오는 도로 주행을 다운로드. **Camera + LiDAR**에서 7방향 영상, 듀얼 LiDAR 스캔과 공식 3D 박스를 확인. **Tracks → Review dataset tracks…**에서 같은 객체 ID를 따라 검수. AV2 원본 SDK로 시각 대응과 센서 변환을 계산하고, 촬영별 ego 자세를 적용. 두 녹화에서 313개 스캔과 2,188장 영상 확인. [Argoverse 2 Sensor 공식 데이터와 형식](https://argoverse.github.io/user-guide/datasets/sensor.html) · [원본 SDK](https://github.com/argoverse/av2-api) · [녹화별 검증 결과](experiments/argoverse2-sensor-replay.json)
+**Datasets → Sources → Driving examples → Argoverse 2 Sensor…**에서 교차로와 자전거가 나오는 도로 주행을 다운로드. **Camera + LiDAR**에서 7방향 영상, 듀얼 LiDAR 스캔과 공식 3D 박스를 확인. **Analysis → Tracks & tests → Dataset tracks**에서 같은 객체 ID를 따라 검수. AV2 원본 SDK로 시각 대응과 센서 변환을 계산하고, 촬영별 ego 자세를 적용. 두 녹화에서 313개 스캔과 2,188장 영상 확인. [Argoverse 2 Sensor 공식 데이터와 형식](https://argoverse.github.io/user-guide/datasets/sensor.html) · [원본 SDK](https://github.com/argoverse/av2-api) · [녹화별 검증 결과](experiments/argoverse2-sensor-replay.json)
 
 AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과 횡단보도를 영상에 투영. 주행 가능 영역의 경계 높이는 원본 지면 래스터에서 읽음. 앞에 LiDAR 반사점이 있는 선은 흐리게 표시. **BEV mask**에서 같은 시점의 80 × 80m 주행 가능 영역을 확인하고 **Copy export path**로 투영과 격자 결과 저장 위치 복사. [AV2 지도와 지면 높이](https://argoverse.github.io/user-guide/api/hd_maps.html)
 
@@ -328,9 +326,9 @@ AV2 녹화에서 **Camera + LiDAR → Build road labels**로 공식 3D 차선과
 
 **Classes**에서 영상에 표시할 객체 종류를 선택. 표시 건수와 해당 프레임의 전체 2D 라벨 건수를 함께 확인.
 
-AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모델의 3D 박스를 YOLOX-s의 2D 검출과 비교. 한 카메라에서라도 같은 범주의 박스가 IoU 0.30 이상으로 겹치면 기존 3D 위치와 점수를 유지. 확인된 3D 박스에 마우스를 올리면 그 카메라의 2D 박스와 신뢰도·IoU를 표시. 결과표에서 오검출과 추가 미검출을 함께 확인. 최근 검수 결과는 **Tools → Driving examples → Argoverse 2 · Camera + LiDAR detection**에서 다시 열기. [YOLOX 원본 구현](https://github.com/Megvii-BaseDetection/YOLOX)
+AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모델의 3D 박스를 YOLOX-s의 2D 검출과 비교. 한 카메라에서라도 같은 범주의 박스가 IoU 0.30 이상으로 겹치면 기존 3D 위치와 점수를 유지. 확인된 3D 박스에 마우스를 올리면 그 카메라의 2D 박스와 신뢰도·IoU를 표시. 결과표에서 오검출과 추가 미검출을 함께 확인. 최근 검수 결과는 **Datasets → Sources → Driving examples → Argoverse 2 · Camera + LiDAR detection**에서 다시 열기. [YOLOX 원본 구현](https://github.com/Megvii-BaseDetection/YOLOX)
 
-**Tools → Tracks → Static map and objects…**에서 공식 트랙을 불러와 **Create filtered recording**. 차량·보행자의 세계 좌표 이동을 확인해 해당 박스 내부의 점을 제거. 같은 156개 주행 자세로 만든 **Original / Filtered** 지도를 전환하고, **Open filtered session**으로 필터링한 스캔을 다시 열 수 있음.
+**Map → Odometry & reports → Static map and objects**에서 공식 트랙을 불러와 **Create filtered recording**. 차량·보행자의 세계 좌표 이동을 확인해 해당 박스 내부의 점을 제거. 같은 156개 주행 자세로 만든 **Original / Filtered** 지도를 전환하고, **Open filtered session**으로 필터링한 스캔을 다시 열 수 있음.
 
 ### nuScenes 도로 구조 라벨
 
@@ -342,7 +340,7 @@ AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모
 
 **Camera + LiDAR → Open results…**에서 비교 폴더의 `report.json`을 열면 프레임을 넘기며 **Camera only**, **LiDAR only**, **Camera + LiDAR**, **Dataset labels**를 전환할 수 있다. 결과 선택에는 가져온 센서 조합만 표시한다. 영상 위에는 **Image only**, **LiDAR points**, **3D boxes**, **Points + boxes** 중 표시할 내용을 고른다. 같은 녹화의 검토 창을 다시 열면 비교 보고서와 선택한 검출 결과를 계속 볼 수 있다. 빨간 박스는 오검출, 노란 박스는 검출하지 못한 공식 주석이다. 프레임별 숫자는 클래스가 같은 박스의 수평 중심 거리 2m를 기준으로 계산한다. 공식 mAP와 NDS는 원저자 평가 결과에서 확인한다.
 
-**Check with cameras**는 가져온 nuScenes 녹화에서 LiDAR 단독 검출 보고서를 열면 나타난다. 첫 실행 시 YOLOX-s 가중치(36 MB)를 받아 CPU에서 여섯 방향의 영상을 처리한다. 저장한 결과는 **Tools → Driving examples → nuScenes · Camera + LiDAR detection**에서 다시 연다. **Labels**로 객체 종류와 LiDAR에서 3D 박스 중심까지의 거리를 표시한다.
+**Check with cameras**는 가져온 nuScenes 녹화에서 LiDAR 단독 검출 보고서를 열면 나타난다. 첫 실행 시 YOLOX-s 가중치(36 MB)를 받아 CPU에서 여섯 방향의 영상을 처리한다. 저장한 결과는 **Datasets → Sources → Driving examples → nuScenes · Camera + LiDAR detection**에서 다시 연다. **Labels**로 객체 종류와 LiDAR에서 3D 박스 중심까지의 거리를 표시한다.
 
 - **LiDAR only**와 **Camera + LiDAR** 전환으로 영상 확인 전후 비교
 - 각 카메라의 촬영 시점에 맞춰 3D 박스를 투영한 뒤 같은 종류의 영상 검출과 IoU 0.30 이상인 쌍을 겹침이 큰 순으로 일대일 연결. 한 방향 이상에서 확인된 박스만 유지하며 위치와 신뢰도는 LiDAR 원본 값 사용
@@ -350,7 +348,7 @@ AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모
 
 **Recover with cameras**는 점수 0.35 이상인 LiDAR 박스를 유지하고, 0.15 이상 0.35 미만인 후보는 같은 클래스의 YOLOX-s 박스(신뢰도 0.50 이상)와 투영 IoU가 0.30 이상이면 복구한다. 카메라별로 2D 검출 하나를 3D 박스 하나에 연결하며, 겹치는 후보 중 기준 점수를 넘은 박스에 우선권을 준다. 3D 위치, 크기, 방향과 점수는 LiDAR 모델의 출력이다.
 
-이 모드를 실행하려면 점수 0.15까지 보관한 단일 LiDAR 검출 보고서를 연 뒤 **Camera + LiDAR → Recover with cameras**를 누른다. **Report summary → Recovered**에서 추가로 찾아낸 정답 사례로 이동하고, 3D 박스에 마우스를 올리면 카메라 박스와 IoU를 확인할 수 있다. 최근 결과는 **Tools → Driving examples → nuScenes · Camera + LiDAR recovery**에 표시된다.
+이 모드를 실행하려면 점수 0.15까지 보관한 단일 LiDAR 검출 보고서를 연 뒤 **Camera + LiDAR → Recover with cameras**를 누른다. **Report summary → Recovered**에서 추가로 찾아낸 정답 사례로 이동하고, 3D 박스에 마우스를 올리면 카메라 박스와 IoU를 확인할 수 있다. 최근 결과는 **Datasets → Sources → Driving examples → nuScenes · Camera + LiDAR recovery**에 표시된다.
 
 Ubuntu에서 nuScenes Mini 전체 404프레임을 CenterPoint tiny와 YOLOX-s로 검증했다. LiDAR 점수 0.35 기준에서 융합하면 공식 주석과 대응하는 검출이 2,882 → 3,574건, 오검출은 441 → 485건으로 늘었다. LiDAR 점수만 0.15로 낮추면 4,048건이 대응했고 오검출은 1,885건이었다. 수치는 같은 클래스·수평 중심 거리 2 m 기준이다. [씬·클래스별 실제 데이터 집계](experiments/nuscenes-camera-lidar-recovery.json)
 
@@ -410,7 +408,7 @@ python3 -m venv .venv-nuscenes-eval
 | 새 PC에서 받을 항목 | 앱 메뉴 |
 | --- | --- |
 | IILABS MID-360, Elevator-VIGS Office1·Office2 | **Datasets → LiDAR → With IMU**. LiDAR 점군과 IMU를 함께 준비한 뒤 **Mapping**에서 오도메트리를 선택 |
-| nuScenes Mini | **Vision → Tools → Driving examples → Download nuScenes Mini…** |
+| nuScenes Mini | **Datasets → Sources → Driving examples → Download nuScenes Mini…** |
 | CenterPoint tiny 등 LiDAR 검출 모델 | **Scene → 왼쪽 LiDAR → Objects**에서 모델을 고르고 **Model detection**을 켠다. 설치가 필요한 모델에는 **Install model**이 표시된다. |
 
 데이터셋과 공개 가중치는 앱이 원본 제공처에서 새 PC로 내려받는다. 직접 만든 지도·라벨·체크포인트를 이어 쓰려면 앱에서 내보낸 결과나 해당 작업 폴더를 별도로 옮긴다. AWML ShortRange 2.0 원본 서버는 이전 확인에서 주소 조회가 실패했다. 동일 모델이 필요한 경우 기존 파일을 보관하고, 첫 검출 확인에는 CenterPoint tiny를 사용한다.
@@ -423,7 +421,7 @@ Elevator-VIGS 원본에서 Office1 1,394스캔, Office2 983스캔과 각 IMU를 
 
 ### 씬 처리 큐와 변경분 갱신
 
-nuScenes 녹화를 열고 **Tools → Detection and labels → Scene detection…**에서 모델과 처리 범위를 고른 뒤 **Update results**를 누른다. 현재 씬 또는 녹화의 모든 씬을 순서대로 처리하며, 입력 검사·LiDAR 검출·카메라 라벨과 트랙 검수 생성의 상태를 표시한다. **Stop processing**으로 중지하고 같은 버튼으로 다시 실행하면 완료한 단계부터 재사용한다. 앱을 다시 열어도 이전 처리 상태와 결과를 읽는다.
+nuScenes 녹화를 열고 **Analysis → Tracks & tests → Scene processing**에서 모델과 처리 범위를 고른 뒤 **Update results**를 누른다. 현재 씬 또는 녹화의 모든 씬을 순서대로 처리하며, 입력 검사·LiDAR 검출·카메라 라벨과 트랙 검수 생성의 상태를 표시한다. **Stop processing**으로 중지하고 같은 버튼으로 다시 실행하면 완료한 단계부터 재사용한다. 앱을 다시 열어도 이전 처리 상태와 결과를 읽는다.
 
 같은 창의 **3D maps → Add pose graph…**에서 한 개 이상의 그래프를 큐에 함께 넣을 수 있다. 그래프가 참조하는 다른 주행의 스캔도 검사한다. 그래프, 참조 스캔, 복셀 크기 또는 매핑 실행기가 바뀐 지도만 다시 만들고 **Open 3D maps…**에서 결과를 연다.
 
@@ -540,7 +538,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 ### 스트라드비젼 서라운드 추적
 
-[Algorithm Engineer 공고](https://stradvision.career.greetinghr.com/ko/o/166953)의 주행·주차 인식과 성능 평가 과제. **Tools → Surround tracking…**에서 시작. 좁은 창은 **Vision tools** 또는 **LiDAR tools** 사용. 차량 제어 없이 공개 녹화 데이터로 비교.
+[Algorithm Engineer 공고](https://stradvision.career.greetinghr.com/ko/o/166953)의 주행·주차 인식과 성능 평가 과제. **Analysis → Tracks & tests → Surround tracking**에서 시작. 차량 제어 없이 공개 녹화 데이터로 비교.
 
 | 탭 | 실행 | 확인할 내용 |
 | --- | --- | --- |
@@ -580,7 +578,7 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 
 Ubuntu의 nuScenes Mini 전체 10개 씬에서 실제 카메라 영상 2,424장과 LiDAR 404스캔을 처리했다. 15 m 이내에서 관측 갱신의 타원 포함률은 Camera KF 56.5%, Camera EKF 56.3%, Fusion KF 85.9%, Fusion EKF 84.9%였다. Fusion KF의 예측 전용 표본은 155건 중 149건(96.1%)이 타원 안에 들어왔다. [15 m·30 m, 주차장·야간 씬 측정 결과](experiments/surround-position-uncertainty.json)
 
-**융합 3D 검출 추적** · **Tools → Driving examples → nuScenes · Camera + LiDAR recovery**의 결과를 만든 뒤 **Tools → Surround tracking… → Tracking → 3D detections**에서 실행한다. LiDAR 좌표의 CenterPoint 3D 박스 중심을 기록된 차량 자세와 보정값으로 월드 좌표에 옮겨 차량·보행자 ID를 연결한다. 확정 모드에서 카메라가 복구한 약한 검출로 시작한 ID는 같은 트랙에 두 번째 관측이 연결될 때 표시한다. 추적에는 현재까지의 관측만 사용하며 공식 라벨은 이후 TrackEval 1.3.0 평가에 사용한다. **Next ID switch**로 ID 변경 사례를 검수할 수 있다.
+**융합 3D 검출 추적** · **Datasets → Sources → Driving examples → nuScenes · Camera + LiDAR recovery**의 결과를 만든 뒤 **Analysis → Tracks & tests → Surround tracking → Tracking → 3D detections**에서 실행한다. LiDAR 좌표의 CenterPoint 3D 박스 중심을 기록된 차량 자세와 보정값으로 월드 좌표에 옮겨 차량·보행자 ID를 연결한다. 확정 모드에서 카메라가 복구한 약한 검출로 시작한 ID는 같은 트랙에 두 번째 관측이 연결될 때 표시한다. 추적에는 현재까지의 관측만 사용하며 공식 라벨은 이후 TrackEval 1.3.0 평가에 사용한다. **Next ID switch**로 ID 변경 사례를 검수할 수 있다.
 
 | nuScenes Mini · 10개 씬 · 404프레임 · 30 m 이내 | IDF1 ↑ | ID 변경 ↓ | 누락 ↓ | 오탐 ↓ |
 | --- | ---: | ---: | ---: | ---: |
@@ -666,7 +664,7 @@ Ubuntu의 nuScenes Mini 전체 10개 씬에서 실제 카메라 영상 2,424장�
 
 ### OccTrack360 도로 주행 라벨
 
-**Tools → OccTrack360 occupancy tracking…**에서 Drive 06 또는 Drive 09를 골라 **Prepare drive**로 다운로드. 공식 프레임 대응표와 Velodyne 기록 시각으로 Drive 06은 96개 프레임·55초, Drive 09는 240개 프레임·125초를 재생. 원본 20cm 의미·인스턴스 복셀, 전방·좌우 어안 시야와 가시 영역을 확인. **Next observation**에서 같은 ID의 다음 관측으로 이동. [OccTrack360 데이터와 KITTI-360 이용 조건](https://huggingface.co/datasets/YouthZestLin/OccTrack360) · [공식 연구 코드](https://github.com/YouthZest-Lin/OccTrack360) · [Drive 06 실측](experiments/occtrack360-drive6.json) · [Drive 09 실측](experiments/occtrack360-drive9.json)
+**Research → OccTrack360**에서 Drive 06 또는 Drive 09를 골라 **Prepare drive**로 다운로드. 공식 프레임 대응표와 Velodyne 기록 시각으로 Drive 06은 96개 프레임·55초, Drive 09는 240개 프레임·125초를 재생. 원본 20cm 의미·인스턴스 복셀, 전방·좌우 어안 시야와 가시 영역을 확인. **Next observation**에서 같은 ID의 다음 관측으로 이동. [OccTrack360 데이터와 KITTI-360 이용 조건](https://huggingface.co/datasets/YouthZestLin/OccTrack360) · [공식 연구 코드](https://github.com/YouthZest-Lin/OccTrack360) · [Drive 06 실측](experiments/occtrack360-drive6.json) · [Drive 09 실측](experiments/occtrack360-drive9.json)
 
 **Camera + LiDAR…**에서 대응하는 원본 카메라와 Velodyne 스캔을 내려받아 확인. 전방 영상과 좌·우 어안 영상에 공개 보정값으로 투영한 LiDAR 거리색을 표시. **Previous / Next**로 공개 영상이 있는 프레임 사이를 이동하고, **LiDAR pairs only**에서 카메라와 LiDAR가 함께 공개된 프레임만 탐색. 화면에 라벨 번호와 원본 카메라 촬영 번호를 표시. [KITTI-360 센서와 보정 파일](https://www.cvlibs.net/datasets/kitti-360/documentation.php)
 
@@ -740,7 +738,7 @@ Data 1·3의 3,296프레임에서 네 방식의 형상 비교 16,589건을 원�
 
 **Parking video → Camera vs. vehicle motion** · 휠·IMU를 입력하지 않고 연속 영상의 바닥 특징점을 정합해 종방향 속도와 회전율을 추정. **Largest speed gap**으로 휠 환산 속도와 가장 차이가 큰 프레임 이동. 양쪽 속력 모두 0.25 m/s 이상인 경우만 방향 비교. [두 녹화](experiments/parking-motion.json)에서 전체 3,294구간 중 영상 정합 1,545개, 휠과 비교 가능한 구간 1,398개. 절대 속도 차이 중앙값은 두 녹화 모두 약 0.09 m/s, 95백분위는 Data 1에서 1.63 m/s, Data 3에서 0.45 m/s. 센서 간 차이이며 휠 단위는 km/h로 가정. 이전 보고서는 다시 실행하면 표시.
 
-**후진 구간 추적** · **Tools → Surround tracking… → Vehicle motion → Reverse tracking**. **Six cameras → Track 3 drives**로 시작. 재실행은 **Run again**. [nuScenes trainval 전방 영상·주석](https://huggingface.co/datasets/Xiaodong/Nuscenes-v1.0-trainval-CAM_FRONT) 약 492 MB와 [CAN](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/can_bus/README.md) 781 MB, YOLOX-s 사용. 이미 받은 CAN과 모델은 재사용.
+**후진 구간 추적** · **Analysis → Tracks & tests → Surround tracking → Vehicle motion → Reverse tracking**. **Six cameras → Track 3 drives**로 시작. 재실행은 **Run again**. [nuScenes trainval 전방 영상·주석](https://huggingface.co/datasets/Xiaodong/Nuscenes-v1.0-trainval-CAM_FRONT) 약 492 MB와 [CAN](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/can_bus/README.md) 781 MB, YOLOX-s 사용. 이미 받은 CAN과 모델은 재사용.
 
 - **Six cameras**는 [DriveCode 공개 자료](https://huggingface.co/datasets/shiftwilliam/DriveCode-data)의 455 × 256 영상 732장을 추가로 사용. 필요한 파일과 색인 약 75 MB만 다운로드. 위쪽은 전방 3대, 아래쪽은 후방 3대. 클릭으로 확대·복귀. 각 카메라 촬영 시각의 차량 자세와 외부 보정값으로 관측을 전방 기준 시점에 정렬. 최대 시차 36.8 ms. 겹치는 화각에 있는 동일 기준 객체는 한 번만 집계.
 - **Front camera**는 1,600 × 900 전방 영상만 사용. 두 모드의 해상도와 평가 대상이 달라 점수 직접 비교는 부적절.
@@ -750,7 +748,7 @@ Data 1·3의 3,296프레임에서 네 방식의 형상 비교 16,589건을 원�
 - [6방향 결과](experiments/reverse-surround.json)에서 KF 0.35는 205건 중 116건 대응, 누락 89건, 추가 60건. KF 0.15는 120건 대응, 추가 105건, ID 변경 9건. **Next ID change**로 변경 위치 확인. **0778 · Parking lot**의 후진 4프레임은 전방 단독 평가 대상이 없었고, 6방향에서는 28건 중 18건 대응.
 - [전방 단독 결과](experiments/reverse-tracking.json)에서 KF와 EKF는 기준 0.35에서 각각 8/31건 대응, 추가 6건, ID 유지 3건. **KF 0.15 → Next ID change**로 공사 구간의 ID 변경 2건 확인. 빨간 원은 놓친 객체의 기준 중심. 세 장면의 진단용 결과이며 공식 nuScenes 추적 점수와 평가 방식이 다름.
 
-**후진 차체 궤적** · **Tools → Surround tracking → Vehicle motion → Reverse tracking**에서 **Compare reverse paths** 실행 후 **Maneuver paths** 선택. 저장된 카메라 추적 결과에서 1초간 차체가 지나는 범위와 기록 자세를 후방 영상 옆에 표시한다. 시간 슬라이더로 0.05초 간격 검수. **Largest endpoint error**로 현재 조향을 유지한 예측의 종점 오차가 가장 큰 사례로 이동.
+**후진 차체 궤적** · **Analysis → Tracks & tests → Surround tracking → Vehicle motion → Reverse tracking**에서 **Compare reverse paths** 실행 후 **Maneuver paths** 선택. 저장된 카메라 추적 결과에서 1초간 차체가 지나는 범위와 기록 자세를 후방 영상 옆에 표시한다. 시간 슬라이더로 0.05초 간격 검수. **Largest endpoint error**로 현재 조향을 유지한 예측의 종점 오차가 가장 큰 사례로 이동.
 
 - **Straight**는 직진 등속, **Hold steering**은 촬영 이전 수신한 조향과 부호 속도를 1초 동안 고정한 자전거 모델. **CAN replay**는 이후 1초 동안 실제로 입력된 속도와 조향을 적분한다. 촬영 시점에서 쓰는 기어·조향·속도는 해당 시각까지의 CAN 기록만 사용. 기본 휠베이스 2.59 m와 조향비 15는 **Path settings → Update paths**로 변경.
 - [nuScenes 3개 주행](experiments/stradvision-reverse-maneuver.json)의 후진 18시점 중 17건 채점. 1초 평균 종점 오차는 직진 27.0 cm, 조향 유지 27.0 cm, CAN 기록 재현 13.3 cm. 평균 방향 오차는 각각 1.96°·1.50°·0.36°. 전체 1초 동안 후진 속도를 유지한 10건은 별도 표시. 차체 윤곽은 가정한 치수로 그린 주행 검수용 표시다. [nuScenes CAN 채널 정의](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/can_bus/README.md)
@@ -832,7 +830,7 @@ APT가 시스템 라이브러리와 기본 Python 패키지를 설치한다. 예
 
 ## 3D Machine Vision
 
-**Tools → 3D machine vision**에서 **Local examples** 또는 **Open… → BOP dataset folder…**를 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Downloads…**에서 BOP·USDA 예제와 분석 모델을 한곳에서 준비한다. 다운로드를 다시 실행하면 검증한 파일을 재사용한다. 작업 화면은 스크롤할 수 있고 상태와 닫기 버튼은 아래에 유지한다.
+**Research → 3D machine vision**에서 **Local examples** 또는 **Open… → BOP dataset folder…**를 선택한다. 씬·센서·프레임·객체를 고르고 **Fit CAD**를 누르면 측정 점군과 정합한 CAD를 회전 가능한 3D 뷰에서 비교할 수 있다. **Downloads…**에서 BOP·USDA 예제와 분석 모델을 한곳에서 준비한다. 다운로드를 다시 실행하면 검증한 파일을 재사용한다. 작업 화면은 스크롤할 수 있고 상태와 닫기 버튼은 아래에 유지한다.
 
 | 데이터셋 | 비교할 장면 |
 | --- | --- |
@@ -937,7 +935,7 @@ XYZ-IBD scene 30, image 12의 동일한 부품(instance 2)을 Photoneo·RealSens
 | [KITTI Raw](https://www.cvlibs.net/datasets/kitti/raw_data.php) | 공식 **synced + rectified** 드라이브. 최대 4개 카메라와 Velodyne을 연속 프레임으로 가져온다. 여러 주행 폴더를 한 번에 선택하거나 원하는 구간만 내려받을 수 있다. |
 | [nuScenes](https://www.nuscenes.org/data-format) | mini, trainval, test에서 여러 씬을 선택. LiDAR와 6개 카메라 키프레임, 센서별 보정과 ego pose를 사용한다. 1000개 씬은 약 20초씩이며 씬 경계를 보존한다. 공식 배포를 내려받아 로컬 경로를 지정한다. |
 
-앱의 **Tools → Driving examples → Import nuScenes folder…**에서 압축을 푼 원본 폴더를 선택한다. 릴리스와 씬을 고르면 LiDAR·카메라 세션과 공식 3D 박스·객체 트랙이 연결된다. Test는 센서 기록만 가져온다. 원본 파일은 제자리에 두고 인덱스와 라벨을 가져오기 캐시에 저장한다. 저장한 세션은 **Imported nuScenes**에서 다시 열 수 있다. 같은 릴리스와 씬을 다시 가져오면 이전 세션과 검수본을 사용한다.
+앱의 **Datasets → Sources → Driving examples → Import nuScenes folder…**에서 압축을 푼 원본 폴더를 선택한다. 릴리스와 씬을 고르면 LiDAR·카메라 세션과 공식 3D 박스·객체 트랙이 연결된다. Test는 센서 기록만 가져온다. 원본 파일은 제자리에 두고 인덱스와 라벨을 가져오기 캐시에 저장한다. 저장한 세션은 **Imported nuScenes**에서 다시 열 수 있다. 같은 릴리스와 씬을 다시 가져오면 이전 세션과 검수본을 사용한다.
 
 가져온 씬의 **Scene detection…**에서 설치된 모델과 최소 점수를 선택해 실행한다. 기본은 키프레임 검출이고, **Track at full LiDAR rate**를 켜면 중간 LiDAR 스윕과 트래킹까지 처리한다. 공식 주석이 있는 씬에서는 precision·recall과 누락·오검출 프레임을 확인할 수 있다. 프레임을 선택한 뒤 **Show dataset annotations**로 같은 카메라에서 공식 주석과 예측을 전환한다. 검수본은 모델 실행별 폴더에 저장된다.
 
@@ -982,9 +980,9 @@ KITTI 투영에 `--compensate-ego-motion`을 추가하면 OXTS pose로 LiDAR와 
 
 **Open prepared recording…**에서 `frames.jsonl`을 열고 프레임을 선택한다. **Open LiDAR scene**을 누르면 선택한 씬 전체를 Scans에서 재생하고 Mapping에 사용할 수 있다. Vision으로 전환하면 LiDAR에서 보고 있던 프레임의 카메라 영상을 연다. 실행 파일에서 같은 씬을 바로 열려면 `"$app" lidar --session "$prepared" --session-frame 57 --session-scene`처럼 실행한다.
 
-준비된 세션에서 **Tools → Detection and labels → Open candidate labels folder…**로 위 `project` 출력 폴더를 선택하면 Vision의 **Mapping**에서 같은 프레임의 3D 박스를 연다. 촬영 시각이 일치하는 투영 미리보기가 있으면 **Camera Viewer**에서 영상 위의 후보를 볼 수 있다.
+준비된 세션에서 **Analysis → Tracks & tests → Open candidate labels folder**로 위 `project` 출력 폴더를 선택하면 Vision의 **Mapping**에서 같은 프레임의 3D 박스를 연다. 촬영 시각이 일치하는 투영 미리보기가 있으면 **Camera Viewer**에서 영상 위의 후보를 볼 수 있다.
 
-**Driving examples**에 설치된 주행이 표시된다. `frames.jsonl` 옆의 `labels/`에 라벨이 있으면 세션을 열 때 자동으로 연결한다. **Tools → Detection and labels → Review 3D labels…**에서 박스 중심·크기·yaw·클래스를 수정하면 영상 위 투영이 갱신된다. **Accept box**, **Reject box**로 검수한 뒤 **Export revision**을 누르면 `labels/<scene>/<frame>/reviews/vN/review.json`을 생성한다. 원본 스냅샷, 검수 판정, 승인한 3D 박스와 카메라별 투영을 함께 저장한다. 같은 프레임을 다시 열면 최근 검수본을 불러온다.
+**Driving examples**에 설치된 주행이 표시된다. `frames.jsonl` 옆의 `labels/`에 라벨이 있으면 세션을 열 때 자동으로 연결한다. **Analysis → Tracks & tests → Review session labels**에서 박스 중심·크기·yaw·클래스를 수정하면 영상 위 투영이 갱신된다. **Accept box**, **Reject box**로 검수한 뒤 **Export revision**을 누르면 `labels/<scene>/<frame>/reviews/vN/review.json`을 생성한다. 원본 스냅샷, 검수 판정, 승인한 3D 박스와 카메라별 투영을 함께 저장한다. 같은 프레임을 다시 열면 최근 검수본을 불러온다.
 
 nuScenes **Scene detection… → Export reviewed frames…**에서 저장한 검수본 중 승인 박스가 있는 프레임을 선택하고 저장할 폴더를 고른다. 새 묶음에 LiDAR 원본, 카메라 영상과 보정, 승인한 3D 박스와 2D 투영, 모델 실행 정보와 판정 이력이 담긴다. 묶음의 `frames.jsonl`을 **Open prepared recording…**으로 다시 열 수 있다. 카메라 라벨은 LiDAR 박스의 기하 투영이며, 미검수 영역의 객체 유무와 가림은 미확정 상태로 둔다.
 
@@ -1006,7 +1004,7 @@ road = sample.get("road_labels")  # 첨부했으면 bev_drivable, bev_vectors_xy
 
 `python tools/reviewed_scene_dataset.py ./scene-0916-reviewed`로 이동한 묶음의 센서 파일, 프레임 시각, 승인 라벨 연결을 검사할 수 있다. 스크립트에서 같은 묶음을 만들려면 실행 파일의 `--export-reviewed-scene RECORDING --labels RUN/result/labels --scene NAME --output NEW_DIR`를 사용한다. `--frame LIDAR_TOKEN`을 반복해 프레임을 지정하고 `--road-labels REPORT.json`으로 도로 라벨을 첨부할 수 있다.
 
-nuScenes Mini와 Trainval의 공식 주석은 준비한 기록에 연결할 수 있다. `sample_token`으로 키프레임을 검증하고 공식 3D 박스를 LiDAR 좌표로 변환한다. **Tools → Detection and labels → Review 3D labels…**에서 각 카메라에 투영한 박스를 볼 수 있고, **Tracks → Review dataset tracks…**에서 같은 객체의 공식 ID로 프레임을 따라갈 수 있다. 검수본은 씬의 `labels/<scene>/track-reviews/` 아래에 저장된다. [nuScenes 주석 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/docs/schema_nuscenes.md)
+nuScenes Mini와 Trainval의 공식 주석은 준비한 기록에 연결할 수 있다. `sample_token`으로 키프레임을 검증하고 공식 3D 박스를 LiDAR 좌표로 변환한다. **Analysis → Tracks & tests → Review session labels**에서 각 카메라에 투영한 박스를 볼 수 있고, **Analysis → Tracks & tests → Dataset tracks**에서 같은 객체의 공식 ID로 프레임을 따라갈 수 있다. 검수본은 씬의 `labels/<scene>/track-reviews/` 아래에 저장된다. [nuScenes 주석 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/docs/schema_nuscenes.md)
 
 ```sh
 nusc="$HOME/Datasets/nuscenes-prepared"
@@ -1132,7 +1130,7 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 
 `--without-retrieval`은 **같은 가중치**에서 저자의 `use_streetview`·`use_satellite` 스위치를 끄는 ablation이다. 동일 입력·보정·분할·가중치를 유지하고 보고서에 조건을 명시한다. 별도로 학습한 카메라 전용 모델 성능으로 해석하지 않는다. 같은 81프레임의 mAP는 **14.10%**였다. 두 실행의 씬·시각·가중치·영상 해시와 생성된 정답 파일이 같은지 확인했다. [결과·해시·조건](experiments/maptrv2-geo-mini-val.json) 학습과 원본 CUDA 검증은 후속 작업이다.
 
-준비한 녹화를 연 뒤 **Vision → Tools → Occupancy and vector maps → Vector map review → Evaluate MapTR output**에서 `nuscmap_results.json`과 원본 변환기가 출력한 지도 정답 JSON(`GTs`)을 선택한다. 같은 샘플끼리 연결해 원본 Chamfer 코드로 0.5·1.0·1.5m에서 채점한다. **AP by class**에서 씬별 점수를 보고, **Compare**의 **Worst first**에서 프레임별 누락과 오검출을 확인한다. 화면의 점수 필터는 표시용이며 AP에는 모든 예측이 들어간다. [원본 평가 코드](https://github.com/SpatialRetrievalAD/Online-Mapping/tree/cc463405f514159a2afd0056090cdd0e5237d4df/projects/mmdet3d_plugin/datasets/map_utils)
+준비한 녹화를 연 뒤 **Research → Vector map review → Evaluate MapTR output**에서 `nuscmap_results.json`과 원본 변환기가 출력한 지도 정답 JSON(`GTs`)을 선택한다. 같은 샘플끼리 연결해 원본 Chamfer 코드로 0.5·1.0·1.5m에서 채점한다. **AP by class**에서 씬별 점수를 보고, **Compare**의 **Worst first**에서 프레임별 누락과 오검출을 확인한다. 화면의 점수 필터는 표시용이며 AP에는 모든 예측이 들어간다. [원본 평가 코드](https://github.com/SpatialRetrievalAD/Online-Mapping/tree/cc463405f514159a2afd0056090cdd0e5237d4df/projects/mmdet3d_plugin/datasets/map_utils)
 
 ## Occ3D 정답 데이터 준비와 검수
 
@@ -1154,7 +1152,7 @@ NuGeo 실행에는 `nuscenes-devkit`, NumPy·Pillow·OpenCV·tqdm·SciPy가 필�
 
 ## LiDAR 누적과 3D 점유 비교
 
-**Vision → Tools → Occupancy and vector maps → Occupancy review…**에서 시작한다. 데이터가 없으면 **Prepare data**로 nuScenes Mini와 Occ3D 라벨을 받는다. 이전 결과는 **Last results**로 연다.
+**Research → Occupancy review**에서 시작한다. 데이터가 없으면 **Prepare data**로 nuScenes Mini와 Occ3D 라벨을 받는다. 이전 결과는 **Last results**로 연다.
 
 - **LiDAR coverage → Compare scans**에서 현재 스캔과 최대 5개 키프레임을 비교한다. 같은 씬의 이전 4개 스캔을 현재 차량 좌표로 옮기고 씬이 바뀌면 이력을 비운다.
 - **LiDAR / labels**에서 현재 관측은 하늘색, 누적으로 추가된 관측은 초록색, 정답상 비어 있는 곳에 남은 점은 주황색이다. **Camera projection**은 촬영 시점별 자차 위치를 보정해 현재 스캔을 6개 카메라에 투영한다.
@@ -1325,7 +1323,7 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 #### 카메라·LiDAR 융합 신경망 학습
 
-첫 화면 상단의 **Trajectory analysis**에서 저장된 궤적 비교를 연다. 새로 분석하려면 **Run options**를 누른다. 저장한 결과가 없으면 실행 옵션이 바로 보인다. 별도 파일 선택 없이 **Saved results**에서 데이터셋과 결과를 변경할 수 있다. 좁은 LiDAR 화면에서는 **LiDAR tools → Trajectory analysis**를 사용한다.
+**Map → Odometry & reports → Trajectory analysis**에서 저장된 궤적 비교를 연다. 새로 분석하려면 **Run options**를 누른다. 저장한 결과가 없으면 실행 옵션이 바로 보인다. 별도 파일 선택 없이 **Saved results**에서 데이터셋과 결과를 변경할 수 있다.
 
 - **Prediction vs. actual** → **KITTI Raw** 또는 **nuScenes** → **Next case**로 카메라·LiDAR 조합에 따른 3초 예측 경로와 실제 궤적 비교
 - **Simulation** → **Fusion network** → **Play**로 가장 긴 구간부터 재생. **Input check**에서 카메라·LiDAR 특징을 학습 구간의 평균값으로 바꾼 실험과 비교
@@ -1346,7 +1344,7 @@ KITTI 주행은 2011-09-26의 0005·0018·0019·0035·0051·0084·0093, 09-30의
 
 #### Scene 3D에서 Alpamayo 경로 계산
 
-카메라와 자차 자세가 들어 있는 녹화를 열고 **Scene 3D → Scene tools → Plan with Alpamayo**를 누른다. Alpamayo 1.5가 현재 시점 이후 6.4초의 경로를 계산한다. 주황색 선이 현재 프레임의 3D 화면에 표시된다. **Alpamayo path**에 마우스를 올리면 모델의 판단 설명을 볼 수 있다.
+카메라와 자차 자세가 들어 있는 녹화를 열고 **Scene 3D → View → Plan with Alpamayo**를 누른다. Alpamayo 1.5가 현재 시점 이후 6.4초의 경로를 계산한다. 주황색 선이 현재 프레임의 3D 화면에 표시된다. **Alpamayo path**에 마우스를 올리면 모델의 판단 설명을 볼 수 있다.
 
 - 모델에는 현재까지 관측한 카메라별 이미지 4장과 최근 1.5초의 자차 자세 16개를 전달한다. 카메라 촬영 시각과 원본 시각을 모두 검사한다. 프레임을 이동하면 경로 표시를 지운다.
 - 추론 환경은 [NVIDIA Alpamayo 1.5 설치 안내](https://github.com/NVlabs/alpamayo1.5#prerequisites)를 따른다. Hugging Face 모델 접근 권한과 CUDA GPU가 필요하다. 앱을 시작할 때 `PERCEPTION_ALPAMAYO_PYTHON`에 이 환경의 Python 실행 파일 경로를 지정한다. 앱은 PyTorch SDPA로 실행한다.
@@ -1369,7 +1367,7 @@ Alpamayo 2 Edge에서 추론한 결과는 `safetensors`를 설치한 뒤 가져�
 
 ## NAVSIM 원본 모방학습 기준선
 
-**Vision → Tools → Driving models → Train a planner**. 좁은 창에선 **Vision tools**에 같은 메뉴가 있다.
+**Research → Train a planner**.
 
 1. **Vehicle state**를 선택하고 **Prepare NAVSIM**을 누른다. 앱이 Python 3.9 CPU 환경과 OpenScene Mini를 설치한다. 기존 warmup 지도가 원본과 일치하면 재사용한다. 처음부터 설치할 때는 여유 공간 7 GB를 권장한다.
 2. **Train and evaluate**로 학습한다. 기본 100 epoch. **Training settings**에서 횟수와 CPU 스레드를 바꾸거나, 별도로 준비한 Python 3.9 환경을 연결하고 CUDA를 선택할 수 있다.
@@ -1426,7 +1424,7 @@ Python 3.9에서 검증한 CPU 의존성은 `tools/requirements/navsim-cpu.txt`�
 
 ## Waymax 폐루프 평가
 
-**Vision → Tools → Driving models → Closed-loop driving… → Prepare Waymax**에서 Waymax의 고정 리비전과 전용 Python 환경을 설치한다. **Traffic response → Run official example**은 원본 저장소의 예제 TFRecord를 사용한다. **Recording**에서 보유한 Waymo Open Motion TFExample 파일과 시작 위치를 선택할 수 있다. [Waymax 원본 저장소](https://github.com/waymo-research/waymax/tree/a64dfec9be8576b60d9cecc94f406d9812d4a7d0) · [비상업 연구 라이선스](https://github.com/waymo-research/waymax/blob/a64dfec9be8576b60d9cecc94f406d9812d4a7d0/LICENSE)
+**Research → Closed-loop driving → Prepare Waymax**에서 Waymax의 고정 리비전과 전용 Python 환경을 설치한다. **Traffic response → Run official example**은 원본 저장소의 예제 TFRecord를 사용한다. **Recording**에서 보유한 Waymo Open Motion TFExample 파일과 시작 위치를 선택할 수 있다. [Waymax 원본 저장소](https://github.com/waymo-research/waymax/tree/a64dfec9be8576b60d9cecc94f406d9812d4a7d0) · [비상업 연구 라이선스](https://github.com/waymo-research/waymax/blob/a64dfec9be8576b60d9cecc94f406d9812d4a7d0/LICENSE)
 
 같은 자차 제동 입력에서 기록을 따르는 주변 차량과 원본 IDM으로 반응하는 주변 차량을 동일한 지도에서 10 Hz로 재생한다. 각 스텝에 자차 박스 겹침과 도로 이탈 결과를 표시하고, 같은 정책으로 제동을 주지 않은 실행과 비교해 주변 차가 얼마나 달라졌는지 계산한다. Waymax 예제 6개를 CPU에서 42스텝씩 검증했고, 기록 재생 차량의 위치 변화는 0 m였다. IDM 실행 2개에서 주변 차량 위치가 달라졌으며 최대 5.56 m였다. [원본 다중 에이전트 예제](https://waymo-research.github.io/waymax/docs/notebooks/multi_actors_demo.html)
 
@@ -1451,19 +1449,19 @@ CPU 시뮬레이션에서 실행 경로를 확인한 소규모 실험이다. 장
 
 ### STRIDE-QA 카메라 이력 비교
 
-**Vision → Tools → Driving models → Spatial reasoning…**에서 STRIDE-QA의 차량·대형 차량·보행자·자전거 녹화 네 구간을 가져온다. Apple Silicon에서는 고정한 Qwen3-VL 2B 4-bit MLX 체크포인트로 현재 전방 영상 한 장과 과거 1.5초를 포함한 네 장을 비교한다. 두 조건에서 같은 질문과 같은 목표 물체 마스크를 사용한 뒤, 원본 STRIDE-QA의 거리·방위 허용 오차로 채점한다. **Score responses…**에서는 외부 추론기가 만든 `responses.json`을 동일한 질문 ID에 연결한다. **Open report…**에서 입력 프레임, 정답, 모델 응답과 시간대별 점수를 확인한다. [STRIDE-QA 원본 벤치마크](https://github.com/turingmotors/STRIDE-QA-Dataset/tree/f0bcd7b5f63dd17822406ec6b943c8043445075a/benchmarks/STRIDE-QA-Bench) · [원본 평가 데이터](https://huggingface.co/datasets/turing-motors/STRIDE-QA-Bench/tree/8ac9abe8ccaadb3bf403b9db26f3a93c3fdaf681) · [사용한 MLX 가중치](https://huggingface.co/mlx-community/Qwen3-VL-2B-Instruct-4bit/tree/9c4f5209e57b31f4b9dfba735de3fb983739c9cc)
+**Research → Spatial reasoning**에서 STRIDE-QA의 차량·대형 차량·보행자·자전거 녹화 네 구간을 가져온다. Apple Silicon에서는 고정한 Qwen3-VL 2B 4-bit MLX 체크포인트로 현재 전방 영상 한 장과 과거 1.5초를 포함한 네 장을 비교한다. 두 조건에서 같은 질문과 같은 목표 물체 마스크를 사용한 뒤, 원본 STRIDE-QA의 거리·방위 허용 오차로 채점한다. **Score responses…**에서는 외부 추론기가 만든 `responses.json`을 동일한 질문 ID에 연결한다. **Open report…**에서 입력 프레임, 정답, 모델 응답과 시간대별 점수를 확인한다. [STRIDE-QA 원본 벤치마크](https://github.com/turingmotors/STRIDE-QA-Dataset/tree/f0bcd7b5f63dd17822406ec6b943c8043445075a/benchmarks/STRIDE-QA-Bench) · [원본 평가 데이터](https://huggingface.co/datasets/turing-motors/STRIDE-QA-Bench/tree/8ac9abe8ccaadb3bf403b9db26f3a93c3fdaf681) · [사용한 MLX 가중치](https://huggingface.co/mlx-community/Qwen3-VL-2B-Instruct-4bit/tree/9c4f5209e57b31f4b9dfba735de3fb983739c9cc)
 
 실제 20개 질문의 거리·방위 32항목에서 한 장은 **2/32**, 네 장은 **3/32**가 허용 오차에 들었다. 두 조건 모두 거리와 방위를 함께 맞힌 항목은 0/16이었다. Apple Silicon에서 질문당 추론 시간 중앙값은 각각 약 1.6초, 4.5초였다. 응답마다 처리한 이미지 수와 프롬프트 토큰 수를 저장한다. 소규모 비교이며 주행 명령이나 궤적을 출력하는 모델의 평가에는 기존 VLA 궤적 검수를 사용한다.
 
 ### DriveMA 행동·궤적 검수
 
-**Vision → Tools → Driving models → Driving action review… → Run Waymo baseline**에서 공개 검증 주석 479건을 내려받아 등속 궤적을 채점한다. **Import DriveMA JSONL…**은 원본 추론기의 `sample_id`, `generation_turn1`, `generation_turn2`를 받아 같은 장면의 기록·등속 궤적과 겹쳐 표시한다. 5초 ADE/FDE는 기록과의 거리, Rater Feedback Score는 원본의 사람 평가를 사용한 점수다. 원본 행동 분류 규칙으로 행동 라벨과 모델 출력, 모델의 행동 설명과 생성 궤적도 각각 비교한다. [원본 평가 코드](https://github.com/Tsinghua-MARS-Lab/DriveMA/tree/de20e6c64878bc3413d26d69362c3be9b3a91533/tools/eval) · [검증 주석](https://huggingface.co/datasets/zwc2003/DriveMA_Datasets/tree/3c802648a3b0930ea4af70c12e11520094cd449e)
+**Research → Driving action review → Run Waymo baseline**에서 공개 검증 주석 479건을 내려받아 등속 궤적을 채점한다. **Import DriveMA JSONL…**은 원본 추론기의 `sample_id`, `generation_turn1`, `generation_turn2`를 받아 같은 장면의 기록·등속 궤적과 겹쳐 표시한다. 5초 ADE/FDE는 기록과의 거리, Rater Feedback Score는 원본의 사람 평가를 사용한 점수다. 원본 행동 분류 규칙으로 행동 라벨과 모델 출력, 모델의 행동 설명과 생성 궤적도 각각 비교한다. [원본 평가 코드](https://github.com/Tsinghua-MARS-Lab/DriveMA/tree/de20e6c64878bc3413d26d69362c3be9b3a91533/tools/eval) · [검증 주석](https://huggingface.co/datasets/zwc2003/DriveMA_Datasets/tree/3c802648a3b0930ea4af70c12e11520094cd449e)
 
 Linux NVIDIA 환경의 **DriveMA-2B CUDA inference**는 `images/val/`이 있는 Waymo 폴더에서 전방 좌·중·우 영상이 모두 있는 장면을 선택한다. vLLM 환경이 별도라면 `PERCEPTION_DRIVEMA_CUDA_PYTHON`에 그 환경의 Python 경로를 지정한다. **Run original DriveMA**는 지정한 체크포인트를 검증하거나 공개 2B 체크포인트를 받고, 원본 추론 스크립트의 두 응답과 각 입력 영상의 SHA-256을 저장한다. [원본 추론기](https://github.com/Tsinghua-MARS-Lab/DriveMA/blob/de20e6c64878bc3413d26d69362c3be9b3a91533/tools/infer_scripts/run_vllm_infer_mutil_turn.py) · [DriveMA-2B](https://huggingface.co/zwc2003/DriveMA-2B/tree/d5f4905d2032da943a7ae8f22d5b2b8efbe4b0f7)
 
 ### Occ3D 점유 예측 기준선
 
-**Vision → Tools → Occupancy and vector maps → Occupancy forecast…**에서 nuScenes 녹화와 검증한 Occ3D 라벨 폴더를 연결한다. 현재 ego 좌표의 격자를 그대로 복사하는 방법, 월드 좌표에 고정하는 방법, 최근 4프레임으로 미관측 셀을 보강하는 방법을 1·2·3초 뒤 실제 라벨과 비교한다. **Add measured tracks…**에서 검수 트랙을 추가하면 최근 실측 박스의 속도로 차량과 보행자 복셀을 이동하는 기준선도 비교할 수 있다. 미래 ego 자세는 정답과 같은 좌표로 채점할 때만 사용한다. [Occ3D 원본 데이터](https://github.com/Tsinghua-MARS-Lab/Occ3D) · [OccWorld 점유 예측 연구](https://arxiv.org/abs/2311.16038)
+**Research → Occupancy forecast**에서 nuScenes 녹화와 검증한 Occ3D 라벨 폴더를 연결한다. 현재 ego 좌표의 격자를 그대로 복사하는 방법, 월드 좌표에 고정하는 방법, 최근 4프레임으로 미관측 셀을 보강하는 방법을 1·2·3초 뒤 실제 라벨과 비교한다. **Add measured tracks…**에서 검수 트랙을 추가하면 최근 실측 박스의 속도로 차량과 보행자 복셀을 이동하는 기준선도 비교할 수 있다. 미래 ego 자세는 정답과 같은 좌표로 채점할 때만 사용한다. [Occ3D 원본 데이터](https://github.com/Tsinghua-MARS-Lab/Occ3D) · [OccWorld 점유 예측 연구](https://arxiv.org/abs/2311.16038)
 
 nuScenes Mini 검증 두 씬의 96개 예측에서 3초 점유 IoU는 ego 좌표 복사 **16.65%**, 월드 좌표 복사 **55.30%**, 과거 4프레임 **67.98%**였다. 트랙 속도를 적용했을 때 차량·보행자 계열 IoU는 월드 좌표 복사 대비 1초 **36.11% → 37.46%**, 3초 **21.13% → 20.71%**였다. 87개 예측에 실측 트랙 이동을 적용했다. 현재 점유 입력은 Occ3D 라벨과 관측 마스크를 사용한다. 검수 트랙의 개별 속도는 현재 이전 관측으로만 계산하며, 저장된 ID에는 사후 검수 결과가 포함될 수 있다.
 
@@ -1471,7 +1469,7 @@ nuScenes Mini 검증 두 씬의 96개 예측에서 3초 점유 IoU는 ego 좌표
 
 ### LO-World 점유·LiDAR 예측
 
-**Vision → Tools → Occupancy and vector maps → Occupancy forecast… → Run LO-World**는 전용 CPU 환경과 원본 6프레임 체크포인트를 준비한다. 과거 4프레임과 현재의 Occ3D 점유 라벨·실제 LiDAR를 원본 인코더에 넣고, 기록된 자차 이동과 과거 속도로 만든 등속 이동을 각각 조건으로 사용한다. **Occupancy**는 미래 격자를, **LiDAR**는 같은 좌표로 맞춘 생성·실측 점군을 보여준다. 카메라 관측이 있는 공통 격자에서 점유 IoU·mIoU를 비교하고, LiDAR는 양방향 최근접점 거리 제곱의 평균 합으로 채점한다. [원본 모델](https://github.com/lzzzzzm/LO-World/tree/1221014aa69ce526d9e0684d7c1863b5a77a9a79) · [6프레임 체크포인트](https://huggingface.co/JimmyLiaoo/LO-World/tree/b247490cca2ab797c83934f933069830af16197f)
+**Research → Occupancy forecast → Run LO-World**는 전용 CPU 환경과 원본 6프레임 체크포인트를 준비한다. 과거 4프레임과 현재의 Occ3D 점유 라벨·실제 LiDAR를 원본 인코더에 넣고, 기록된 자차 이동과 과거 속도로 만든 등속 이동을 각각 조건으로 사용한다. **Occupancy**는 미래 격자를, **LiDAR**는 같은 좌표로 맞춘 생성·실측 점군을 보여준다. 카메라 관측이 있는 공통 격자에서 점유 IoU·mIoU를 비교하고, LiDAR는 양방향 최근접점 거리 제곱의 평균 합으로 채점한다. [원본 모델](https://github.com/lzzzzzm/LO-World/tree/1221014aa69ce526d9e0684d7c1863b5a77a9a79) · [6프레임 체크포인트](https://huggingface.co/JimmyLiaoo/LO-World/tree/b247490cca2ab797c83934f933069830af16197f)
 
 nuScenes Mini 두 씬의 기준 시점 4개에서 3초 점유 IoU는 월드 고정 **68.86%**, LO-World 기록 이동 **70.43%**, LO-World 등속 이동 **65.26%**였다. 같은 순서의 3초 LiDAR Chamfer는 **7.060, 2.081, 2.998 m²**였다. 원본 가중치 645개 텐서를 엄격히 일치시켜 읽었고, Mac에서는 MMCV의 내장 PyTorch deformable attention으로 실행했다. 이 실험에서 기록 이동 조건은 미래 자차 자세를 입력으로 받는다.
 
@@ -1556,7 +1554,7 @@ python tools/navsim_evaluation.py --split navhard_two_stage --group "$group" \
 
 ## 주행 세션 품질과 재처리
 
-**Tools → Recording → Inspect session quality…**에서 현재 세션을 검사하거나 `frames.jsonl`을 선택한다. 씬별로 카메라·ego pose의 LiDAR 대비 시간차, 누락 영상·스캔, 보정·pose 메타데이터를 확인할 수 있다. 기본 시간차 기준은 20 ms이며, 로컬 타임스탬프의 클록이 다르면 별도로 표시한다. 같은 씬에서 LiDAR 간격이 중앙값의 세 배를 넘는 구간도 찾는다. 이상 항목의 **Scan** 또는 **Image**를 누르면 해당 스캔이나 카메라 원본을 연다.
+**Datasets → Sources → Session quality**에서 현재 세션을 검사하거나 `frames.jsonl`을 선택한다. 씬별로 카메라·ego pose의 LiDAR 대비 시간차, 누락 영상·스캔, 보정·pose 메타데이터를 확인할 수 있다. 기본 시간차 기준은 20 ms이며, 로컬 타임스탬프의 클록이 다르면 별도로 표시한다. 같은 씬에서 LiDAR 간격이 중앙값의 세 배를 넘는 구간도 찾는다. 이상 항목의 **Scan** 또는 **Image**를 누르면 해당 스캔이나 카메라 원본을 연다.
 
 시간차 항목의 **Overlay**에서 해당 카메라와 스캔에 점군을 겹쳐 확인. 카메라별 **Max skew** 값으로 가장 큰 시간차가 기록된 프레임을 바로 열기. **Point alignment**로 자차 움직임 보정 전후를 비교하고, **Back to quality**로 기존 검사 결과에 복귀.
 
@@ -1601,7 +1599,7 @@ KITTI에서는 `tracks --align-scan-time`으로 스캔 시각의 ego pose를 보
 
 ## 트랙 단위 검수
 
-준비된 주행에서 **Tools → Tracks → Review tracks…**를 열면 세션 폴더의 `tracklets.jsonl`이나 최근 검수본을 불러온다. 다른 트래커 결과는 **Open tracklets or revision…**에서 선택한다. KITTI 도심과 고속도로 예제에는 CenterPoint 트랙을 연결했다.
+준비된 주행에서 **Analysis → Tracks & tests → Latest saved tracks**를 열면 세션 폴더의 `tracklets.jsonl`이나 최근 검수본을 불러온다. 다른 트래커 결과는 **Open track file…**에서 선택한다. KITTI 도심과 고속도로 예제에는 CenterPoint 트랙을 연결했다.
 
 LiDAR 평면에서 현재 박스를 살펴보고, **Join to selected ID**로 끊긴 두 ID를 일치시킨다. 같은 프레임에 각각 검출된 트랙이나 이미 승인된 박스가 충돌하는 트랙은 합칠 수 없다. **Propose gaps**는 양쪽 검출 사이의 짧은 구간을 월드 좌표에서 보간하고, 스캔별 LiDAR 좌표로 다시 변환한다. LiDAR 연속성이 끊기거나 보정된 스캔 자세가 없는 구간은 제외한다.
 
@@ -1619,7 +1617,7 @@ CenterPoint tiny로 nuScenes Mini 두 씬의 788스캔을 처리했다. 검증�
 
 ### Boreas 트래킹 평가
 
-Boreas Objects 주행을 연 뒤 **Tools → Tracks → Tracking evaluation… → Evaluate CenterPoint tiny**로 실행한다. 한 번 검출한 박스로 기본 설정(3프레임 확인, 0.8초 유지), 조기 확인(2프레임), 장기 예측 유지(1.5초)를 비교한다. 첫 실행에서 평가용 Python 환경에 TrackEval 1.3.0을 설치한다. 결과에서 차량·보행자의 HOTA·IDF1·ID 변경·누락·오검출을 확인하고, ID 변경 행에서 이전 또는 변경된 LiDAR 스캔을 연다. [TrackEval](https://github.com/JonathonLuiten/TrackEval) · [Boreas 데이터셋](https://doi.org/10.1177/02783649231160195)
+Boreas Objects 주행을 연 뒤 **Analysis → Tracks & tests → Tracking evaluation → Evaluate CenterPoint tiny**로 실행한다. 한 번 검출한 박스로 기본 설정(3프레임 확인, 0.8초 유지), 조기 확인(2프레임), 장기 예측 유지(1.5초)를 비교한다. 첫 실행에서 평가용 Python 환경에 TrackEval 1.3.0을 설치한다. 결과에서 차량·보행자의 HOTA·IDF1·ID 변경·누락·오검출을 확인하고, ID 변경 행에서 이전 또는 변경된 LiDAR 스캔을 연다. [TrackEval](https://github.com/JonathonLuiten/TrackEval) · [Boreas 데이터셋](https://doi.org/10.1177/02783649231160195)
 
 트래커는 주행 전체를 처리하고, 평가는 원본 ID 주석이 있는 스캔에서만 수행한다. 센서로부터 차량 50m, 보행자 40m까지 평가한다. IDF1과 CLEAR ID 변경에는 방향이 있는 3D 박스 IoU 0.5를 적용하며, HOTA에는 원본 TrackEval 임계값 범위를 사용한다. 실험은 검출 점수 0.5와 LiDAR 장착 높이 1.9m를 사용했다. 이 비교는 Studio의 주행 검증 프로토콜이다.
 
@@ -1631,7 +1629,7 @@ Boreas 71.9초 주행에서 9번과 18번 스캔의 차량을 검토해 #151을 
 
 ## 움직이는 객체를 제외한 점군
 
-KITTI Raw, nuScenes, Boreas Objects 세션에서 **Tools → Tracks → Static map and objects…**로 열거나, Boreas 트래킹 평가에서 수정본을 저장한 뒤 **Static map…**을 누른다. 저장한 수정본이나 원본 트랙을 연다. 현재 씬에 있는 트래커 프로필이 여러 개일 때만 목록에서 선택한다. 여러 시각에서 움직임이 확인된 검출 박스의 내부 점을 제외한다. 반려한 박스·트래커 예측·보간 박스는 제거에 사용하지 않는다. **Approved detections only**를 켜면 삭제할 박스를 승인한 검출로 한정한다.
+KITTI Raw, nuScenes, Boreas Objects 세션에서 **Map → Odometry & reports → Static map and objects**로 열거나, Boreas 트래킹 평가에서 수정본을 저장한 뒤 **Static map…**을 누른다. 저장한 수정본이나 원본 트랙을 연다. 현재 씬에 있는 트래커 프로필이 여러 개일 때만 목록에서 선택한다. 여러 시각에서 움직임이 확인된 검출 박스의 내부 점을 제외한다. 반려한 박스·트래커 예측·보간 박스는 제거에 사용하지 않는다. **Approved detections only**를 켜면 삭제할 박스를 승인한 검출로 한정한다.
 
 **Original**과 **Filtered**는 같은 스캔 시각의 기준 자세와 같은 복셀 크기로 만든 지도다. **Open filtered session**에서 필터링한 녹화를 열어 다른 매핑 알고리즘을 실행할 수 있다. Boreas 71.9초 주행에서 348스캔을 같은 자세로 누적했고, 346스캔에서 2,202,060점을 제외했다. 공개 차량·보행자 박스로 움직임을 분류할 수 있었던 192스캔에서 이동 박스 내부 점의 80.75%가 제거됐고, 정지 박스 내부 점의 99.80%가 남았다.
 
@@ -1651,13 +1649,13 @@ nuScenes 검출 결과의 **Review tracks... → Static map and objects…**에�
 
 ### 원본 DUFOMap 정적 지도 평가
 
-**Tools → Mapping and odometry → Static map benchmark…**에서 KITTI 00·05, Argoverse 2, 반실내, KTH 캠퍼스, 실내 복층 예제를 선택한다. 공식 아카이브의 체크섬을 확인한 뒤 풀며, 직접 준비한 KTH 형식의 월드 좌표 PCD 폴더도 연다. **Prepare DUFOMap**은 Docker에서 고정 리비전의 원본 DUFOMap과 KTH 평가기를 빌드하고, **Run DUFOMap**은 등록된 전체 스캔을 처리한다. 정답 파일이 있으면 정적 점 보존율과 동적 점 제거율을 계산한다. 같은 지도 좌표에서 잘못 지운 정적 점과 남은 동적 점을 각각 검수할 수 있다. [DUFOMap 원본](https://github.com/KTH-RPL/dufomap/tree/9e239ddd5995136e14f5212f33382a6ebc59e518) · [KTH 데이터와 평가](https://kth-rpl.github.io/DynamicMap_Benchmark/evaluation/) · [공식 데이터 다운로드](https://zenodo.org/records/10886629)
+**Map → Odometry & reports → Static map benchmark**에서 KITTI 00·05, Argoverse 2, 반실내, KTH 캠퍼스, 실내 복층 예제를 선택한다. 공식 아카이브의 체크섬을 확인한 뒤 풀며, 직접 준비한 KTH 형식의 월드 좌표 PCD 폴더도 연다. **Prepare DUFOMap**은 Docker에서 고정 리비전의 원본 DUFOMap과 KTH 평가기를 빌드하고, **Run DUFOMap**은 등록된 전체 스캔을 처리한다. 정답 파일이 있으면 정적 점 보존율과 동적 점 제거율을 계산한다. 같은 지도 좌표에서 잘못 지운 정적 점과 남은 동적 점을 각각 검수할 수 있다. [DUFOMap 원본](https://github.com/KTH-RPL/dufomap/tree/9e239ddd5995136e14f5212f33382a6ebc59e518) · [KTH 데이터와 평가](https://kth-rpl.github.io/DynamicMap_Benchmark/evaluation/) · [공식 데이터 다운로드](https://zenodo.org/records/10886629)
 
 KITTI 00 예제의 141개 스캔에서 정적 지도 15,987,036점을 생성했다. KTH의 5cm 평가 기준으로 정적 점 보존율은 **97.96%**, 동적 점 제거율은 **98.72%**, 두 값의 기하평균은 **98.34%**였다. 정답 17,362,230점의 판정을 별도 최근접 검색으로 대조했고 차이는 0건이었다. `dynamic-map.json`에서 스캔 수, 설정·지도·정답 해시와 실행 이미지 ID를 확인할 수 있다.
 
 ### 가려진 배경 복원 검증
 
-**Tools → Mapping and odometry → Static map benchmark… → Boreas revisit**에서 같은 도로를 서로 다른 날짜에 촬영한 주행 비교. 처음에는 **Install Boreas revisit**, 이후 **Recover from**에서 복원할 주행을 고르고 **Check against** 실행. 표의 행을 눌러 같은 위치에서 방식 전환. 주황은 시야를 가린 점, 초록은 다른 날짜에 확인된 후보, 빨강은 빈 공간과의 충돌, 하늘색은 복원하지 못한 기준 복셀.
+**Map → Odometry & reports → Static map benchmark → Boreas revisit**에서 같은 도로를 서로 다른 날짜에 촬영한 주행 비교. 처음에는 **Install Boreas revisit**, 이후 **Recover from**에서 복원할 주행을 고르고 **Check against** 실행. 표의 행을 눌러 같은 위치에서 방식 전환. 주황은 시야를 가린 점, 초록은 다른 날짜에 확인된 후보, 빨강은 빈 공간과의 충돌, 하늘색은 복원하지 못한 기준 복셀.
 
 - **입력** · 2020년 11월 275스캔, 2021년 7월 250스캔. 공통 ENU 위치와 개별 레이저 발사 시각으로 움직임 보정. 13번째부터 20스캔 간격으로 평가. 기준 시점 직전 10스캔으로만 후보 생성. Ray checked는 두 스캔 이상에서 관측한 복셀 중 과거 두 스캔 이상에서 빈 공간으로 관측된 곳을 제외.
 - **검증** · 다른 날짜의 가장 가까운 위치에서 진행 방향으로 2·4·6·8·10 m 이동한 시점 5개 사용. 첫 반사점보다 65 cm 이상 뒤에 있고 40 m 이내인 표면 중 두 스캔 이상에서 같은 16 cm 복셀을 관측한 곳을 기준으로 설정. 현재 스캔에서 이미 보이는 곳을 빼고 25 cm 이내 복원 여부 집계. 중첩 구간 부족으로 11월 마지막 표본 1건 제외.
@@ -1684,7 +1682,7 @@ KITTI 00 예제의 141개 스캔에서 정적 지도 15,987,036점을 생성했�
 
 ### 검수 트랙의 객체 점군 누적
 
-**Tracks → Static map and objects…**에서 원본 `tracklets.jsonl` 또는 검수본 `tracks.json`을 열고 **Build object clouds and review gaps → Build map and objects**를 선택한다. 원본을 쓰면 별도 작업 사본을 생성한다. 기존 검수본과 승인 상태는 그대로 유지된다. 복셀 크기·박스 여백은 **Map and filter settings**에서 조절한다.
+**Map → Odometry & reports → Static map and objects**에서 원본 `tracklets.jsonl` 또는 검수본 `tracks.json`을 열고 **Build object clouds and review gaps → Build map and objects**를 선택한다. 원본을 쓰면 별도 작업 사본을 생성한다. 기존 검수본과 승인 상태는 그대로 유지된다. 복셀 크기·박스 여백은 **Map and filter settings**에서 조절한다.
 
 - **Object clouds**에서 객체와 관측을 고른 뒤 단일 스캔과 누적 형상을 비교한다. **Review this gap**을 누르면 해당 관측으로 이동한다.
 - **Review gaps**에서 예측·보간 박스와 점이 없는 관측을 연속 구간으로 확인한다. **Before and after**는 직전과 직후에 모두 실측이 있는 구간만 표시한다. 같은 시계 기준 50 ms 이내의 보정된 카메라 영상이 있으면 박스와 라이다 반사점 표본을 겹쳐 표시한다. 영상 클릭으로 확대, **Overlay**로 표시 전환, **Open source scan**으로 원본 확인.
@@ -1747,7 +1745,7 @@ ICP가 보정을 제안한 202건 중 공식 박스와 대응한 194건의 평�
 
 #### 차량 라벨 검수 시간과 수정량 비교
 
-**Tools → Driving examples → Vehicle pose comparison**에서 앱이 관리하는 최근 초안을 연다. 이 메뉴는 저장된 초안이 있을 때 표시된다. 직접 고르려면 **Object clouds → Vehicle alignment → Browse drafts… → Compare effort**. 새로 만든 초안은 **Save draft** 직후 같은 버튼으로 시작할 수 있다.
+**Datasets → Sources → Driving examples → Vehicle pose comparison**에서 앱이 관리하는 최근 초안을 연다. 이 메뉴는 저장된 초안이 있을 때 표시된다. 직접 고르려면 **Object clouds → Vehicle alignment → Browse drafts… → Compare effort**. 새로 만든 초안은 **Save draft** 직후 같은 버튼으로 시작할 수 있다.
 
 1. **Start frame**으로 시작. 원본과 자동 보정안 중 하나만 표시된다. 위·옆에서 점군을 확인하고 아래 숫자를 드래그해 전후·좌우·높이와 방향을 조정한다. **Flip heading**은 앞뒤 반전, **Reset pose**는 해당 시도의 시작 자세 복구.
 2. **Done**으로 확정하거나 근거가 부족하면 **Skip**. 같은 프레임이 두 번 나오며 두 번째에는 다른 자세에서 시작한다. 순서를 섞고 보정 방법별로 원본과 보정안이 먼저 나오는 횟수 차이를 1건 이내로 제한한다.
@@ -1821,9 +1819,9 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 
 ## LiDAR 오도메트리 정량 평가
 
-기준 자세가 있는 녹화를 열고 **Tools → Mapping and odometry → Evaluate trajectories… → Run odometry** 선택. ICP·GICP·NDT·KISS-ICP 중 비교할 방식과 RPE 거리를 고른 뒤 **Run comparison**. 같은 스캔에서 계산한 APE·RPE, 방식별 지도, 오차가 큰 프레임의 LiDAR·카메라 확인. 저장해 둔 CSV는 **Saved trajectories**에서 추가. 첫 사용 시 필요하면 앱이 evo 평가기를 설치. [Argoverse 2 주행 실측](experiments/argoverse2-sensor-replay.json)
+기준 자세가 있는 녹화를 열고 **Map → Odometry & reports → Evaluate trajectories → Run odometry** 선택. ICP·GICP·NDT·KISS-ICP 중 비교할 방식과 RPE 거리를 고른 뒤 **Run comparison**. 같은 스캔에서 계산한 APE·RPE, 방식별 지도, 오차가 큰 프레임의 LiDAR·카메라 확인. 저장해 둔 CSV는 **Saved trajectories**에서 추가. 첫 사용 시 필요하면 앱이 evo 평가기를 설치. [Argoverse 2 주행 실측](experiments/argoverse2-sensor-replay.json)
 
-**Tools → Mapping and odometry → ParkOcc garage odometry**에서 실내 주차장 LiDAR 스캔 128개를 내려받고 ICP·GICP·NDT를 비교. 원본 데이터의 864–991번 스캔을 약 19.16초 구간 그대로 사용하며 공개 자세는 평가에만 사용. 표에서 같은 스캔의 위치 APE, 같은 5m 구간의 이동·회전 RPE, 지도 생성·내보내기 시간을 확인. **Open LiDAR scans…**에서 원본을 열고 **Inspect largest position errors**에서 방식별 최대 오차 스캔으로 이동. [실측 결과](experiments/parkocc-surround-alignment.json)
+**Datasets → Sources → ParkOcc garage odometry**에서 실내 주차장 LiDAR 스캔 128개를 내려받고 ICP·GICP·NDT를 비교. 원본 데이터의 864–991번 스캔을 약 19.16초 구간 그대로 사용하며 공개 자세는 평가에만 사용. 표에서 같은 스캔의 위치 APE, 같은 5m 구간의 이동·회전 RPE, 지도 생성·내보내기 시간을 확인. **Open LiDAR scans…**에서 원본을 열고 **Inspect largest position errors**에서 방식별 최대 오차 스캔으로 이동. [실측 결과](experiments/parkocc-surround-alignment.json)
 
 **Open loop review…**에서 후보의 두 스캔을 겹쳐 보고 **Approve** 또는 **Reject**를 선택한다. **Export revision**은 원본 후보와 판정, 승인한 제약을 버전별로 저장한다. 같은 메뉴에서 저장한 `loops.json`을 열어 이어서 검토할 수 있다.
 
@@ -1837,7 +1835,7 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 
 **GNSS position fusion**에서 시각·좌표계·안테나 오프셋·축별 불확실성이 있는 위치 관측을 연결한다. GNSS 시각의 자세를 같은 오도메트리 구간에서 보간하며, 안테나 오프셋을 적용한 위치로 제약을 계산한다. **Outage (s)**는 각 주행 중앙에서 GNSS 관측을 가리는 길이다. 배치 최적화에는 단절 앞뒤의 관측이 들어간다. 결과는 공통 좌표에서 전체 RMSE, 단절 구간 RMSE, 시작에서 끝까지의 상대 위치 오차를 저장한다.
 
-**Update 3D maps**에서 같은 원본 스캔과 복셀 크기로 초기 배치 지도와 최적화 지도를 얻는다. **Update 3D maps after optimization**을 선택하면 새 최적화가 성공한 뒤 지도를 자동으로 갱신한다. 처리 큐는 동일한 입력의 완성본을 재사용하고, 바뀐 입력에는 두 PCD와 당시 그래프를 담은 `comparison.json`을 새 버전으로 저장한다. 비교 창에서 같은 카메라 각도와 확대 배율로 전환한다. 작업공간 메뉴의 **Tools → Mapping and odometry → Open saved loop maps…**에서 각 버전의 `comparison.json`을 열면 원본 스캔 없이 지도와 저장된 궤적을 다시 볼 수 있다. 명령행으로는 `python tools/loop_map_queue.py --graph GRAPH --queue QUEUE --runner EXECUTABLE --voxel 0.4`를 사용한다.
+**Update 3D maps**에서 같은 원본 스캔과 복셀 크기로 초기 배치 지도와 최적화 지도를 얻는다. **Update 3D maps after optimization**을 선택하면 새 최적화가 성공한 뒤 지도를 자동으로 갱신한다. 처리 큐는 동일한 입력의 완성본을 재사용하고, 바뀐 입력에는 두 PCD와 당시 그래프를 담은 `comparison.json`을 새 버전으로 저장한다. 비교 창에서 같은 카메라 각도와 확대 배율로 전환한다. 작업공간 메뉴의 **Map → Odometry & reports → Open saved loop maps**에서 각 버전의 `comparison.json`을 열면 원본 스캔 없이 지도와 저장된 궤적을 다시 볼 수 있다. 명령행으로는 `python tools/loop_map_queue.py --graph GRAPH --queue QUEUE --runner EXECUTABLE --voxel 0.4`를 사용한다.
 
 준비한 주행을 앱 실행 파일로 열어 ICP, GICP, NDT에서 같은 스캔을 처리한다. 각 결과의 `trajectory.csv`에는 스캔 번호와 타임스탬프가 포함된다. `--first`와 `--last`로 선택한 씬 안에서 1부터 시작하는 스캔 구간을 지정할 수 있다.
 
@@ -1855,13 +1853,13 @@ curl -fLO https://www.nuscenes.org/data/nuScenes-panoptic-v1.0-mini.tar.gz
 
 스캔 시각이 없는 내보내기에는 `--associate-by-frame`을 사용한다. 이 모드에서는 준비된 기록과 Mapping 입력의 원본 프레임 순서가 같아야 한다. `--scene`은 여러 주행이 한 기록에 들어 있을 때 사용한다.
 
-준비된 세션에서 **Tools → Mapping and odometry → Evaluate trajectories…**를 열고 Mapping에서 내보낸 `trajectory.csv`를 하나 이상 추가한다. **Evaluate**를 누르면 같은 스캔의 APE, 이동 RPE, 회전 RPE와 성공 프레임 수가 한 표에 표시된다. 지정한 거리에 해당하는 스캔 쌍이 없어도 APE는 확인할 수 있다. **Largest position errors**에서 해당 LiDAR 스캔이나 연결된 카메라 영상으로 이동한다. **Open report…**는 저장한 `summary.json`을 열고, 각 방식의 `*-frames.csv`에는 프레임별 정합 상태, 점군 중첩률, inlier RMSE, 처리 시간, 위치 오차가 남는다.
+준비된 세션에서 **Map → Odometry & reports → Evaluate trajectories**를 열고 Mapping에서 내보낸 `trajectory.csv`를 하나 이상 추가한다. **Evaluate**를 누르면 같은 스캔의 APE, 이동 RPE, 회전 RPE와 성공 프레임 수가 한 표에 표시된다. 지정한 거리에 해당하는 스캔 쌍이 없어도 APE는 확인할 수 있다. **Largest position errors**에서 해당 LiDAR 스캔이나 연결된 카메라 영상으로 이동한다. **Open report…**는 저장한 `summary.json`을 열고, 각 방식의 `*-frames.csv`에는 프레임별 정합 상태, 점군 중첩률, inlier RMSE, 처리 시간, 위치 오차가 남는다.
 
 ## 재방문 후보 찾기
 
-**Tools → Driving examples → KITTI Odometry…**에서 [공식 KITTI Odometry](https://www.cvlibs.net/datasets/kitti/eval_odometry.php) 00–10 중 한 구간을 골라 **Download → Open recording**. Velodyne 스캔과 기준 자세를 함께 설치. 카메라 기준 궤적은 보정행렬로 LiDAR 좌표계에 변환. **Resume download**는 중단 지점에서 재개하고 **Verify files**는 손상되거나 누락된 스캔만 다시 받는다. 연속 재방문 예제는 06번, 1,101스캔, 114초, 약 2.15 GB.
+**Datasets → Sources → Driving examples → KITTI Odometry…**에서 [공식 KITTI Odometry](https://www.cvlibs.net/datasets/kitti/eval_odometry.php) 00–10 중 한 구간을 골라 **Download → Open recording**. Velodyne 스캔과 기준 자세를 함께 설치. 카메라 기준 궤적은 보정행렬로 LiDAR 좌표계에 변환. **Resume download**는 중단 지점에서 재개하고 **Verify files**는 손상되거나 누락된 스캔만 다시 받는다. 연속 재방문 예제는 06번, 1,101스캔, 114초, 약 2.15 GB.
 
-1. 시각이 기록된 KITTI Odometry, KITTI Raw, nuScenes 또는 Boreas Objects 주행을 열고 **Tools → Mapping and odometry → Find revisits…**를 고른다. **Align scans or find revisits…**가 보이면 **Find revisits → Method → InLiER**를 선택한다.
+1. 시각이 기록된 KITTI Odometry, KITTI Raw, nuScenes 또는 Boreas Objects 주행을 열고 **Map → Odometry & reports → Align scans and find revisits**를 고른다. **Align scans or find revisits…**가 보이면 **Find revisits → Method → InLiER**를 선택한다.
 2. 처음에는 **Install InLiER**로 [원본 v1.2.1](https://github.com/LTU-RAI/InLiER/tree/v1.2.1)을 전용 환경에 설치한다. Git, C++ 빌드 도구와 초기화된 `modules/inlier`가 필요하다. **Search recording**은 현재 씬의 GICP 궤적을 계산하고 원본 스캔에서 재방문 후보를 찾는다. 기록된 기준 자세는 검색 후 검증에만 사용한다.
 3. **Best per scan**은 같은 시점의 후보 중 점수가 가장 높은 한 쌍을 보여 준다. **Aligned**를 끄면 정합 전 두 스캔을 센서 원점에서 비교할 수 있다. **Next mismatch**로 기준 자세와 다른 쌍을 확인하고 **Approve** 또는 **Reject**로 판정한다.
 4. **Export revision**으로 저장한다. 같은 녹화에서 **Resume review**로 이어서 검토하거나 **Open last search**로 최근 검색을 연다. 등록 스캔 간격이 중앙값의 5배를 넘는 곳은 경고하고 궤적을 **Pose graph**에 자동 입력하지 않는다.
@@ -1899,7 +1897,7 @@ PATH="$PWD/.venv-inlier/bin:$PATH" .venv-inlier/bin/python -m pip install \
 
 스캔 시각의 기준 pose가 있는 녹화에서는 `"$python" tools/loop_validation.py /tmp/loop-closures/closures.jsonl --output loop-review.json`으로 후보를 점검한다. 두 위치의 기준 거리와 6DoF 변환의 이동·회전 오차를 저장한다. 서로 다른 녹화에 같은 `reference_world_frame`이 지정되어 있으면 세션 사이의 루프도 검증하고, 전체 궤적을 한 번에 정렬한 **Combined reference APE**를 함께 계산한다.
 
-**Tools → Mapping and odometry → Open loop review…**로 `loop-review.json`을 열면 기준 스캔과 변환된 재방문 스캔을 한 화면에 겹쳐 볼 수 있다. 색상별 스캔을 켜고 끄면서 주변 구조를 비교한다.
+**Map → Odometry & reports → Loop review**로 `loop-review.json`을 열면 기준 스캔과 변환된 재방문 스캔을 한 화면에 겹쳐 볼 수 있다. 색상별 스캔을 켜고 끄면서 주변 구조를 비교한다.
 
 ### Boreas 재방문 구간
 
@@ -1911,7 +1909,7 @@ PATH="$PWD/.venv-inlier/bin:$PATH" .venv-inlier/bin/python -m pip install \
 "$app" lidar --session ./boreas-revisit/revisit --session-scene
 ```
 
-**Tools → Driving examples → Install Boreas revisit · LiDAR + IMU**에서 두 주행을 받을 수 있다. 설치 후 같은 메뉴에서 주행을 골라 **Open LiDAR scene → Mapping**으로 열면 GICP와 RKO-LIO를 비교할 수 있다. RKO-LIO는 원본 IMU와 점별 촬영 시각, 센서 보정을 사용한다. ROS 없이 재생하며, 스캔 끝에서 추정한 자세는 Boreas 기준 시각인 스캔 중앙으로 보간한다. [Boreas 센서 데이터](https://github.com/utiasASRL/pyboreas/blob/master/DATA_REFERENCE.md) · [RKO-LIO](https://prbonn.github.io/rko_lio/)
+**Datasets → Sources → Driving examples → Install Boreas revisit · LiDAR + IMU**에서 두 주행을 받을 수 있다. 설치 후 같은 메뉴에서 주행을 골라 **Open LiDAR scene → Mapping**으로 열면 GICP와 RKO-LIO를 비교할 수 있다. RKO-LIO는 원본 IMU와 점별 촬영 시각, 센서 보정을 사용한다. ROS 없이 재생하며, 스캔 끝에서 추정한 자세는 Boreas 기준 시각인 스캔 중앙으로 보간한다. [Boreas 센서 데이터](https://github.com/utiasASRL/pyboreas/blob/master/DATA_REFERENCE.md) · [RKO-LIO](https://prbonn.github.io/rko_lio/)
 
 ```sh
 "$python" tools/boreas_imu.py ./boreas-revisit --cache ./boreas-raw --install

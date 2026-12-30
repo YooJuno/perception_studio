@@ -63,7 +63,6 @@ std::filesystem::path LocalSessionLabels(const PreparedSession& session);
 std::vector<std::string> SessionInput(const SessionFrame& frame, Workspace workspace,
                                       const std::filesystem::path& review_root = {},
                                       std::string_view camera_channel = {});
-void DrawSessionMenu(bool busy);
 std::optional<Workspace> DrawSessionDialog(Workspace current, bool busy);
 int MapPreparedSession(const std::vector<std::string>& args);
 }
