@@ -85,6 +85,24 @@ void BindInput(Workspace workspace, const ViewCallbacks& callbacks)
   ImGui::GetIO().ClearInputKeys();
   bound_input = workspace;
 }
+
+void WaitForSceneEvent()
+{
+  const auto activity = DrivingSceneActivity();
+  if (activity == SceneActivity::Paused) glfwWaitEventsTimeout(.2);
+  if (activity != SceneActivity::WaitingForResult) return;
+
+  // Check for a published result without redrawing both sensor views on
+  // each poll. Input wakes GLFW. Bound the wait to refresh worker errors.
+  constexpr double poll = .008;
+  const double refresh = glfwGetTime() + .5;
+  do {
+    const double until = glfwGetTime() + poll;
+    glfwWaitEventsTimeout(poll);
+    const double now = glfwGetTime();
+    if (now < until || now >= refresh || glfwWindowShouldClose(studio_window) || requested_page) return;
+  } while (DrivingSceneActivity() == SceneActivity::WaitingForResult);
+}
 }
 
 void OpenWorkspacePage(std::string_view name)
@@ -323,10 +341,7 @@ void RunWorkspaceFrames(Workspace workspace, const std::function<void()>& bind_i
       view->draw_frame();
       if (!requested_page && WorkspacePageActive("Driving perception") && !glfwWindowShouldClose(studio_window) &&
           !ImGui::IsAnyItemActive() && !ImGui::IsAnyMouseDown()) {
-        // Even a single software-rendered frame can exceed the polling
-        // interval. Always yield between unchanged frames. Input wakes GLFW.
-        const double idle = DrivingSceneIdleInterval();
-        if (idle > 0.) glfwWaitEventsTimeout(idle);
+        WaitForSceneEvent();
       }
       continue;
     }

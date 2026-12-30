@@ -110,8 +110,11 @@ def load_recording(manifest, scene, *, causal_cameras=False):
 def permitted_frames(frames, permits, first, count):
     for position in range(first, first + count):
         marker = permits / str(position)
+        # The next tick normally follows publication within one UI refresh.
+        # Keep the handoff short, then back off if playback is paused.
+        fast_until = perf_counter() + .25
         while not marker.is_dir():
-            sleep(.02)
+            sleep(.005 if perf_counter() < fast_until else .02)
         frame = next(frames, None)
         if frame is None:
             raise ValueError("The recording ended before the selected playback range.")

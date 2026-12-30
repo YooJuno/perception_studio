@@ -298,7 +298,24 @@ class DrivingPerceptionTests(unittest.TestCase):
 
             with patch("tools.driving_perception.sleep", side_effect=advance) as wait:
                 self.assertEqual(next(feed), 5)
-                wait.assert_called_once()
+                wait.assert_called_once_with(.005)
+
+    def test_paused_playback_backs_off_without_consuming_the_frame(self):
+        with TemporaryDirectory() as directory:
+            permits = Path(directory)
+            frames = iter([4, 5])
+            waits = []
+
+            def advance(delay):
+                waits.append(delay)
+                if len(waits) == 2:
+                    (permits / "4").mkdir()
+
+            with patch("tools.driving_perception.perf_counter", side_effect=[0., .01, .3]), \
+                    patch("tools.driving_perception.sleep", side_effect=advance):
+                self.assertEqual(list(permitted_frames(frames, permits, first=4, count=1)), [4])
+            self.assertEqual(waits, [.005, .02])
+            self.assertEqual(next(frames), 5)
 
     def test_live_views_exclude_future_captures_even_with_negative_time_correction(self):
         with TemporaryDirectory() as directory:

@@ -4588,14 +4588,18 @@ void DrawCalibration(const fs::path& datasets)
 }
 }
 
-double DrivingSceneIdleInterval()
+SceneActivity DrivingSceneActivity()
 {
-  if (state.tab != Tab::Scene || !state.scene || state.sensors.Loading()) return 0.;
-  if (!state.playing) return .2;
-  // Keep normal playback and fast inference at full speed. During a slow
-  // inference the last complete frame stays visible until both sensors are ready.
-  const bool waiting = state.live_active && (!state.live_result || state.processing_frame);
-  return waiting && ImGui::GetTime() > state.next_frame_time + .1 ? .05 : 0.;
+  if (state.tab != Tab::Scene || !state.scene || state.sensors.Loading()) return SceneActivity::Active;
+  if (!state.playing) return SceneActivity::Paused;
+  // Only poll the frame already admitted by UpdatePlayback. While the next
+  // one is processing, the cursor still points at the last complete frame.
+  if (!state.live_active || !state.live.Running() || (state.live_result && !state.processing_frame))
+    return SceneActivity::Active;
+  const auto pending = state.processing_frame.value_or(state.cursor);
+  if (pending >= state.scene->frames.size() || state.live.HasFrame(state.scene->frames[pending]))
+    return SceneActivity::Active;
+  return SceneActivity::WaitingForResult;
 }
 
 void OpenDrivingStudio(bool use_active)

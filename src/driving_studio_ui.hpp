@@ -15,7 +15,8 @@ void OpenDrivingFusionTools();
 void OpenDrivingMapping();
 void OpenDrivingLabels();
 void UseDrivingToolContext();
-double DrivingSceneIdleInterval();
+enum class SceneActivity { Active, Paused, WaitingForResult };
+SceneActivity DrivingSceneActivity();
 void DrawDrivingHeader(float right);
 void DrawDrivingStudio(const std::filesystem::path& datasets, const std::shared_ptr<const PreparedSession>& active,
                        std::size_t active_frame);
