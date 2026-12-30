@@ -1,5 +1,6 @@
 #include "driving_scene_controls.hpp"
 #include "driving_models.hpp"
+#include "driving_frame_compare.hpp"
 
 #include <set>
 #include <string_view>
@@ -34,6 +35,20 @@ int main()
       !OfflineOnly(DrivingCameraModel::TwoSweepMini) || !OfflineOnly(DrivingCameraModel::OfflineMini) ||
       !OfflineOnly(DrivingCameraModel::DetailMini))
     throw std::runtime_error("Unsupported and offline choices must not start live inference.");
+
+  // Two nearby A detections compete for the same B. The first also has
+  // an alternative and should leave that shared match to the second.
+  const auto crowded = CompareFrameBoxes({{"pedestrian", 0, 0}, {"pedestrian", 1.8, 0}},
+                                         {{"pedestrian", .1, 0}, {"pedestrian", -2., 0}});
+  if (!crowded.only_a.empty() || !crowded.only_b.empty())
+    throw std::runtime_error("Greedy assignment left a matchable pedestrian unpaired.");
+  const auto changed = CompareFrameBoxes({{"truck", 0, 0}, {"car", 8, 1}, {"car", 8, 1}},
+                                         {{"car", 0, 0}, {"car", 8, 1}, {"car", 8, 3.01}});
+  if (changed.only_a != std::vector<std::size_t>{0, 2} || changed.only_b != std::vector<std::size_t>{0, 2})
+    throw std::runtime_error("Frame differences ignored classes, duplicate boxes or the 2 m gate.");
+  if (CompareFrameBoxes({}, {{"car", 0, 0}}).only_b.size() != 1 ||
+      CompareFrameBoxes({{"car", 0, 0}}, {}).only_a.size() != 1)
+    throw std::runtime_error("An empty inference should still be comparable.");
 
   ScenePanels tools;
   tools.Open(PlaybackPanel::LiDAR);

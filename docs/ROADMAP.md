@@ -1,8 +1,13 @@
-# Perception Studio 개발 로드맵
+# Mobius 개발 로드맵
 
 현재 개발·평가 범위는 공개 데이터셋이다. 실제 로봇 연결·운용·실기 검증을 완료 조건으로 삼지 않는다.
 
-2026-12-16 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Perception Studio에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
+2026-12-16 기준. 주행 로그에서 센서와 위치를 맞추고, 지도·라벨을 만든 뒤, 같은 씬에서 인식과 주행 모델을 비교하는 워크플로우. 모티프드라이브 공고의 기술 항목을 Mobius에서 검증할 수 있는 기능으로 정리. [Senior LiDAR](https://www.wanted.co.kr/wd/401190) · [Perception](https://www.wanted.co.kr/wd/401193) · [E2E/VLA](https://www.jobkorea.co.kr/Recruit/GI_Read/50442138)
+
+### Scene에서 이어지는 작업
+
+- [모델 선택과 비교](workbench-guide.md#검출-결과를-라벨로-저장하기)에서 현재 프레임의 실측 박스를 바로 검수한다. 녹화 전체에서는 같은 객체의 카메라 전환, ID 병합과 보간, 승인 라벨 내보내기를 같은 Scene에서 처리한다.
+- 카메라 전환은 해당 트랙의 검출 근거를 확인하는 기능이다. 여러 추적기의 IDF1, 카메라 겹침과 누락을 비교하는 일괄 평가는 **Tools → Surround tracking**에서 실행한다.
 
 ## 스트라드비젼 주변 카메라 추적
 

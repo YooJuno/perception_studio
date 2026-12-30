@@ -317,7 +317,7 @@ function(perception_lidar_native_panel source tool subsequent)
   TraceUi("live_ros_source");
   ImGui::EndDisabled();
   if (!ros_available && ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled))
-    ImGui::SetTooltip("Use a Perception Studio build with the ROS 2 Jazzy input backend.");
+    ImGui::SetTooltip("Use a Mobius build with the ROS 2 Jazzy input backend.");
   ImGui::Spacing();]=])
     elseif(tool STREQUAL "BuildDatasetReviewDialog")
       perception_change(panel [=[  if(state.open_dataset_review) {ImGui::OpenPopup("Open point clouds");state.open_dataset_review=false;state.close_dataset_review=false;}

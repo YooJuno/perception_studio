@@ -1275,6 +1275,40 @@ fs::path PrepareDrivingPedestrianClip(const fs::path& tracklets, const PreparedS
   return draft;
 }
 
+// Use the recording export's evidence rules even for a single paused prediction.
+static bool LabelCandidate(const DrivingObject& object)
+{
+  if (object.coasting || object.interpolated || object.backfilled) return false;
+  return DirectLabelEvidence(object) ||
+         (object.box.label == "pedestrian" && !object.evidence.empty() && LabelReturnCount(object) >= 3);
+}
+
+fs::path PrepareDrivingFrameLabels(const fs::path& run, const SessionFrame& frame, std::size_t index,
+                                   DrivingCameraModel model, bool live)
+{
+  if (run.empty() || frame.timestamp_domain.empty()) throw std::runtime_error("Missing frame source or capture clock.");
+  const auto result = ReadResult(run, frame.scene, frame, index, live);
+  const auto path = run / "auto-labels" / ("frame-" + std::to_string(index)) / "tracklets.jsonl";
+  std::string lines;
+  for (const auto& object : result.objects) {
+    if (!LabelCandidate(object)) continue;
+    const auto point = MeasuredLabelObservation(frame, object, DirectLabelEvidence(object));
+    lines += Json{{"scene", frame.scene}, {"profile", DrivingCameraModelID(model)},
+                  {"track_id", object.box.id}, {"source", "driving_perception"},
+                  {"source_track_ids", Json::array({point.at("source_track_id")})},
+                  {"observations", Json::array({point})}}.dump() + '\n';
+  }
+  if (lines.empty()) throw std::runtime_error("No measured boxes on this frame. Choose another frame.");
+  fs::create_directories(path.parent_path());
+  if (!IsFile(path)) lidar_viewer::settings::AtomicWriteText(path, lines);
+  else {
+    std::ifstream input(path, std::ios::binary);
+    const std::string existing{std::istreambuf_iterator<char>(input), std::istreambuf_iterator<char>()};
+    if (existing != lines) throw std::runtime_error("The detections changed. Run inference again to start a new revision.");
+  }
+  return path;
+}
+
 fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneData& scene, bool allow_empty)
 {
   if (!scene.recording || scene.frames.empty()) throw std::runtime_error("Choose a driving recording.");
@@ -1297,9 +1331,8 @@ fs::path PrepareDrivingLabelCandidates(const fs::path& run, const DrivingSceneDa
     if (frame.timestamp_domain.empty()) throw std::runtime_error("The capture clock is missing.");
     const auto result = ReadResult(run, scene.scene, frame, index);
     for (const auto& object : result.objects) {
-      if (object.coasting || object.interpolated || object.backfilled) continue;
+      if (!LabelCandidate(object)) continue;
       const bool direct = DirectLabelEvidence(object);
-      if (!direct && (object.box.label != "pedestrian" || object.evidence.empty() || LabelReturnCount(object) < 3)) continue;
       (direct ? tracks : assisted)[object.box.id].push_back(MeasuredLabelObservation(frame, object, direct));
     }
   }

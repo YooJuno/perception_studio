@@ -1,3 +1,4 @@
+#include "product_name.hpp"
 #include "perception/workspace.hpp"
 #include "perception/industrial.hpp"
 #include "perception/session.hpp"
@@ -257,7 +258,7 @@ void SameLineIfFits(const char* next_label)
 
 GLFWwindow* CreateWindow(int width, int height)
 {
-  if (!studio_window) studio_window = glfwCreateWindow(width, height, "Perception Studio", nullptr, nullptr);
+  if (!studio_window) studio_window = glfwCreateWindow(width, height, ProductName, nullptr, nullptr);
   return studio_window;
 }
 
@@ -385,7 +386,7 @@ void DrawStudioNavigation(StudioView)
   if (driving) {
     DrawDrivingHeader(tools_left - ImGui::GetStyle().ItemSpacing.x);
   } else {
-    if (navigation_button("Perception Studio", false)) {
+    if (navigation_button(ProductName, false)) {
       ReturnToNativeWorkspace();
       OpenDrivingStudio();
     }

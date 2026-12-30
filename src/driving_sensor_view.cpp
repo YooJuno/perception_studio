@@ -2245,6 +2245,7 @@ void DrivingSensorView::DrawDetailControls()
 void DrivingSensorView::FocusReference(std::string_view id)
 {
   reference_focus_ = id;
+  scene_view_.FocusLabel(id);
   select_reference_view_ = !id.empty();
 }
 
@@ -2283,7 +2284,7 @@ void DrivingSensorView::Draw(const SessionFrame& frame, std::size_t index, const
                               const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                               const RoadObservation* road, const SessionFrame* previous,
                               const AlpamayoPlan* plan, bool sensors_only,
-                              const SceneMapPanels* mapping, bool show_road_mask)
+                              const SceneMapPanels* mapping, bool show_road_mask, bool editing_labels)
 {
   if (frame.capture) imu_.UseFrame(capture_imu_);
   else imu_.UpdateRecording(frame);
@@ -2387,7 +2388,7 @@ void DrivingSensorView::Draw(const SessionFrame& frame, std::size_t index, const
       const bool same_image = texture_.handle && road && road->channel == shown_channel_ && frame.scene == scene_ && frame.token == token_ &&
                               camera_ < frame.cameras.size() && frame.cameras[camera_].image == image_path_;
       scene_view_.Draw(frame, prediction, selected, reference, comparison, road, same_image ? &texture_ : nullptr, ground,
-                       plan, detection_focus_ ? &*detection_focus_ : nullptr, show_road_mask);
+                       plan, detection_focus_ ? &*detection_focus_ : nullptr, show_road_mask, editing_labels);
     }
     ImGui::EndChild();
   };

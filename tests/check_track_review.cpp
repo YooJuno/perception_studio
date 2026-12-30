@@ -288,6 +288,21 @@ int main(int argc, char** argv)
   Check(saved.at("accepted_labels").size() == 1 &&
         saved.at("accepted_labels")[0].at("evidence") == "interpolated",
         "A saved review must include approved evidence only as training labels");
+  {
+    const auto path = ExportApprovedTrackLabels(second);
+    std::ifstream stream(path);
+    const auto approved = Json::parse(stream);
+    Check(!approved.contains("tracks") && approved.at("accepted_labels") == saved.at("accepted_labels") &&
+          approved.at("revision") == 2, "Only approved labels from the selected revision may leave Scene");
+    ReviewTrack example;
+    example.observations.resize(5);
+    example.observations[0].camera_support = {"left", "front"};
+    example.observations[2].camera_support = {"front", "left"};
+    example.observations[4].camera_support = {"front"};
+    Check(NextCameraHandoff(example, 0) == 4 && NextCameraHandoff(example, 1) == 4 &&
+          !NextCameraHandoff(example, 4) && !NextCameraHandoff(example, 5),
+          "Camera changes ignore missing observations and differences in camera order");
+  }
   const auto reopened = ReadTrackReview(session, second);
   Check(ByFrame(reopened.tracks[0], 2).box.state == ReviewBox::State::Accepted,
         "Approvals must survive reopening");

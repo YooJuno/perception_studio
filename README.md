@@ -1,4 +1,4 @@
-# Perception Studio
+# Mobius
 
 주행 녹화에서 **카메라와 LiDAR를 융합해 3D 객체를 검출하고**, 놓치거나 잘못 검출한 물체를 같은 프레임에서 검수하는 데스크톱 앱입니다. nuScenes, Argoverse 2, KITTI 등 공개 주행 데이터를 재생하고, 승인한 3D 라벨을 학습 데이터로 내보낼 수 있습니다.
 
@@ -6,8 +6,10 @@
 
 | 작업 | 앱에서 열기 |
 | --- | --- |
-| 카메라·LiDAR 3D 검출과 모델 비교 | **Scene** · **Scene tools → Evaluation** |
-| 센서 장애 A/B, 누락된 보행자, 자동 라벨 검수 | **Scene → Checks** |
+| 카메라·LiDAR 재생과 프레임별 추론 | **Scene** |
+| 같은 프레임의 모델 비교와 라벨 수정 | **Analysis → Models / Labels** |
+| 오검출·미검출·ID 변경과 센서 장애 시험 | **Analysis → Failures / Compare** |
+| 녹화 전체의 모델 성능 평가 | **Scene tools → Evaluation** |
 | 점군 표시, ROI, 지면 분할, 검출 및 클러스터 | **Scene → LiDAR** |
 | LiDAR·IMU 매핑 | **Scene → Map** |
 

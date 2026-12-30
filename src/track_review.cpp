@@ -661,6 +661,35 @@ std::size_t AcceptPedestrianClip(ReviewTrack& track, std::string_view source_id,
   return count;
 }
 
+std::optional<std::size_t> NextCameraHandoff(const ReviewTrack& track, std::size_t observation)
+{
+  if (observation >= track.observations.size()) return {};
+  const auto* previous = &track.observations[observation].camera_support;
+  for (auto i = observation + 1; i < track.observations.size(); ++i) {
+    const auto& cameras = track.observations[i].camera_support;
+    if (cameras.empty()) continue;
+    if (!previous->empty() && !std::is_permutation(previous->begin(), previous->end(), cameras.begin(), cameras.end()))
+      return i;
+    previous = &cameras;
+  }
+  return {};
+}
+
+std::filesystem::path ExportApprovedTrackLabels(const std::filesystem::path& revision)
+{
+  std::ifstream input(revision);
+  const auto saved = Json::parse(input);
+  const auto& labels = saved.at("accepted_labels");
+  if (saved.at("type") != "ReviewedTracklets" || saved.at("schema_version") != 1 ||
+      !labels.is_array() || labels.empty() ||
+      std::any_of(labels.begin(), labels.end(), [](const auto& row) { return row.at("state") != "accepted"; }))
+    throw std::runtime_error("Save a revision with approved boxes before exporting.");
+  return WriteVersionedReview(revision.parent_path() / "exports", "approved.json",
+      {{"type", "ApprovedTrackLabels"}, {"schema_version", 1}, {"revision", saved.at("version")},
+       {"recording", saved.at("recording")}, {"source_tracklets", saved.at("source_tracklets")},
+       {"units", saved.at("units")}, {"frame_id", saved.at("frame_id")}, {"accepted_labels", labels}});
+}
+
 std::filesystem::path ExportTrackReview(const TrackReview& review)
 {
   Json tracks = Json::array();

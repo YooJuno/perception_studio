@@ -1,3 +1,4 @@
+#include "product_name.hpp"
 #include "perception/workspace.hpp"
 #include "perception/industrial.hpp"
 #include "perception/loop_review.hpp"
@@ -186,7 +187,7 @@ int Run(std::vector<std::string> args)
   if (args.size() > 1) {
     const std::string_view mode = args[1];
     if (mode == "--help" || mode == "-h") {
-      std::cout << "Perception Studio " PERCEPTION_VERSION "\n"
+      std::cout << perception::ProductName << " " PERCEPTION_VERSION "\n"
                 << "Usage: perception_studio [vision|lidar] [workspace options]\n"
                 << "       perception_studio --driving-perception [--session PATH --session-frame N]\n"
                 << "       perception_studio [vision|lidar] --session PATH [--session-frame N | --session-report FILE] [--session-labels DIR]\n"
@@ -231,7 +232,7 @@ int Run(std::vector<std::string> args)
       return 0;
     }
     if (mode == "--version") {
-      std::cout << "Perception Studio " PERCEPTION_VERSION "\n";
+      std::cout << perception::ProductName << " " PERCEPTION_VERSION "\n";
       return 0;
     }
     if (mode == "lidar" || mode == "--benchmark-backend") workspace = Workspace::Lidar;
@@ -466,6 +467,6 @@ int main(int argc, char** argv) try
 #endif
 }
 catch (const std::exception& error) {
-  std::cerr << "Perception Studio: " << error.what() << '\n';
+  std::cerr << perception::ProductName << ": " << error.what() << '\n';
   return 1;
 }

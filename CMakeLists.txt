@@ -56,7 +56,7 @@ add_executable(perception_studio MACOSX_BUNDLE
   src/session_labels_ui.cpp src/camera_lidar_preview.cpp src/camera_frame_loader.cpp src/camera_box_support.cpp
   src/driving_data_catalog.cpp src/driving_perception_results.cpp src/driving_road_review.cpp src/driving_dashcam.cpp
   src/driving_sensor_view.cpp src/driving_camera_tools.cpp src/driving_cloud_view.cpp src/driving_cloud_analysis.cpp src/driving_cloud_roi.cpp
-  src/driving_lidar_imu.cpp src/driving_lidar_library.cpp src/driving_scene_view.cpp src/driving_studio_ui.cpp
+  src/driving_lidar_imu.cpp src/driving_lidar_library.cpp src/driving_scene_view.cpp src/driving_scene_labels.cpp src/driving_studio_ui.cpp
   src/driving_calibration.cpp src/driving_calibration_ui.cpp src/driving_alignment_landmarks.cpp
   src/failure_review_ui.cpp src/sensor_fault_ab_ui.cpp
   src/lidar_camera_rgb.cpp src/lidar_camera_rgb_ui.cpp
@@ -89,7 +89,7 @@ target_link_libraries(perception_studio PRIVATE perception_review_core perceptio
   lidar_viewer_file_dialog lidar_viewer_mapping Eigen3::Eigen glfw nlohmann_json::nlohmann_json
   lidar_viewer_export pcl_features pcl_registration pcl_filters ${OpenCV_LIBS} assimp::assimp OpenSSL::Crypto)
 set_target_properties(perception_studio PROPERTIES
-  MACOSX_BUNDLE_BUNDLE_NAME "Perception Studio"
+  MACOSX_BUNDLE_BUNDLE_NAME "Mobius"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.yoojuno.perception-studio"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")

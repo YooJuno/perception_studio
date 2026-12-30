@@ -12,7 +12,7 @@
 
 ### Intel GPU 가속
 
-**Analysis → YOLOX-s + CenterPoint**에서 **Live inference on play**를 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **View → Sensor details**를 켜고 **Analysis**를 열면 현재 프레임에서 GPU로 실행한 모델이 표시된다.
+**Analysis → YOLOX-s + CenterPoint**에서 **Infer during playback**를 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **View → Sensor details**를 켜고 **Analysis**를 열면 현재 프레임에서 GPU로 실행한 모델이 표시된다.
 
 - **GPU** — YOLOX-s, 라바콘, YOLOP, 선택한 경우 ACCESS Lab을 OpenVINO FP32로 실행한다. 전방 카메라 영상은 한 번만 디코딩한다.
 - **CPU** — 표지판과 신호등은 기존 검출기와 OCR을 유지한다. GPU를 쓰는 경우 CenterPoint의 CPU 작업에 최대 세 스레드를 배정한다.
@@ -37,14 +37,14 @@ Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선�
 ### 재생 중 표지판 읽기
 
 - **기본** — PP-OCRv6 small이 한 영상의 표지판에서 글자를 찾고 읽는다. 영문은 여백이 다른 두 영역에서 각 줄의 평균 신뢰도가 0.95 이상이고 전체 문구가 일치해야 표시한다.
-- **Analysis → Road analysis → 한국 도로** — PP-OCRv6로 문자 영역을 찾고 한글용 PP-OCRv5로 읽는다. 두 영역에서 일치하는 지명을 최대 한 개 표시한다. 원형 표지의 숫자와 유턴 기호는 별도로 확인한다.
+- **Analysis → Models → Road analysis → 한국 도로** — PP-OCRv6로 문자 영역을 찾고 한글용 PP-OCRv5로 읽는다. 두 영역에서 일치하는 지명을 최대 한 개 표시한다. 원형 표지의 숫자와 유턴 기호는 별도로 확인한다.
 - 한 프레임에서 최대 네 개의 표지판을 읽는다. LiDAR 위치가 확인된 후보와 큰 표지판을 우선한다. 거리 측정이 어려우면 카메라에만 표시한다. 문구를 자차 차선에 적용하거나 주행 지시로 변환하지 않는다.
 
 ## 한국 고속도로 예제로 시작하기
 
-**Recordings → Public datasets → KAIST K-Radar → 한 프레임 예제**를 선택한다. 이미 준비한 경우 목록의 **K-Radar**를 열면 된다. **Analysis → Road analysis**에서 **한국 도로**를 선택하면 가로형 신호등과 한글 표지판 분석을 사용할 수 있다.
+**Recordings → Public datasets → KAIST K-Radar → 한 프레임 예제**를 선택한다. 이미 준비한 경우 목록의 **K-Radar**를 열면 된다. **Analysis → Models → Road analysis**에서 **한국 도로**를 선택하면 가로형 신호등과 한글 표지판 분석을 사용할 수 있다.
 
-1. **Analysis → Road analysis → Analyze road**를 누른 다음 **Checks → Road**를 연다. 전방 두 카메라가 읽은 도로 안내판의 문구와 실제 LiDAR 점이 겹친 차선 후보가 표시된다.
+1. **Analysis → Models → Road analysis → Analyze road**를 누른 다음 **Analysis → Road**를 연다. 전방 두 카메라가 읽은 도로 안내판의 문구와 실제 LiDAR 점이 겹친 차선 후보가 표시된다.
 2. 안내판 위에 마우스를 올리면 두 카메라에서 일치한 문구를 확인할 수 있다. 같은 표지판의 위치와 크기가 다른 쪽 영상에서 유일하게 대응해야 한다. 한쪽에만 있는 글자나 다른 표지판의 문구는 합치지 않는다.
 3. **Analysis → Run perception**으로 차량 후보를 겹쳐 본다. **Fused**는 카메라와 LiDAR를 함께 사용한 후보, **LiDAR**는 포인트 클라우드에서만 나온 후보를 가리킨다.
 
@@ -101,9 +101,9 @@ Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선�
 
 ## 카메라와 LiDAR를 함께 녹화한 경우
 
-국내 녹화라면 **Analysis → Road analysis → 한국 도로**를 켜고 분석한다. 이 모드에서는 한글 인식과 가로형 신호등을 추가로 사용한다. 보정된 녹화에서 문구를 표시하려면 같은 표지판에서 세 번 이상 판독이 일치해야 한다. 명령행에서는 `--read-text --korean`을 사용한다.
+국내 녹화라면 **Analysis → Models → Road analysis → 한국 도로**를 켜고 분석한다. 이 모드에서는 한글 인식과 가로형 신호등을 추가로 사용한다. 보정된 녹화에서 문구를 표시하려면 같은 표지판에서 세 번 이상 판독이 일치해야 한다. 명령행에서는 `--read-text --korean`을 사용한다.
 
-주행 녹화를 연 뒤 **Scene**에서 카메라를 고른다. **Analysis → Road analysis → Analyze road**를 누르면 현재 프레임부터 선택한 장면을 한 바퀴 분석한다. 화면에 띄울 항목은 **Checks → Road → Road layers**에서, 관측 프레임 이동은 **Checks → Road**에서 고른다.
+주행 녹화를 연 뒤 **Scene**에서 카메라를 고른다. **Analysis → Models → Road analysis → Analyze road**를 누르면 현재 프레임부터 선택한 장면을 한 바퀴 분석한다. 화면에 띄울 항목은 **Analysis → Road → Road layers**에서, 관측 프레임 이동은 **Analysis → Road**에서 고른다.
 
 - **Lane paint**는 전방 카메라에서 차선으로 추정한 부분의 윤곽을 파란색으로 표시한다. 카메라에서 밝게 보이는 점과 오른쪽 평면도의 파란 점은 같은 라이다 측정이다. 횡단보도와 연석도 후보가 될 수 있다. 카메라 검출과 점군만으로 위치를 추정한다.
 - **Signals**의 기본 모드는 세로형 신호등의 색을 표시한다. 기본 분류 점수가 0.70 이상이고 예상 점등 위치에 같은 색이 보여야 한다. 짧은 변이 8픽셀 미만이거나 높이가 너비의 1.34배 미만이면 판독을 보류한다. **Signal ?** 위에 마우스를 올리면 보류 사유가 나온다. 화살표가 섞인 분류와 가로형 등은 지원하지 않는다. 어느 차로에 해당하는지도 판단하지 않는다.
@@ -139,7 +139,7 @@ Intel GPU 실행 환경이 갖춰진 PC에서 앱이 사용하는 Python에 선�
 
 차량 앞쪽 카메라의 표지판 후보 중 일부는 바닥에 그려진 화살표나 차선 조각이다. 박스 면적의 절반 이상이 영상의 도로·차선 영역에 속하고, 박스 안에 높이 30 cm를 벗어나는 점이 없으며, 실측 8개 이상과 박스 안 라이다 점의 55% 이상이 지면 높이에 모일 때 추가로 분포를 확인한다. 이 점들이 전후 방향으로 45 cm 이상 떨어져 있고 세로로 박스 높이의 30% 이상을 덮으면 표지판 목록에서 제외한다. 신호등, 문구나 기호를 읽은 표지판, 지면 분할이 없는 카메라는 이 검사에서 제외한다.
 
-**View → Sensor details**를 켜고 **Checks → Road → Excluded signs**를 누르면 제외한 후보를 다시 볼 수 있다. scene-0061의 첫 프레임에서는 흰색 화살표 위에 주황색 X가 나온다. 여기에 마우스를 올리면 19개 라이다 점이 지면에서 2.74 m에 걸쳐 분포한 것을 확인할 수 있다. 원래 검출 점수와 근거는 프레임 파일의 `ground_signs`에 남는다.
+**View → Sensor details**를 켜고 **Analysis → Road → Excluded signs**를 누르면 제외한 후보를 다시 볼 수 있다. scene-0061의 첫 프레임에서는 흰색 화살표 위에 주황색 X가 나온다. 여기에 마우스를 올리면 19개 라이다 점이 지면에서 2.74 m에 걸쳐 분포한 것을 확인할 수 있다. 원래 검출 점수와 근거는 프레임 파일의 `ground_signs`에 남는다.
 
 ## 같은 신호등이나 표지판 따라가기
 

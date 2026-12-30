@@ -218,7 +218,7 @@ struct DrivingFrameResult {
   std::vector<PedestrianDetection> pedestrians;
   std::size_t lidar_points{}, camera_views{}, camera_cache_hits{}, camera_views_skipped{};
   double processing_ms{}, lidar_ms{};
-  bool lidar_cached{}, pair_cached{}, current_playback{};
+  bool lidar_cached{}, pair_cached{}, current_playback{}, pinned{};
   double previous_scan_ms{};
 };
 
@@ -272,6 +272,8 @@ DrivingPedestrianClip ReadDrivingPedestrianClip(const std::filesystem::path& fil
     const std::vector<DrivingPedestrianLabelGap>& gaps);
 std::filesystem::path PrepareDrivingPedestrianClip(const std::filesystem::path& tracklets, const PreparedSession& session,
     DrivingCameraModel model, const std::string& id, const DrivingPedestrianClip& clip);
+std::filesystem::path PrepareDrivingFrameLabels(const std::filesystem::path& run, const SessionFrame& frame,
+                                                std::size_t index, DrivingCameraModel model, bool live);
 std::filesystem::path PrepareDrivingLabelCandidates(const std::filesystem::path& run, const DrivingSceneData& scene,
                                                    bool allow_empty = false);
 
@@ -304,6 +306,7 @@ public:
   bool Complete() const { return complete_; }
   std::size_t Count() const { return ready_; }
   const std::string& Status() const { return status_; }
+  DrivingCameraModel Model() const { return model_; }
   const std::filesystem::path& Directory() const { return output_; }
 
 private:

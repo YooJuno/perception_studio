@@ -80,6 +80,8 @@ std::size_t ProposeTrackGaps(const TrackReview& review, ReviewTrack& track, doub
 std::size_t AddCameraAssistedTracks(TrackReview& review, const std::filesystem::path& source);
 TrackClipAttachment AttachPedestrianClip(TrackReview& review, std::string_view source_id, const TrackClipFocus& clip);
 std::size_t AcceptPedestrianClip(ReviewTrack& track, std::string_view source_id, const TrackClipFocus& clip);
+std::optional<std::size_t> NextCameraHandoff(const ReviewTrack& track, std::size_t observation);
+std::filesystem::path ExportApprovedTrackLabels(const std::filesystem::path& revision);
 std::filesystem::path ExportTrackReview(const TrackReview& review);
 std::filesystem::path SnapshotUnreviewedTracks(std::shared_ptr<const PreparedSession> session,
     const std::filesystem::path& source, const std::filesystem::path& runs);

@@ -500,7 +500,7 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
                             std::string& selected, const std::vector<ReviewBox>* reference, const DrivingFrameResult* comparison,
                             const RoadObservation* road,
                             const studio::render::Texture* camera_image, double ground, const AlpamayoPlan* plan,
-                            const DetectionCaseFocus* focus, bool show_road_mask)
+                            const DetectionCaseFocus* focus, bool show_road_mask, bool editing_labels)
 {
   const bool has_ego = HasCaptureEgoPose(frame);
   const bool ego_geometry = has_ego && frame.world_from_lidar.has_value();
@@ -511,8 +511,17 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
     transform = Eigen::Map<const Matrix>(ego.data());
   } else if (frame.detector_from_lidar) transform = Eigen::Map<const Matrix>(frame.detector_from_lidar->data());
   ImGui::AlignTextToFramePadding();
-  if (prediction) {
-    ImGui::TextUnformatted(prediction->current_playback ? "Live detections" : "Saved detections");
+  if (editing_labels) {
+    ImGui::TextUnformatted("Label candidates");
+    ImGui::SetItemTooltip("3D boxes being edited in Scene. Only approved boxes go into the export.");
+  } else if (comparison && comparison->pinned) {
+    ImGui::TextUnformatted("A outlined  ·  B solid");
+    ImGui::SetItemTooltip("A is the pinned result. B is the new inference on the same frame.");
+  } else if (prediction && prediction->pinned) {
+    ImGui::TextUnformatted("Pinned detections · A");
+    ImGui::SetItemTooltip("Model output kept from this frame for comparison.");
+  } else if (prediction) {
+    ImGui::TextUnformatted(prediction->current_playback ? "Model detections" : "Saved detections");
     ImGui::SetItemTooltip("%s", prediction->current_playback ? "Fresh model output from the current sensor inputs." :
                                                            "Model output from a completed or earlier recording analysis.");
   } else {
