@@ -3406,18 +3406,51 @@ void SelectPanel(PlaybackPanel next)
   }
 }
 
+void ToggleSceneSidebar()
+{
+  state.sidebar_hidden = !state.sidebar_hidden;
+  if (state.sidebar_hidden) state.sensors.CloseSensorTools();
+}
+
+void DrawSidebarToggle(bool collapsed, float height)
+{
+  const float room = ImGui::GetContentRegionAvail().y - height - 1.f;
+  if (room > 0.f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + room);
+  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{});
+  const bool click = ImGui::Button("##ToggleSidebar", {-1.f, height});
+  ImGui::PopStyleColor();
+  const auto lo = ImGui::GetItemRectMin(), hi = ImGui::GetItemRectMax();
+  auto* draw = ImGui::GetWindowDrawList();
+  if (!collapsed) draw->AddLine(lo, {hi.x, lo.y}, ImGui::GetColorU32(ImGuiCol_Separator));
+  const auto ink = ImGui::GetColorU32(ImGui::IsItemHovered() ? ImGuiCol_Text : ImGuiCol_TextDisabled);
+  const float r = std::round(ImGui::GetFontSize() * .28f);
+  const float cy = std::floor((lo.y + hi.y) * .5f);
+  const float dx = (collapsed ? 1.f : -1.f) * r * .5f;
+  for (float offset : {-0.7f, 0.7f}) {
+    const float cx = std::floor((lo.x + hi.x) * .5f + offset * r);
+    const ImVec2 points[] = {{cx - dx, cy - r}, {cx + dx, cy}, {cx - dx, cy + r}};
+    draw->AddPolyline(points, 3, ink, ImDrawFlags_None, 1.5f);
+  }
+  ImGui::SetItemTooltip("%s sidebar  (Ctrl+B)", collapsed ? "Show" : "Hide");
+  if (click) ToggleSceneSidebar();
+}
+
 void DrawSceneRail()
 {
+  if (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
+      ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal)) ToggleSceneSidebar();
+  const bool collapsed = state.sidebar_hidden;
   const auto selected = state.panels.Current();
   const float font = ImGui::GetFontSize();
   const auto area = ImGui::GetContentRegionAvail();
   const bool compact = area.x < 59.f * font || area.y < 30.f * font;
-  const float width = std::ceil(compact ? 2.6f * font : ImGui::CalcTextSize("Analysis").x + 1.1f * font);
-  const float height = std::floor(std::min((compact ? 2.45f : 3.35f) * font, std::max(1.8f * font, (area.y - 32.f) / 6.f)));
+  const float width = std::ceil(collapsed ? 1.25f * font : compact ? 2.6f * font : ImGui::CalcTextSize("Analysis").x + 1.1f * font);
+  const float toggle_height = std::ceil(1.9f * font);
+  const float height = std::floor(std::min((compact ? 2.45f : 3.35f) * font, std::max(1.8f * font, (area.y - toggle_height - 22.f) / 5.f)));
   ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, {0.f, 0.f});
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {0.f, 2.f});
   const bool visible = ImGui::BeginChild("##SceneRail", {width, 0.f}, ImGuiChildFlags_None, ImGuiWindowFlags_NoScrollbar);
-  if (visible) {
+  if (visible && !collapsed) {
     const auto tab = [&](PlaybackPanel panel, const char* name, const char* help) {
       const bool active = selected == panel;
       const float w = ImGui::GetContentRegionAvail().x;
@@ -3454,14 +3487,15 @@ void DrawSceneRail()
       tab(target, "Analysis", "Choose models, compare runs and correct labels");
     }
     if (state.scene->paired_frames) {
-      const float bottom = ImGui::GetContentRegionAvail().y - height - 2.f;
+      const float bottom = ImGui::GetContentRegionAvail().y - height - toggle_height - 4.f;
       if (bottom > 0.f) ImGui::SetCursorPosY(ImGui::GetCursorPosY() + bottom);
       tab(PlaybackPanel::ViewOptions, "View", "Sensor details");
     }
   }
+  if (visible) DrawSidebarToggle(collapsed, toggle_height);
   ImGui::EndChild();
   ImGui::PopStyleVar(2);
-  ImGui::SameLine(0.f, .4f * font);
+  ImGui::SameLine(0.f, (collapsed ? .15f : .4f) * font);
 }
 
 void DrawSceneInspector(const fs::path& datasets, PlaybackPanel panel, ImVec2 size)
@@ -3597,7 +3631,7 @@ void DrawFrameComparison()
 
 void DrawSceneWorkspace(const fs::path& datasets)
 {
-  if (!state.sidebar_hidden) DrawSceneRail();
+  DrawSceneRail();
   const bool visible = ImGui::BeginChild("##SceneContent", {0.f, 0.f});
   SceneChild end;
   if (!visible) return;
@@ -4792,27 +4826,6 @@ void DrawDrivingHeader(float right)
   const float font = ImGui::GetFontSize();
   const float gap = font * .5f;
   ImGui::PushStyleVar(ImGuiStyleVar_ItemSpacing, {gap, font * .375f});
-  const bool enabled = state.tab == Tab::Scene && !ActiveSceneToolLabel() && state.scene;
-  ImGui::BeginDisabled(!enabled);
-  const float height = ImGui::GetFrameHeight();
-  ImGui::PushStyleColor(ImGuiCol_Button, ImVec4{});
-  const bool toggle = ImGui::Button("##Sidebar", {height, height});
-  ImGui::PopStyleColor();
-  const auto icon = ImGui::GetItemRectMin();
-  const auto ink = ImGui::GetColorU32(state.sidebar_hidden ? ImGuiCol_TextDisabled : ImGuiCol_CheckMark);
-  auto* draw = ImGui::GetWindowDrawList();
-  draw->AddRect({icon.x + height * .1f, icon.y + height * .18f}, {icon.x + height * .9f, icon.y + height * .82f},
-                ink, 2.f, 0, 1.5f);
-  draw->AddLine({icon.x + height * .36f, icon.y + height * .18f},
-                {icon.x + height * .36f, icon.y + height * .82f}, ink, 1.5f);
-  ImGui::SetItemTooltip("%s sidebar  (Ctrl+B)", state.sidebar_hidden ? "Show" : "Hide");
-  ImGui::EndDisabled();
-  if (enabled && (toggle || (!ImGui::GetIO().WantTextInput && !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
-                             ImGui::Shortcut(ImGuiMod_Ctrl | ImGuiKey_B, ImGuiInputFlags_RouteGlobal)))) {
-    state.sidebar_hidden = !state.sidebar_hidden;
-    if (state.sidebar_hidden) state.sensors.CloseSensorTools();
-  }
-  ImGui::SameLine();
   const bool paired = state.tab == Tab::Scene && state.scene && state.scene->paired_frames;
   if (right - ImGui::GetCursorPosX() >= font * (paired ? 56.f : 33.f)) {
     ImGui::AlignTextToFramePadding();
