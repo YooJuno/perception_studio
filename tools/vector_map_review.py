@@ -38,7 +38,7 @@ def original_scorer(cache):
         import shapely
         from shapely.strtree import STRtree
     except ImportError as error:
-        raise RuntimeError("Install Shapely in the Perception Studio Python environment for vector map evaluation.") from error
+        raise RuntimeError("Install Shapely in the Möbius Python environment for vector map evaluation.") from error
     cache.mkdir(parents=True, exist_ok=True)
     source = cache / ("maptr_chamfer_" + MAP_REVISION + ".py")
     with install_lock(cache / ".maptr-chamfer.lock"):

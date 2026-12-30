@@ -273,7 +273,7 @@ def main():
                 select_recording(args.recording, args.subset, scenes)
             print(json.dumps(result, indent=2))
     except (OSError, ValueError, KeyError, TypeError) as error:
-        parser.exit(1, f"Perception Studio: {error}\n")
+        parser.exit(1, f"Möbius: {error}\n")
 
 
 if __name__ == "__main__":

@@ -244,7 +244,7 @@ def main():
         print(json.dumps(prepare(args.window, args.cache.resolve(), args.output.resolve(),
                                  args.max_frames, continuous=args.continuous, detector_height=args.detector_height)))
     except (OSError, ValueError, KeyError) as error:
-        parser.exit(1, f"Perception Studio: {error}\n")
+        parser.exit(1, f"Möbius: {error}\n")
 
 
 if __name__ == "__main__":

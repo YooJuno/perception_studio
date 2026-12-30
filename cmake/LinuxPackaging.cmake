@@ -40,7 +40,7 @@ install(FILES
   DESTINATION "${package_root}/tools")
 
 file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/perception-release.json"
-  CONTENT "{\"name\": \"Mobius\", \"version\": \"${PROJECT_VERSION}\"}\n")
+  CONTENT "{\"name\": \"Möbius\", \"version\": \"${PROJECT_VERSION}\"}\n")
 install(FILES "${CMAKE_CURRENT_BINARY_DIR}/perception-release.json"
   DESTINATION "${package_root}" RENAME release.json)
 install(FILES "${PERCEPTION_ROOT}/cmake/linux/perception-studio.desktop" DESTINATION share/applications)

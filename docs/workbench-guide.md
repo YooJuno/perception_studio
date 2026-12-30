@@ -1,4 +1,4 @@
-# Mobius 사용 안내
+# Möbius 사용 안내
 
 공개 데이터셋으로 카메라·LiDAR 인식, 매핑, 산업용 3D 비전을 연구하는 도구. 현재 범위는 저장된 데이터셋의 재생·분석·학습 입력 준비이며, 실제 로봇 연결이나 실기 검증을 요구하지 않는다.
 
@@ -9,7 +9,7 @@
 - **3D Machine Vision**의 Hand–eye 보정, RGB-D 객체 점군 추출, CAD 기반 6D 자세와 로봇 기준 좌표
 - **멀티센서 라벨 파이프라인**의 동기화 녹화 준비, LiDAR teacher 추론, 각 카메라 영상의 라벨 후보 생성
 
-**Datasets**에서 녹화를 관리하고 **Scene**에서 영상·점군 재생, 인지 분석과 매핑을 수행한다. 다른 도구에서는 상단의 **Mobius**를 눌러 돌아온다. **Scene → Analysis → Failures**에서 열린 녹화의 실패 사례를 검수한다. 개별 센서 뷰어는 **Tools → Recordings & sensors**에서 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Datasets → Import…**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
+**Datasets**에서 녹화를 관리하고 **Scene**에서 영상·점군 재생, 인지 분석과 매핑을 수행한다. 다른 도구에서는 상단의 **Möbius**를 눌러 돌아온다. **Scene → Analysis → Failures**에서 열린 녹화의 실패 사례를 검수한다. 개별 센서 뷰어는 **Tools → Recordings & sensors**에서 연다. 화면을 이동해도 열어 둔 녹화, 재생 위치, 카메라 시점과 지도 작업을 이어갈 수 있다. 준비한 주행의 `frames.jsonl`은 **Datasets → Import…**에서 선택한다. 기존 설치 앱의 사용자 설정 경로를 공유한다. 카메라 소스 빌드의 캐시를 쓰려면 `VISION_STUDIO_STATE_DIR`로 기존 소스 폴더를 지정한다.
 
 ### 작업별 메뉴
 
@@ -30,9 +30,9 @@
 
 ### LiDAR Studio 기능
 
-Mobius는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑, 학습, 벤치마크를 빌드한다. 연결된 버전에는 실시간 매핑 미리보기, 매핑 카메라 조작, 방향별 파노라마 보정과 LiDAR·IMU 예제 추가분이 포함되어 있다. [LiDAR Studio 원본](https://github.com/YooJuno/lidar_studio)
+Möbius는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑, 학습, 벤치마크를 빌드한다. 연결된 버전에는 실시간 매핑 미리보기, 매핑 카메라 조작, 방향별 파노라마 보정과 LiDAR·IMU 예제 추가분이 포함되어 있다. [LiDAR Studio 원본](https://github.com/YooJuno/lidar_studio)
 
-| Mobius 화면 | 기능 |
+| Möbius 화면 | 기능 |
 | --- | --- |
 | **Scene → 왼쪽 LiDAR** | BIN·NPY·PCD·PCAP 재생, 3D·2D·파노라마, 점 검사·IMU 레벨링, 지면 분리, 클러스터링, 모델 검출과 추적, ROI 편집과 내보내기 |
 | **Tools → Maps & odometry → ROS 2 bag and alignment** | 원본 ROS 2 bag과 수동 스캔 정합을 다루는 편집기 |
@@ -149,11 +149,11 @@ Scene 상단 모델 이름이나 왼쪽 **Analysis**를 누른다. **Object dete
 |---|---|---|
 | Camera | YOLOX-s | NanoDet으로 바꿔 카메라만 비교한다. Off는 영상은 그대로 표시하고 LiDAR로만 객체를 검출한다. |
 | LiDAR | CenterPoint tiny | 원본 반사 강도가 있는 AV2·nuScenes에서는 TransFusion을 선택할 수 있다. |
-| Fusion | Standard | 카메라 검출과 LiDAR 박스를 현재 프레임에서 대응시킨다. Mobius temporal은 이전 관측과 이동 이력도 사용한다. |
+| Fusion | Standard | 카메라 검출과 LiDAR 박스를 현재 프레임에서 대응시킨다. Möbius temporal은 이전 관측과 이동 이력도 사용한다. |
 
 - **같은 프레임 비교** — **Run on this frame → Pin as A**로 첫 결과를 고정한다. 카메라·LiDAR·Fusion 중 한 항목을 바꾸고 **Run B on this frame**을 누른다. A와 B를 번갈아 보거나 **Overlay**로 겹쳐 본다. **Differences**는 한쪽에만 남은 박스를 표시한다. 같은 클래스끼리 수평 중심 거리 2 m 안에서 일대일로 짝을 짓는다. 정답을 비교하지 않으므로 차이 개수만으로 정확도 우열을 판단할 수 없다.
 - **비교 조건** — 단일 프레임 추론은 매번 추적 이력 없이 시작한다. 재생 중 멈춘 결과를 A로 고정하면 이전 관측이 포함될 수 있다. 누적 효과를 보려면 같은 시작점부터 재생한다. 다른 프레임으로 움직이거나 재생을 시작하면 고정이 풀린다.
-- **특수 설정** — YOLOX-s와 CenterPoint tiny 조합에서 보행자, 프러스텀, nuScenes 전용 방식을 선택할 수 있다. 다른 검출기로 바꾸려면 먼저 **Fusion**을 **Standard** 또는 **Mobius temporal**로 돌린다. **Offline only**는 전체 녹화 분석용이다.
+- **특수 설정** — YOLOX-s와 CenterPoint tiny 조합에서 보행자, 프러스텀, nuScenes 전용 방식을 선택할 수 있다. 다른 검출기로 바꾸려면 먼저 **Fusion**을 **Standard** 또는 **Möbius temporal**로 돌린다. **Offline only**는 전체 녹화 분석용이다.
 
 녹화를 바꿔도 선택한 모델과 **한국 도로** 설정을 유지한다. 녹화가 선택한 모델의 입력 조건을 충족하면 분석을 실행할 수 있다. 3D 차량은 결과에 들어 있는 클래스와 박스 제원을 사용해 그린다.
 
@@ -167,11 +167,11 @@ Scene 상단 모델 이름이나 왼쪽 **Analysis**를 누른다. **Object dete
 
 **Run models during playback**을 켜면 현재 LiDAR 스캔과 그 시각까지 들어온 카메라로 추론한다. 다른 프레임으로 이동하면 그 지점에서 추적을 다시 시작한다. 녹화 전체는 **Analysis → Models → Full recording → Analyze recording**에서 처리한다. **Analysis → Failures**에서 **Saved analysis**로 저장 결과를 확인한다. 평가에서 **Cold runs**를 켜면 센서 모델을 다시 실행한다.
 
-**Analysis → Models → Fusion → Mobius temporal**을 선택한 뒤 재생한다. 현재 카메라에서 검출한 보행자와 LiDAR 점을 최근 3개 스캔까지 대조한다. 자차 자세로 좌표계를 맞추고 보행자의 이동량을 보정한다. 현재 점과 과거 두 프레임 이상의 관측이 일치해야 보행자 박스를 추가한다. 최대 이력은 1.15초이며 프레임 간격이 0.65초를 넘으면 누적을 초기화한다. 객체를 선택하면 LiDAR 화면에서 현재 점과 이전 점의 수를 확인할 수 있다.
+**Analysis → Models → Fusion → Möbius temporal**을 선택한 뒤 재생한다. 현재 카메라에서 검출한 보행자와 LiDAR 점을 최근 3개 스캔까지 대조한다. 자차 자세로 좌표계를 맞추고 보행자의 이동량을 보정한다. 현재 점과 과거 두 프레임 이상의 관측이 일치해야 보행자 박스를 추가한다. 최대 이력은 1.15초이며 프레임 간격이 0.65초를 넘으면 누적을 초기화한다. 객체를 선택하면 LiDAR 화면에서 현재 점과 이전 점의 수를 확인할 수 있다.
 
 - **Track + LiDAR** — 이전 추적 위치와 불확실성으로 현재의 낮은 점수 후보를 확인한다. 다른 검출에 이미 연결된 ID를 가로채거나 이 후보만으로 새 ID를 만들 수 없다.
 - **Aligned scans** — 이동을 보정한 과거 점과 현재 카메라·LiDAR가 함께 지지하는 보행자다.
-- **Scene tools → Evaluation → Compare fusion** — CenterPoint 단독, YOLOX-s + CenterPoint, Mobius temporal fusion을 같은 녹화에서 비교한다. 각 모델을 펼치면 Center mAP와 HOTA를 볼 수 있다. **Temporal fusion regressions**에서 새 미검출·오검출·ID 변경을 누르면 해당 프레임에서 기존 퓨전과 대조한다. [평가 방식과 녹화별 결과](temporal-fusion.md)
+- **Scene tools → Evaluation → Compare fusion** — CenterPoint 단독, YOLOX-s + CenterPoint, Möbius temporal fusion을 같은 녹화에서 비교한다. 각 모델을 펼치면 Center mAP와 HOTA를 볼 수 있다. **Temporal fusion regressions**에서 새 미검출·오검출·ID 변경을 누르면 해당 프레임에서 기존 퓨전과 대조한다. [평가 방식과 녹화별 결과](temporal-fusion.md)
 
 **Analysis → Models → Fusion**에서 **Pedestrian sweeps**를 선택하면 현재 스캔에 보행자 반사점이 적은 프레임에서 이미 처리한 LiDAR 스캔을 최대 세 장까지 사용한다. 자차 자세와 보행자의 이동을 보정하고 현재 반사점과 이전 두 스캔 이상의 근거를 확인한다. 누적 스캔 보완으로 예측 박스의 표시 시간을 연장하려면 현재 반사점 3개 이상이나 카메라 근거가 필요하다. 타임라인을 건너뛰면 새 프레임부터 근거를 모은다. 해당 박스를 선택하면 Scene의 LiDAR 뷰에서 현재 반사점은 청록색, 이전 반사점은 주황색으로 보인다.
 
@@ -354,7 +354,7 @@ AV2 검출 결과에서 **Check with cameras**를 누르면 첫 번째 LiDAR 모
 
 Ubuntu에서 nuScenes Mini 전체 404프레임을 CenterPoint tiny와 YOLOX-s로 검증했다. LiDAR 점수 0.35 기준에서 융합하면 공식 주석과 대응하는 검출이 2,882 → 3,574건, 오검출은 441 → 485건으로 늘었다. LiDAR 점수만 0.15로 낮추면 4,048건이 대응했고 오검출은 1,885건이었다. 수치는 같은 클래스·수평 중심 거리 2 m 기준이다. [씬·클래스별 실제 데이터 집계](experiments/nuscenes-camera-lidar-recovery.json)
 
-앱에서 가져온 nuScenes 녹화는 **Load dataset labels**로 공식 주석을 바로 열 수 있다. 저장된 LCF3D 실행 폴더가 있으면 같은 **Open results…**에서 `provenance.json`을 선택한다. 앱이 예측·평가 파일의 해시와 녹화의 센서 메타데이터를 확인한 뒤 비교 보고서를 만들고 연다. 이 변환은 CPU에서 실행되며, 생성된 보고서는 Mobius 데이터 폴더의 `fusion-reports` 아래에 보관된다.
+앱에서 가져온 nuScenes 녹화는 **Load dataset labels**로 공식 주석을 바로 열 수 있다. 저장된 LCF3D 실행 폴더가 있으면 같은 **Open results…**에서 `provenance.json`을 선택한다. 앱이 예측·평가 파일의 해시와 녹화의 센서 메타데이터를 확인한 뒤 비교 보고서를 만들고 연다. 이 변환은 CPU에서 실행되며, 생성된 보고서는 Möbius 데이터 폴더의 `fusion-reports` 아래에 보관된다.
 
 **Open results…**는 카메라 단독, LiDAR 단독 또는 카메라·LiDAR를 사용한 표준 nuScenes 검출 JSON도 연다. 전체 검증 분할 결과에서 현재 녹화의 샘플 토큰을 찾아 가져오므로 Mini만 따로 잘라낼 필요가 없다. 모든 녹화 샘플의 결과가 필요하며, 검출이 없는 프레임은 빈 배열로 표시한다. 가져온 파일의 이름과 SHA-256은 보고서에 기록된다. [nuScenes 검출 JSON 형식](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/eval/detection/README.md#results-format)
 
@@ -405,7 +405,7 @@ python3 -m venv .venv-nuscenes-eval
 
 ### 새 PC에서 시작
 
-개발 기준은 Mobius `main`이다. [빌드 절차](#빌드)대로 저장소와 서브모듈을 함께 받아 새 PC에서 빌드한다. 기존 체크아웃에서는 `git pull --ff-only` 뒤에 `git submodule update --init --recursive`를 실행한다. LiDAR Studio 단독 개발은 [LiDAR Studio `dev`](https://github.com/YooJuno/lidar_studio/tree/dev)에서 이어간다.
+개발 기준은 Möbius `main`이다. [빌드 절차](#빌드)대로 저장소와 서브모듈을 함께 받아 새 PC에서 빌드한다. 기존 체크아웃에서는 `git pull --ff-only` 뒤에 `git submodule update --init --recursive`를 실행한다. LiDAR Studio 단독 개발은 [LiDAR Studio `dev`](https://github.com/YooJuno/lidar_studio/tree/dev)에서 이어간다.
 
 | 새 PC에서 받을 항목 | 앱 메뉴 |
 | --- | --- |
@@ -451,7 +451,7 @@ Mini-val 두 씬의 실제 788스캔·81키프레임·486개 카메라 영상으
 
 ### 모티프드라이브 공고와 프로젝트 범위
 
-| 공고 | Mobius에서 구현할 흐름 |
+| 공고 | Möbius에서 구현할 흐름 |
 | --- | --- |
 | Senior LiDAR Algorithm Engineer | 주행 로그의 센서 보정·동기화 → LiDAR·IMU·GNSS 위치 추정과 반복 주행 정합 → 정적 지도, 객체·도로 구조 자동 라벨 → 카메라 투영 및 변경분 재처리. [공고](https://www.wanted.co.kr/wd/401190) |
 | Perception Engineer | 멀티카메라 3D 검출의 BEV·Perspective View 비교, 시간 정보와 장면 표현 실험, 벡터 지도·3D Occupancy 예측. LiDAR 검수 라벨을 카메라 모델 학습에 연결. [공고](https://www.wanted.co.kr/wd/401193) |

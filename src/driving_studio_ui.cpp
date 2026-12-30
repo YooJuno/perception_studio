@@ -1527,7 +1527,7 @@ struct FusionOption {
 
 constexpr FusionOption fusion_options[]{
   {FusionMethod::Standard, "Standard", "Match 2D and 3D boxes in the current frame."},
-  {FusionMethod::Temporal, "Mobius temporal", "Use earlier scans and track motion to recover weak detections."},
+  {FusionMethod::Temporal, "Möbius temporal", "Use earlier scans and track motion to recover weak detections."},
   {FusionMethod::PedestrianSweeps, "Pedestrian sweeps", "Check pedestrian detections against recent LiDAR returns."},
   {FusionMethod::PedestrianMasks, "RF-DETR masks", "Use RF-DETR masks to recover pedestrians missed in 3D."},
   {FusionMethod::Frustum, "Box frustum", "Keep LiDAR points that project inside a 2D box."},
@@ -1584,7 +1584,7 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
       next = model;
     if (active) ImGui::SetItemDefaultFocus();
     if (ImGui::IsItemHovered(ImGuiHoveredFlags_AllowWhenDisabled)) {
-      if (!model) ImGui::SetTooltip("Switch Fusion to Standard or Mobius temporal first.");
+      if (!model) ImGui::SetTooltip("Switch Fusion to Standard or Möbius temporal first.");
       else if (!supported) ImGui::SetTooltip("TransFusion needs original LiDAR reflectivity from AV2 or nuScenes.");
       else if (help) ImGui::SetTooltip("%s", help);
     }
@@ -1765,7 +1765,7 @@ void DrawAnalysisPanel(const fs::path& datasets)
   const bool camera = PipelineFor(state.model).camera != CameraDetector::Off;
   if (!SupportsDrivingModel(scene, state.model))
     ImGui::TextWrapped("%s", UsesTransFusion(state.model) ? "TransFusion needs AV2 or nuScenes reflectivity. Choose CenterPoint tiny." :
-                       "Choose Standard or Mobius temporal for this recording.");
+                       "Choose Standard or Möbius temporal for this recording.");
   else if (!available)
     ImGui::TextWrapped("Detection requires synchronized, calibrated sensors.");
   else if (offline)
@@ -4418,7 +4418,7 @@ void DrawEvaluation(const fs::path& datasets)
       "Choose a recording with official 3D labels and synchronized sensor calibration.");
   SameLineIfFits("Compare fusion");
   if (ImGui::Button("Compare fusion")) StartModelComparison(datasets, ComparisonScope::Temporal);
-  ImGui::SetItemTooltip("CenterPoint alone, YOLOX-s + CenterPoint and Mobius temporal fusion on the same recording.");
+  ImGui::SetItemTooltip("CenterPoint alone, YOLOX-s + CenterPoint and Möbius temporal fusion on the same recording.");
   SameLineIfFits("Compare frustums");
   if (ImGui::Button("Compare frustums")) StartModelComparison(datasets, ComparisonScope::Frustum);
   ImGui::SetItemTooltip("Compare the box and object mask frustums on the selected scene.");

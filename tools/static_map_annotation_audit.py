@@ -361,7 +361,7 @@ def main():
     parser.add_argument("dataset", type=Path, help="Official nuScenes root with raw scans and metadata")
     parser.add_argument("filtered", type=Path, help="Folder produced by static_scene.py")
     parser.add_argument("--output", type=Path, required=True)
-    parser.add_argument("--alignment-runner", type=Path, help="Score vehicle ICP with the Perception Studio executable")
+    parser.add_argument("--alignment-runner", type=Path, help="Score vehicle ICP with the Möbius executable")
     parser.add_argument("--version", choices=VERSIONS, help="Defaults to the prepared import release or the only installed release")
     args = parser.parse_args()
     def cancelled(signum, _):

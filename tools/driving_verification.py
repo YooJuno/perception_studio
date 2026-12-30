@@ -1,4 +1,4 @@
-"""Causal checks for ambiguous pedestrian measurements in Mobius temporal fusion."""
+"""Causal checks for ambiguous pedestrian measurements in Möbius temporal fusion."""
 
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass, field

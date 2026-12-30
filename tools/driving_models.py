@@ -21,7 +21,7 @@ PIPELINES = {
     "adaptive_vehicle_mini": Pipeline("Vehicle re-ID (Mini)"),
     "none": Pipeline("CenterPoint only", camera="none"),
     "yolox_s": Pipeline("YOLOX-s + CenterPoint"),
-    "mobius_temporal": Pipeline("Mobius temporal fusion", temporal=True),
+    "mobius_temporal": Pipeline("Möbius temporal fusion", temporal=True),
     "temporal_yolox_s": Pipeline("Fused + pedestrian sweeps"),
     "rfdetr_causal": Pipeline("Fusion + RF-DETR pedestrian masks"),
     "nanodet": Pipeline("NanoDet + CenterPoint", camera="nanodet"),

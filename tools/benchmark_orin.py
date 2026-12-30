@@ -1,4 +1,4 @@
-"""Measure fresh Mobius Scene inference on the same sensor frames, without the GUI."""
+"""Measure fresh Möbius Scene inference on the same sensor frames, without the GUI."""
 
 import argparse
 from collections import Counter

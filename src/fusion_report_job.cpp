@@ -359,13 +359,13 @@ void FusionReportJob::StartSurroundOverlap(const fs::path& home, const fs::path&
 
 void FusionReportJob::StartSurroundTracking(const fs::path& home)
 {
-  if (home.empty()) throw std::runtime_error("Perception Studio data directory unavailable.");
+  if (home.empty()) throw std::runtime_error("Data directory unavailable.");
   StartReport(home, home / "surround-tracking" / "runs", {}, "surround_tracking.py");
 }
 
 void FusionReportJob::StartSurroundDetectionTracking(const fs::path& home, const fs::path& report)
 {
-  if (home.empty()) throw std::runtime_error("Perception Studio data directory unavailable.");
+  if (home.empty()) throw std::runtime_error("Data directory unavailable.");
   StartReport(report.parent_path() / "frames.jsonl", home / "surround-detection-tracking" / "runs",
               {"--report", report.u8string(), "--dataset-root", (home / "datasets/nuscenes-mini/raw").u8string(),
                "--runtime-root", (home / "tracking-evaluations").u8string()},
@@ -433,7 +433,7 @@ void FusionReportJob::StartOccupancyForecast(const fs::path& manifest, const fs:
 
 void FusionReportJob::StartDriveMa(const fs::path& cache, const fs::path& predictions, int repeat)
 {
-  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  if (cache.empty()) throw std::runtime_error("Data directory unavailable.");
   std::vector<std::string> options;
   if (!predictions.empty()) options = {"--predictions", predictions.u8string(), "--repeat", std::to_string(repeat)};
   StartReport(cache, cache / "runs", options, "drivema_review.py");
@@ -455,7 +455,7 @@ void FusionReportJob::StartLoWorld(const fs::path& manifest, const fs::path& rep
 
 void FusionReportJob::RunDriveMa(const fs::path& cache, const fs::path& images, const fs::path& checkpoint, int captures)
 {
-  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  if (cache.empty()) throw std::runtime_error("Data directory unavailable.");
   std::vector<std::string> options{"--images", images.u8string(), "--limit", std::to_string(captures)};
   if (!checkpoint.empty()) options.insert(options.end(), {"--checkpoint", checkpoint.u8string()});
   StartReport(cache, cache / "runs", options, "drivema_inference.py");
@@ -463,7 +463,7 @@ void FusionReportJob::RunDriveMa(const fs::path& cache, const fs::path& images, 
 
 void FusionReportJob::StartGraspReview(const fs::path& cache, const fs::path& dataset, int instance)
 {
-  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  if (cache.empty()) throw std::runtime_error("Data directory unavailable.");
   std::vector<std::string> options;
   if (!dataset.empty()) {
     options = {"--dataset", dataset.u8string()};
@@ -476,7 +476,7 @@ void FusionReportJob::StartGraspReview(const fs::path& cache, const fs::path& da
 void FusionReportJob::StartGraspReach(const fs::path& cache, const fs::path& report,
                                       const std::array<float, 5>& fixture, const std::vector<std::array<float, 6>>& equipment)
 {
-  if (cache.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  if (cache.empty()) throw std::runtime_error("Data directory unavailable.");
   std::vector<std::string> options{"--input", report.u8string(), "--fixture"};
   for (float v : fixture) options.push_back(std::to_string(v));
   for (const auto& box : equipment) {
@@ -493,7 +493,7 @@ void FusionReportJob::StartReport(const fs::path& manifest, const fs::path& repo
   const auto script = perception::ToolsDirectory() / script_name;
   if (!fs::is_regular_file(script)) throw std::runtime_error("The report helper is missing from this build.");
   const auto python = perception::PythonExecutable();
-  if (reports_root.empty()) throw std::runtime_error("The Perception Studio data directory is unavailable.");
+  if (reports_root.empty()) throw std::runtime_error("Data directory unavailable.");
   fs::create_directories(reports_root);
   const auto stamp = std::chrono::steady_clock::now().time_since_epoch().count();
   const auto job = reports_root / (std::to_string(stamp) + "-" + std::to_string(lidar_viewer::ProcessId()));

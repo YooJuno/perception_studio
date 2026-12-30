@@ -573,7 +573,7 @@ def main():
             report = {"frames": write_recording(args.output, frames)}
         print(json.dumps(report))
     except (OSError, ValueError, IndexError, KeyError, RuntimeError) as error:
-        parser.exit(1, f"Perception Studio: {error}\n")
+        parser.exit(1, f"Möbius: {error}\n")
 
 
 if __name__ == "__main__":

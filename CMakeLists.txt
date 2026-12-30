@@ -89,7 +89,7 @@ target_link_libraries(perception_studio PRIVATE perception_review_core perceptio
   lidar_viewer_file_dialog lidar_viewer_mapping Eigen3::Eigen glfw nlohmann_json::nlohmann_json
   lidar_viewer_export pcl_features pcl_registration pcl_filters ${OpenCV_LIBS} assimp::assimp OpenSSL::Crypto)
 set_target_properties(perception_studio PROPERTIES
-  MACOSX_BUNDLE_BUNDLE_NAME "Mobius"
+  MACOSX_BUNDLE_BUNDLE_NAME "Möbius"
   MACOSX_BUNDLE_GUI_IDENTIFIER "com.yoojuno.perception-studio"
   MACOSX_BUNDLE_SHORT_VERSION_STRING "${PROJECT_VERSION}"
   MACOSX_BUNDLE_BUNDLE_VERSION "${PROJECT_VERSION}")

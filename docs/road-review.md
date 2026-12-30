@@ -12,7 +12,7 @@
 
 ### Intel GPU 가속
 
-**Analysis**에서 카메라는 **YOLOX-s**, LiDAR는 **CenterPoint tiny** 또는 **TransFusion**을 선택한다. **Standard**와 **Mobius temporal** 모두 **Run models during playback**을 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **Inference details**에서 현재 프레임에 사용한 GPU 모델 목록과 LiDAR 실행 장치를 각각 확인할 수 있다.
+**Analysis**에서 카메라는 **YOLOX-s**, LiDAR는 **CenterPoint tiny** 또는 **TransFusion**을 선택한다. **Standard**와 **Möbius temporal** 모두 **Run models during playback**을 켜면 사용 가능한 Intel GPU를 자동으로 찾는다. **Inference details**에서 현재 프레임에 사용한 GPU 모델 목록과 LiDAR 실행 장치를 각각 확인할 수 있다.
 
 - **GPU** — YOLOX-s, 라바콘, YOLOP, 선택한 경우 ACCESS Lab을 OpenVINO FP32로 실행한다. 전방 카메라 영상은 한 번만 디코딩한다.
 - **CPU** — 표지판과 신호등은 기존 검출기와 OCR을 유지한다. 재생 중 TransFusion의 CPU 추론에 최대 세 스레드를 자동 배정한다. CenterPoint는 카메라를 GPU로 처리할 때 최대 세 스레드를 쓴다.

@@ -412,7 +412,7 @@ def main():
                 raise ValueError("Prediction file is empty")
             print(json.dumps(trajectory_metrics(records(args.targets), rows, args.model), allow_nan=False))
     except (OSError, ValueError, IndexError, KeyError, RuntimeError) as error:
-        parser.exit(1, f"Perception Studio: {error}\n")
+        parser.exit(1, f"Möbius: {error}\n")
 
 
 if __name__ == "__main__":

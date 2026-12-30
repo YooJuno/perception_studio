@@ -51,7 +51,7 @@ inline constexpr DrivingModelInfo catalog[]{
   {M::YoloX, {C::YoloX, L::CenterPoint, F::Standard},
    "yolox_s", "YOLOX-s + CenterPoint"},
   {M::MobiusTemporal, {C::YoloX, L::CenterPoint, F::Temporal},
-   "mobius_temporal", "Mobius temporal fusion"},
+   "mobius_temporal", "Möbius temporal fusion"},
   {M::NanoDet, {C::NanoDet, L::CenterPoint, F::Standard},
    "nanodet", "NanoDet + CenterPoint"},
   {M::PedestrianSweeps, {C::YoloX, L::CenterPoint, F::PedestrianSweeps},

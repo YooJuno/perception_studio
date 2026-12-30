@@ -319,7 +319,7 @@ def main():
     parser.add_argument("--approved-only", action="store_true", help="Remove points only for approved detections")
     parser.add_argument("--object-voxel", type=float, help="Also accumulate reviewed objects at this voxel size in metres")
     parser.add_argument("--object-inset", type=float, default=.05, help="Trim box boundaries before cropping object returns")
-    parser.add_argument("--object-ground-runner", type=Path, help="Use LineFit from this Perception Studio executable for object crops")
+    parser.add_argument("--object-ground-runner", type=Path, help="Use LineFit from this Möbius executable for object crops")
     parser.add_argument("--nuscenes-sweep-motion", type=Path, help="Use confirmed measured sweeps from this full-rate nuScenes detector result for motion")
     args = parser.parse_args()
 

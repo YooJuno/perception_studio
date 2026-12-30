@@ -2,5 +2,5 @@
 
 namespace perception {
 // Keep storage locations and the executable stable across display-name changes.
-inline constexpr char ProductName[] = "Mobius";
+inline constexpr char ProductName[] = "Möbius";
 }

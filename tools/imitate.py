@@ -210,7 +210,7 @@ def main():
             report = predict(args.recording, targets, args.checkpoint, args.output)
         print(json.dumps(report))
     except (OSError, ValueError, KeyError, np.linalg.LinAlgError) as error:
-        parser.exit(1, f"Perception Studio: {error}\n")
+        parser.exit(1, f"Möbius: {error}\n")
 
 
 if __name__ == "__main__":

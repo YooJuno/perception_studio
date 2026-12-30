@@ -1318,7 +1318,7 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
       return;
     try {
       if (home.empty())
-        throw std::runtime_error("Select a Perception Studio data directory.");
+        throw std::runtime_error("Choose the Möbius data directory.");
       panel.Latest(home);
       if (!panel.error.empty())
         ImGui::TextWrapped("%s", panel.error.c_str());

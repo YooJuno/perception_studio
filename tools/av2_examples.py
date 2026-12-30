@@ -1,4 +1,4 @@
-"""Public AV2 Sensor validation recordings offered by Perception Studio."""
+"""Public AV2 Sensor validation recordings offered by Möbius."""
 
 import json
 from pathlib import Path

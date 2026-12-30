@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
-Name=Mobius
+Name=Möbius
 Exec=perception_studio --driving-perception
 Terminal=false
 Categories=Science;

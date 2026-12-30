@@ -151,7 +151,7 @@ def read_nuscenes_submission(path, sample_tokens):
     try:
         import ijson
     except ImportError as error:
-        raise ValueError("Install ijson in the Perception Studio Python environment to open nuScenes predictions") from error
+        raise ValueError("Install ijson in the Möbius Python environment to open nuScenes predictions") from error
 
     results = {}
     sections = set()

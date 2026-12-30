@@ -1,6 +1,6 @@
-# Mobius temporal fusion
+# Möbius temporal fusion
 
-**Scene → Analysis → Models → Fusion → Mobius temporal**에서 실행한다. 기존 YOLOX-s + CenterPoint는 비교 기준으로 남겨 뒀다. 재생 시 현재 LiDAR 시각 이후의 카메라 노출은 제외한다. 도중에 다른 프레임으로 이동하면 그 지점부터 이력을 쌓는다.
+**Scene → Analysis → Models → Fusion → Möbius temporal**에서 실행한다. 기존 YOLOX-s + CenterPoint는 비교 기준으로 남겨 뒀다. 재생 시 현재 LiDAR 시각 이후의 카메라 노출은 제외한다. 도중에 다른 프레임으로 이동하면 그 지점부터 이력을 쌓는다.
 
 ## 동작
 
@@ -28,7 +28,7 @@ nuScenes Mini 한 장면과 Argoverse 2 두 장면의 전체 352프레임, 카�
 |---|---:|---:|---:|---:|---:|---:|
 | CenterPoint | 3,068 | 2,493 | 82 | 67.665% | 63.539% | 55.240% |
 | YOLOX-s + CenterPoint | 2,924 | 2,542 | 83 | 68.160% | 63.862% | 55.804% |
-| Mobius temporal fusion | 2,854 | 2,530 | 79 | 68.865% | 64.302% | 56.179% |
+| Möbius temporal fusion | 2,854 | 2,530 | 79 | 68.865% | 64.302% | 56.179% |
 
 아래는 기존 퓨전 대비 변화량이다. 음수는 오류 감소를 뜻한다.
 
