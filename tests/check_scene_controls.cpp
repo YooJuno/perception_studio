@@ -114,8 +114,31 @@ int main()
   // an alternative and should leave that shared match to the second.
   const auto crowded = CompareFrameBoxes({{"pedestrian", 0, 0}, {"pedestrian", 1.8, 0}},
                                          {{"pedestrian", .1, 0}, {"pedestrian", -2., 0}});
-  if (!crowded.only_a.empty() || !crowded.only_b.empty())
+  if (!crowded.only_a.empty() || !crowded.only_b.empty() ||
+      crowded.Partner(true, 0) != 1u || crowded.Partner(false, 0) != 1u ||
+      crowded.Partner(true, 1) != 0u || crowded.Partner(false, 1) != 0u)
     throw std::runtime_error("Greedy assignment left a matchable pedestrian unpaired.");
+  // The first acceptable box is not necessarily the closest. Swapping the
+  // runs must identify the same unmatched track, including in crowded groups.
+  const std::vector<FrameBoxCenter> people{{"pedestrian", 1.5, 0., "22"}, {"pedestrian", .1, 0., "20"}};
+  const std::vector<FrameBoxCenter> one_person{{"pedestrian", 0., 0., "22"}};
+  const auto ab = CompareFrameBoxes(people, one_person);
+  const auto ba = CompareFrameBoxes(one_person, people);
+  if (ab.only_a != std::vector<std::size_t>{0} || ab.only_a != ba.only_b ||
+      ab.Partner(false, 0) != 1u || ba.Partner(true, 0) != 1u)
+    throw std::runtime_error("Swapping models changed the closest assignment.");
+
+  const auto cost = CompareFrameBoxes({{"car", 0., 0.}, {"car", .1, 0.}},
+                                      {{"car", 0., 0.}, {"car", 1.9, 0.}});
+  if (cost.Partner(true, 0) != 0u || cost.Partner(true, 1) != 1u)
+    throw std::runtime_error("Minimize total distance among maximum-cardinality assignments.");
+  const std::vector<FrameBoxCenter> ties_a{{"car", 0., 1.}, {"car", 0., -1.}, {"truck", 2., 0.}};
+  const std::vector<FrameBoxCenter> ties_b{{"car", 0., 0.}, {"truck", 1., 0.}, {"truck", 3., 0.}};
+  const auto ties = CompareFrameBoxes(ties_a, ties_b);
+  const auto swapped = CompareFrameBoxes(ties_b, ties_a);
+  if (ties.only_a != swapped.only_b || ties.only_b != swapped.only_a)
+    throw std::runtime_error("Resolve exact ties consistently when swapping models.");
+
   const auto changed = CompareFrameBoxes({{"truck", 0, 0}, {"car", 8, 1}, {"car", 8, 1}},
                                          {{"car", 0, 0}, {"car", 8, 1}, {"car", 8, 3.01}});
   if (changed.only_a != std::vector<std::size_t>{0, 2} || changed.only_b != std::vector<std::size_t>{0, 2})
@@ -123,6 +146,24 @@ int main()
   if (CompareFrameBoxes({}, {{"car", 0, 0}}).only_b.size() != 1 ||
       CompareFrameBoxes({{"car", 0, 0}}, {}).only_a.size() != 1)
     throw std::runtime_error("An empty inference should still be comparable.");
+
+  // A tracker can predict a box exactly where the other run measured one.
+  // Removing predictions after matching would hide the missed observation.
+  const std::vector<FrameBoxCenter> coasting{{"car", 7., 0., "6", false}};
+  const std::vector<FrameBoxCenter> observed{{"car", 7., 0., "15"}};
+  const auto tracked = CompareFrameBoxes(coasting, observed);
+  const auto observed_b = CompareFrameBoxes(coasting, observed, true);
+  const auto observed_a = CompareFrameBoxes(observed, coasting, true);
+  if (tracked.Partner(true, 0) != 0u || tracked.Partner(false, 0) != 0u ||
+      observed_b.Partner(true, 0) || observed_b.Partner(false, 0) ||
+      observed_a.Partner(true, 0) || observed_a.Partner(false, 0) ||
+      !tracked.only_a.empty() || !tracked.only_b.empty() || !observed_b.only_a.empty() ||
+      observed_b.only_b != std::vector<std::size_t>{0} || !observed_a.only_b.empty() ||
+      observed_a.only_a != std::vector<std::size_t>{0})
+    throw std::runtime_error("Predicted boxes must not consume observed matches, in either direction.");
+  const auto competition = CompareFrameBoxes({{"car", 7., 0., "6", false}, {"car", 8., 0., "7"}}, observed, true);
+  if (!competition.only_a.empty() || !competition.only_b.empty())
+    throw std::runtime_error("An observed box must be free to match after excluding predictions.");
 
   const DifferenceInterval measured{2, 4, true, "car", "3", 1.0};
   const DifferenceInterval untimed{2, 7, false, "car", "3"};
@@ -173,6 +214,26 @@ int main()
       single[2].only_a || !single[2].track.empty() || single[3].last != 28 ||
       single.back().first != 29 || !intervals.Take().empty())
     throw std::runtime_error("Do not join unrelated tracks, anonymous boxes or separate comparisons.");
+
+  DifferenceIntervals direct;
+  for (std::size_t i = 0; i < 3; ++i) {
+    const std::vector<FrameBoxCenter> boxes{{"car", 5., 6., "12", i != 1}};
+    direct.Add(i, boxes, {}, CompareFrameBoxes(boxes, {}, true));
+  }
+  const auto broken = direct.Take();
+  if (broken.size() != 2 || broken[0].last != 0 || broken[1].first != 2)
+    throw std::runtime_error("A predicted gap must split observed-only intervals.");
+
+  intervals.Add(7, {}, {{"car", 12., 5., "x"}});
+  intervals.Add(8, {}, {{"car", 9., 7., "x"}, {"car", -6., 8., "x"}});
+  intervals.Add(9, {}, {{"car", 10., 0., "x"}});
+  intervals.Add(10, {}, {{"car", 12., 0., "x"}});
+  intervals.Add(12, {}, {{"car", 14., 0., "x"}});
+  const auto range = intervals.Take();
+  if (range.size() != 2 || range[0].first != 7 || range[0].last != 10 ||
+      range[0].closest != 8 || range[0].closest_m != 10. || !range[0].Within(10.) ||
+      range[0].Within(9.9) || range[1].closest != 12 || range[1].Within(10.) || !range[1].Within(0.))
+    throw std::runtime_error("Keep whole intervals; use the earliest closest XY center, including ties and duplicates.");
 
   ScenePanels tools;
   tools.Open(PlaybackPanel::LiDAR);

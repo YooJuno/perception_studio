@@ -483,8 +483,8 @@ const char* Evidence(const Actor& actor)
 {
   if (!actor.prediction) return "Dataset label";
   const auto& object = *actor.prediction;
-  if (object.coasting) return "Track prediction";
   if (object.interpolated) return "Interpolated track";
+  if (object.coasting) return "Track prediction";
   if (object.backfilled) return "Backfilled detection";
   return object.evidence.empty() ? "LiDAR" : "Camera + LiDAR";
 }

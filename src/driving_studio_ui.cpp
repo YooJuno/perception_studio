@@ -1568,7 +1568,7 @@ const DifferenceInterval* SelectedDifference()
   if (!diff.selected || !diff.results || !state.comparison_model || state.live_active ||
       !state.panels.AllowReviewLayers(state.playing) || state.check_tab != CheckTab::Compare ||
       state.selected_incident || state.sweep_baseline) return nullptr;
-  return &diff.results->intervals.at(*diff.selected);
+  return &diff.Intervals().at(*diff.selected);
 }
 
 void FocusDifference(const DifferenceInterval& item, bool reset_view)
@@ -3268,21 +3268,23 @@ void StartDifferenceScan(const fs::path& datasets, bool runs_finished = false)
   diff.Start(*state.scene, state.replay.Directory(), state.comparison_replay.Directory());
 }
 
-enum class DifferenceAction { Start, End, Loop };
+enum class DifferenceAction { Start, End, Closest, Loop };
 
 void InspectDifference(std::size_t number, DifferenceAction action = DifferenceAction::Start)
 {
   auto& diff = state.run_diff;
-  const auto& item = diff.results->intervals.at(number);
+  const auto& item = diff.Intervals().at(number);
   // Pick the camera on the detection, even if the clip starts before it appears.
-  const auto position = action == DifferenceAction::End ? item.last : item.first;
+  const auto position = action == DifferenceAction::End ? item.last :
+                        action == DifferenceAction::Closest ? item.closest : item.first;
   const auto clip = action == DifferenceAction::Loop ? item.Clip(state.scene->frames.size(), diff.context) : std::nullopt;
   const auto& frame = FrameAt(position);
   const auto index = state.scene->frames.at(position);
   const auto result = ReadDrivingFrameResult(item.only_a ? diff.first : diff.second, frame, index, false);
   if (!result) throw std::runtime_error("The selected frame is no longer available.");
   const auto target = std::find_if(result->objects.begin(), result->objects.end(), [&](const auto& object) {
-    return object.box.id == item.track && object.box.label == item.label;
+    return object.box.id == item.track && object.box.label == item.label &&
+           (!diff.observed_only || ObservedBox(object));
   });
   const auto* camera = target == result->objects.end() ? nullptr :
                        ProjectedCamera(frame, target->box, state.sensors.Channel());
@@ -3297,24 +3299,73 @@ void InspectDifference(std::size_t number, DifferenceAction action = DifferenceA
   diff.reveal = true;
 }
 
+void DrawDifferenceEvidence(const DifferenceInterval& item)
+{
+  if (state.cursor < item.first || state.cursor > item.last) {
+    ImGui::TextDisabled("%s interval", state.cursor < item.first ? "Before" : "After");
+    return;
+  }
+  const auto& a = state.result;
+  const auto& b = state.comparison_result;
+  if (!a || !b || item.track.empty()) {
+    ImGui::TextDisabled("%s only", item.only_a ? "A" : "B");
+    return;
+  }
+  const auto& objects = (item.only_a ? a : b)->objects;
+  const auto hit = std::find_if(objects.begin(), objects.end(), [&](const DrivingObject& o) {
+    return o.box.id == item.track && o.box.label == item.label;
+  });
+  if (hit == objects.end()) { ImGui::TextDisabled("Track unavailable"); return; }
+  const auto* partner = state.run_diff.Partner(state.cursor, *a, *b, item.only_a, hit - objects.begin());
+  const auto source = [](const DrivingObject* box) {
+    if (!box) return "unmatched";
+    if (box->interpolated) return "interpolated";
+    if (box->coasting) return "predicted";
+    if (box->backfilled) return "backfilled";
+    return "observed";
+  };
+  const auto* other = partner && ObservedBox(*partner) ? "reassigned" : source(partner);
+  ImGui::Text("A %s  ·  B %s", item.only_a ? source(&*hit) : other, item.only_a ? other : source(&*hit));
+  if (partner) {
+    const double gap = std::hypot(hit->ego_xy[0] - partner->ego_xy[0], hit->ego_xy[1] - partner->ego_xy[1]);
+    ImGui::SetItemTooltip("With all tracks: A #%s and B #%s matched at %.2f m XY separation.",
+      (item.only_a ? hit->box : partner->box).id.c_str(), (item.only_a ? partner->box : hit->box).id.c_str(), gap);
+  } else {
+    ImGui::SetItemTooltip("No one-to-one match for %s #%s within 2 m.", item.label.c_str(), item.track.c_str());
+  }
+}
+
 void DrawDifferenceIntervals()
 {
   auto& diff = state.run_diff;
   if (!diff.results) return;
-  const auto& results = *diff.results;
-  if (results.intervals.empty()) {
-    ImGui::TextWrapped("All boxes matched across %zu frames.", state.scene->frames.size());
-    return;
-  }
   ImGui::PushID("RunIntervals");
   const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * .5f;
+  bool changed = ImGui::Checkbox("Observed only", &diff.observed_only);
+  ImGui::SetItemTooltip("Exclude predictions, interpolated and backfilled boxes from both runs before matching.");
+  if (changed) {
+    diff.selected.reset();
+    diff.reveal = false;
+  }
+  const auto& intervals = diff.Intervals();
+  SameLineIfFits("Any range   ");
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  const auto range = diff.range_m ? "0–" + std::to_string(diff.range_m) + " m" : "Any range";
+  if (ImGui::BeginCombo("##Range", range.c_str())) {
+    for (const int metres : {0, 10, 20, 30, 50}) {
+      const auto name = metres ? "0–" + std::to_string(metres) + " m" : "Any range";
+      if (ImGui::Selectable(name.c_str(), diff.range_m == metres)) { diff.range_m = metres; changed = true; }
+    }
+    ImGui::EndCombo();
+  }
+  ImGui::SetItemTooltip("Keep the whole interval if the box center enters this XY range from the ego vehicle.");
   ImGui::SetNextItemWidth(half);
-  bool changed = ImGui::Combo("##Side", &diff.side, "Both runs\0A only\0B only\0");
+  changed |= ImGui::Combo("##Side", &diff.side, "Both runs\0A only\0B only\0");
   ImGui::SameLine();
   ImGui::SetNextItemWidth(-FLT_MIN);
   if (ImGui::BeginCombo("##Class", diff.label.empty() ? "All classes" : diff.label.c_str())) {
     if (ImGui::Selectable("All classes", diff.label.empty())) { diff.label.clear(); changed = true; }
-    for (const auto& name : results.classes)
+    for (const auto& name : diff.results->classes)
       if (ImGui::Selectable(name.c_str(), name == diff.label)) { diff.label = name; changed = true; }
     ImGui::EndCombo();
   }
@@ -3325,8 +3376,13 @@ void DrawDifferenceIntervals()
     diff.Filter();
     if (!diff.selected) { state.selected.clear(); ClearDetectionCase(); }
   }
+  if (intervals.empty()) {
+    ImGui::TextWrapped("No differences across %zu frames.", state.scene->frames.size());
+    ImGui::PopID();
+    return;
+  }
   const auto& visible = diff.visible;
-  ImGui::TextDisabled("%zu / %zu intervals", visible.size(), results.intervals.size());
+  ImGui::TextDisabled("%zu / %zu intervals", visible.size(), intervals.size());
   std::optional<std::size_t> inspect;
   const auto next = [&](bool forward) {
     const auto target = AdjacentIncident(visible, diff.selected, forward);
@@ -3340,7 +3396,8 @@ void DrawDifferenceIntervals()
   next(true);
   if (visible.empty()) { ImGui::PopID(); return; }
   const auto row_height = ImGui::GetTextLineHeightWithSpacing();
-  const float height = (float(std::min<std::size_t>(visible.size(), 7)) + 1.5f) * row_height;
+  const auto rows = std::clamp(int(ImGui::GetContentRegionAvail().y / row_height) - 8, 3, 7);
+  const float height = (float(std::min<std::size_t>(visible.size(), rows)) + 1.5f) * row_height;
   if (ImGui::BeginTable("##Differences", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, height})) {
     ImGui::TableSetupScrollFreeze(0, 1);
     ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch, 1.f);
@@ -3355,7 +3412,7 @@ void DrawDifferenceIntervals()
     }
     while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
       const auto number = visible[i];
-      const auto& row = results.intervals[number];
+      const auto& row = intervals[number];
       auto range = std::to_string(row.first + 1);
       if (row.last != row.first) range += "–" + std::to_string(row.last + 1);
       ImGui::TableNextRow();
@@ -3365,8 +3422,9 @@ void DrawDifferenceIntervals()
         inspect = number;
       if (diff.selected == number && diff.reveal) ImGui::SetScrollHereY(.5f);
       if (ImGui::IsItemHovered())
-        ImGui::SetTooltip("%s · %s #%s · %zu frames", row.only_a ? "A only" : "B only",
-                          row.label.c_str(), row.track.c_str(), row.last - row.first + 1);
+        ImGui::SetTooltip("%s · %s %s%s · %zu frames\nClosest at frame %zu · %.1f m", row.only_a ? "A only" : "B only",
+                          row.label.c_str(), row.track.empty() ? "" : "#", row.track.c_str(), row.last - row.first + 1,
+                          row.closest + 1, row.closest_m);
       ImGui::PopID();
       ImGui::TableNextColumn();
       ImGui::TextUnformatted(row.only_a ? "A" : "B");
@@ -3379,22 +3437,29 @@ void DrawDifferenceIntervals()
   ImGui::PopID();
   if (inspect) InspectDifference(*inspect);
   if (diff.selected) {
-    const auto& item = results.intervals[*diff.selected];
+    const auto& item = intervals[*diff.selected];
     const auto count = item.last - item.first + 1;
-    ImGui::Text("%s · %zu %s", item.only_a ? "A only" : "B only", count, count == 1 ? "frame" : "frames");
+    DrawDifferenceEvidence(item);
+    ImGui::TextDisabled("%zu %s", count, count == 1 ? "frame" : "frames");
     if (item.seconds > 0) {
       ImGui::SameLine();
       ImGui::TextDisabled("%.2f s", item.seconds);
-    }
-    if (ImGui::SmallButton("Start##Difference")) InspectDifference(*diff.selected);
-    if (count > 1) {
-      ImGui::SameLine();
-      if (ImGui::SmallButton("End##Difference")) InspectDifference(*diff.selected, DifferenceAction::End);
     }
     if (!item.track.empty()) {
       SameLineIfFits("Isolate track   ");
       ImGui::Checkbox("Isolate track", &diff.isolate);
       ImGui::SetItemTooltip("Show only this track inside the selected interval. Outside it, both runs are visible.");
+    }
+    if (count > 1 && ImGui::SmallButton("Start##Difference")) InspectDifference(*diff.selected);
+    char nearest[48];
+    if (count > 1) std::snprintf(nearest, sizeof(nearest), "Closest %.1f m", item.closest_m);
+    else std::snprintf(nearest, sizeof(nearest), "Frame %zu · %.1f m", item.closest + 1, item.closest_m);
+    if (count > 1) SameLineIfFits(nearest);
+    if (ImGui::SmallButton(nearest)) InspectDifference(*diff.selected, DifferenceAction::Closest);
+    ImGui::SetItemTooltip("Go to frame %zu · minimum XY distance to the box center", item.closest + 1);
+    if (count > 1) {
+      SameLineIfFits("End");
+      if (ImGui::SmallButton("End##Difference")) InspectDifference(*diff.selected, DifferenceAction::End);
     }
     if (const auto window = item.Clip(state.scene->frames.size(), diff.context)) {
       if (ImGui::SmallButton(diff.clip ? "Pause clip###DifferenceClip" : "Loop clip###DifferenceClip")) {
@@ -3683,6 +3748,7 @@ bool DrawPerceptionStatus(float header_space = -1.f)
   bool inference = false;
   if (const auto* item = SelectedDifference()) {
     status = state.run_diff.clip ? "Saved A/B · Loop" : "Saved A/B";
+    if (state.run_diff.observed_only) status += " · Observed";
     if (state.cursor < item->first) status += " · Before";
     else if (state.cursor > item->last) status += " · After";
     else status += item->only_a ? " · A only" : " · B only";
@@ -3950,9 +4016,14 @@ void DrawPerceptionCanvas(bool sensors_only = false)
   const auto* overlay = editing ? nullptr : comparing_sweeps ? &*state.sweep_baseline :
                         saved && state.comparison_result ? &*state.comparison_result : pinned_overlay;
   const auto& diff = state.run_diff;
+  const bool comparing_runs = saved && state.check_tab == CheckTab::Compare && diff.results;
+  if (comparing_runs && diff.observed_only) {
+    prediction = state.run_diff.observed_a.View(prediction, index);
+    overlay = state.run_diff.observed_b.View(overlay, index);
+  }
   std::optional<DrivingFrameResult> isolated;
-  if (saved && state.check_tab == CheckTab::Compare && diff.isolate && diff.selected && diff.results) {
-    const auto& item = diff.results->intervals.at(*diff.selected);
+  if (comparing_runs && diff.isolate && diff.selected) {
+    const auto& item = diff.Intervals().at(*diff.selected);
     if (!item.track.empty() && item.first <= state.cursor && state.cursor <= item.last) {
       const auto* source = item.only_a ? prediction : overlay;
       if (source) {
@@ -4556,6 +4627,10 @@ void DrawSceneTimeline(bool inline_timeline, const DrivingTrackHistory* history)
         }
         draw->AddRectFilled({x0, y - 4.f}, {std::max(x1, x0 + 2.f), y},
                             item->only_a ? IM_COL32(119, 200, 255, 255) : IM_COL32(250, 112, 201, 255));
+        if (item->first != item->last) {
+          const auto x = scale->origin + item->closest * scale->step;
+          draw->AddLine({x, y - 6.f}, {x, y}, IM_COL32(255, 255, 255, 255), 2.f);
+        }
       } else if (history) DrawTrackStrip(*history, *scale);
       if (state.selected_incident && state.panels.Checking())
         DrawIncidentStrip(state.detection_incidents->at(*state.selected_incident), *scale);
