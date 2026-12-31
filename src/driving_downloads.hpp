@@ -82,6 +82,10 @@ public:
     });
   }
 
+  bool Paused() const { return paused_; }
+  void Pause() { paused_ = Waiting() != 0; }
+  void Resume() { paused_ = false; }
+
   bool Add(DatasetAction item)
   {
     if (item.local || item.row.local || item.row.source.empty() || Find(item.row.source)) return false;
@@ -96,7 +100,7 @@ public:
 
   DatasetTransfer* StartNext()
   {
-    if (Active()) return nullptr;
+    if (Paused() || Active()) return nullptr;
     for (auto& job : items_) {
       if (job.phase != DownloadPhase::Queued) continue;
       job.phase = DownloadPhase::Running;
@@ -123,6 +127,7 @@ public:
     for (auto it = items_.begin(); it != items_.end(); ++it) {
       if (it->item.row.source != source || it->Active()) continue;
       items_.erase(it);
+      if (!Waiting()) Resume();
       return true;
     }
     return false;
@@ -143,6 +148,7 @@ public:
   }
 
 private:
+  bool paused_{};
   std::list<DatasetTransfer> items_;
 };
 

@@ -1,7 +1,7 @@
 #include "product_name.hpp"
 #include "driving_studio_ui.hpp"
 #include "driving_scene_controls.hpp"
-#include "driving_downloads.hpp"
+#include "driving_download_queue.hpp"
 #include "driving_dataset_preview.hpp"
 #include "workspace_commands.hpp"
 #include "driving_frame_compare.hpp"
@@ -275,6 +275,8 @@ struct State {
   bool local_only{}, motion_only{}, focus_search{};
   std::optional<DatasetAction> dataset_action;
   DatasetDownloads downloads;
+  DownloadQueueFile download_queue_file;
+  double retry_queue_sync{};
   std::string reveal_download;
   bool show_transfer{};
   Tab tab = Tab::Scene;
@@ -943,7 +945,7 @@ std::string DownloadSpeed(const DatasetTransfer& transfer)
 std::string DownloadStatus(const DatasetTransfer& transfer)
 {
   switch (transfer.phase) {
-    case DownloadPhase::Queued: return "Queued";
+    case DownloadPhase::Queued: return state.downloads.Paused() ? "Paused" : "Queued";
     case DownloadPhase::Ready: return "Ready";
     case DownloadPhase::Failed: return "Failed";
     case DownloadPhase::Cancelled: return "Cancelled";
@@ -1094,7 +1096,14 @@ void DrawDownloads(const fs::path& datasets, bool busy)
   }
   const auto waiting = downloads.Waiting();
   const auto finished = downloads.Items().size() - waiting - (active ? 1 : 0);
-  if (waiting) ImGui::SeparatorText("Up next");
+  if (downloads.Paused()) {
+    ImGui::SeparatorText("Unfinished downloads");
+    ImGui::BeginDisabled(busy);
+    if (PrimaryAction(waiting == 1 ? "Resume" : "Resume all")) downloads.Resume();
+    ImGui::EndDisabled();
+    ImGui::SetItemTooltip("Recheck local files and continue in the background. Partial files may restart.");
+    ImGui::Spacing();
+  } else if (waiting) ImGui::SeparatorText("Up next");
   std::size_t position = 0;
   for (const auto& job : downloads.Items()) {
     if (job.phase != DownloadPhase::Queued) continue;
@@ -5251,10 +5260,10 @@ void DrawDownloadHeader(float space)
   std::string label = DownloadStatus(transfer);
   if (!fits(label)) label = "Status";
   if (!fits(label)) return;
-  const auto name = row.dataset + "  ·  ";
+  const auto name = state.downloads.Paused() ? std::string("Downloads  ·  ") : row.dataset + "  ·  ";
   if (fits(name + label)) label = name + label;
   if (const auto count = state.downloads.Waiting()) {
-    auto suffix = "  ·  " + std::to_string(count) + " queued";
+    auto suffix = "  ·  " + std::to_string(count) + (state.downloads.Paused() ? "" : " queued");
     if (fits(label + suffix)) label += suffix;
   } else if (!transfer.Active() && state.downloads.Items().size() > 1) {
     auto summary_label = "Downloads  ·  " + std::to_string(state.downloads.Items().size());
@@ -5419,6 +5428,8 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     }
     if (state.scan.valid() && state.scan.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
       state.catalog = state.scan.get();
+      if (!state.catalog_ready && !datasets.empty())
+        state.download_queue_file.Restore(datasets.parent_path() / "dataset-downloads.json", state.catalog, state.downloads);
       state.catalog_ready = true;
       state.open_initial_scene = !state.scene;
       if (std::exchange(state.refresh_queued, false)) Refresh(datasets, active);
@@ -5481,6 +5492,13 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
   // Publish one snapshot for the next frame's header, table and popup.
   PollDatasetPreview();
   TickDownload(datasets);
+  if (ImGui::GetTime() >= state.retry_queue_sync) {
+    try { state.download_queue_file.Sync(state.downloads); }
+    catch (const std::exception& problem) {
+      state.retry_queue_sync = ImGui::GetTime() + 10.;
+      state.error = std::string("Could not save the download queue. ") + problem.what();
+    }
+  }
 }
 
 void ReleaseDrivingStudio()

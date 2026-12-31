@@ -1,4 +1,6 @@
-#include "driving_downloads.hpp"
+#include "driving_download_queue.hpp"
+
+#include <chrono>
 
 #include <stdexcept>
 
@@ -45,4 +47,67 @@ int main()
   downloads.ClearFinished();
   if (downloads.Items().size() != 1 || !downloads.Remove(third.row.source) || downloads.Summary())
     throw std::runtime_error("Removing a pending request must leave no hidden jobs.");
+
+  namespace fs = std::filesystem;
+  struct TempDir {
+    fs::path root;
+    ~TempDir() { std::error_code ec; fs::remove_all(root, ec); }
+  } temp{fs::temp_directory_path() / ("mobius-queue-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))};
+  const auto path = temp.root / "dataset-downloads.json";
+  lidar_viewer::ExampleDefinition short_clip{}, long_clip{};
+  short_clip.id = "short";
+  long_clip.id = "long";
+  third.row.example = &short_clip;
+  third.row.lengths = {&short_clip, &long_clip};
+  third.row.source = "lidar-short";
+  DownloadQueueFile file;
+  file.Restore(path, {}, downloads);
+  downloads.Add(first);
+  downloads.StartNext();
+  downloads.Add(second);
+  downloads.Add(third);
+  downloads.MoveNext(third.row.source);
+  file.Sync(downloads);
+  auto cached = third.row;
+  cached.cached = true;
+  cached.lengths = {&short_clip};
+  auto remaining = third.row;
+  remaining.example = &long_clip;
+  remaining.source = "lidar-long";
+  remaining.lengths = {&long_clip};
+  DrivingDataCatalog catalog;
+  catalog.entries = {second.row, cached, remaining, first.row};
+  DatasetDownloads restored;
+  DownloadQueueFile restart;
+  restart.Restore(path, catalog, restored);
+  restart.Restore(path, catalog, restored);
+  if (!restored.Paused() || restored.Waiting() != 3 || restored.StartNext() ||
+      restored.Summary()->item.row.source != first.row.source)
+    throw std::runtime_error("Restoring the queue must not automatically use the network.");
+  for (const auto& job : restored.Items())
+    if (job.item.open_after) throw std::runtime_error("Resuming must keep the user in Scene.");
+  restored.Resume();
+  restored.StartNext()->phase = DownloadPhase::Stopping;
+  restored.Remove(second.row.source);
+  restart.Sync(restored);
+  DatasetDownloads again;
+  DownloadQueueFile saved;
+  saved.Restore(path, catalog, again);
+  if (again.Waiting() != 1 || again.Summary()->item.row.source != "lidar-long" || again.Summary()->item.length != 0)
+    throw std::runtime_error("Keep the clip by ID after regrouping. Never restore cancelled or removed items.");
+  again.Remove("lidar-long");
+  saved.Sync(again);
+  if (again.Paused() || !again.Add(first) || !again.StartNext())
+    throw std::runtime_error("An emptied restored queue cannot block new downloads.");
+  DatasetDownloads empty;
+  DownloadQueueFile{}.Restore(path, catalog, empty);
+  if (empty.Waiting()) throw std::runtime_error("An emptied queue must stay empty after restart.");
+  std::ofstream(path) << R"({"version":1,"pending":["missing","lidar-short",false,"kradar","kradar","../file"]})";
+  DownloadQueueFile{}.Restore(path, catalog, empty);
+  if (empty.Waiting() != 1 || !empty.Find("kradar"))
+    throw std::runtime_error("Only restore distinct known remote entries.");
+  std::ofstream(path) << "{";
+  DatasetDownloads corrupt;
+  DownloadQueueFile{}.Restore(path, catalog, corrupt);
+  if (corrupt.Waiting()) throw std::runtime_error("Ignore incomplete queue files.");
 }
