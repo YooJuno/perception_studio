@@ -2,6 +2,7 @@
 #include "driving_studio_ui.hpp"
 #include "driving_scene_controls.hpp"
 #include "driving_downloads.hpp"
+#include "driving_dataset_preview.hpp"
 #include "workspace_commands.hpp"
 #include "driving_frame_compare.hpp"
 #include "driving_scene_labels.hpp"
@@ -1176,6 +1177,7 @@ void DrawDatasetPopup(const fs::path& datasets, bool request, bool busy)
   const auto& row = action.row;
   ImGui::PushID(row.local ? action.local->scene.c_str() : row.source.c_str());
   DrawDownloadHeading(action);
+  DrawDatasetPreview(action, datasets);
   DrawDatasetOptions(action);
   ImGui::Spacing();
   const bool queueing = Transferring() || state.downloads.Waiting();
@@ -5477,11 +5479,13 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     EndWorkspacePage();
   } else state.playing = false;
   // Publish one snapshot for the next frame's header, table and popup.
+  PollDatasetPreview();
   TickDownload(datasets);
 }
 
 void ReleaseDrivingStudio()
 {
+  ReleaseDatasetPreview();
   state.pin.reset();
   SaveRecentRecording();
   ReleaseDashcam();
