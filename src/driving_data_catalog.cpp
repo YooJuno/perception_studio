@@ -299,6 +299,46 @@ fs::path CameraCache()
   return custom.is_absolute() ? custom : folder / "examples";
 }
 
+// Describe the sample imported by Scene, which can be a subset of the
+// publisher's sensor streams and annotations.
+DrivingDatasetInfo PairedSampleInfo(const std::string& key)
+{
+  if (key == "argoverse2" || key.rfind("av2-", 0) == 0)
+    return {"Seven camera views, dual LiDAR, ego poses and 3D annotations.",
+            "https://argoverse.github.io/user-guide/datasets/sensor.html"};
+  if (key == "kradar" || key == "k-radar-frame")
+    return {"One LiDAR scan and a front stereo pair from the public example. Full sequences are separate.",
+            "https://github.com/kaist-avelab/K-Radar", "KAIST AVELab · CC BY-NC-ND"};
+  if (key == "nuscenes")
+    return {"Mini split with 10 scenes, surround cameras, LiDAR, ego poses and 3D annotations.",
+            "https://www.nuscenes.org/nuscenes"};
+  if (key == "kitti" || key == "kitti-raw")
+    return {"Camera images, Velodyne scans and OXTS poses aligned by capture time.",
+            "https://www.cvlibs.net/datasets/kitti/raw_data.php", "CC BY-NC-SA 3.0",
+            "https://creativecommons.org/licenses/by-nc-sa/3.0/"};
+  if (key == "boreas" || key == "boreas-objects-v1")
+    return {"Front camera, LiDAR scans, ego poses and 3D boxes on annotated frames.",
+            "https://github.com/utiasASRL/pyboreas"};
+  if (key == "a2d2" || key == "a2d2-preview")
+    return {"Preview with six camera views, LiDAR and vehicle motion data. No object labels in this sample.",
+            "https://registry.opendata.aws/aev-a2d2/", "CC BY-ND 4.0",
+            "https://creativecommons.org/licenses/by-nd/4.0/"};
+  return {};
+}
+
+DrivingDatasetInfo CameraSampleInfo(const Json& item)
+{
+  const auto format = Text(item, "format");
+  std::string contents;
+  if (format == "surround_avm") contents = "Front, rear, left and right fisheye images with camera calibration.";
+  else if (format == "calibrated_stereo") contents = "Calibrated left and right camera images for stereo depth.";
+  else if (format == "kitti_raw") contents = "Rectified RGB images in capture order.";
+  else if (format == "camvid") contents = "RGB images and semantic masks. Scene displays the RGB frames.";
+  else if (format == "tum_rgbd") contents = "RGB frames with reference camera poses.";
+  else if (format == "rgbd_manifest") contents = "RGB images with registered depth. Scene displays the RGB frames.";
+  return {contents, Text(item, "homepage"), Text(item, "license"), Text(item, "license_url")};
+}
+
 void IndexDatasetEntries(DrivingDataCatalog& catalog)
 {
   std::set<std::string> installed;
@@ -313,6 +353,7 @@ void IndexDatasetEntries(DrivingDataCatalog& catalog)
     row.title = scene.title;
     row.sensors = group;
     row.local = index;
+    row.info = PairedSampleInfo(frame.dataset);
     row.keywords = scene.scene + " " + frame.dataset + " " + scene.recording->manifest.u8string();
     if (!scene.Playable()) continue;
     if (group == SensorGroup::CameraLidar || frame.dataset.rfind("camera-", 0) == 0)
@@ -322,6 +363,7 @@ void IndexDatasetEntries(DrivingDataCatalog& catalog)
       if (const auto* item = lidar_viewer::FindExampleAtPath(frame.capture->input.path)) {
         installed.insert(std::string("lidar-") + item->id);
         row.dataset = item->dataset;
+        row.example = item;
         row.keywords += std::string(" ") + item->sensor + " " + item->scene;
         row.imu = item->HasLivoxMotion();
       }
@@ -334,6 +376,7 @@ void IndexDatasetEntries(DrivingDataCatalog& catalog)
     row.dataset = std::move(dataset);
     row.title = std::move(title);
     row.sensors = group;
+    row.info = PairedSampleInfo(source);
     row.source = std::move(source);
     row.download_bytes = bytes;
     return row;
@@ -361,12 +404,22 @@ void IndexDatasetEntries(DrivingDataCatalog& catalog)
     if (!config.is_object() || !config.contains("datasets")) continue;
     for (const auto& item : config.at("datasets")) {
       const auto source = "camera-" + Text(item, "id");
-      if (Text(item, "sampler").empty() || installed.count(source)) continue;
+      if (Text(item, "sampler").empty()) continue;
+      auto info = CameraSampleInfo(item);
+      if (installed.count(source)) {
+        for (auto& row : rows) {
+          if (!row.local) continue;
+          const auto& scene = catalog.scenes[*row.local];
+          if (scene.recording->frames.at(scene.frames.front()).dataset == source) row.info = info;
+        }
+        continue;
+      }
       const auto name = Text(item, "name");
       const auto split = name.find(" — ");
       auto& row = add(name.substr(0, split), split == std::string::npos ? Text(item, "format") :
                       name.substr(split + std::string(" — ").size()), SensorGroup::CameraOnly, source,
                       item.value("download_estimate_bytes", std::uintmax_t{}));
+      row.info = std::move(info);
       row.cached = studio::LocalSampleReadyAt(studio::CachedDatasetPath(cache, item), item);
       row.keywords = Text(item, "format");
     }
@@ -382,7 +435,7 @@ void IndexDatasetEntries(DrivingDataCatalog& catalog)
     // download lengths that share the exact same source files.
     if (!cached) {
       const auto group = std::find_if(rows.begin(), rows.end(), [&](const auto& row) {
-        return row.example && !row.cached && item.IsExampleVariant(*row.example);
+        return row.example && !row.Available() && item.IsExampleVariant(*row.example);
       });
       if (group != rows.end()) {
         group->lengths.push_back(&item);

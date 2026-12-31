@@ -32,7 +32,12 @@ struct DrivingSceneData {
 
 enum class SensorGroup { All, CameraLidar, CameraOnly, LidarOnly, Missing };
 
+struct DrivingDatasetInfo {
+  std::string contents, homepage, license, license_url;
+};
+
 struct DrivingDatasetEntry {
+  DrivingDatasetInfo info;
   std::string dataset, title;
   SensorGroup sensors{SensorGroup::Missing};
   std::optional<std::size_t> local;
