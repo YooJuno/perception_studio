@@ -5,7 +5,7 @@
 #include "driving_dataset_preview.hpp"
 #include "driving_dataset_tools.hpp"
 #include "workspace_commands.hpp"
-#include "driving_frame_compare.hpp"
+#include "driving_run_differences.hpp"
 #include "driving_scene_labels.hpp"
 
 #include "perception/alpamayo_plan.hpp"
@@ -63,7 +63,7 @@ enum class RecordingTool { Library, Training, Benchmark };
 enum class SceneShortcut { PointCloud, Fusion, Mapping, Labels };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class DataFilter { All, Reference, Pose };
-enum class ModelSetupGoal { Analyze, Compare, Live };
+enum class ModelSetupGoal { Analyze, Compare, Differences, Live };
 enum class ComparisonScope { All, Frustum, Vehicle, Temporal };
 
 bool InComparison(DrivingCameraModel model, ComparisonScope scope)
@@ -165,13 +165,7 @@ struct PinnedFrame {
 
   void Compare(const DrivingFrameResult& second)
   {
-    const auto centers = [](const DrivingFrameResult& frame) {
-      std::vector<FrameBoxCenter> boxes;
-      for (const auto& obj : frame.objects)
-        boxes.push_back({obj.box.label, obj.ego_xy[0], obj.ego_xy[1]});
-      return boxes;
-    };
-    const auto changes = CompareFrameBoxes(centers(first), centers(second));
+    const auto changes = CompareFrameBoxes(DrivingBoxCenters(first), DrivingBoxCenters(second));
     auto& diff = differences.emplace();
     diff.a.pinned = true;
     diff.b.current_playback = true;
@@ -253,6 +247,9 @@ struct State {
   std::map<DrivingCameraModel, fs::path> completed_models;
   std::vector<DrivingCameraModel> comparison_queue;
   std::optional<DrivingCameraModel> model_before_comparison;
+  std::optional<DrivingCameraModel> difference_choice;
+  RunDifferences run_diff;
+  bool preparing_differences{};
   ComparisonScope comparison_scope = ComparisonScope::All;
   fs::path public_report, evaluation_file, event_report, event_run;
   fs::path recent_file;
@@ -434,6 +431,7 @@ void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancin
 
 void ClearDetectionChecks()
 {
+  state.run_diff.Clear();
   state.check_after_analysis = false;
   state.detection_checks.Cancel();
   state.check_report.clear();
@@ -513,6 +511,7 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   state.calibration_preview_key.reset();
   state.comparison = nullptr;
   state.comparison_model.reset();
+  state.difference_choice.reset();
   state.completed_models.clear();
   state.evaluation_fresh = false;
   state.selected.clear();
@@ -1634,57 +1633,12 @@ void RefreshModels(const fs::path& datasets);
 
 void SelectComparisonModel(const fs::path& datasets, std::optional<DrivingCameraModel> model, const fs::path& path = {})
 {
+  state.run_diff.Clear();
   state.comparison_model.reset();
   state.comparison_result.reset();
   if (!model || *model == state.model) return;
   state.comparison_replay.Select(*state.scene, datasets.parent_path() / "driving-perception", *model, path);
   if (state.comparison_replay.Complete()) state.comparison_model = model;
-}
-
-bool DrawComparisonControls(const fs::path& datasets)
-{
-  if (!state.evaluation_fresh && !state.replay.Running()) RefreshModels(datasets);
-  const auto first = std::find_if(state.completed_models.begin(), state.completed_models.end(), [](const auto& item) {
-    return item.first != state.model;
-  });
-  if (first == state.completed_models.end() && !state.comparison_model) return false;
-  ImGui::SetNextItemWidth(-FLT_MIN);
-  const auto* name = state.comparison_model ? DrivingCameraModelLabel(*state.comparison_model) : "Overlay another model";
-  ImGui::BeginDisabled(state.replay.Running() || SettingUpModel());
-  if (ImGui::BeginCombo("##ComparisonModel", name)) {
-    if (ImGui::Selectable("Overlay off", !state.comparison_model)) SelectComparisonModel(datasets, std::nullopt);
-    for (const auto& [model, path] : state.completed_models) {
-      if (model == state.model) continue;
-      if (ImGui::Selectable(DrivingCameraModelLabel(model), state.comparison_model == model))
-        SelectComparisonModel(datasets, model, path);
-    }
-    ImGui::EndCombo();
-  }
-  ImGui::SetItemTooltip("Overlay a completed analysis from this recording and TF profile.");
-  if (state.comparison_model) {
-    SameLineIfFits("Swap models");
-    ImGui::BeginDisabled(!state.replay.Complete());
-    if (ImGui::SmallButton("Swap models")) {
-      StopLiveInference();
-      const auto prior_model = state.model;
-      const auto prior_run = state.replay.Directory();
-      state.model = *state.comparison_model;
-      state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", state.model,
-                          state.comparison_replay.Directory());
-      SelectComparisonModel(datasets, prior_model, prior_run);
-      state.selected.clear();
-      state.result.reset();
-    }
-    ImGui::EndDisabled();
-    SameLineIfFits("Dashed overlay");
-    ImGui::TextColored({.98f, .44f, .79f, 1.f}, "Dashed overlay");
-    if (state.comparison_result) {
-      SameLineIfFits("Comparison track count");
-      ImGui::TextDisabled("%zu tracks", state.comparison_result->objects.size());
-    }
-  }
-  ImGui::EndDisabled();
-  return true;
 }
 
 void PollPedestrianProposal()
@@ -3221,10 +3175,270 @@ void DrawSceneLabels(const fs::path& datasets)
   } else ImGui::TextWrapped("Choose a compatible detector in Models.");
 }
 
+void QueueComparisonModel(const fs::path& datasets);
+
+void StartDifferenceScan(const fs::path& datasets, bool runs_finished = false)
+{
+  const auto other = state.difference_choice;
+  if (!other || *other == state.model || !state.scene) return;
+  auto& diff = state.run_diff;
+  state.playing = false;
+  StopLiveInference();
+  ClearDetectionCase();
+  diff.Clear();
+  state.selected.clear();
+  state.error.clear();
+  state.show_reference = false;
+  RefreshModels(datasets);
+  std::vector<DrivingCameraModel> missing;
+  for (const auto model : {state.model, *other}) {
+    if (!SupportsDrivingModel(*state.scene, model)) throw std::runtime_error("Model unavailable for this recording.");
+    if (state.completed_models.count(model)) continue;
+    if (runs_finished) throw std::runtime_error("Could not reopen the completed model results.");
+    if (!ModelInstalled(model)) {
+      SetUpModel(model, ModelSetupGoal::Differences);
+      return;
+    }
+    missing.push_back(model);
+  }
+  if (!missing.empty()) {
+    SelectComparisonModel(datasets, std::nullopt);
+    state.comparison_queue = std::move(missing);
+    state.model_before_comparison = state.model;
+    state.preparing_differences = true;
+    QueueComparisonModel(datasets);
+    return;
+  }
+  state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", state.model,
+                      state.completed_models.at(state.model));
+  state.result.reset();
+  SelectComparisonModel(datasets, other, state.completed_models.at(*other));
+  diff.Start(*state.scene, state.replay.Directory(), state.comparison_replay.Directory());
+}
+
+void InspectDifference(std::size_t number, bool end = false)
+{
+  auto& diff = state.run_diff;
+  const auto& item = diff.results->intervals.at(number);
+  const auto position = end ? item.last : item.first;
+  const auto& frame = FrameAt(position);
+  const auto index = state.scene->frames.at(position);
+  const auto result = ReadDrivingFrameResult(item.only_a ? diff.first : diff.second, frame, index, false);
+  if (!result) throw std::runtime_error("The selected frame is no longer available.");
+  const auto target = std::find_if(result->objects.begin(), result->objects.end(), [&](const auto& object) {
+    return object.box.id == item.track && object.box.label == item.label;
+  });
+  const auto* camera = target == result->objects.end() ? nullptr :
+                       ProjectedCamera(frame, target->box, state.sensors.Channel());
+  state.playing = false;
+  StopLiveInference();
+  SetPosition(position, camera ? std::string_view(camera->channel) : std::string_view{});
+  state.show_reference = false;
+  state.selected = item.only_a ? item.track : "";
+  state.sensors.ShowScans();
+  state.sensors.FocusDetectionCase({state.selected, {}});
+  diff.selected = number;
+  diff.reveal = true;
+}
+
+void DrawDifferenceIntervals()
+{
+  auto& diff = state.run_diff;
+  if (!diff.results) return;
+  const auto& results = *diff.results;
+  if (results.intervals.empty()) {
+    ImGui::TextWrapped("All boxes matched across %zu frames.", state.scene->frames.size());
+    return;
+  }
+  ImGui::PushID("RunIntervals");
+  const float half = (ImGui::GetContentRegionAvail().x - ImGui::GetStyle().ItemSpacing.x) * .5f;
+  ImGui::SetNextItemWidth(half);
+  bool changed = ImGui::Combo("##Side", &diff.side, "Both runs\0A only\0B only\0");
+  ImGui::SameLine();
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  if (ImGui::BeginCombo("##Class", diff.label.empty() ? "All classes" : diff.label.c_str())) {
+    if (ImGui::Selectable("All classes", diff.label.empty())) { diff.label.clear(); changed = true; }
+    for (const auto& name : results.classes)
+      if (ImGui::Selectable(name.c_str(), name == diff.label)) { diff.label = name; changed = true; }
+    ImGui::EndCombo();
+  }
+  ImGui::SetNextItemWidth(-FLT_MIN);
+  changed |= ImGui::Combo("##Duration", &diff.duration, "Any duration\0At least 2 frames\0At least 5 frames\0Single frame\0At least 1 s\0At least 2 s\0");
+  if (changed) {
+    diff.Filter();
+    if (!diff.selected) { state.selected.clear(); ClearDetectionCase(); }
+  }
+  const auto& visible = diff.visible;
+  ImGui::TextDisabled("%zu / %zu intervals", visible.size(), results.intervals.size());
+  std::optional<std::size_t> inspect;
+  const auto next = [&](bool forward) {
+    const auto target = AdjacentIncident(visible, diff.selected, forward);
+    const char* label = forward ? "Next" : "Prev";
+    SameLineIfFits(label);
+    ImGui::BeginDisabled(!target);
+    if (ImGui::SmallButton(label) && target) inspect = *target;
+    ImGui::EndDisabled();
+  };
+  next(false);
+  next(true);
+  if (visible.empty()) { ImGui::PopID(); return; }
+  const auto row_height = ImGui::GetTextLineHeightWithSpacing();
+  const float height = (float(std::min<std::size_t>(visible.size(), 7)) + 1.5f) * row_height;
+  if (ImGui::BeginTable("##Differences", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY, {0.f, height})) {
+    ImGui::TableSetupScrollFreeze(0, 1);
+    ImGui::TableSetupColumn("Frames", ImGuiTableColumnFlags_WidthStretch, 1.f);
+    ImGui::TableSetupColumn("Only", ImGuiTableColumnFlags_WidthFixed, ImGui::CalcTextSize("Only").x);
+    ImGui::TableSetupColumn("Object", ImGuiTableColumnFlags_WidthStretch, 1.55f);
+    ImGui::TableHeadersRow();
+    ImGuiListClipper clip;
+    clip.Begin(static_cast<int>(visible.size()));
+    if (diff.reveal && diff.selected) {
+      auto it = std::lower_bound(visible.begin(), visible.end(), *diff.selected);
+      if (it != visible.end()) clip.IncludeItemByIndex(static_cast<int>(it - visible.begin()));
+    }
+    while (clip.Step()) for (int i = clip.DisplayStart; i < clip.DisplayEnd; ++i) {
+      const auto number = visible[i];
+      const auto& row = results.intervals[number];
+      auto range = std::to_string(row.first + 1);
+      if (row.last != row.first) range += "–" + std::to_string(row.last + 1);
+      ImGui::TableNextRow();
+      ImGui::TableNextColumn();
+      ImGui::PushID(i);
+      if (ImGui::Selectable(range.c_str(), diff.selected == number, ImGuiSelectableFlags_SpanAllColumns))
+        inspect = number;
+      if (diff.selected == number && diff.reveal) ImGui::SetScrollHereY(.5f);
+      if (ImGui::IsItemHovered())
+        ImGui::SetTooltip("%s · %s #%s · %zu frames", row.only_a ? "A only" : "B only",
+                          row.label.c_str(), row.track.c_str(), row.last - row.first + 1);
+      ImGui::PopID();
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted(row.only_a ? "A" : "B");
+      ImGui::TableNextColumn();
+      ImGui::TextUnformatted((row.label + (row.track.empty() ? "" : " #" + row.track)).c_str());
+    }
+    diff.reveal = false;
+    ImGui::EndTable();
+  }
+  ImGui::PopID();
+  if (inspect) InspectDifference(*inspect);
+  if (diff.selected) {
+    const auto& item = results.intervals[*diff.selected];
+    const auto count = item.last - item.first + 1;
+    ImGui::Text("%s · %zu %s", item.only_a ? "A only" : "B only", count, count == 1 ? "frame" : "frames");
+    if (item.seconds > 0) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("%.2f s", item.seconds);
+    }
+    if (ImGui::SmallButton("Start##Difference")) InspectDifference(*diff.selected);
+    if (count > 1) {
+      ImGui::SameLine();
+      if (ImGui::SmallButton("End##Difference")) InspectDifference(*diff.selected, true);
+    }
+    if (!item.track.empty()) {
+      SameLineIfFits("Isolate track   ");
+      ImGui::Checkbox("Isolate track", &diff.isolate);
+      ImGui::SetItemTooltip("Show only this track inside the selected interval. Outside it, both runs are visible.");
+    }
+  }
+}
+
+void DrawComparisonControls(const fs::path& datasets)
+{
+  auto& diff = state.run_diff;
+  if (state.preparing_differences && state.replay.Running()) {
+    ImGui::TextWrapped("Analyzing %s", DrivingCameraModelLabel(state.model));
+    ImGui::ProgressBar(float(state.replay.Count()) / float(state.scene->frames.size()), {-1.f, 0.f});
+    if (ImGui::SmallButton("Stop comparison")) state.replay.Cancel();
+    return;
+  }
+  if (state.model_setup_goal == ModelSetupGoal::Differences && SettingUpModel()) {
+    ImGui::TextWrapped("%s", state.model_setup->Progress().message.c_str());
+    if (ImGui::SmallButton("Cancel setup")) { state.model_setup_goal.reset(); state.model_setup->Cancel(); }
+    return;
+  }
+  if (!state.evaluation_fresh && !state.replay.Running()) RefreshModels(datasets);
+  const bool busy = state.replay.Running() || SettingUpModel() || state.evaluator.Running();
+  auto& choice = state.difference_choice;
+  if (state.comparison_model) choice = state.comparison_model;
+  if (choice == state.model) choice.reset();
+  const auto pick = [&](bool a) {
+    const std::optional<DrivingCameraModel> current = a ? std::optional{state.model} : choice;
+    ImGui::AlignTextToFramePadding();
+    ImGui::TextUnformatted(a ? "A" : "B");
+    ImGui::SameLine();
+    ImGui::SetNextItemWidth(-FLT_MIN);
+    const auto* label_text = current ? DrivingCameraModelLabel(*current) : "Choose another model";
+    if (!ImGui::BeginCombo(a ? "##RunA" : "##RunB", label_text, ImGuiComboFlags_HeightLarge)) {
+      if (ImGui::CalcTextSize(label_text).x + ImGui::GetFrameHeight() + 12.f > ImGui::GetItemRectSize().x)
+        ImGui::SetItemTooltip("%s", label_text);
+      return;
+    }
+    if (!a && ImGui::Selectable("Overlay off", !choice)) {
+      choice.reset();
+      SelectComparisonModel(datasets, std::nullopt);
+    }
+    for (const bool saved : {true, false}) {
+      for (const auto model : DrivingModels) {
+        if (bool(state.completed_models.count(model)) != saved || !SupportsDrivingModel(*state.scene, model)) continue;
+        if (!a && model == state.model) continue;
+        const auto label = std::string(DrivingCameraModelLabel(model)) + (saved ? "  ·  Saved" : "");
+        if (ImGui::Selectable(label.c_str(), current == model)) {
+          StopLiveInference();
+          ClearDetectionCase();
+          if (a) {
+            SelectDrivingModel(datasets, model);
+            if (model == choice) choice.reset();
+          } else {
+            choice = model;
+            SelectComparisonModel(datasets, saved ? choice : std::nullopt);
+          }
+        }
+      }
+    }
+    ImGui::EndCombo();
+  };
+  ImGui::BeginDisabled(busy || diff.reading.valid());
+  pick(true);
+  pick(false);
+  if (state.comparison_model && state.replay.Complete()) {
+    ImGui::TextColored({.98f, .44f, .79f, 1.f}, "B · dashed boxes");
+    SameLineIfFits("Swap models");
+    if (ImGui::SmallButton("Swap models")) {
+      StopLiveInference();
+      const auto prior_model = state.model;
+      const auto prior_run = state.replay.Directory();
+      state.model = *state.comparison_model;
+      state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", state.model,
+                          state.comparison_replay.Directory());
+      SelectComparisonModel(datasets, prior_model, prior_run);
+      choice = prior_model;
+      state.selected.clear();
+      state.result.reset();
+    }
+  }
+  ImGui::EndDisabled();
+  if (!choice) return;
+  if (diff.reading.valid()) {
+    ImGui::ProgressBar(float(diff.work->done.load()) / float(state.scene->frames.size()), {-1.f, 0.f});
+    if (ImGui::SmallButton("Stop scan")) diff.Clear();
+    return;
+  }
+  if (!diff.error.empty()) ImGui::TextWrapped("%s", diff.error.c_str());
+  if (diff.results) { DrawDifferenceIntervals(); return; }
+  const bool saved = state.completed_models.count(state.model) && state.completed_models.count(*choice);
+  ImGui::BeginDisabled(busy || (!saved && !CanAnalyzePerception(*state.scene)));
+  const bool compare = PrimaryAction(saved ? "Find differences" : "Run and compare");
+  ImGui::SetItemTooltip("Match same-class boxes within 2 m in XY. No dataset labels or accuracy scores. Only missing runs are analyzed.");
+  ImGui::EndDisabled();
+  if (compare) StartDifferenceScan(datasets);
+  if (!saved && !CanAnalyzePerception(*state.scene))
+    ImGui::TextWrapped("Requires a LiDAR scan per frame and synchronized camera data.");
+}
+
 void DrawSceneComparisons(const fs::path& datasets)
 {
-  ImGui::SeparatorText("Model overlays");
-  if (!DrawComparisonControls(datasets)) ImGui::TextWrapped("Analyze another model to overlay its boxes.");
+  ImGui::SeparatorText("Recording comparison");
+  DrawComparisonControls(datasets);
   if (state.scene->official_labels || !state.sweep_report.is_null()) {
     ImGui::SeparatorText("Pedestrian comparison");
     DrawSweepReview(datasets);
@@ -3652,11 +3866,25 @@ void DrawPerceptionCanvas(bool sensors_only = false)
       picked_scan = state.mapping->DrawSceneResult(ImGui::GetFontSize() / 13.f);
     }
   };
+  const auto* overlay = editing ? nullptr : comparing_sweeps ? &*state.sweep_baseline :
+                        saved && state.comparison_result ? &*state.comparison_result : pinned_overlay;
+  const auto& diff = state.run_diff;
+  std::optional<DrivingFrameResult> isolated;
+  if (saved && state.check_tab == CheckTab::Compare && diff.isolate && diff.selected && diff.results) {
+    const auto& item = diff.results->intervals.at(*diff.selected);
+    if (!item.track.empty() && item.first <= state.cursor && state.cursor <= item.last) {
+      const auto* source = item.only_a ? prediction : overlay;
+      if (source) {
+        isolated.emplace();
+        for (const auto& object : source->objects)
+          if (object.box.id == item.track && object.box.label == item.label) isolated->objects.push_back(object);
+        prediction = item.only_a ? &*isolated : nullptr;
+        overlay = item.only_a ? nullptr : &*isolated;
+      }
+    }
+  }
   state.sensors.Draw(FrameAt(state.cursor), index, prediction,
-                     state.selected, reference,
-                     editing ? nullptr : comparing_sweeps ? &*state.sweep_baseline :
-                       saved && state.comparison_result ? &*state.comparison_result : pinned_overlay,
-                     road,
+                     state.selected, reference, overlay, road,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
                      state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only,
                      !state.playing && !sensors_only && scene.CanMap() ? &map : nullptr,
@@ -4397,6 +4625,10 @@ void QueueComparisonModel(const fs::path& datasets)
     state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", model);
     state.model = model;
     state.result.reset();
+    if (std::exchange(state.preparing_differences, false)) {
+      StartDifferenceScan(datasets, true);
+      return;
+    }
     RefreshModels(datasets);
     BeginEvaluation(datasets);
     return;
@@ -4404,7 +4636,7 @@ void QueueComparisonModel(const fs::path& datasets)
   const auto model = state.comparison_queue.front();
   state.comparison_queue.erase(state.comparison_queue.begin());
   state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", model);
-  state.replay.Start(*state.scene, !state.cold_comparison);
+  state.replay.Start(*state.scene, state.preparing_differences || !state.cold_comparison);
   state.model = model;
   state.result.reset();
   state.selected.clear();
@@ -5372,6 +5604,9 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
     const bool analyzing = state.replay.Running();
     state.replay.Poll();
     state.live.Poll();
+    state.run_diff.Poll();
+    if (!state.run_diff.first.empty() && (state.run_diff.first != state.replay.Directory() ||
+        !state.comparison_model || state.run_diff.second != state.comparison_replay.Directory())) state.run_diff.Clear();
     PollDetectionChecks();
     PollAlpamayo();
     if (analyzing && !state.replay.Running()) {
@@ -5379,9 +5614,15 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       if (state.model_before_comparison) {
         if (state.replay.Complete()) QueueComparisonModel(datasets);
         else {
+          const auto original = *state.model_before_comparison;
           state.model_before_comparison.reset();
           state.comparison_queue.clear();
           state.error = state.replay.Status();
+          if (std::exchange(state.preparing_differences, false)) {
+            state.model = original;
+            state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", original);
+            state.result.reset();
+          }
         }
       }
     }
@@ -5393,6 +5634,8 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       if (const auto goal = std::exchange(state.model_setup_goal, {}); goal && setup.stage == lidar_viewer::DetectorSetupStage::Ready) {
         if (*goal == ModelSetupGoal::Compare)
           StartModelComparison(datasets, state.comparison_scope);
+        else if (*goal == ModelSetupGoal::Differences)
+          StartDifferenceScan(datasets);
         else if (*goal == ModelSetupGoal::Analyze) {
           state.replay.Select(*state.scene, datasets.parent_path() / "driving-perception", state.model);
           StartPerception();

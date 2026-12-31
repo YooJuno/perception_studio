@@ -89,6 +89,39 @@ int main()
       CompareFrameBoxes({{"car", 0, 0}}, {}).only_a.size() != 1)
     throw std::runtime_error("An empty inference should still be comparable.");
 
+  const DifferenceInterval measured{2, 4, true, "car", "3", 1.0};
+  const DifferenceInterval untimed{2, 7, false, "car", "3"};
+  if (!measured.MatchesDuration(1) || measured.MatchesDuration(2) || measured.MatchesDuration(3) ||
+      !measured.MatchesDuration(4) || measured.MatchesDuration(5) ||
+      !untimed.MatchesDuration(2) || untimed.MatchesDuration(4))
+    throw std::runtime_error("Filter elapsed time independently of frame count.");
+
+  DifferenceIntervals intervals;
+  for (std::size_t frame = 1; frame <= 20; ++frame) {
+    const std::string label = "pedestrian", track = "track-41";
+    intervals.Add(frame, {{label, 0, 0, track}, {label, 0, 0, track}}, {{label, 9, 0, track}});
+  }
+  intervals.Add(21, {{"truck", 0, 0, "track-41"}}, {{"pedestrian", 9, 0, "track-41"}});
+  intervals.Add(22, {{"truck", 0, 0, "track-41"}}, {{"truck", 2, 0, "other-id"}});
+  intervals.Add(23, {{"truck", 0, 0, "track-41"}}, {});
+  intervals.Add(25, {{"truck", 0, 0, "track-41"}}, {});
+  const auto events = intervals.Take();
+  if (events.size() != 5 || !events[0].only_a || events[0].first != 1 || events[0].last != 20 ||
+      events[0].label != "pedestrian" || events[0].track != "track-41" || events[1].only_a ||
+      events[1].first != 1 || events[1].last != 21 || events[2].label != "truck" ||
+      events[2].first != 21 || events[2].last != 21 || events[3].first != 23 ||
+      events[3].last != 23 || events[4].first != 25)
+    throw std::runtime_error("Group only consecutive differences on the same side, class and track.");
+  intervals.Add(26, {{"truck", 0, 0, "track-41"}}, {});
+  intervals.Add(27, {{"truck", 0, 0, "track-42"}}, {});
+  intervals.Add(28, {}, {{"car", 0, 0}, {"car", 1, 0}});
+  intervals.Add(29, {}, {{"car", 0, 0}});
+  const auto single = intervals.Take();
+  if (single.size() != 5 || single.front().first != 26 || single[1].track != "track-42" ||
+      single[2].only_a || !single[2].track.empty() || single[3].last != 28 ||
+      single.back().first != 29 || !intervals.Take().empty())
+    throw std::runtime_error("Do not join unrelated tracks, anonymous boxes or separate comparisons.");
+
   ScenePanels tools;
   tools.Open(PlaybackPanel::LiDAR);
   if (tools.Checking()) throw std::runtime_error("Sensor controls opened reference results.");
