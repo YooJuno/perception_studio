@@ -4,6 +4,7 @@
 #include <cmath>
 #include <cstddef>
 #include <map>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -59,11 +60,40 @@ inline FrameBoxDifference CompareFrameBoxes(const std::vector<FrameBoxCenter>& a
   return result;
 }
 
+// Positions are relative to the active scene, not the recording's frame IDs.
+struct DifferenceClip {
+  std::size_t first, last;
+  std::optional<double> shown_since;
+
+  std::size_t Next(std::size_t cursor) const
+  {
+    return cursor < first || cursor >= last ? first : cursor + 1;
+  }
+
+  // Start the dwell time only when both the sensor view and saved boxes are ready.
+  bool Due(double now, double interval)
+  {
+    if (!shown_since) shown_since = now;
+    if (now < *shown_since + interval) return false;
+    shown_since.reset();
+    return true;
+  }
+};
+
 struct DifferenceInterval {
   std::size_t first{}, last{};  // Inclusive positions within the scene.
   bool only_a{};
   std::string label, track;
   double seconds{};  // Measured between observations, zero for single or untimed frames.
+
+  std::optional<DifferenceClip> Clip(std::size_t frames, bool context) const
+  {
+    if (first > last || last >= frames || frames < 2) return {};
+    // A single-frame discrepancy always needs its neighbours for playback.
+    const std::size_t padding = context || first == last ? 2 : 0;
+    return DifferenceClip{first - std::min(first, padding),
+                          last + std::min(frames - 1 - last, padding), {}};
+  }
 
   bool MatchesDuration(int filter) const
   {

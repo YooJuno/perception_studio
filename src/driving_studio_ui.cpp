@@ -379,6 +379,7 @@ void Refresh(const fs::path& datasets, std::shared_ptr<const PreparedSession> ac
 
 void StopLiveInference()
 {
+  state.run_diff.clip.reset();
   if (state.pin) state.pin->ClearSecond();
   state.live.Cancel();
   state.live_active = false;
@@ -411,6 +412,7 @@ void ClearDetectionCase()
 void SetPosition(std::size_t cursor, std::string_view camera = {}, bool advancing = false)
 {
   state.pin.reset();
+  if (!advancing) state.run_diff.clip.reset();
   if (cursor != state.cursor) ClearAlpamayo();
   if (!advancing && (cursor != state.cursor || state.processing_frame)) StopLiveInference();
   state.cursor = cursor;
@@ -1496,6 +1498,7 @@ bool InspectingSavedAnalysis()
 
 void EndSceneChecks()
 {
+  state.run_diff.clip.reset();
   if (state.panels.Checking() && !state.live_result) state.selected.clear();
   state.panels.EndChecks();
   ClearDetectionCase();
@@ -1532,6 +1535,7 @@ void TogglePlayback(bool can_analyze)
 {
   state.pin.reset();
   state.infer_once = false;
+  if (state.run_diff.clip) { state.run_diff.clip.reset(); return; }
   if (state.playing) { state.playing = false; return; }
   const auto frames = state.scene->frames.size();
   if (frames == 1 && !can_analyze) return;
@@ -1556,10 +1560,51 @@ void ReadSavedAnalysisResults()
     state.comparison_result = state.comparison_replay.Frame(FrameAt(state.cursor), index);
 }
 
+const DifferenceInterval* SelectedDifference()
+{
+  const auto& diff = state.run_diff;
+  if (!diff.selected || !diff.results || !state.comparison_model || state.live_active ||
+      !state.panels.AllowReviewLayers(state.playing) || state.check_tab != CheckTab::Compare ||
+      state.selected_incident || state.sweep_baseline) return nullptr;
+  return &diff.results->intervals.at(*diff.selected);
+}
+
+void FocusDifference(const DifferenceInterval& item, bool reset_view)
+{
+  const bool inside = item.first <= state.cursor && state.cursor <= item.last;
+  state.selected = inside && item.only_a ? item.track : "";
+  state.sensors.FocusDetectionCase({state.selected, {}, inside && !item.only_a ? item.track : ""}, reset_view);
+}
+
+// Saved A/B playback stays in Compare. It never advances the live worker or
+// changes the user's inference-on-play setting.
+void UpdateDifferenceClip(const DifferenceInterval& item)
+{
+  if (state.sensors.Loading()) return;
+  ReadSavedAnalysisResults();
+  if (!state.result || !state.comparison_result) {
+    state.run_diff.clip.reset();
+    state.error = "Missing A/B result at frame " + std::to_string(state.cursor + 1);
+    return;
+  }
+  auto& clip = *state.run_diff.clip;
+  const auto next = clip.Next(state.cursor);
+  state.sensors.Prefetch(FrameAt(next));
+  // Hold the final frame for one scan period, not the time jump back to the start.
+  const auto period = PlaybackInterval(state.cursor == clip.last ? clip.last - 1 : state.cursor);
+  if (!clip.Due(ImGui::GetTime(), period)) return;
+  SetPosition(next, {}, true);
+  FocusDifference(item, false);
+}
+
 void UpdatePlayback(const fs::path& datasets)
 {
   if (!state.scene) return;
   state.sensors.Poll();
+  if (state.run_diff.clip) {
+    if (const auto* item = SelectedDifference()) return UpdateDifferenceClip(*item);
+    state.run_diff.clip.reset();
+  }
   if (!state.playing) return;
   if (state.sensors.Loading()) return;
   const bool live = (state.analyze_on_play || state.infer_once) && CanRunLiveInference(*state.scene);
@@ -1633,6 +1678,10 @@ void RefreshModels(const fs::path& datasets);
 
 void SelectComparisonModel(const fs::path& datasets, std::optional<DrivingCameraModel> model, const fs::path& path = {})
 {
+  if (state.run_diff.selected) {
+    state.selected.clear();
+    state.sensors.ClearDetectionFocus();
+  }
   state.run_diff.Clear();
   state.comparison_model.reset();
   state.comparison_result.reset();
@@ -2495,6 +2544,7 @@ void StepSceneFrame(std::size_t position)
     }
   }
   SetPosition(position);
+  if (const auto* item = SelectedDifference()) FocusDifference(*item, false);
 }
 
 std::string IncidentFrameLabel(const DetectionIncident& incident)
@@ -3216,11 +3266,15 @@ void StartDifferenceScan(const fs::path& datasets, bool runs_finished = false)
   diff.Start(*state.scene, state.replay.Directory(), state.comparison_replay.Directory());
 }
 
-void InspectDifference(std::size_t number, bool end = false)
+enum class DifferenceAction { Start, End, Loop };
+
+void InspectDifference(std::size_t number, DifferenceAction action = DifferenceAction::Start)
 {
   auto& diff = state.run_diff;
   const auto& item = diff.results->intervals.at(number);
-  const auto position = end ? item.last : item.first;
+  // Pick the camera on the detection, even if the clip starts before it appears.
+  const auto position = action == DifferenceAction::End ? item.last : item.first;
+  const auto clip = action == DifferenceAction::Loop ? item.Clip(state.scene->frames.size(), diff.context) : std::nullopt;
   const auto& frame = FrameAt(position);
   const auto index = state.scene->frames.at(position);
   const auto result = ReadDrivingFrameResult(item.only_a ? diff.first : diff.second, frame, index, false);
@@ -3232,11 +3286,11 @@ void InspectDifference(std::size_t number, bool end = false)
                        ProjectedCamera(frame, target->box, state.sensors.Channel());
   state.playing = false;
   StopLiveInference();
-  SetPosition(position, camera ? std::string_view(camera->channel) : std::string_view{});
-  state.show_reference = false;
-  state.selected = item.only_a ? item.track : "";
+  SetPosition(clip ? clip->first : position, camera ? std::string_view(camera->channel) : std::string_view{});
+  state.show_reference = state.show_sample_boxes = state.show_sample_points = false;
+  diff.clip = clip;
   state.sensors.ShowScans();
-  state.sensors.FocusDetectionCase({state.selected, {}});
+  FocusDifference(item, true);
   diff.selected = number;
   diff.reveal = true;
 }
@@ -3265,6 +3319,7 @@ void DrawDifferenceIntervals()
   ImGui::SetNextItemWidth(-FLT_MIN);
   changed |= ImGui::Combo("##Duration", &diff.duration, "Any duration\0At least 2 frames\0At least 5 frames\0Single frame\0At least 1 s\0At least 2 s\0");
   if (changed) {
+    diff.clip.reset();
     diff.Filter();
     if (!diff.selected) { state.selected.clear(); ClearDetectionCase(); }
   }
@@ -3332,12 +3387,29 @@ void DrawDifferenceIntervals()
     if (ImGui::SmallButton("Start##Difference")) InspectDifference(*diff.selected);
     if (count > 1) {
       ImGui::SameLine();
-      if (ImGui::SmallButton("End##Difference")) InspectDifference(*diff.selected, true);
+      if (ImGui::SmallButton("End##Difference")) InspectDifference(*diff.selected, DifferenceAction::End);
     }
     if (!item.track.empty()) {
       SameLineIfFits("Isolate track   ");
       ImGui::Checkbox("Isolate track", &diff.isolate);
       ImGui::SetItemTooltip("Show only this track inside the selected interval. Outside it, both runs are visible.");
+    }
+    if (const auto window = item.Clip(state.scene->frames.size(), diff.context)) {
+      if (ImGui::SmallButton(diff.clip ? "Pause clip###DifferenceClip" : "Loop clip###DifferenceClip")) {
+        if (diff.clip) diff.clip.reset();
+        else InspectDifference(*diff.selected, DifferenceAction::Loop);
+      }
+      ImGui::SetItemTooltip("Repeat frames %zu–%zu with both saved runs. Space pauses the clip.",
+                            window->first + 1, window->last + 1);
+      if (count > 1) {
+        SameLineIfFits("±2 frames   ");
+        if (ImGui::Checkbox("±2 frames", &diff.context) && diff.clip)
+          InspectDifference(*diff.selected, DifferenceAction::Loop);
+        ImGui::SetItemTooltip("Include two frames before and after the difference when available.");
+      } else {
+        SameLineIfFits("Frames 0000–0000");
+        ImGui::TextDisabled("Frames %zu–%zu", window->first + 1, window->last + 1);
+      }
     }
   }
 }
@@ -3506,6 +3578,7 @@ void DrawAnalysisWorkspace(const fs::path& datasets)
       return;
     }
     if (!active) SelectPanel(PlaybackPanel::Review);
+    state.run_diff.clip.reset();
     state.check_tab = *task.check;
     state.show_reference = state.show_sample_boxes = state.show_sample_points = false;
     state.sensors.FocusReference();
@@ -3606,7 +3679,12 @@ bool DrawPerceptionStatus(float header_space = -1.f)
   const bool checking = state.panels.AllowReviewLayers(state.playing);
   std::string status;
   bool inference = false;
-  if (checking && state.check_tab == CheckTab::Labels && state.track_labels &&
+  if (const auto* item = SelectedDifference()) {
+    status = state.run_diff.clip ? "Saved A/B · Loop" : "Saved A/B";
+    if (state.cursor < item->first) status += " · Before";
+    else if (state.cursor > item->last) status += " · After";
+    else status += item->only_a ? " · A only" : " · B only";
+  } else if (checking && state.check_tab == CheckTab::Labels && state.track_labels &&
       state.track_labels->Matches(*state.scene->recording, state.scene->scene)) {
     status = state.track_labels->dirty ? "Label edits · Unsaved" : "Label candidates";
   } else if (checking && state.selected_incident && !state.checked_result) {
@@ -3987,6 +4065,7 @@ void SelectPanel(PlaybackPanel next)
     return;
   }
   if ((next == PlaybackPanel::Review && !state.panels.Checking()) || next == PlaybackPanel::Map) state.pin.reset();
+  state.run_diff.clip.reset();
   if (next == PlaybackPanel::Analysis || next == PlaybackPanel::Map) EndSceneChecks();
   state.panels.Open(next);
   const auto& frame = FrameAt(state.cursor);
@@ -4434,6 +4513,7 @@ void DrawSceneTimeline(bool inline_timeline, const DrivingTrackHistory* history)
   const bool separate = room >= field + gap + ImGui::GetFontSize() * 10.f;
   const auto start_jump = [&] {
     state.playing = false;
+    state.run_diff.clip.reset();
     std::snprintf(state.frame_input, sizeof(state.frame_input), "%d", position);
     state.entering_frame = state.focus_frame_input = true;
   };
@@ -4463,7 +4543,17 @@ void DrawSceneTimeline(bool inline_timeline, const DrivingTrackHistory* history)
                                            1, maximum);
         ImGui::SetTooltip("Frame %d  ·  Go to frame (Ctrl+G)", hover);
       }
-      if (history) DrawTrackStrip(*history, *scale);
+      if (const auto* item = SelectedDifference()) {
+        const auto [x0, x1] = scale->Edges(item->first, item->last);
+        const float y = scale->bottom - 1.f;
+        auto* draw = ImGui::GetWindowDrawList();
+        if (const auto& clip = state.run_diff.clip) {
+          const auto [begin, end] = scale->Edges(clip->first, clip->last);
+          draw->AddRectFilled({begin, y - 3.f}, {end, y}, IM_COL32(156, 171, 190, 210));
+        }
+        draw->AddRectFilled({x0, y - 4.f}, {std::max(x1, x0 + 2.f), y},
+                            item->only_a ? IM_COL32(119, 200, 255, 255) : IM_COL32(250, 112, 201, 255));
+      } else if (history) DrawTrackStrip(*history, *scale);
       if (state.selected_incident && state.panels.Checking())
         DrawIncidentStrip(state.detection_incidents->at(*state.selected_incident), *scale);
     }
@@ -4506,7 +4596,7 @@ void DrawPlaybackTransport(bool inline_timeline)
   const bool can_play = !ActiveSceneToolLabel();
   const float scale = ImGui::GetFontSize() / 16.f;
   const auto play_button = [&](const char* label) {
-    const auto icon = state.playing ? lidar_viewer::UiIcon::Pause : lidar_viewer::UiIcon::Play;
+    const auto icon = state.playing || state.run_diff.clip ? lidar_viewer::UiIcon::Pause : lidar_viewer::UiIcon::Play;
     ImGui::PushStyleColor(ImGuiCol_Button, ImGui::GetStyleColorVec4(ImGuiCol_HeaderActive));
     const float width = std::max(76.f * scale, ImGui::CalcTextSize(label).x + 32.f * scale);
     const bool pressed = lidar_viewer::ActionButton("##ScenePlayPause", icon, label,
@@ -4528,9 +4618,9 @@ void DrawPlaybackTransport(bool inline_timeline)
                         !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup) &&
                         ImGui::IsWindowFocused(ImGuiFocusedFlags_RootAndChildWindows);
   if (can_play) {
-    if (play_button(state.playing ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
+    if (play_button(state.playing || state.run_diff.clip ? "Pause" : "Play") || (keyboard && ImGui::IsKeyPressed(ImGuiKey_Space, false)))
       TogglePlayback(available);
-    ImGui::SetItemTooltip(state.playing ? "Pause (Space)" : available && state.analyze_on_play ?
+    ImGui::SetItemTooltip(state.run_diff.clip ? "Pause A/B clip (Space)" : state.playing ? "Pause (Space)" : available && state.analyze_on_play ?
                           "Play with inference (Space)" : "Play sensor data (Space)");
     SameLineIfFits("Prev");
   }
@@ -4564,7 +4654,7 @@ void DrawPlaybackTransport(bool inline_timeline)
     }
     ImGui::SetItemTooltip("Playback speed");
   }
-  const auto* history = state.history.Find(!state.selected_incident && InspectingSavedAnalysis() && state.replay.Complete()
+  const auto* history = state.history.Find(!SelectedDifference() && !state.selected_incident && InspectingSavedAnalysis() && state.replay.Complete()
                                              ? state.replay.Directory() : fs::path{},
                                            scene, state.selected);
   if (history) {
@@ -5329,6 +5419,7 @@ void DrawCalibration(const fs::path& datasets)
 SceneActivity DrivingSceneActivity()
 {
   if (state.tab != Tab::Scene || !state.scene || state.sensors.Loading()) return SceneActivity::Active;
+  if (state.run_diff.clip) return SceneActivity::Active;
   if (!state.playing) return SceneActivity::Paused;
   // Only poll the frame already admitted by UpdatePlayback. While the next
   // one is processing, the cursor still points at the last complete frame.
@@ -5698,7 +5789,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
           if (!state.status_in_header) DrawPerceptionStatus();
           const auto& style = ImGui::GetStyle();
           const float width = ImGui::GetContentRegionAvail().x;
-          const bool inline_timeline = (state.selected.empty() || state.selected_incident) &&
+          const bool inline_timeline = (state.selected.empty() || state.selected_incident || SelectedDifference()) &&
                                        width >= 32.f * ImGui::GetFontSize();
           const float transport_rows = state.scene->frames.size() == 1 || inline_timeline ? 1.f :
                                        !ActiveSceneToolLabel() && width < 300.f ? 3.f : 2.f;
@@ -5722,7 +5813,11 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
           SceneChild end;
           if (visible) DrawSceneStart();
         }
-      } catch (const std::exception& problem) { state.error = problem.what(); state.playing = false; }
+      } catch (const std::exception& problem) {
+        state.error = problem.what();
+        state.playing = false;
+        state.run_diff.clip.reset();
+      }
     } else {
       try {
         DrawSceneRail(false);
@@ -5732,10 +5827,14 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       }
       catch (const std::exception& problem) { state.error = problem.what(); }
       if (state.tab == Tab::Recordings) state.playing = false;
+      state.run_diff.clip.reset();
     }
     ImGui::PopStyleVar(3);
     EndWorkspacePage();
-  } else state.playing = false;
+  } else {
+    state.playing = false;
+    state.run_diff.clip.reset();
+  }
   // Publish one snapshot for the next frame's header, table and popup.
   PollDatasetPreview();
   TickDownload(datasets);

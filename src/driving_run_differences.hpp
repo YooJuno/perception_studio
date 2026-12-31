@@ -38,13 +38,15 @@ struct RunDifferences {
   std::string label, error;
   int side{}, duration{};
   std::vector<std::size_t> visible;
-  bool reveal{}, isolate{};
+  bool reveal{}, isolate{}, context{true};
+  std::optional<DifferenceClip> clip;
 
   void Clear()
   {
     if (work) work->cancel = true;
     results.reset();
     selected.reset();
+    clip.reset();
     visible.clear();
     label.clear();
     error.clear();
@@ -98,7 +100,10 @@ struct RunDifferences {
       if (!interval.MatchesDuration(duration)) continue;
       visible.push_back(i);
     }
-    if (selected && !std::binary_search(visible.begin(), visible.end(), *selected)) selected.reset();
+    if (selected && !std::binary_search(visible.begin(), visible.end(), *selected)) {
+      selected.reset();
+      clip.reset();
+    }
   }
 
   void Poll()

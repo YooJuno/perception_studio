@@ -611,9 +611,13 @@ void DrivingCloudView::Draw3D(const Eigen::Matrix4d& ego, float range, double gr
       box_at(obj.box, obj.box.id == selected ? IM_COL32(242,245,249,255) :
               prediction == scan_detections ? ScanDetectionColor : IM_COL32(112,194,253,240), true);
   }
-  if (comparison) for (const auto& obj : comparison->objects)
-    if (object_class.empty() || obj.box.label == object_class)
+  if (comparison) for (const auto& obj : comparison->objects) {
+    if (focus && focus->MatchesComparison(obj.box)) {
+      const std::string caption = "#" + obj.box.id;
+      box_at(obj.box, IM_COL32(250,112,201,255), false, 2.8f, caption.c_str());
+    } else if (object_class.empty() || obj.box.label == object_class)
       box_at(obj.box,IM_COL32(231,154,244,220),false);
+  }
   if (case_reference)
     box_at(*case_reference, IM_COL32(255,201,89,255), false, 4.8f, case_track ? nullptr : "Dataset box");
   if (case_track) {

@@ -96,6 +96,23 @@ int main()
       !untimed.MatchesDuration(2) || untimed.MatchesDuration(4))
     throw std::runtime_error("Filter elapsed time independently of frame count.");
 
+  const auto exact = measured.Clip(10, false);
+  auto padded = measured.Clip(10, true);
+  if (!exact || exact->first != 2 || exact->last != 4 || exact->Next(3) != 4 || exact->Next(4) != 2 ||
+      !padded || padded->first != 0 || padded->last != 6 || padded->Next(6) != 0)
+    throw std::runtime_error("Clip must wrap at its inclusive end, independently of the recording.");
+  const DifferenceInterval first_only{0, 0, false, "car", "7"};
+  const DifferenceInterval tail{9, 9, true, "car", "7"};
+  const auto head_clip = first_only.Clip(10, false);
+  const auto tail_clip = tail.Clip(10, false);
+  if (!head_clip || head_clip->first != 0 || head_clip->last != 2 ||
+      !tail_clip || tail_clip->first != 7 || tail_clip->last != 9 ||
+      first_only.Clip(1, true) || first_only.Clip(0, true) || measured.Clip(4, false))
+    throw std::runtime_error("Keep single-frame context inside the active scene.");
+  if (padded->Due(5., .5) || padded->Due(5.25, .5) || !padded->Due(5.5, .5) ||
+      padded->Due(9., .25) || !padded->Due(9.25, .25))
+    throw std::runtime_error("Slow frame loads must not skip the next A/B comparison.");
+
   DifferenceIntervals intervals;
   for (std::size_t frame = 1; frame <= 20; ++frame) {
     const std::string label = "pedestrian", track = "track-41";

@@ -38,7 +38,7 @@ public:
   void DrawCameraToolSidebar(const SessionFrame& frame, const SessionFrame* previous);
   void DrawLidarToolSidebar(const SessionFrame& frame, std::size_t index, const std::filesystem::path& export_root);
   void FocusReference(std::string_view id = {});
-  void FocusDetectionCase(DetectionCaseFocus focus);
+  void FocusDetectionCase(DetectionCaseFocus focus, bool reset_view = true);
   void ClearDetectionFocus() { detection_focus_.reset(); }
   void FocusPedestrianLabelGap(const DrivingPedestrianLabelGap* gap = nullptr);
   void ShowPedestrianProposal(const ReviewBox& box);

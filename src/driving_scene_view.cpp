@@ -517,6 +517,8 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
   } else if (comparison && comparison->pinned) {
     ImGui::TextUnformatted("A outlined  ·  B solid");
     ImGui::SetItemTooltip("A is the pinned result. B is the new inference on the same frame.");
+  } else if (comparison && !prediction && focus && !focus->comparison_track.empty()) {
+    ImGui::TextUnformatted("Saved detections · B");
   } else if (prediction && prediction->pinned) {
     ImGui::TextUnformatted("Pinned detections · A");
     ImGui::SetItemTooltip("Model output kept from this frame for comparison.");
@@ -630,8 +632,12 @@ void DrivingSceneView::Draw(const SessionFrame& frame, const DrivingFrameResult*
     if (const auto actor = ToActor(box, transform, nullptr))
       Outline(draw, view, *actor, case_box ? CaseReference : IM_COL32(221, 229, 239, 115), case_box ? 4.8f : 1.f);
   }
-  if (comparison) for (const auto& object : comparison->objects)
-    if (!object.surface_review) if (const auto actor = ToActor(object.box, transform, &object)) Outline(draw, view, *actor, Violet, 1.2f);
+  if (comparison) for (const auto& object : comparison->objects) {
+    if (object.surface_review) continue;
+    const bool focused = focus && focus->MatchesComparison(object.box);
+    if (const auto actor = ToActor(object.box, transform, &object))
+      Outline(draw, view, *actor, focused ? IM_COL32(250,112,201,255) : Violet, focused ? 2.8f : 1.2f);
+  }
   const float badge_end = road ? RoadObjects(draw, view, *road, low, high, camera_image, ground) : low.x;
   if (picked && !focus) {
     if (under_cursor && under_cursor->box) {

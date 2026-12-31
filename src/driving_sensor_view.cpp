@@ -97,7 +97,7 @@ ImU32 RoadColor(const RoadObject& object)
   return IM_COL32(217, 226, 235, 255);
 }
 
-void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
+void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end, float width = 1.7f)
 {
   const float dx = end.x - start.x, dy = end.y - start.y;
   const float length = std::hypot(dx, dy);
@@ -105,7 +105,7 @@ void ComparisonEdge(ImDrawList& draw, ImVec2 start, ImVec2 end)
   const int pieces = std::clamp(static_cast<int>(std::min(length, 420.f) / 7.f), 1, 60);
   for (int i = 0; i < pieces; ++i) {
     const float a = float(i) / float(pieces), b = (float(i) + .63f) / float(pieces);
-    draw.AddLine({start.x + a * dx, start.y + a * dy}, {start.x + b * dx, start.y + b * dy}, Comparison, 1.7f);
+    draw.AddLine({start.x + a * dx, start.y + a * dy}, {start.x + b * dx, start.y + b * dy}, Comparison, width);
   }
 }
 
@@ -1028,14 +1028,38 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
       }
     }
   }
+  std::vector<std::array<float, 4>> captions;
+  const auto draw_caption = [&](const DrivingObject& object, ImVec2 first, ImVec2 last, ImU32 color, bool focused) {
+    if (last.x - first.x < 14.f || last.y - first.y < 11.f || !Within(first, low, high)) return;
+    char label[96];
+    std::snprintf(label, sizeof(label), "%s #%s  %.1f m", object.surface_review ? "Filtered" : object.box.label.c_str(),
+                  object.box.id.c_str(), object.distance);
+    const auto size = ImGui::CalcTextSize(label);
+    if (high.x - low.x < size.x + 8.f || high.y - low.y < size.y + 4.f) return;
+    const ImVec2 pos{std::min(first.x + 3.f, high.x - size.x - 4.f),
+                     std::clamp(first.y - size.y - 3.f, low.y + 2.f, high.y - size.y - 2.f)};
+    const std::array caption{pos.x - 3.f, pos.y - 1.f, pos.x + size.x + 3.f, pos.y + size.y + 1.f};
+    if (!focused && std::any_of(captions.begin(), captions.end(), [&](const auto& other) {
+      return caption[0] < other[2] && caption[2] > other[0] && caption[1] < other[3] && caption[3] > other[1];
+    })) return;
+    captions.push_back(caption);
+    draw->AddRectFilled({caption[0], caption[1]}, {caption[2], caption[3]}, IM_COL32(13, 22, 31, 232), 2);
+    draw->AddText(pos, color, label);
+  };
   const auto draw_comparison = [&] {
-    if (!comparison || !image_boxes_) return;
+    if (!comparison) return;
     for (const auto& object : comparison->objects) {
-      if (object.distance > range_ || (!object_class_.empty() && object.box.label != object_class_)) continue;
+      const bool focused = detection_focus_ && detection_focus_->MatchesComparison(object.box);
+      if (!focused && (!image_boxes_ || object.distance > range_ ||
+                       (!object_class_.empty() && object.box.label != object_class_))) continue;
       const auto projected = ProjectReviewBox(object.box, calibrated);
-      if (!projected) continue;
+      if (!projected || projected->edges.empty()) continue;
       for (const auto& edge : projected->edges)
-        ComparisonEdge(*draw, screen(edge[0], edge[1]), screen(edge[2], edge[3]));
+        ComparisonEdge(*draw, screen(edge[0], edge[1]), screen(edge[2], edge[3]), focused ? 2.8f : 1.7f);
+      if (focused) {
+        const auto& b = projected->bounds;
+        draw_caption(object, screen(b[0], b[1]), screen(b[2], b[3]), Comparison, true);
+      }
     }
   };
   if (!prediction || (!image_boxes_ && (!detection_focus_ || detection_focus_->track.empty()))) {
@@ -1067,7 +1091,6 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
   const auto mouse = ImGui::GetIO().MousePos;
   const bool click = !detection_focus_ && !road_pick_ && ImGui::IsItemHovered() &&
                      ImGui::IsMouseClicked(ImGuiMouseButton_Left);
-  std::vector<std::array<float, 4>> captions;
   const bool isolate = !follow_id_.empty() && !follow_context_;
   if (image_boxes_ && details_ && !isolate && (object_class_.empty() || object_class_ == "pedestrian")) {
     for (std::size_t i = 0; i < prediction->pedestrians.size(); ++i) {
@@ -1121,21 +1144,7 @@ void DrivingSensorView::DrawCamera(const SessionFrame& frame, const DrivingFrame
         draw->AddRect(screen(b[0], b[1]), screen(b[2], b[3]), Fused, 2.f, 0, 1.5f);
       }
     }
-    if (last.x - first.x < 14.f || last.y - first.y < 11.f || !Within(first, low, high)) continue;
-    char label[96];
-    std::snprintf(label, sizeof(label), "%s #%s  %.1f m", object.surface_review ? "Filtered" : object.box.label.c_str(),
-                  object.box.id.c_str(), object.distance);
-    const auto size = ImGui::CalcTextSize(label);
-    if (high.x - low.x < size.x + 8.f || high.y - low.y < size.y + 4.f) continue;
-    const ImVec2 pos{std::min(first.x + 3.f, high.x - size.x - 4.f),
-                     std::clamp(first.y - size.y - 3.f, low.y + 2.f, high.y - size.y - 2.f)};
-    const std::array caption{pos.x - 3.f, pos.y - 1.f, pos.x + size.x + 3.f, pos.y + size.y + 1.f};
-    if (!focused && std::any_of(captions.begin(), captions.end(), [&](const auto& other) {
-      return caption[0] < other[2] && caption[2] > other[0] && caption[1] < other[3] && caption[3] > other[1];
-    })) continue;
-    captions.push_back(caption);
-    draw->AddRectFilled({caption[0], caption[1]}, {caption[2], caption[3]}, IM_COL32(13, 22, 31, 232), 2);
-    draw->AddText(pos, color, label);
+    draw_caption(object, first, last, color, focused);
   }
   if (pick) selected = pick->id;
   draw_comparison();
@@ -1561,13 +1570,18 @@ void DrivingSensorView::DrawMap(const SessionFrame& frame, std::size_t index, co
   }
   if (comparison) {
     for (const auto& object : comparison->objects) {
-      if (!object_class_.empty() && object.box.label != object_class_) continue;
+      const bool focused = detection_focus_ && detection_focus_->MatchesComparison(object.box);
+      if (!focused && !object_class_.empty() && object.box.label != object_class_) continue;
       const auto& [x, y] = object.ego_xy;
       if (!visible(x, y)) continue;
       const auto corners = footprint(x, y, object.heading, std::max(.7, object.box.size[0] * .5),
                                      std::max(.5, object.box.size[1] * .5));
       for (std::size_t i = 0; i < corners.size(); ++i)
-        ComparisonEdge(*draw, corners[i], corners[(i + 1) % corners.size()]);
+        ComparisonEdge(*draw, corners[i], corners[(i + 1) % corners.size()], focused ? 2.8f : 1.7f);
+      if (focused) {
+        const auto p = screen(x, y);
+        draw->AddText({p.x + 6, p.y - 10}, Comparison, object.box.id.c_str());
+      }
     }
   }
   if (pedestrian_proposal_ && pedestrian_label_gap_ && pedestrian_label_gap_->camera == shown_channel_) {
@@ -2254,9 +2268,10 @@ void DrivingSensorView::FocusReference(std::string_view id)
   select_reference_view_ = !id.empty();
 }
 
-void DrivingSensorView::FocusDetectionCase(DetectionCaseFocus focus)
+void DrivingSensorView::FocusDetectionCase(DetectionCaseFocus focus, bool reset_view)
 {
   detection_focus_ = std::move(focus);
+  if (!reset_view) return;
   if (has_camera_ && has_lidar_ && (layout_ == CameraLayout || layout_ == LidarLayout)) layout_ = SplitLayout;
   follow_id_.clear();
   detail_index_.reset();

@@ -231,6 +231,13 @@ std::array<std::filesystem::path, 2> FindDrivingSweepRuns(const std::filesystem:
 
 struct DetectionCaseFocus {
   std::string track, reference;
+  // The same ID can refer to different objects in independent runs.
+  std::string comparison_track{};
+
+  bool MatchesComparison(const ReviewBox& box) const
+  {
+    return !comparison_track.empty() && box.id == comparison_track;
+  }
 };
 
 inline constexpr char kPedestrianLabelGaps[] = "pedestrian-label-gaps.json";
