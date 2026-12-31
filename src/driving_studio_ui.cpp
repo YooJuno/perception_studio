@@ -3,6 +3,7 @@
 #include "driving_scene_controls.hpp"
 #include "driving_download_queue.hpp"
 #include "driving_dataset_preview.hpp"
+#include "driving_dataset_tools.hpp"
 #include "workspace_commands.hpp"
 #include "driving_frame_compare.hpp"
 #include "driving_scene_labels.hpp"
@@ -852,11 +853,6 @@ void DrawSceneStart()
   DrawLocalImport();
 }
 
-std::size_t ExampleFrames(const lidar_viewer::ExampleDefinition& clip)
-{
-  return clip.archive ? clip.scan_count : clip.count;
-}
-
 void UpdateDatasetProgress(DatasetTransfer& action)
 {
   auto& status = action.progress;
@@ -996,6 +992,12 @@ void DrawDatasetInfo(const DatasetAction& action)
       link("Full sequences", "https://github.com/kaist-avelab/K-Radar/blob/main/docs/dataset.md#preparing-the-dataset");
     }
   }
+  const auto tools = DatasetToolsFor(action);
+  if (tools.lidar && !tools.map) ImGui::TextWrapped("Map requires at least two LiDAR scans.");
+  if (tools.camera && tools.lidar && !tools.calibrate)
+    ImGui::TextWrapped("Calibrate needs an image with camera geometry paired with a scan.");
+  if (row.imu && tools.map)
+    ImGui::TextWrapped("LiDAR–IMU odometry also requires per-point timing and a compatible solver.");
   if (action.local) {
     const auto& scene = *action.local;
     if (scene.images) ImGui::Text("Camera images  %zu", scene.images);
@@ -1073,11 +1075,13 @@ void DrawDatasetOptions(DatasetAction& action)
   else ImGui::Checkbox("Open when ready", &action.open_after);
 }
 
-void DrawDownloadHeading(const DatasetAction& action)
+void DrawDownloadHeading(const DatasetAction& action, bool show_tools = false)
 {
   const auto& row = action.row;
   ImGui::TextWrapped("%s", row.title.c_str());
-  ImGui::TextDisabled("%s · %s", row.dataset.c_str(), row.imu ? "LiDAR + IMU" : SensorLabel(row.sensors));
+  ImGui::TextDisabled("%s · %s%s", row.dataset.c_str(), SensorLabel(row.sensors), row.imu ? " + IMU" : "");
+  if (show_tools)
+    ImGui::TextWrapped("%s", DatasetToolsFor(action).Summary().c_str());
   DrawDatasetInfo(action);
   ImGui::Separator();
 }
@@ -1185,7 +1189,7 @@ void DrawDatasetPopup(const fs::path& datasets, bool request, bool busy)
   auto& action = *state.dataset_action;
   const auto& row = action.row;
   ImGui::PushID(row.local ? action.local->scene.c_str() : row.source.c_str());
-  DrawDownloadHeading(action);
+  DrawDownloadHeading(action, true);
   DrawDatasetPreview(action, datasets);
   DrawDatasetOptions(action);
   ImGui::Spacing();
@@ -1415,7 +1419,7 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     ImGui::TableNextColumn(); ImGui::TextUnformatted(row.title.c_str());
     ImGui::TableNextColumn();
     if (row.example) ImGui::Text("%s%s", row.example->sensor, row.imu ? " + IMU" : "");
-    else ImGui::TextUnformatted(row.imu ? "LiDAR + IMU" : SensorLabel(row.sensors));
+    else ImGui::Text("%s%s", SensorLabel(row.sensors), row.imu ? " + IMU" : "");
     if (wide) {
       ImGui::TableNextColumn();
       if (scene) ImGui::Text("%zu", scene->frames.size());
@@ -3655,7 +3659,7 @@ void DrawPerceptionCanvas(bool sensors_only = false)
                      road,
                      state.cursor ? &FrameAt(state.cursor - 1) : nullptr,
                      state.alpamayo_plan ? &*state.alpamayo_plan : nullptr, sensors_only,
-                     !state.playing && !sensors_only && scene.scans >= 2 ? &map : nullptr,
+                     !state.playing && !sensors_only && scene.CanMap() ? &map : nullptr,
                      state.show_road_mask && !state.sidebar_hidden && state.panels.Current() == PlaybackPanel::Analysis, editing);
   if (picked_scan && *picked_scan > 0 && *picked_scan <= state.mapping_positions.size()) {
     state.playing = false;
@@ -3832,7 +3836,7 @@ void DrawSceneRail(bool in_scene)
   const bool paired = in_scene && state.scene->paired_frames;
   const bool camera = in_scene && state.scene->images;
   const bool lidar = in_scene && state.scene->scans;
-  const bool map = lidar && state.scene->scans >= 2;
+  const bool map = in_scene && state.scene->CanMap();
   const bool analysis = in_scene && (paired || lidar || state.scene->official_labels);
   const int rows = 3 + (in_scene ? camera + lidar + map + analysis + 2 * paired : 1);
   const float toggle_height = std::ceil(1.9f * font);
@@ -5421,7 +5425,7 @@ void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const Pre
       } else if (*shortcut == SceneShortcut::Fusion && state.scene && state.scene->paired_frames) {
         state.panels.Open(PlaybackPanel::Camera);
         state.sensors.OpenFusionTools(FrameAt(state.cursor));
-      } else if (state.scene && state.scene->scans >= (*shortcut == SceneShortcut::Mapping ? 2u : 1u)) {
+      } else if (state.scene && (*shortcut == SceneShortcut::Mapping ? state.scene->CanMap() : state.scene->scans > 0)) {
         const auto next = *shortcut == SceneShortcut::Mapping ? PlaybackPanel::Map : PlaybackPanel::LiDAR;
         if (state.panels.Current() != next) SelectPanel(next);
       } else state.tab = Tab::Recordings;

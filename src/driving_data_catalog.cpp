@@ -305,24 +305,24 @@ DrivingDatasetInfo PairedSampleInfo(const std::string& key)
 {
   if (key == "argoverse2" || key.rfind("av2-", 0) == 0)
     return {"Seven camera views, dual LiDAR, ego poses and 3D annotations.",
-            "https://argoverse.github.io/user-guide/datasets/sensor.html"};
+            "https://argoverse.github.io/user-guide/datasets/sensor.html", {}, {}, PairedSample::Sequence};
   if (key == "kradar" || key == "k-radar-frame")
     return {"One LiDAR scan and a front stereo pair from the public example. Full sequences are separate.",
-            "https://github.com/kaist-avelab/K-Radar", "KAIST AVELab · CC BY-NC-ND"};
+            "https://github.com/kaist-avelab/K-Radar", "KAIST AVELab · CC BY-NC-ND", {}, PairedSample::Frame};
   if (key == "nuscenes")
     return {"Mini split with 10 scenes, surround cameras, LiDAR, ego poses and 3D annotations.",
-            "https://www.nuscenes.org/nuscenes"};
+            "https://www.nuscenes.org/nuscenes", {}, {}, PairedSample::Sequence};
   if (key == "kitti" || key == "kitti-raw")
     return {"Camera images, Velodyne scans and OXTS poses aligned by capture time.",
             "https://www.cvlibs.net/datasets/kitti/raw_data.php", "CC BY-NC-SA 3.0",
-            "https://creativecommons.org/licenses/by-nc-sa/3.0/"};
+            "https://creativecommons.org/licenses/by-nc-sa/3.0/", PairedSample::Sequence};
   if (key == "boreas" || key == "boreas-objects-v1")
     return {"Front camera, LiDAR scans, ego poses and 3D boxes on annotated frames.",
-            "https://github.com/utiasASRL/pyboreas"};
+            "https://github.com/utiasASRL/pyboreas", {}, {}, PairedSample::Sequence};
   if (key == "a2d2" || key == "a2d2-preview")
     return {"Preview with six camera views, LiDAR and vehicle motion data. No object labels in this sample.",
             "https://registry.opendata.aws/aev-a2d2/", "CC BY-ND 4.0",
-            "https://creativecommons.org/licenses/by-nd/4.0/"};
+            "https://creativecommons.org/licenses/by-nd/4.0/", PairedSample::Sequence};
   return {};
 }
 

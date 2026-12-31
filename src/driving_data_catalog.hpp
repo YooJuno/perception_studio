@@ -27,13 +27,17 @@ struct DrivingSceneData {
   std::map<std::string, std::size_t> class_frames;
   std::optional<double> duration_seconds;
   std::optional<std::uintmax_t> sensor_bytes;
+  bool CanMap() const { return scans >= 2; }
   bool Playable() const { return scans || images; }
 };
 
 enum class SensorGroup { All, CameraLidar, CameraOnly, LidarOnly, Missing };
 
+enum class PairedSample { None, Frame, Sequence };
+
 struct DrivingDatasetInfo {
   std::string contents, homepage, license, license_url;
+  PairedSample paired{PairedSample::None};
 };
 
 struct DrivingDatasetEntry {

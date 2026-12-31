@@ -1,11 +1,59 @@
 #include "driving_download_queue.hpp"
+#include "driving_dataset_tools.hpp"
 
 #include <chrono>
 
 #include <stdexcept>
 
+static void CheckDatasetTools()
+{
+  using namespace perception;
+  DatasetAction action;
+  action.row.sensors = SensorGroup::CameraOnly;
+  const auto camera = DatasetToolsFor(action);
+  if (!camera.camera || camera.lidar || camera.calibrate || camera.map)
+    throw std::runtime_error("Camera-only samples cannot offer LiDAR tasks.");
+
+  action.row.sensors = SensorGroup::CameraLidar;
+  if (DatasetToolsFor(action).calibrate || DatasetToolsFor(action).map)
+    throw std::runtime_error("Sensor names alone do not guarantee calibration or multiple scans.");
+  action.row.info.paired = PairedSample::Frame;
+  const auto single = DatasetToolsFor(action);
+  if (!single.calibrate || single.map || single.Summary().find("Map") != std::string::npos)
+    throw std::runtime_error("A single calibrated pair supports alignment but not mapping.");
+  action.row.info.paired = PairedSample::Sequence;
+  if (!DatasetToolsFor(action).map) throw std::runtime_error("Missing mapping on a paired sequence.");
+
+  auto& local = action.local.emplace();
+  local.images = 5;
+  local.scans = 1;
+  action.row.imu = true;
+  if (DatasetToolsFor(action).calibrate || DatasetToolsFor(action).map)
+    throw std::runtime_error("Local files take precedence over sample metadata and IMU availability.");
+  local.scans = 2;
+  local.paired_frames = 1;
+  if (!DatasetToolsFor(action).map || !DatasetToolsFor(action).calibrate)
+    throw std::runtime_error("Use the same calibration and map gates as the Scene sidebar.");
+
+  action = {};
+  action.row.sensors = SensorGroup::LidarOnly;
+  lidar_viewer::ExampleDefinition one{}, many{};
+  one.count = 1;
+  many.archive = true;
+  many.count = 1;
+  many.scan_count = 10;
+  action.row.example = &one;
+  action.row.lengths = {&one, &many};
+  if (DatasetToolsFor(action).map) throw std::runtime_error("A single scan cannot be mapped.");
+  action.length = 1;
+  const auto clip = DatasetToolsFor(action);
+  if (!clip.map || clip.camera || clip.calibrate || !clip.lidar)
+    throw std::runtime_error("Use the selected LiDAR clip's scan count, not its archive count.");
+}
+
 int main()
 {
+  CheckDatasetTools();
   using namespace perception;
   DatasetDownloads downloads;
   const auto request = [](const char* source) {
