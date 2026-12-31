@@ -1,4 +1,5 @@
 #include "driving_scene_controls.hpp"
+#include "driving_scene_layout.hpp"
 #include "driving_transfer.hpp"
 #include "workspace_commands.hpp"
 #include "driving_models.hpp"
@@ -16,6 +17,40 @@ using perception::ScenePanels;
 int main()
 {
   using namespace perception;
+  SceneLayout defaults;
+  const auto initial = defaults.ForSensors(true, true);
+  if (!initial.camera || !initial.lidar || initial.scene) throw std::runtime_error("Start with both sensor panes.");
+  for (int mask = 1; mask < 8; ++mask) {
+    SceneLayout layout;
+    layout.panes = {bool(mask & 1), bool(mask & 2), bool(mask & 4)};
+    layout.sensor_width = .625f;
+    layout.pair_width = .375f;
+    layout.scene_height = .5f;
+    auto saved = SceneLayout::Load(layout.Save());
+    const auto camera = saved.ForSensors(true, false);
+    const auto lidar = saved.ForSensors(false, true);
+    if (camera.Count() != 1 || !camera.camera || lidar.Count() != 1 || !lidar.lidar ||
+        saved.Save() != layout.Save())
+      throw std::runtime_error("Opening single-sensor data changed the saved layout.");
+    for (const auto pane : {ScenePane::Camera, ScenePane::Lidar, ScenePane::Scene3D}) {
+      auto views = saved.ForSensors(true, true);
+      const bool visible = views.Visible(pane);
+      const int count = views.Count();
+      if (visible && count == 1) {
+        if (views.Toggle(pane) || !views.Visible(pane)) throw std::runtime_error("Hid the last pane.");
+      } else if (!views.Toggle(pane) || views.Visible(pane) == visible || views.Count() != count + (visible ? -1 : 1) ||
+                 !views.Toggle(pane) || views.Visible(pane) != visible)
+        throw std::runtime_error("Pane toggle changed another view.");
+      auto focus = ScenePanes::Only(pane);
+      if (!focus.Visible(pane) || focus.Count() != 1 || saved.Save() != layout.Save())
+        throw std::runtime_error("Expanding a pane must be temporary.");
+    }
+  }
+  const auto invalid = SceneLayout::Load({{"camera", false}, {"lidar", false}, {"scene3d", false},
+                                          {"sensor_height", -1}, {"pair_width", 2.}, {"scene_height", "bad"}});
+  if (invalid.Save() != defaults.Save() || SceneLayout::Load(nullptr).Save() != defaults.Save())
+    throw std::runtime_error("Invalid layout or divider state must fall back to the default.");
+
   DownloadRate download;
   download.Observe(0., 0);
   download.Observe(1., 23);

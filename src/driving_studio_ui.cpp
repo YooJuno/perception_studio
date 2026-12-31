@@ -307,6 +307,7 @@ void LoadRecentRecording()
     if (fs::file_size(state.recent_file, status) > 16 * 1024 || status) return;
     std::ifstream file(state.recent_file);
     const auto value = nlohmann::json::parse(file);
+    if (value.contains("layout")) state.sensors.RestoreLayout(SceneLayout::Load(value.at("layout")));
     const auto manifest = fs::u8path(value.at("manifest").get<std::string>());
     if (manifest.empty()) return;
     state.recent = RecentRecording{fs::weakly_canonical(manifest), value.at("scene").get<std::string>(),
@@ -331,7 +332,8 @@ void SaveRecentRecording()
   if (state.recent_file.empty() || !state.base_scene) return;
   try {
     const auto& base = *state.base_scene;
-    const nlohmann::json value{{"manifest", base.recording->manifest.u8string()}, {"scene", base.scene}, {"frame", state.cursor}};
+    const nlohmann::json value{{"manifest", base.recording->manifest.u8string()}, {"scene", base.scene},
+                               {"frame", state.cursor}, {"layout", state.sensors.Layout().Save()}};
     fs::create_directories(state.recent_file.parent_path());
     lidar_viewer::settings::AtomicWriteText(state.recent_file, value.dump(2) + "\n");
   } catch (const std::exception&) {
@@ -3792,6 +3794,7 @@ void DrawSceneLayout(float width)
   const auto& scene = *state.scene;
   if (scene.images && scene.scans) {
     if (state.sensors.DrawLayoutControls(FrameAt(state.cursor), std::max(5.f * ImGui::GetFontSize(), width))) {
+      SaveRecentRecording();
       if (panel == PlaybackPanel::Map || (panel == PlaybackPanel::Camera && !state.sensors.CameraVisible()) ||
           (panel == PlaybackPanel::LiDAR && !state.sensors.LidarVisible())) {
         state.sensors.CloseSensorTools();
@@ -5687,7 +5690,10 @@ void DrawDrivingHeader(float right)
 
 void DrawDrivingStudio(const fs::path& datasets, const std::shared_ptr<const PreparedSession>& active, std::size_t active_frame)
 {
-  if (state.recent_file.empty() && !datasets.empty()) state.recent_file = datasets.parent_path() / "driving-recent.json";
+  if (state.recent_file.empty() && !datasets.empty()) {
+    state.recent_file = datasets.parent_path() / "driving-recent.json";
+    LoadRecentRecording();  // Also restore layouts for command-line and directly opened sessions.
+  }
   try {
     state.road.Poll();
     PollPedestrianProposal();

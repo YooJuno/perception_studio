@@ -23,6 +23,20 @@ def run_session_check(executable):
                            "cameras": [{"camera_id": "image_02", "image": image.name}]})
 
         manifest = directory / "frames.jsonl"
+        # --help stops after Scene has accepted the session, without opening a window.
+        scene_command = [executable, "--driving-perception", "--session", str(directory), "--session-frame"]
+        inputs = [{**frames[0], "lidar": None}, {**frames[1], "cameras": []},
+                  {**frames[0], "frame": "missing", "lidar": "missing.bin", "cameras": []}]
+        manifest.write_text("".join(json.dumps(row) + "\n" for row in inputs))
+        for index in ("1", "2"):
+            result = subprocess.run([*scene_command, index, "--help"], capture_output=True, text=True)
+            if result.returncode:
+                raise RuntimeError(result.stderr or "Scene rejected a single-sensor recording")
+        for index, message in (("3", "No camera image or LiDAR scan"), ("4", "outside the frame list")):
+            result = subprocess.run([*scene_command, index, "--help"], capture_output=True, text=True)
+            if result.returncode == 0 or message not in result.stderr:
+                raise RuntimeError("Scene accepted a missing or invalid session frame")
+
         manifest.write_text("".join(json.dumps(frame) + "\n" for frame in frames))
         command = [executable, "lidar", "--session", str(directory), "--session-frame"]
         opened = subprocess.run([*command, "2", "--inspect"], capture_output=True, text=True)

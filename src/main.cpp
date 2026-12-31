@@ -9,6 +9,7 @@
 #include "vehicle_revision.hpp"
 #include "dynamic_map_review_ui.hpp"
 #include "driving_studio_ui.hpp"
+#include "driving_data_catalog.hpp"
 #include "perception/session.hpp"
 #include "perception/session_quality.hpp"
 #include "loop_maps.hpp"
@@ -30,11 +31,14 @@
 #include <GLFW/glfw3.h>
 #endif
 
+#include <algorithm>
 #include <csignal>
 #include <charconv>
 #include <cstdlib>
 #include <filesystem>
 #include <iostream>
+#include <limits>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <string_view>
@@ -58,7 +62,7 @@ void InsertSessionInput(std::vector<std::string>& args, Workspace workspace)
   args.insert(args.begin() + 1, input.begin(), input.end());
 }
 
-void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
+void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace, bool driving_recording)
 {
   if (args.size() < 2 || args[1] != "--session") return;
   if (args.size() < 3) throw std::runtime_error("--session needs a prepared recording directory or frames.jsonl");
@@ -115,6 +119,21 @@ void OpenSessionArgument(std::vector<std::string>& args, Workspace workspace)
     consumed += 2;
   }
   auto session = perception::ReadPreparedSession(std::filesystem::u8path(args[2]));
+  // A direct Scene launch only needs a playable sensor. Workspace-specific
+  // review arguments still go through their own input and label validation.
+  if (driving_recording && !open_scene && review_root.empty() && mapping_report.empty() &&
+      !session_review && road_labels.empty() && track_coverage.empty()) {
+    const auto index = frame.value_or(1) - 1;
+    if (index >= session.frames.size() || session.frames.size() > static_cast<std::size_t>(std::numeric_limits<int>::max()))
+      throw std::runtime_error("Session frame is outside the frame list");
+    const auto& current = session.frames[index];
+    if (!perception::HasDrivingScan(current) &&
+        std::none_of(current.cameras.begin(), current.cameras.end(), perception::HasDrivingCameraImage))
+      throw std::runtime_error("No camera image or LiDAR scan is available for frame " + current.token);
+    perception::SelectSessionToolContext(std::make_shared<perception::PreparedSession>(std::move(session)), index, {});
+    args.erase(args.begin() + 1, args.begin() + consumed);
+    return;
+  }
   if (review_root.empty()) review_root = perception::LocalSessionLabels(session);
   if (!mapping_report.empty()) {
     if (frame) throw std::runtime_error("Use --session-report or --session-frame to select a frame");
@@ -433,7 +452,7 @@ int Run(std::vector<std::string> args)
     }
     return 0;
   }
-  OpenSessionArgument(args, workspace);
+  OpenSessionArgument(args, workspace, driving_recording);
   if (driving_studio) perception::OpenDrivingStudio(driving_recording);
   SetVisionStateDirectory();
 #if defined(__linux__) && defined(GLFW_PLATFORM_X11)

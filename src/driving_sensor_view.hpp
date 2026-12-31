@@ -11,6 +11,7 @@
 #include "driving_lidar_imu.hpp"
 #include "driving_perception_results.hpp"
 #include "driving_scene_view.hpp"
+#include "driving_scene_layout.hpp"
 #include "image_viewport.hpp"
 
 #include <functional>
@@ -55,11 +56,13 @@ public:
             const SessionFrame* previous = nullptr, const AlpamayoPlan* plan = nullptr, bool sensors_only = false,
             const SceneMapPanels* mapping = nullptr, bool show_road_mask = false, bool editing_labels = false);
   void SetSensors(bool camera, bool lidar);
-  bool CameraVisible() const { return layout_ != LidarLayout; }
-  bool LidarVisible() const { return layout_ != CameraLayout; }
+  bool CameraVisible() const { return panes_.camera; }
+  const SceneLayout& Layout() const { return layout_; }
+  void RestoreLayout(const SceneLayout& layout) { layout_ = layout; }
+  bool LidarVisible() const { return panes_.lidar || show_map_; }
   bool DrawLayoutControls(const SessionFrame& frame, float width);
   void DrawDetailControls();
-  bool IsScene3D() const { return layout_ == SceneLayout; }
+  bool IsScene3D() const { return panes_.scene && !show_map_; }
   std::size_t TakeRoadPick() { const auto id = road_pick_; road_pick_ = 0; return id; }
   bool Details() const { return details_; }
   std::optional<DrivingAlignmentLandmark> DrawCalibrationPreview(const SessionFrame& frame,
@@ -67,17 +70,17 @@ public:
   void RestoreCalibrationLandmark(const DrivingAlignmentLandmark& mark);
 
 private:
-  enum Layout { SplitLayout, CameraLayout, LidarLayout, SceneLayout };
-  bool GalleryVisible() const { return camera_gallery_ && layout_ != LidarLayout; }
-  bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && layout_ != CameraLayout; }
+  void DisplayPanes(const SessionFrame& frame, ScenePanes panes);
+  bool GalleryVisible() const { return camera_gallery_ && CameraVisible(); }
+  bool CameraColorsVisible() const { return cloud_view_.UsesCameraRgb() && LidarVisible(); }
   std::size_t road_pick_{};
-  int layout_ = SplitLayout;
+  SceneLayout layout_;
+  ScenePanes panes_;
   // Temporary focus never overwrites the layout or divider positions.
-  std::optional<Layout> expanded_;
+  std::optional<ScenePane> expanded_;
   bool has_camera_{true}, has_lidar_{true};
   bool show_map_{}, map_output_{};
   bool camera_gallery_{};
-  std::optional<float> split_fraction_, stack_fraction_, context_fraction_;
   DrivingSceneView scene_view_;
   DrivingCloudView cloud_view_;
   DrivingLidarImu imu_;
