@@ -3,6 +3,7 @@
 #include <imgui.h>
 #include <algorithm>
 #include <chrono>
+#include <stdexcept>
 #include <utility>
 
 namespace perception {
@@ -48,8 +49,9 @@ std::optional<LidarInput> DrivingLidarLibrary::TakeRecording()
     const auto progress = example_->Progress();
     if (progress.stage == lv::ExampleStage::Ready)
       ready_ = LidarInput{example_->Directory(), {}, {}};
-    else if (progress.stage == lv::ExampleStage::Failed) error_ = progress.error;
     example_.reset();
+    if (progress.stage == lv::ExampleStage::Failed)
+      throw std::runtime_error(progress.error.empty() ? "Could not download the LiDAR recording." : progress.error);
   }
   if (topics_request_.valid() && topics_request_.wait_for(std::chrono::seconds(0)) == std::future_status::ready) {
     try {
@@ -99,17 +101,5 @@ std::optional<lv::ExampleProgress> DrivingLidarLibrary::ExampleProgress() const
 void DrivingLidarLibrary::CancelExample()
 {
   if (example_) example_->Cancel();
-}
-
-void DrivingLidarLibrary::DrawProgress()
-{
-  if (!error_.empty()) ImGui::TextWrapped("%s", error_.c_str());
-  if (example_) {
-    const auto progress = example_->Progress();
-    const auto bytes = example_->Definition().TotalBytes();
-    const auto fraction = bytes ? std::min(1.f, static_cast<float>(progress.bytes) / static_cast<float>(bytes)) : 0.f;
-    ImGui::ProgressBar(fraction, {-1.f, 0.f}, progress.stage == lv::ExampleStage::Preparing ? "Preparing scans…" : nullptr);
-    if (ImGui::SmallButton("Cancel")) example_->Cancel();
-  }
 }
 }

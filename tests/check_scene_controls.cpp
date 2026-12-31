@@ -1,4 +1,5 @@
 #include "driving_scene_controls.hpp"
+#include "driving_transfer.hpp"
 #include "workspace_commands.hpp"
 #include "driving_models.hpp"
 #include "driving_frame_compare.hpp"
@@ -15,6 +16,25 @@ using perception::ScenePanels;
 int main()
 {
   using namespace perception;
+  DownloadRate download;
+  download.Observe(0., 0);
+  download.Observe(1., 23);
+  if (download.BytesPerSecond()) throw std::runtime_error("Metadata is not a useful speed sample.");
+  download = {};
+  download.Observe(2., 900000);
+  download.Observe(2.5, 950000);
+  if (download.BytesPerSecond() || download.SecondsLeft(2000000))
+    throw std::runtime_error("Do not estimate using the initial cached bytes.");
+  download.Observe(3., 1000000);
+  if (download.BytesPerSecond() != 100000 || download.SecondsLeft(1250000) != 3. ||
+      download.SecondsLeft(0) || download.SecondsLeft(1000000))
+    throw std::runtime_error("Invalid transfer rate or remaining time.");
+  download.Observe(8., 1000000);
+  if (download.BytesPerSecond()) throw std::runtime_error("A stalled transfer must clear the rate.");
+  download.Observe(9., 1200000);
+  if (download.BytesPerSecond() != 200000) throw std::runtime_error("Rate did not recover after stalling.");
+  download.Observe(9.5, 10);
+  if (download.BytesPerSecond()) throw std::runtime_error("A new file must reset the rate.");
   for (const auto group : {CommandGroup::Scene, CommandGroup::Datasets, CommandGroup::Examples,
                            CommandGroup::Camera, CommandGroup::Models, CommandGroup::Analysis,
                            CommandGroup::Map, CommandGroup::CameraMap, CommandGroup::Research, CommandGroup::Settings}) {
