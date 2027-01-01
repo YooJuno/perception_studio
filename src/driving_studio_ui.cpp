@@ -5150,11 +5150,9 @@ void ComparisonTable(const fs::path& datasets)
   ImGui::TextDisabled("Same-class horizontal centers within 2 m · TrackEval %s",
                       state.comparison.at("trackeval").get_ref<const std::string&>().c_str());
   const auto& methods = state.comparison.at("scores").at(std::to_string(state.evaluation_range));
-  const auto regressions = [&](const char* key, const char* title, const char* description,
-                               DrivingCameraModel candidate, DrivingCameraModel baseline) {
-    if (!state.comparison.contains(key)) return;
-    const auto& cases = state.comparison.at(key).at(std::to_string(state.evaluation_range));
-    if (ImGui::TreeNode(key, "%s  ·  %zu", title, cases.size())) {
+  const auto changes = [&](const char* id, const char* title, const char* description, const nlohmann::json& cases,
+                           DrivingCameraModel candidate, DrivingCameraModel baseline, bool resolved = false) {
+    if (ImGui::TreeNode(id, "%s  ·  %zu", title, cases.size())) {
       ImGui::TextDisabled("%s", description);
       if (ImGui::BeginTable("##Regressions", 3, ImGuiTableFlags_RowBg | ImGuiTableFlags_ScrollY,
                             {0.f, 154.f})) {
@@ -5165,7 +5163,7 @@ void ComparisonTable(const fs::path& datasets)
           const auto& row = cases.at(i);
           const auto index = row.at("frame_index").get<std::size_t>();
           const auto& kind = row.at("kind").get_ref<const std::string&>();
-          const auto* error = kind == "missed" ? "New miss" : kind == "switch" ? "New ID change" : "New false positive";
+          const auto* error = kind == "missed" ? "Miss" : kind == "switch" ? "ID change" : "False positive";
           ImGui::PushID(static_cast<int>(i));
           ImGui::TableNextRow();
           ImGui::TableNextColumn();
@@ -5174,7 +5172,7 @@ void ComparisonTable(const fs::path& datasets)
             if (row.contains("track_id")) state.selected = std::to_string(row.at("track_id").get<int>());
             else state.sensors.FocusReference(row.at("reference_id").get_ref<const std::string&>());
           }
-          ImGui::TableNextColumn(); ImGui::TextUnformatted(error);
+          ImGui::TableNextColumn(); ImGui::Text("%s · %s", resolved ? "Resolved" : "New", error);
           ImGui::TableNextColumn();
           if (row.contains("track_id")) ImGui::Text("#%d", row.at("track_id").get<int>());
           else {
@@ -5188,6 +5186,13 @@ void ComparisonTable(const fs::path& datasets)
         ImGui::EndTable();
       }
       ImGui::TreePop();
+    }
+  };
+  const auto regressions = [&](const char* key, const char* title, const char* description,
+                               DrivingCameraModel candidate, DrivingCameraModel baseline) {
+    const auto report = state.comparison.find(key);
+    if (report != state.comparison.end()) {
+      changes(key, title, description, report->at(std::to_string(state.evaluation_range)), candidate, baseline);
     }
   };
   regressions("temporal_regressions", "Temporal fusion regressions", "New errors compared with YOLOX-s + CenterPoint",
@@ -5252,6 +5257,29 @@ void ComparisonTable(const fs::path& datasets)
                   detail.at("hota").get<double>() * 100.);
       ImGui::SetItemTooltip("Tracked boxes, including predictions. AP uses a 2 m center gate.\n"
                             "TrackEval HOTA uses same-class center similarity, decreasing linearly to zero at 4 m.");
+    }
+    const auto evidence = compared.at(key).find("vision_tracking");
+    if (evidence != compared.at(key).end() && evidence->is_object()) {
+      ImGui::TextDisabled("Camera evidence used in %zu / %zu ambiguous groups",
+                          evidence->value("adjusted_groups", std::size_t{}),
+                          evidence->value("candidate_groups", std::size_t{}));
+      ImGui::SetItemTooltip("The same camera exposures must support all competing assignments.");
+    }
+    const auto vision = state.comparison.find("vision_regressions");
+    if (vision != state.comparison.end() && vision->contains(key)) {
+      auto pipeline = PipelineFor(model);
+      pipeline.vision = VisionTracking::Motion3D;
+      if (const auto base = ResolvePipeline(pipeline)) {
+        const auto& differences = vision->at(key).at(std::to_string(state.evaluation_range));
+        const auto& added = differences.at("new");
+        const auto& resolved = differences.at("resolved");
+        if (added.empty() && resolved.empty())
+          ImGui::TextDisabled("Same errors as 3D motion at this range.");
+        if (!added.empty())
+          changes("##VisionNew", "New errors", "Video-assisted run and 3D motion", added, model, *base);
+        if (!resolved.empty())
+          changes("##VisionResolved", "Resolved errors", "3D motion and video-assisted run", resolved, *base, model, true);
+      }
     }
     if (ImGui::BeginTable("##ClassScores", 7, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
       ImGui::TableSetupColumn("Class");

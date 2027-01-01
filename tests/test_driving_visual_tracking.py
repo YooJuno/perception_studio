@@ -84,3 +84,42 @@ class VisualTrackingTests(unittest.TestCase):
         self.assertEqual(reads, [])
         association.adjust(np.array([[.10, .17]]), [track], measurements)
         self.assertEqual(reads, [0, 100_000_000])
+
+    def test_one_sided_camera_cue_cannot_steal_a_detection(self):
+        image = np.random.default_rng(19).integers(0, 256, (160, 240, 3), dtype=np.uint8)
+        bounds = (70, 44, 108, 105)
+        association = VisualAssociation("fusion_sort", lambda _: self.fail("Expected supplied image"))
+        before = association.observations([box(bounds)], [sample(image, 100_000_000)])[0]
+        after = association.observations([box(bounds)], [sample(image, 570_000_000)])[0]
+        # Reproduces the competing-track shape seen in the nuScenes replay.
+        # Only the slightly worse 3D candidate has any image cue.
+        costs = np.array([[1.2141], [1.2490]])
+        association.adjust(costs, [SimpleNamespace(visual={}), SimpleNamespace(visual=before)],
+                           [dict(visual=after)])
+        np.testing.assert_array_equal(costs, [[1.2141], [1.2490]])
+        self.assertEqual(association.stats.candidate_groups, 1)
+        self.assertEqual(association.stats.adjusted_groups, 0)
+
+    def test_multiple_tracks_must_use_the_same_prior_exposure(self):
+        image = np.random.default_rng(20).integers(0, 256, (160, 240, 3), dtype=np.uint8)
+        bounds = (60, 44, 104, 103)
+        association = VisualAssociation("fusion_sort", lambda _: self.fail("Expected supplied image"))
+        a = association.observations([box(bounds)], [sample(image, 100_000_000)])[0]
+        b = association.observations([box(bounds)], [sample(image, 200_000_000)])[0]
+        after = association.observations([box(bounds)], [sample(image, 300_000_000)])[0]
+        costs = np.array([[.42], [.4]])
+        association.adjust(costs, [SimpleNamespace(visual=a), SimpleNamespace(visual=b)], [dict(visual=after)])
+        np.testing.assert_array_equal(costs, [[.42], [.4]])
+        self.assertEqual(association.stats.compared_groups, 0)
+
+    def test_equal_image_support_keeps_the_motion_estimate(self):
+        image = np.random.default_rng(21).integers(0, 256, (160, 240, 3), dtype=np.uint8)
+        bounds = (70, 50, 105, 105)
+        association = VisualAssociation("fusion_sort", lambda _: self.fail("Expected supplied image"))
+        past = association.observations([box(bounds)], [sample(image, 0)])[0]
+        after = association.observations([box(bounds)] * 2, [sample(image, 100_000_000)])
+        costs = np.array([[.15, .21]])
+        association.adjust(costs, [SimpleNamespace(visual=past)], [dict(visual=hit) for hit in after])
+        np.testing.assert_array_equal(costs, [[.15, .21]])
+        self.assertEqual(association.stats.compared_groups, 1)
+        self.assertEqual(association.stats.adjusted_groups, 0)

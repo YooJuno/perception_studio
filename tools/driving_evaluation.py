@@ -170,6 +170,7 @@ def reference_directory(manifest, scene, dataset, input_hash):
 def gather(manifest, scene, folders):
     frames, input_hash = recording_frames(manifest, scene)
     models = {}
+    vision_stats = {}
     run_digests = {}
     for folder in folders:
         receipt, digest = completed_run(folder, frames, scene, input_hash)
@@ -178,6 +179,11 @@ def gather(manifest, scene, folders):
             raise ValueError(f"Select different completed models from the same recording: {folder}")
         models[model] = folder, receipt["provider"], receipt.get("lidar_cache_hits", 0), receipt.get("camera_cache_hits", 0)
         run_digests[model] = digest
+        stats = receipt.get("vision_tracking")
+        if isinstance(stats, dict):
+            counters = ("candidate_groups", "adjusted_groups")
+            if all(type(stats.get(key)) is int and stats[key] >= 0 for key in counters):
+                vision_stats[model] = {key: stats[key] for key in counters}
     if not models:
         raise ValueError("Run at least one perception model before evaluating.")
     labels = reference_directory(manifest, scene, frames[0][1]["dataset"], input_hash)
@@ -205,6 +211,8 @@ def gather(manifest, scene, folders):
                            sha256=run_digests[model].hexdigest(),
                            p50_ms=float(np.percentile(timings[model], 50)), p95_ms=float(np.percentile(timings[model], 95)))
                for model, (folder, provider, lidar_hits, camera_hits) in models.items()}
+    for model, stats in vision_stats.items():
+        details[model]["vision_tracking"] = stats
     return dict(type="DrivingEvaluation", schema_version=1, scene=scene, dataset=frames[0][1]["dataset"],
                 manifest_sha256=input_hash, recording_frames=len(frames), reference_frames=len(scored),
                 reference_sha256=digest.hexdigest(), models=details, gate_m=2.0, frames=scored)
@@ -269,7 +277,18 @@ def scores(data):
                    if all(model in data["models"] for model in pair)}
     for name in comparisons:
         data[name] = {}
+    vision_pairs = {}
+    for candidate in data["models"]:
+        mode = PIPELINES[candidate].vision
+        if mode != "motion_3d":
+            base = candidate.removesuffix("_" + mode)
+            if base in data["models"] and base != candidate:
+                vision_pairs[candidate] = base
+    if vision_pairs:
+        data["vision_regressions"] = {candidate: {} for candidate in vision_pairs}
     compared = {model for pair in comparisons.values() for model in pair}
+    compared.update(vision_pairs)
+    compared.update(vision_pairs.values())
     for radius in RANGES_M:
         summaries = {}
         objects_by_model = {}
@@ -306,6 +325,12 @@ def scores(data):
         data["scores"][str(radius)] = summaries
         for name, (base, candidate) in comparisons.items():
             data[name][str(radius)] = model_regressions(rows, objects_by_model[base], objects_by_model[candidate])
+        for candidate, base in vision_pairs.items():
+            a, b = objects_by_model[base], objects_by_model[candidate]
+            data["vision_regressions"][candidate][str(radius)] = dict(
+                new=model_regressions(rows, a, b),
+                resolved=model_regressions(rows, b, a),
+            )
     return data
 
 

@@ -72,6 +72,9 @@ class VisualBox(NamedTuple):
 
 @dataclass
 class VisualTrackingStats:
+    candidate_groups: int = 0
+    compared_groups: int = 0
+    adjusted_groups: int = 0
     candidate_pairs: int = 0
     scored_pairs: int = 0
     flow_pairs: int = 0
@@ -122,6 +125,33 @@ def height_iou(a, b):
     return common / (max(a[3], b[3]) - min(a[1], b[1]))
 
 
+def ambiguity_groups(competing):
+    """Collect possible edges sharing a track or observation."""
+    columns_by_track = [np.flatnonzero(row).tolist() for row in competing]
+    tracks_by_column = [np.flatnonzero(column).tolist() for column in competing.T]
+    visited_tracks = set()
+    visited_columns = set()
+    for first, neighbors in enumerate(columns_by_track):
+        if first in visited_tracks or not neighbors:
+            continue
+        pending = [first]
+        visited_tracks.add(first)
+        pairs = []
+        while pending:
+            i = pending.pop()
+            for j in columns_by_track[i]:
+                pairs.append((i, j))
+                if j in visited_columns:
+                    continue
+                visited_columns.add(j)
+                for neighbor in tracks_by_column[j]:
+                    if neighbor not in visited_tracks:
+                        visited_tracks.add(neighbor)
+                        pending.append(neighbor)
+        if len(pairs) > 1:
+            yield sorted(pairs)
+
+
 class VisualAssociation:
     def __init__(self, method, read_camera):
         if method not in ("flow", "fusion_sort"):
@@ -161,74 +191,94 @@ class VisualAssociation:
                 result[index][channel] = VisualBox(image, bounds, hit["score"] * hit["iou"])
         return result
 
-    def _fit(self, channel, prior, current):
+    def _flow(self, channel, prior, current):
         before, after = prior.image, current.image
-        if before.size != after.size or not 0 < after.timestamp - before.timestamp <= MAX_IMAGE_GAP_NS:
+        if self.previous.get(channel) is not before:
             return None
-        flow = None
-        if self.previous.get(channel) is before:
-            key = (channel, prior.bounds)
-            if key not in self.predictions:
-                old = before.grayscale(self.read_camera)
-                new = after.grayscale(self.read_camera)
-                self.predictions[key] = predict_image_box(old, new, prior.bounds) if old is not None and new is not None else None
-            flow = self.predictions[key]
-        if self.method == "flow":
-            if flow is None:
-                return None
-            return overlap(np.asarray(flow), current.bounds) - .50, True, False
-        # Adapt FusionSORT's weighted cue fusion to the existing 3D gate.
-        # Use normalized HSV appearance as a lightweight crop descriptor.
-        old_feature = before.appearance(prior.bounds, self.read_camera)
-        new_feature = after.appearance(current.bounds, self.read_camera)
-        appearance = old_feature is not None and new_feature is not None
-        if flow is None and not appearance:
+        key = (channel, prior.bounds)
+        if key not in self.predictions:
+            old = before.grayscale(self.read_camera)
+            new = after.grayscale(self.read_camera)
+            self.predictions[key] = predict_image_box(old, new, prior.bounds) if old is not None and new is not None else None
+        return self.predictions[key]
+
+    def _view(self, channel, previous, current, pairs):
+        old_time = {box.image.timestamp for box in previous.values()}
+        new_time = {box.image.timestamp for box in current.values()}
+        if len(old_time) != 1 or len(new_time) != 1:
             return None
-        terms = []
-        if flow is not None:
-            terms.append((.55, overlap(np.asarray(flow), current.bounds) - .50))
-        if appearance:
-            similarity = float(np.clip(old_feature @ new_feature, 0., 1.))
-            terms.append((.35, similarity - .75))
-        terms.append((.10, height_iou(flow or prior.bounds, current.bounds) - .70))
-        score = sum(weight * cue for weight, cue in terms) / sum(weight for weight, _ in terms)
-        return score, flow is not None, appearance
+        if not 0 < next(iter(new_time)) - next(iter(old_time)) <= MAX_IMAGE_GAP_NS:
+            return None
+        if len({box.image.size for box in (*previous.values(), *current.values())}) != 1:
+            return None
+
+        # Compare the same kinds of evidence for every edge in this view.
+        flows = {i: self._flow(channel, box, current[pairs[0][1]]) for i, box in previous.items()}
+        use_flow = all(flow is not None for flow in flows.values())
+        use_appearance = False
+        if self.method == "fusion_sort":
+            old_features = {i: box.image.appearance(box.bounds, self.read_camera) for i, box in previous.items()}
+            new_features = {j: box.image.appearance(box.bounds, self.read_camera) for j, box in current.items()}
+            use_appearance = all(feature is not None for feature in (*old_features.values(), *new_features.values()))
+        if not (use_flow or use_appearance):
+            return None
+
+        scores = []
+        for i, j in pairs:
+            bounds = current[j].bounds
+            prediction = flows[i] if use_flow else previous[i].bounds
+            if self.method == "flow":
+                scores.append(overlap(np.asarray(prediction), bounds))
+                continue
+            # Adapt FusionSORT's weighted fusion of motion, appearance and
+            # height-IoU to the ambiguity group formed by our 3D tracker.
+            score = .10 * height_iou(prediction, bounds)
+            weight = .10
+            if use_flow:
+                score += .55 * overlap(np.asarray(prediction), bounds)
+                weight += .55
+            if use_appearance:
+                similarity = float(np.clip(old_features[i] @ new_features[j], 0., 1.))
+                score += .35 * similarity
+                weight += .35
+            scores.append(score / weight)
+
+        quality = min(box.quality for box in (*previous.values(), *current.values()))
+        return quality, use_flow, use_appearance, np.asarray(scores)
 
     def adjust(self, costs, tracks, measurements):
         if not costs.size:
             return
-        allowed = costs < INVALID_COST
-        # Upstream spatial gating and direct matches take priority. An image cue
-        # can break a tie, and cannot make a spatially invalid match admissible.
+        # Track-conditioned updates must wait until direct detections are assigned.
         direct = np.array(["update_only" not in box for box in measurements])
-        eligible = np.where(allowed & direct, costs, np.inf)
-        near_row = eligible <= eligible.min(axis=1)[:, None] + MOTION_MARGIN
-        near_column = eligible <= eligible.min(axis=0)[None, :] + MOTION_MARGIN
-        near_row &= np.isfinite(eligible)
-        near_column &= np.isfinite(eligible)
-        competing = ((near_row & (near_row.sum(axis=1)[:, None] > 1)) |
-                     (near_column & (near_column.sum(axis=0)[None, :] > 1)))
-        for i, j in zip(*np.nonzero(competing)):
-            prior = tracks[i].visual
-            current = measurements[j].get("visual", {})
-            if not prior or not current:
-                continue
-            self.stats.candidate_pairs += 1
+        eligible = np.where((costs < INVALID_COST) & direct, costs, np.inf)
+        competing = np.isfinite(eligible) & (
+            (eligible <= eligible.min(axis=1)[:, None] + MOTION_MARGIN) |
+            (eligible <= eligible.min(axis=0)[None, :] + MOTION_MARGIN)
+        )
+        for pairs in ambiguity_groups(competing):
+            self.stats.candidate_groups += 1
+            self.stats.candidate_pairs += len(pairs)
+            prior = {i: tracks[i].visual for i, _ in pairs}
+            current = {j: measurements[j].get("visual", {}) for _, j in pairs}
+            common = set.intersection(*(set(views) for views in (*prior.values(), *current.values())))
             best = None
-            for channel, candidate in current.items():
-                before = prior.get(channel)
-                if before is None:
-                    continue
-                fit = self._fit(channel, before, candidate)
-                if fit is None:
-                    continue
-                # Prefer the most reliable view instead of summing correlated cameras.
-                reliability = min(before.quality, candidate.quality)
-                if best is None or reliability > best[0]:
-                    best = (reliability, *fit)
-            if best is not None:
-                reliability, score, flow, appearance = best
-                costs[i, j] -= 2. * reliability * score
-                self.stats.scored_pairs += 1
-                self.stats.flow_pairs += flow
-                self.stats.appearance_pairs += appearance
+            for channel in sorted(common):
+                fit = self._view(channel, {i: views[channel] for i, views in prior.items()},
+                                 {j: views[channel] for j, views in current.items()}, pairs)
+                if fit is not None and (best is None or fit[0] > best[0]):
+                    best = fit
+            if best is None:
+                continue
+            quality, flow, appearance, scores = best
+            self.stats.compared_groups += 1
+            if np.ptp(scores) < 1.e-6:
+                continue
+            # A tied visual score is neutral. Use relative differences so the
+            # presence of camera evidence alone cannot tip the assignment.
+            for (i, j), shift in zip(pairs, scores - scores.mean()):
+                costs[i, j] -= 2. * quality * shift
+            self.stats.adjusted_groups += 1
+            self.stats.scored_pairs += len(pairs)
+            self.stats.flow_pairs += len(pairs) if flow else 0
+            self.stats.appearance_pairs += len(pairs) if appearance else 0
