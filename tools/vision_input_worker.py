@@ -1,6 +1,6 @@
 """Add prepared recording operations to the pinned Vision Studio worker."""
 
-from contextlib import suppress
+from contextlib import redirect_stdout, suppress
 from itertools import islice
 import json
 from pathlib import Path
@@ -195,13 +195,22 @@ def scene_camera(engine, request):
         if info["available"]:
             image = preview
     elif view in {"detection", "segmentation"}:
-        model = "yolox_s" if view == "detection" else "pphumanseg"
+        model = request.get("detector", "yolox_s") if view == "detection" else "pphumanseg"
+        if model not in ("yolox_s", "nanodet", "rfdetr_boxes", "pphumanseg") or (model == "pphumanseg") != (view == "segmentation"):
+            raise ValueError("Unknown camera model")
         if model not in engine.extra_models:
-            available = (model_status(model)["available"] if view == "detection"
-                         else valid_weights(model_path(model), model))
-            if not available:
-                return {"model_to_install": model, "message": "Install the model to process this image"}, None
-            engine.extra_models[model] = get_model(model) if view == "detection" else PersonSegmentation()
+            if model == "rfdetr_boxes":
+                from driving_rfdetr import RfDetrBoxes
+                model_file = Path(request["detector_directory"]) / "rfdetr-seg-nano.onnx"
+                if not model_file.is_file():
+                    return {"model_to_install": model, "message": "Install RF-DETR Seg Nano to run 2D detection"}, None
+                engine.extra_models[model] = RfDetrBoxes(model_file)
+            else:
+                available = (model_status(model)["available"] if view == "detection"
+                             else valid_weights(model_path(model), model))
+                if not available:
+                    return {"model_to_install": model, "message": "Install the model to process this image"}, None
+                engine.extra_models[model] = get_model(model) if view == "detection" else PersonSegmentation()
         result, info = engine.extra_models[model].predict(image)
         if view == "segmentation":
             image, info = colorize(image, result, info)
@@ -238,6 +247,11 @@ def main():
                 return mapping_input(self.source, request)
             if op == "scene_camera":
                 return scene_camera(self, request)
+            if op == "install_model" and request.get("model") == "rfdetr_boxes":
+                from driving_rfdetr import weights_path
+                with redirect_stdout(sys.stderr):
+                    weights_path(Path(request["detector_directory"]))
+                return {"ok": True}, None
             if op == "prepared_frame":
                 return prepared_frame(self, base_engine, request)
             action = request.get("action") if op == "workbench" else None

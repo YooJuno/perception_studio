@@ -23,6 +23,7 @@ else:
 
 MODELS = {key: pipeline.label for key, pipeline in PIPELINES.items()}
 RANGES_M = (15, 30, 50)
+DETECTION_SCORE = .35
 COUNTS = ("idf1", "switches", "matched", "missed", "false_positives", "median_position_m",
           "identity_tp", "identity_fp", "identity_fn")
 FRUSTUM_MODELS = ("yolox_frustum", "yolox_mask_frustum")
@@ -96,7 +97,7 @@ def false_positive_sources(extras):
     return dict(tracks=len({box["id"] for box in extras}), counts=dict(sources))
 
 
-def load_predictions(root, row, index, world_pose, digest):
+def load_predictions(root, row, index, world_pose, digest, *, include_detections=False):
     data = root / "frames" / f"{index}.json"
     content = data.read_bytes()
     predictions = json.loads(content)
@@ -128,7 +129,19 @@ def load_predictions(root, row, index, world_pose, digest):
     elapsed = predictions["processing_ms"]
     if type(elapsed) not in (int, float) or not np.isfinite(elapsed) or elapsed < 0:
         raise ValueError(f"Missing measured processing time: {data}")
-    return objects, elapsed
+    if not include_detections:
+        return objects, elapsed
+    detections = None
+    if "lidar_detections" in predictions:
+        detections = []
+        for box in predictions["lidar_detections"]:
+            center = world_pose[:2, :3] @ box["center"] + world_pose[:2, 3]
+            confidence = box["confidence"]
+            if (box["class_name"] not in CLASSES or not np.isfinite(center).all()
+                    or type(confidence) not in (int, float) or not 0 <= confidence <= 1):
+                raise ValueError(f"Invalid LiDAR detection: {data}")
+            detections.append(dict(kind=box["class_name"], xy=center.tolist(), confidence=confidence))
+    return objects, elapsed, detections
 
 
 def recording_frames(manifest, scene):
@@ -198,9 +211,16 @@ def gather(manifest, scene, folders):
         pose = np.asarray(row["world_from_lidar"])
         ego = np.asarray(row["world_from_ego"])[:2, 3].tolist()
         refs = reference_labels(labels / token / "scene.json", row, support, pose, digest)
-        values = dict(index=index, scene=scene, timestamp_ns=row["timestamp_ns"], ego=ego, gt=refs)
+        values = dict(index=index, scene=scene, timestamp_ns=row["timestamp_ns"], ego=ego, gt=refs,
+                      lidar_detections={})
         for model, (folder, _, _, _) in models.items():
-            values[model], elapsed = load_predictions(folder, row, index, pose, run_digests[model])
+            if PIPELINES[model].camera == "none":
+                values[model], elapsed, detections = load_predictions(
+                    folder, row, index, pose, run_digests[model], include_detections=True)
+                if detections is not None:
+                    values["lidar_detections"][model] = detections
+            else:
+                values[model], elapsed = load_predictions(folder, row, index, pose, run_digests[model])
             timings[model].append(elapsed)
         if refs is not None:
             scored.append(values)
@@ -240,7 +260,7 @@ def model_regressions(rows, baseline, modified):
 
 
 def center_ap(rows, model, radius):
-    """Single-class all-points AP of emitted tracks, using a 2 m horizontal center gate."""
+    """Single-class all-points AP using a 2 m horizontal center gate."""
     total = 0
     ranked = []
     for row in rows:
@@ -268,6 +288,28 @@ def center_ap(rows, model, radius):
     return float(np.diff(cumulative, prepend=0.) @ np.maximum.accumulate(precision[::-1])[::-1] / total)
 
 
+def lidar_detection_scores(rows, model, radius):
+    classes = {}
+    for category in CLASSES:
+        selected = []
+        matched = missed = extras = 0
+        for row in rows:
+            ego = np.asarray(row["ego"])
+            targets = [obj for obj in row["gt"]
+                       if obj["kind"] == category and np.linalg.norm(obj["xy"] - ego) <= radius]
+            boxes = [obj for obj in row["lidar_detections"][model]
+                     if obj["kind"] == category and np.linalg.norm(obj["xy"] - ego) <= radius]
+            selected.append(dict(ego=ego, gt=targets, detected=boxes))
+            operating = [box for box in boxes if box["confidence"] >= DETECTION_SCORE]
+            count = len(match_centers(targets, operating)[2])
+            matched += count
+            missed += len(targets) - count
+            extras += len(operating) - count
+        classes[category] = dict(center_ap=center_ap(selected, "detected", radius), matched=matched,
+                                 missed=missed, false_positives=extras)
+    return classes
+
+
 def scores(data):
     rows = data.pop("frames")
     data["scores"] = {}
@@ -289,7 +331,12 @@ def scores(data):
     compared = {model for pair in comparisons.values() for model in pair}
     compared.update(vision_pairs)
     compared.update(vision_pairs.values())
+    standalone = [model for model in data["models"] if PIPELINES[model].camera == "none"
+                  and all(model in row.get("lidar_detections", {}) for row in rows)]
     for radius in RANGES_M:
+        if standalone:
+            data.setdefault("lidar_detection_scores", {})[str(radius)] = {
+                model: lidar_detection_scores(rows, model, radius) for model in standalone}
         summaries = {}
         objects_by_model = {}
         for model in data["models"]:

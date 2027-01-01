@@ -5,11 +5,24 @@ from unittest.mock import patch
 import numpy as np
 
 from tools.benchmark_pedestrian_detection import pairs_for_distance
-from tools.driving_rfdetr import MASK_SIZE, decode, mask_pixels
+from tools.driving_rfdetr import MASK_SIZE, decode, decode_road_boxes, mask_pixels
 from tools.pedestrian_mask_detection import crop_requests
 
 
 class PedestrianDetectionBenchmarkTests(TestCase):
+    def test_rfdetr_camera_boxes_use_coco_ids_and_clip_to_the_image(self):
+        boxes = np.zeros((1, 100, 4), dtype=np.float32)
+        boxes[0, :4] = [[.125, .5, .5, .5], [.5, .5, .5, .5], [.5, .5, .5, .5], [.5, .5, 0., .5]]
+        logits = np.full((1, 100, 91), -40., dtype=np.float32)
+        logits[0, 0, 3] = 7.  # Car, partly outside the image.
+        logits[0, 1, 1] = 6.  # Person.
+        logits[0, 2, 4] = 8.  # Motorcycle wins this query and is outside the displayed classes.
+        logits[0, 2, 3] = 7.
+        logits[0, 3, 8] = 9.  # Degenerate truck box.
+        car, person = decode_road_boxes(boxes, logits, (200, 100))
+        self.assertEqual((car["class_name"], car["bbox_xyxy"]), ("car", [0., 25., 75., 75.]))
+        self.assertEqual((person["class_name"], person["bbox_xyxy"]), ("person", [50., 25., 150., 75.]))
+
     def test_rfdetr_uses_coco_person_class_and_its_query_mask(self):
         boxes = np.zeros((1, 100, 4), dtype=np.float32)
         boxes[0, 4] = [.5, .5, .5, .5]

@@ -119,19 +119,26 @@ void DrivingCameraTools::Reset()
   processed_ = {};
 }
 
-void DrivingCameraTools::DrawControls(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous)
+bool DrivingCameraTools::DrawControls(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous)
 {
   ImGui::TextUnformatted("Image processing");
   ImGui::SetNextItemWidth(-1.f);
-  if (!ImGui::BeginCombo("##SceneCameraTool", ToolNames[static_cast<int>(tool_)])) return;
-  Json stereo;
-  const auto* reference = PreviousView(previous, camera);
-  const auto* right = StereoView(frame, camera, stereo);
-  for (int i = 0; i < int(std::size(ToolNames)); ++i) {
-    if ((i == int(Tool::Flow) && !reference) || (i == int(Tool::Stereo) && !right)) continue;
-    if (ImGui::Selectable(ToolNames[i], int(tool_) == i)) tool_ = static_cast<Tool>(i);
+  if (ImGui::BeginCombo("##SceneCameraTool", ToolNames[static_cast<int>(tool_)])) {
+    Json stereo;
+    const auto* reference = PreviousView(previous, camera);
+    const auto* right = StereoView(frame, camera, stereo);
+    for (int i = 0; i < int(std::size(ToolNames)); ++i) {
+      if ((i == int(Tool::Flow) && !reference) || (i == int(Tool::Stereo) && !right)) continue;
+      if (ImGui::Selectable(ToolNames[i], int(tool_) == i)) tool_ = static_cast<Tool>(i);
+    }
+    ImGui::EndCombo();
   }
-  ImGui::EndCombo();
+  if (tool_ == Tool::Detection) {
+    ImGui::SetNextItemWidth(-1.f);
+    ImGui::Combo("##SceneCameraDetector", &detector_, "YOLOX-s\0NanoDet\0RF-DETR Seg Nano\0");
+    ImGui::SetItemTooltip("Inspect detections from this camera image.");
+  }
+  return tool_ == Tool::Original;
 }
 
 bool DrivingCameraTools::Draw(const SessionFrame& frame, const SessionCamera& camera, const SessionFrame* previous,
@@ -144,6 +151,11 @@ bool DrivingCameraTools::Draw(const SessionFrame& frame, const SessionCamera& ca
   Json request;
   if (tool_ != Tool::Original) {
     request = {{"op","scene_camera"}, {"view",views[static_cast<int>(tool_)]}, {"current",camera.image.u8string()}};
+    if (tool_ == Tool::Detection) {
+      constexpr const char* detectors[]{"yolox_s", "nanodet", "rfdetr_boxes"};
+      request["detector"] = detectors[detector_];
+      if (detector_ == 2) request["detector_directory"] = lidar_viewer::UserConfigurationDirectory().u8string();
+    }
     if (reference && (tool_ == Tool::Flow || tool_ == Tool::Quality)) request["previous"] = reference->image.u8string();
     if (right && tool_ == Tool::Stereo) {
       request["right"] = right->image.u8string();
@@ -184,7 +196,9 @@ bool DrivingCameraTools::Draw(const SessionFrame& frame, const SessionCamera& ca
     const auto model = result_.value("model_to_install", "");
     if (!model.empty() && ImGui::SmallButton("Install model")) {
       installing_ = true;
-      Submit({{"op","install_model"},{"model",model}});
+      Json install{{"op","install_model"},{"model",model}};
+      if (model == "rfdetr_boxes") install["detector_directory"] = lidar_viewer::UserConfigurationDirectory().u8string();
+      Submit(std::move(install));
     }
     const auto message = result_.value("error", result_.value("message", ""));
     if (!message.empty()) ImGui::TextWrapped("%s", message.c_str());

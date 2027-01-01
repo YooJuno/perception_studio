@@ -14,7 +14,7 @@ from tools.a2d2_recording import can_signals, ego_poses
 from tools.driving_benchmark import DEFAULT_MODELS, summarize, verify_suite
 from tools.driving_classes import reference_class
 from tools.driving_detection_failures import find_failures, group_incidents
-from tools.driving_evaluation import gather, model_regressions
+from tools.driving_evaluation import gather, lidar_detection_scores, load_predictions, model_regressions
 from tools.driving_events import Observation, find_events
 from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
@@ -22,7 +22,7 @@ from tools.driving_fusion_ab import SWEEP_MODELS, compare, frame_matches, overla
 from tools.driving_inference_cache import InferenceCache
 from tools.driving_models import PIPELINES
 from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
-                                      fuse, infer_camera_inputs, pedestrian_label_gaps, permitted_frames,
+                                      fuse, infer_camera_inputs, load_recording, pedestrian_label_gaps, permitted_frames,
                                       read_calibrated_camera)
 from tools.perception_data import align_kitti_captures
 from tools.surround_filter import break_pedestrian_ties
@@ -33,6 +33,49 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_lidar_only_recording_does_not_validate_camera_assets(self):
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            scan = root / "scan.bin"
+            scan.touch()
+            pose = np.eye(4)
+            mount = np.eye(4)
+            mount[2, 3] = 1.5
+            row = dict(scene="a", dataset="argoverse2", frame="123", timestamp_ns=123, ego_timestamp_ns=123,
+                       timestamp_domain="sensor", world_from_lidar=pose.tolist(), world_from_ego=pose.tolist(),
+                       detector_from_lidar=mount.tolist(), lidar=scan.name, cameras=[])
+            manifest = root / "frames.jsonl"
+            manifest.write_text(json.dumps(row) + "\n", encoding="utf-8")
+            with patch("tools.driving_perception.calibrated_views", side_effect=AssertionError("Camera accessed")):
+                frame, = load_recording(manifest, "a", use_cameras=False)
+            self.assertEqual((frame["cameras"], frame["cloud"]), ([], scan))
+            with self.assertRaisesRegex(ValueError, "synchronized"):
+                load_recording(manifest, "a")
+
+    def test_lidar_detection_scores_ignore_tracks_and_use_operating_score_for_counts(self):
+        row = dict(scene="a", frame="123", timestamp_ns=123,
+                   ego=[0., 0.], gt=[dict(kind="pedestrian", xy=[11., 0.])])
+        model = "none"
+        pose = np.eye(4)
+        pose[0, 3] = 1.
+        with TemporaryDirectory() as folder:
+            root = Path(folder)
+            frames = root / "frames"
+            frames.mkdir()
+            frame = frames / "0.json"
+            data = dict(type="DrivingPerceptionFrame", schema_version=1, scene="a", frame="123",
+                        timestamp_ns=123, frame_index=0, objects=[], processing_ms=1)
+            frame.write_text(json.dumps(data))
+            self.assertEqual(load_predictions(root, row, 0, pose, sha256(), include_detections=True), ([], 1, None))
+            data["lidar_detections"] = [dict(class_name="pedestrian", center=[10., 0., 0.], confidence=.3),
+                                       dict(class_name="car", center=[10., 0., 0.], confidence=.8)]
+            frame.write_text(json.dumps(data))
+            _, _, detections = load_predictions(root, row, 0, pose, sha256(), include_detections=True)
+            row["lidar_detections"] = {model: detections}
+            scored = lidar_detection_scores([row], model, 15)
+            self.assertEqual(scored["pedestrian"], dict(center_ap=1., matched=0, missed=1, false_positives=0))
+            self.assertEqual(scored["car"], dict(center_ap=None, matched=0, missed=0, false_positives=1))
+
     def test_independent_sensor_choices_keep_their_detector_and_run_identity(self):
         for lidar, camera, standard, temporal in (
             ("tiny", "yolox_s", "yolox_s", "mobius_temporal"),

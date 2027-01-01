@@ -2087,8 +2087,7 @@ void DrivingSensorView::DrawCameraToolSidebar(const SessionFrame& frame, const S
     return;
   }
   const auto& camera = frame.cameras[camera_];
-  camera_tools_.DrawControls(frame, camera, previous);
-  if (!has_lidar_ || !camera.geometry) return;
+  if (!camera_tools_.DrawControls(frame, camera, previous) || !has_lidar_ || !camera.geometry) return;
   ImGui::SeparatorText("Overlays");
   if (HasDrivingScan(frame)) {
     const bool changed = ImGui::Checkbox("LiDAR on image", &image_points_);

@@ -64,7 +64,12 @@ enum class SceneShortcut { PointCloud, Fusion, Mapping, Labels };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class DataFilter { All, Reference, Pose };
 enum class ModelSetupGoal { Analyze, Compare, Differences, Live };
-enum class ComparisonScope { All, Frustum, Vehicle, Temporal, Vision };
+enum class ComparisonScope { All, Frustum, Vehicle, Temporal, Vision, LidarDetectors };
+
+bool ExplicitComparison(ComparisonScope scope)
+{
+  return scope == ComparisonScope::Vision || scope == ComparisonScope::LidarDetectors;
+}
 
 bool InComparison(DrivingCameraModel model, ComparisonScope scope, DrivingCameraModel selected)
 {
@@ -72,6 +77,8 @@ bool InComparison(DrivingCameraModel model, ComparisonScope scope, DrivingCamera
     const auto a = PipelineFor(model), b = PipelineFor(selected);
     return a.camera == b.camera && a.lidar == b.lidar && a.fusion == FusionMethod::Standard;
   }
+  if (scope == ComparisonScope::LidarDetectors)
+    return model == DrivingCameraModel::LidarOnly || model == DrivingCameraModel::TransFusionOnly;
   if (scope == ComparisonScope::Temporal)
     return model == DrivingCameraModel::LidarOnly || model == DrivingCameraModel::YoloX ||
            model == DrivingCameraModel::MobiusTemporal;
@@ -489,6 +496,17 @@ DrivingSceneData SceneWithCalibration(const DrivingSceneData& base, const std::o
   return scene;
 }
 
+bool HasLidarPerceptionInput(const DrivingSceneData& scene)
+{
+  return !scene.frames.empty() && scene.detector_ready == scene.frames.size();
+}
+
+bool HasLidarEvaluation(const DrivingSceneData& scene)
+{
+  return scene.official_labels && HasLidarPerceptionInput(scene) &&
+         SupportsDrivingModel(scene, DrivingCameraModel::TransFusionOnly);
+}
+
 void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size_t position = 0)
 {
   StopLiveInference();
@@ -507,6 +525,9 @@ void UseScene(const DrivingSceneData& scene, const fs::path& datasets, std::size
   }
   state.playing = false;
   state.model = state.preferred_model.value_or(DrivingCameraModel::YoloX);
+  if (HasLidarPerceptionInput(calibrated) && !calibrated.synchronized_frames &&
+      (PipelineFor(state.model).camera != CameraDetector::Off || !SupportsDrivingModel(calibrated, state.model)))
+    state.model = DrivingCameraModel::LidarOnly;
   state.replay.Select(calibrated, datasets.empty() ? fs::path{} : datasets.parent_path() / "driving-perception", state.model);
   state.road.Reset();
   state.scene = std::move(calibrated);
@@ -1488,7 +1509,8 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
 
 bool CanAnalyzePerception(const DrivingSceneData& scene)
 {
-  return scene.detector_ready == scene.frames.size() && scene.synchronized_frames > 0 &&
+  return HasLidarPerceptionInput(scene) &&
+         (PipelineFor(state.model).camera == CameraDetector::Off || scene.synchronized_frames > 0) &&
          SupportsDrivingModel(scene, state.model);
 }
 
@@ -1980,7 +2002,7 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
   };
 
   ImGui::BeginDisabled(state.replay.Running() || state.evaluator.Running() || SettingUpModel());
-  if (BeginModelRow("Camera", "##CameraDetector", CameraName(current.camera))) {
+  if (scene.synchronized_frames && BeginModelRow("Camera", "##CameraDetector", CameraName(current.camera))) {
     const auto camera_choice = [&](CameraDetector camera) {
       auto pipeline = current;
       pipeline.camera = camera;
@@ -2167,7 +2189,8 @@ void DrawAnalysisPanel(const fs::path& datasets)
     ImGui::TextWrapped("%s", UsesTransFusion(state.model) ? "TransFusion needs AV2 or nuScenes reflectivity. Choose CenterPoint tiny." :
                        "Choose Standard or Möbius temporal for this recording.");
   else if (!available)
-    ImGui::TextWrapped("Detection requires synchronized, calibrated sensors.");
+    ImGui::TextWrapped("%s", camera ? "Detection requires synchronized, calibrated sensors." :
+                       "LiDAR detection requires calibrated scans and ego poses.");
   else if (offline)
     ImGui::TextWrapped("Offline only. Track refinement uses later frames.");
   else {
@@ -3636,7 +3659,7 @@ void SelectPanel(PlaybackPanel next);
 void DrawAnalysisWorkspace(const fs::path& datasets)
 {
   PollMaskFaultTest();
-  if (state.scene->paired_frames) {
+  if (state.scene->paired_frames || HasLidarEvaluation(*state.scene)) {
     if (ImGui::Button("Evaluation")) {
       OpenSceneTool(PlaybackPanel::Evaluation);
       return;
@@ -3660,7 +3683,8 @@ void DrawAnalysisWorkspace(const fs::path& datasets)
   const bool paired = state.scene->paired_frames;
   const auto active = state.panels.Checking() ? std::optional{state.check_tab} : std::nullopt;
   const auto available = [&](const Task& task) {
-    return paired || task.check == CheckTab::Labels || task.check == CheckTab::Failures;
+    return paired || (!task.check && HasLidarPerceptionInput(*state.scene)) ||
+           task.check == CheckTab::Labels || task.check == CheckTab::Failures;
   };
   const auto choose = [&](const Task& task) {
     if (active == task.check) return;
@@ -4293,7 +4317,8 @@ void DrawSceneRail(bool in_scene)
     if (paired) tab(PlaybackPanel::Calibration, "Calibrate", "Adjust camera and LiDAR alignment");
     if (map) tab(PlaybackPanel::Map, "Map", "Build a map and compare trajectories");
     if (analysis) {
-      const auto target = selected == PlaybackPanel::Review || !paired || state.panels.Checking()
+      const auto target = selected == PlaybackPanel::Review || (!paired && !HasLidarPerceptionInput(*state.scene)) ||
+                          state.panels.Checking()
                           ? PlaybackPanel::Review : PlaybackPanel::Analysis;
       tab(target, "Analysis", "Compare models, evaluate detections and correct labels");
     }
@@ -4799,7 +4824,7 @@ void BeginEvaluation(const fs::path& datasets)
     "--runtime-root", (root / "tracking-evaluations").u8string()};
   for (const auto& [model, result] : state.completed_models) {
     if (!InComparison(model, state.comparison_scope, state.model)) continue;
-    if (state.comparison_scope != ComparisonScope::Vision && UsesTransFusion(model) && !state.include_transfusion) continue;
+    if (!ExplicitComparison(state.comparison_scope) && UsesTransFusion(model) && !state.include_transfusion) continue;
     arguments.push_back("--run");
     arguments.push_back(result.u8string());
   }
@@ -4843,7 +4868,7 @@ void RunModelComparison(const fs::path& datasets)
   for (const auto model : DrivingModels) {
     if (!InComparison(model, state.comparison_scope, state.model)) continue;
     if (!SupportsDrivingModel(*state.scene, model)) continue;
-    if (state.comparison_scope != ComparisonScope::Vision) {
+    if (!ExplicitComparison(state.comparison_scope)) {
       if (UsesTransFusion(model) && !state.include_transfusion) continue;
       // Keep the default benchmark bounded when additional detector pairs are available.
       if (model != state.model && (model == DrivingCameraModel::NanoTemporal ||
@@ -4863,6 +4888,8 @@ void StartModelComparison(const fs::path& datasets, ComparisonScope scope = Comp
   const auto required = scope == ComparisonScope::Vision ? state.model : DrivingCameraModel::LidarOnly;
   if (!ModelInstalled(required))
     SetUpModel(required, ModelSetupGoal::Compare);
+  else if (scope == ComparisonScope::LidarDetectors && !ModelInstalled(DrivingCameraModel::TransFusionOnly))
+    SetUpModel(DrivingCameraModel::TransFusionOnly, ModelSetupGoal::Compare);
   else if (scope == ComparisonScope::All && state.include_transfusion && SupportsDrivingModel(*state.scene, DrivingCameraModel::TransFusion) &&
            !ModelInstalled(DrivingCameraModel::TransFusion))
     SetUpModel(DrivingCameraModel::TransFusion, ModelSetupGoal::Compare);
@@ -5147,9 +5174,41 @@ void ComparisonTable(const fs::path& datasets)
     ImGui::EndCombo();
   }
   SameLineIfFits("Same-class 3D centers within 2 m");
-  ImGui::TextDisabled("Same-class horizontal centers within 2 m · TrackEval %s",
-                      state.comparison.at("trackeval").get_ref<const std::string&>().c_str());
-  const auto& methods = state.comparison.at("scores").at(std::to_string(state.evaluation_range));
+  ImGui::TextDisabled("Same-class horizontal centers within 2 m");
+  const auto range = std::to_string(state.evaluation_range);
+  const auto& methods = state.comparison.at("scores").at(range);
+  bool lidar_comparison = false;
+  if (state.comparison.contains("lidar_detection_scores")) {
+    const auto& detection = state.comparison.at("lidar_detection_scores").at(range);
+    if (detection.contains("none") && detection.contains("transfusion_only")) {
+      lidar_comparison = true;
+      ImGui::SeparatorText("LiDAR detections");
+      ImGui::TextDisabled("Center AP · Missed / Extra at score 0.35+");
+      if (ImGui::BeginTable("##LidarDetectionScores", 4, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
+        for (const auto* title : {"Class", "CenterPoint", "TransFusion"})
+          ImGui::TableSetupColumn(title);
+        ImGui::TableSetupColumn("Labels", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        for (const auto& [category, centerpoint] : detection.at("none").items()) {
+          const auto& transfusion = detection.at("transfusion_only").at(category);
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn(); ImGui::TextUnformatted(category.c_str());
+          for (const auto* result : {&centerpoint, &transfusion}) {
+            ImGui::TableNextColumn();
+            const auto& ap = result->at("center_ap");
+            const auto missed = result->at("missed").get<std::size_t>();
+            const auto extra = result->at("false_positives").get<std::size_t>();
+            if (ap.is_number()) ImGui::Text("%.1f%% · %zu / %zu", 100. * ap.get<double>(), missed, extra);
+            else ImGui::Text("— · %zu / %zu", missed, extra);
+          }
+          ImGui::TableNextColumn(); ImGui::Text("%zu", centerpoint.at("matched").get<std::size_t>() +
+                                               centerpoint.at("missed").get<std::size_t>());
+        }
+        ImGui::EndTable();
+      }
+      ImGui::SeparatorText("Tracked objects");
+    }
+  }
   const auto changes = [&](const char* id, const char* title, const char* description, const nlohmann::json& cases,
                            DrivingCameraModel candidate, DrivingCameraModel baseline, bool resolved = false) {
     if (ImGui::TreeNode(id, "%s  ·  %zu", title, cases.size())) {
@@ -5224,10 +5283,10 @@ void ComparisonTable(const fs::path& datasets)
   const bool tracking = same_detectors && vision_options && shared_pipeline.has_value();
   if (tracking)
     ImGui::TextDisabled("%s · %s", CameraName(shared_pipeline->camera), LidarName(shared_pipeline->lidar));
-  constexpr const char* columns[]{"Model", "IDF1", "ID switches", "Matched", "Missed", "False positives", "Center error", "p95 replay"};
+  constexpr const char* columns[]{"Model", "IDF1", "ID switches", "Matched", "Missed", "Extras", "Center error", "p95 replay"};
   if (ImGui::BeginTable("##ModelComparison", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
     ImGui::TableSetupColumn(tracking ? "Tracking" : columns[0], ImGuiTableColumnFlags_WidthStretch,
-                            tracking ? 1.55f : 1.f);
+                            tracking || lidar_comparison ? 1.55f : 1.f);
     for (int i = 1; i < 8; ++i) ImGui::TableSetupColumn(columns[i]);
     ImGui::TableHeadersRow();
     for (const auto model : DrivingModels) {
@@ -5237,7 +5296,7 @@ void ComparisonTable(const fs::path& datasets)
       ScoreRow(tracking ? VisionTrackingName(PipelineFor(model).vision) : DrivingCameraModelLabel(model), methods.at(key));
       const auto& timing = compared.at(key);
       ImGui::TableNextColumn();
-      if (tracking && !same_cache) {
+      if ((tracking || lidar_comparison) && !same_cache) {
         ImGui::TextDisabled("—");
         ImGui::SetItemTooltip("The runs have different cache hit counts. Use Cold runs to compare processing time.");
       } else {
@@ -5343,8 +5402,16 @@ void DrawEvaluation(const fs::path& datasets)
   ImGui::EndDisabled();
   if (!state.evaluation_fresh) RefreshModels(datasets);
   const bool comparing = state.replay.Running() || state.evaluator.Running();
-  const bool ready = scene.official_labels && scene.detector_ready == scene.frames.size() && scene.synchronized_frames;
+  const bool lidar_ready = scene.official_labels && HasLidarPerceptionInput(scene);
+  const bool ready = lidar_ready && scene.synchronized_frames;
   const bool transfusion = SupportsDrivingModel(scene, DrivingCameraModel::TransFusion);
+  if (transfusion) {
+    ImGui::BeginDisabled(!lidar_ready || comparing || SettingUpModel());
+    SameLineIfFits("Compare LiDAR");
+    if (ImGui::Button("Compare LiDAR")) StartModelComparison(datasets, ComparisonScope::LidarDetectors);
+    ImGui::SetItemTooltip("Score CenterPoint and TransFusion on the same scans. Camera input is off.");
+    ImGui::EndDisabled();
+  }
   ImGui::BeginDisabled(!ready || comparing || SettingUpModel());
   SameLineIfFits("Run model comparison");
   if (PrimaryAction("Run model comparison")) StartModelComparison(datasets);
@@ -5689,6 +5756,7 @@ void OpenDrivingLabels()
 
 bool CanRunSceneCommand(SceneCommand command)
 {
+  if (command == SceneCommand::Evaluation && state.scene && HasLidarEvaluation(*state.scene)) return true;
   if (!state.scene || !state.scene->paired_frames) return false;
   return command != SceneCommand::Alpamayo ||
          (state.sensors.IsScene3D() && !state.alpamayo.Running() && HasCaptureEgoPose(FrameAt(state.cursor)));

@@ -134,6 +134,10 @@ Möbius는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑
 
 카메라 선택 메뉴의 **All cameras**는 영상들을 타일로 표시한다. 타일을 눌러 한 영상을 연 뒤 **Camera → Image processing**에서 2D 검출, 사람 분할, 영상 품질을 확인한다. 같은 카메라의 이전 영상이 있으면 Optical flow가, 정렬과 동기화를 확인한 스테레오 입력에서는 Stereo depth가 표시된다.
 
+**Camera → Image processing → 2D detection**에서 YOLOX-s, NanoDet, RF-DETR Seg Nano를 선택한다. 선택한 카메라의 현재 영상에서 2D 박스를 계산한다. RF-DETR은 첫 실행 시 가중치 설치가 필요하며 차량, 보행자, 자전거, 버스, 트럭을 표시한다. [RF-DETR 논문](https://arxiv.org/abs/2511.09554)
+
+AV2나 nuScenes에서 **Analysis → Evaluation → Compare LiDAR**를 열면 동일한 녹화의 CenterPoint와 TransFusion LiDAR를 비교한다. 위쪽 표는 추적 전 검출의 클래스별 Center AP와 score 0.35에서의 미검출·오검출 수, 아래 표는 추적 이후의 IDF1과 ID 변경을 표시한다. 15·30·50 m 범위에서 같은 클래스의 수평 중심을 2 m 이내로 매칭한다.
+
 왼쪽 **LiDAR → View → Display**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 고른다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다.
 
 **LiDAR → View → ROI**에서 **Draw box**를 눌러 2D 점군에 영역을 드래그한다. 같은 방법으로 박스를 추가하고 목록에서 편집할 박스를 고른다. **Move in 2D**로 박스를 이동하고 **Box settings**에서 이름, 중심, 크기, 회전, 색과 포함·숨김 방식을 정한다. **Export ROI points**는 해당 프레임의 원본 센서 좌표 XYZI를 PCD와 NPY로 저장하고, JSON에 ROI 이름을 기록한다. 좌표와 점 선택은 시점이나 IMU 레벨링을 바꿔도 유지된다.

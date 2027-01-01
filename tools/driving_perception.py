@@ -68,7 +68,7 @@ def atomic_json(path, document):
     pending.replace(path)
 
 
-def recording_frames(manifest, scene, *, start=0, live=False):
+def recording_frames(manifest, scene, *, start=0, live=False, use_cameras=True):
     clock = dataset = None
     last_stamp = None
     position = 0
@@ -98,13 +98,15 @@ def recording_frames(manifest, scene, *, start=0, live=False):
         if raw["detector_from_lidar"][2, 3] <= 0:
             raise ValueError("The 3D detector requires a calibrated LiDAR mount height.")
         raw["ego_from_lidar"] = np.linalg.solve(raw["world_from_ego"], raw["world_from_lidar"])
-        raw["cameras"] = calibrated_views(raw, manifest, clock, live=live)
+        raw["cameras"] = calibrated_views(raw, manifest, clock, live=live) if use_cameras else []
         yield raw
 
 
-def load_recording(manifest, scene, *, causal_cameras=False):
-    frames = list(recording_frames(manifest, scene, live=causal_cameras))
-    if not frames or not any(frame["cameras"] for frame in frames):
+def load_recording(manifest, scene, *, causal_cameras=False, use_cameras=True):
+    frames = list(recording_frames(manifest, scene, live=causal_cameras, use_cameras=use_cameras))
+    if not frames:
+        raise ValueError("The selected scene contains no LiDAR scans.")
+    if use_cameras and not any(frame["cameras"] for frame in frames):
         raise ValueError("Choose a scene with synchronized, calibrated camera and LiDAR frames.")
     return frames
 
@@ -654,6 +656,7 @@ def run(args, *, alter_cameras=None):
 def _run(args, alter_cameras, resources):
     live = args.playback_permits is not None
     pipeline = PIPELINES[args.camera_model]
+    use_cameras = pipeline.camera != "none"
     visual = VisualAssociation(pipeline.vision, read_calibrated_camera) if pipeline.vision != "motion_3d" else None
     use_pedestrian_masks = args.camera_model == "rfdetr_causal"
     pedestrian_detail = args.camera_model == "detail_mini"
@@ -663,7 +666,7 @@ def _run(args, alter_cameras, resources):
         raise ValueError("Live playback needs a causal model, a frame count and fresh inference.")
     manifest_hash = file_sha256(args.recording)
     if live:
-        feed = recording_frames(args.recording, args.scene, start=args.playback_start, live=True)
+        feed = recording_frames(args.recording, args.scene, start=args.playback_start, live=True, use_cameras=use_cameras)
         allowed = permitted_frames(feed, args.playback_permits, args.playback_start, args.limit)
         first = next(allowed)
         frames = chain((first,), allowed)
@@ -671,7 +674,7 @@ def _run(args, alter_cameras, resources):
     else:
         causal = (use_pedestrian_masks or pipeline.temporal or visual is not None or
                   args.camera_model in (*STANDARD_FUSION, "temporal_yolox_s"))
-        frames = load_recording(args.recording, args.scene, causal_cameras=causal)
+        frames = load_recording(args.recording, args.scene, causal_cameras=causal, use_cameras=use_cameras)
         if args.limit:
             frames = frames[:args.limit]
         first = frames[0]
@@ -679,7 +682,7 @@ def _run(args, alter_cameras, resources):
     args.output.mkdir(parents=True)
     folder = args.output / "frames"
     folder.mkdir()
-    print("Preparing camera and LiDAR models…", flush=True)
+    print("Preparing camera and LiDAR models…" if use_cameras else "Preparing LiDAR model…", flush=True)
     cv2.setNumThreads(1)
     sys.path.insert(0, str(args.python_root))
     lidar_model = pipeline.lidar
@@ -926,6 +929,9 @@ def _run(args, alter_cameras, resources):
                                   camera_views_skipped=len(available) - len(cameras), lidar_ms=raw["model_ms"],
                                   lidar_cached=lidar_hit, camera_cache_hits=image_hits,
                                   processing_ms=processing_ms, live_inference=live)
+                if not use_cameras and not live:
+                    frame_data["lidar_detections"] = [
+                        {key: box[key] for key in ("class_name", "center", "confidence")} for box in boxes]
                 if live:
                     frame_data["gpu_models"] = sorted(gpu.used) if gpu else []
                     frame_data["gpu_backend"] = gpu.label if gpu and gpu.used else ""
