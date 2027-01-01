@@ -64,10 +64,14 @@ enum class SceneShortcut { PointCloud, Fusion, Mapping, Labels };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class DataFilter { All, Reference, Pose };
 enum class ModelSetupGoal { Analyze, Compare, Differences, Live };
-enum class ComparisonScope { All, Frustum, Vehicle, Temporal };
+enum class ComparisonScope { All, Frustum, Vehicle, Temporal, Vision };
 
-bool InComparison(DrivingCameraModel model, ComparisonScope scope)
+bool InComparison(DrivingCameraModel model, ComparisonScope scope, DrivingCameraModel selected)
 {
+  if (scope == ComparisonScope::Vision) {
+    const auto a = PipelineFor(model), b = PipelineFor(selected);
+    return a.camera == b.camera && a.lidar == b.lidar && a.fusion == FusionMethod::Standard;
+  }
   if (scope == ComparisonScope::Temporal)
     return model == DrivingCameraModel::LidarOnly || model == DrivingCameraModel::YoloX ||
            model == DrivingCameraModel::MobiusTemporal;
@@ -75,7 +79,7 @@ bool InComparison(DrivingCameraModel model, ComparisonScope scope)
     return model == DrivingCameraModel::Frustum || model == DrivingCameraModel::MaskFrustum;
   if (scope == ComparisonScope::Vehicle)
     return model == DrivingCameraModel::AdaptiveMini || model == DrivingCameraModel::VehicleMini;
-  return true;
+  return model == selected || PipelineFor(model).vision == VisionTracking::Motion3D;
 }
 struct RecentRecording { fs::path manifest; std::string scene; std::size_t frame{}; };
 
@@ -1890,6 +1894,15 @@ const char* CameraName(CameraDetector camera)
   return camera == CameraDetector::YoloX ? "YOLOX-s" : "NanoDet";
 }
 
+const char* VisionTrackingName(VisionTracking vision)
+{
+  switch (vision) {
+    case VisionTracking::Flow: return "Optical flow";
+    case VisionTracking::FusionSort: return "FusionSORT cues";
+    default: return "3D motion";
+  }
+}
+
 const char* LidarName(LidarDetector lidar)
 {
   return lidar == LidarDetector::CenterPoint ? "CenterPoint tiny" : "TransFusion";
@@ -1943,7 +1956,7 @@ bool BeginModelRow(const char* label, const char* id, const char* preview)
 {
   ImGui::AlignTextToFramePadding();
   ImGui::TextUnformatted(label);
-  ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::CalcTextSize("Camera").x + ImGui::GetStyle().ItemSpacing.x * 1.5f);
+  ImGui::SameLine(ImGui::GetCursorPosX() + ImGui::CalcTextSize("Tracking").x + ImGui::GetStyle().ItemSpacing.x * 1.5f);
   ImGui::SetNextItemWidth(-FLT_MIN);
   return ImGui::BeginCombo(id, preview, ImGuiComboFlags_HeightLarge);
 }
@@ -1985,15 +1998,16 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
     ImGui::EndCombo();
   }
   if (BeginModelRow("LiDAR", "##LidarDetector", LidarName(current.lidar))) {
-    choice("CenterPoint tiny", {current.camera, LidarDetector::CenterPoint, current.fusion}, nullptr);
-    choice("TransFusion", {current.camera, LidarDetector::TransFusion, current.fusion}, "TransFusion LiDAR v2.1 · Requires reflectivity");
+    choice("CenterPoint tiny", {current.camera, LidarDetector::CenterPoint, current.fusion, current.vision}, nullptr);
+    choice("TransFusion", {current.camera, LidarDetector::TransFusion, current.fusion, current.vision}, "TransFusion LiDAR v2.1 · Requires reflectivity");
     ImGui::EndCombo();
   }
   if (current.camera != CameraDetector::Off) {
     if (BeginModelRow("Fusion", "##FusionMethod", FusionInfo(current.fusion).name)) {
       bool offline = false;
       for (const auto& option : fusion_options) {
-        const DrivingPipeline pipeline{current.camera, current.lidar, option.method};
+        const DrivingPipeline pipeline{current.camera, current.lidar, option.method,
+          option.method == FusionMethod::Standard ? current.vision : VisionTracking::Motion3D};
         const auto model = ResolvePipeline(pipeline);
         if (!model || !SupportsDrivingModel(scene, *model)) continue;
         if (option.method == FusionMethod::PedestrianSweeps) ImGui::SeparatorText("Recovery");
@@ -2007,6 +2021,16 @@ void DrawModelPicker(const fs::path& datasets, const DrivingSceneData& scene)
       ImGui::EndCombo();
     }
     ImGui::SetItemTooltip("%s", FusionInfo(current.fusion).description);
+    if (current.fusion == FusionMethod::Standard &&
+        BeginModelRow("Tracking", "##VisionTracking", VisionTrackingName(current.vision))) {
+      choice("3D motion", {current.camera, current.lidar, current.fusion},
+             "Associate the fused 3D boxes using the track's predicted position and uncertainty.");
+      choice("Optical flow", {current.camera, current.lidar, current.fusion, VisionTracking::Flow},
+             "Use sparse optical flow inside the previous camera detection when 3D candidates compete.");
+      choice("FusionSORT cues", {current.camera, current.lidar, current.fusion, VisionTracking::FusionSort},
+             "Combine optical flow, crop appearance and image height when 3D candidates compete.");
+      ImGui::EndCombo();
+    }
   }
   ImGui::EndDisabled();
   if (next) SelectDrivingModel(datasets, *next);
@@ -4774,8 +4798,8 @@ void BeginEvaluation(const fs::path& datasets)
     state.scene->recording->manifest.u8string(), "--scene", state.scene->scene, "--output", output.u8string(),
     "--runtime-root", (root / "tracking-evaluations").u8string()};
   for (const auto& [model, result] : state.completed_models) {
-    if (!InComparison(model, state.comparison_scope)) continue;
-    if (UsesTransFusion(model) && !state.include_transfusion) continue;
+    if (!InComparison(model, state.comparison_scope, state.model)) continue;
+    if (state.comparison_scope != ComparisonScope::Vision && UsesTransFusion(model) && !state.include_transfusion) continue;
     arguments.push_back("--run");
     arguments.push_back(result.u8string());
   }
@@ -4817,11 +4841,14 @@ void RunModelComparison(const fs::path& datasets)
   state.comparison_queue.clear();
   state.model_before_comparison = state.model;
   for (const auto model : DrivingModels) {
-    if (!InComparison(model, state.comparison_scope)) continue;
-    if (!SupportsDrivingModel(*state.scene, model) || (UsesTransFusion(model) && !state.include_transfusion)) continue;
-    // Keep the default benchmark bounded when additional detector pairs are available.
-    if (model != state.model && (model == DrivingCameraModel::NanoTemporal ||
-        (UsesTransFusion(model) && model != DrivingCameraModel::TransFusion))) continue;
+    if (!InComparison(model, state.comparison_scope, state.model)) continue;
+    if (!SupportsDrivingModel(*state.scene, model)) continue;
+    if (state.comparison_scope != ComparisonScope::Vision) {
+      if (UsesTransFusion(model) && !state.include_transfusion) continue;
+      // Keep the default benchmark bounded when additional detector pairs are available.
+      if (model != state.model && (model == DrivingCameraModel::NanoTemporal ||
+          (UsesTransFusion(model) && model != DrivingCameraModel::TransFusion))) continue;
+    }
     if ((model == DrivingCameraModel::DetailMini || model == DrivingCameraModel::PedestrianMasks) && state.model != model) continue;
     if (model == DrivingCameraModel::VehicleMini && state.comparison_scope == ComparisonScope::All && state.model != model) continue;
     if (state.cold_comparison || !state.completed_models.count(model)) state.comparison_queue.push_back(model);
@@ -4833,8 +4860,9 @@ void RunModelComparison(const fs::path& datasets)
 void StartModelComparison(const fs::path& datasets, ComparisonScope scope = ComparisonScope::All)
 {
   state.comparison_scope = scope;
-  if (!ModelInstalled(DrivingCameraModel::LidarOnly))
-    SetUpModel(DrivingCameraModel::LidarOnly, ModelSetupGoal::Compare);
+  const auto required = scope == ComparisonScope::Vision ? state.model : DrivingCameraModel::LidarOnly;
+  if (!ModelInstalled(required))
+    SetUpModel(required, ModelSetupGoal::Compare);
   else if (scope == ComparisonScope::All && state.include_transfusion && SupportsDrivingModel(*state.scene, DrivingCameraModel::TransFusion) &&
            !ModelInstalled(DrivingCameraModel::TransFusion))
     SetUpModel(DrivingCameraModel::TransFusion, ModelSetupGoal::Compare);
@@ -5168,19 +5196,50 @@ void ComparisonTable(const fs::path& datasets)
               DrivingCameraModel::MaskFrustum, DrivingCameraModel::Frustum);
   regressions("vehicle_regressions", "Vehicle re-ID regressions", "New errors after enabling appearance-based vehicle re-linking",
               DrivingCameraModel::VehicleMini, DrivingCameraModel::AdaptiveMini);
+  // A tracking comparison shares its detectors. Keep the tracker names visible
+  // in the score table even when the model column is narrow.
+  const auto& compared = state.comparison.at("models");
+  std::optional<DrivingPipeline> shared_pipeline;
+  bool same_detectors = true, vision_options = false, same_cache = true;
+  std::optional<std::pair<std::size_t, std::size_t>> first_cache;
+  for (const auto model : DrivingModels) {
+    const auto key = DrivingCameraModelID(model);
+    if (!methods.contains(key)) continue;
+    const auto pipeline = PipelineFor(model);
+    if (!shared_pipeline) shared_pipeline = pipeline;
+    same_detectors &= pipeline.camera == shared_pipeline->camera && pipeline.lidar == shared_pipeline->lidar &&
+                      pipeline.fusion == FusionMethod::Standard;
+    vision_options |= pipeline.vision != VisionTracking::Motion3D;
+    const auto& timing = compared.at(key);
+    const auto hits = std::pair{timing.value("lidar_cache_hits", std::size_t{0}),
+                                timing.value("camera_cache_hits", std::size_t{0})};
+    if (!first_cache) first_cache = hits;
+    same_cache &= hits == *first_cache;
+  }
+  const bool tracking = same_detectors && vision_options && shared_pipeline.has_value();
+  if (tracking)
+    ImGui::TextDisabled("%s · %s", CameraName(shared_pipeline->camera), LidarName(shared_pipeline->lidar));
   constexpr const char* columns[]{"Model", "IDF1", "ID switches", "Matched", "Missed", "False positives", "Center error", "p95 replay"};
   if (ImGui::BeginTable("##ModelComparison", 8, ImGuiTableFlags_RowBg | ImGuiTableFlags_BordersInnerH)) {
-    for (const auto* column : columns) ImGui::TableSetupColumn(column);
+    ImGui::TableSetupColumn(tracking ? "Tracking" : columns[0], ImGuiTableColumnFlags_WidthStretch,
+                            tracking ? 1.55f : 1.f);
+    for (int i = 1; i < 8; ++i) ImGui::TableSetupColumn(columns[i]);
     ImGui::TableHeadersRow();
     for (const auto model : DrivingModels) {
       const auto key = DrivingCameraModelID(model);
       if (!methods.contains(key)) continue;
       ImGui::TableNextRow();
-      ScoreRow(DrivingCameraModelLabel(model), methods.at(key));
-      const auto& timing = state.comparison.at("models").at(key);
-      ImGui::TableNextColumn(); ImGui::Text("%.0f ms", timing.at("p95_ms").get<double>());
-      ImGui::SetItemTooltip("Frame processing with %zu LiDAR and %zu camera cache hits for this run.",
-          timing.value("lidar_cache_hits", std::size_t{0}), timing.value("camera_cache_hits", std::size_t{0}));
+      ScoreRow(tracking ? VisionTrackingName(PipelineFor(model).vision) : DrivingCameraModelLabel(model), methods.at(key));
+      const auto& timing = compared.at(key);
+      ImGui::TableNextColumn();
+      if (tracking && !same_cache) {
+        ImGui::TextDisabled("—");
+        ImGui::SetItemTooltip("The runs have different cache hit counts. Use Cold runs to compare processing time.");
+      } else {
+        ImGui::Text("%.0f ms", timing.at("p95_ms").get<double>());
+        ImGui::SetItemTooltip("Frame processing with %zu LiDAR and %zu camera cache hits for this run.",
+            timing.value("lidar_cache_hits", std::size_t{0}), timing.value("camera_cache_hits", std::size_t{0}));
+      }
     }
     ImGui::EndTable();
   }
@@ -5267,6 +5326,12 @@ void DrawEvaluation(const fs::path& datasets)
   SameLineIfFits("Compare fusion");
   if (ImGui::Button("Compare fusion")) StartModelComparison(datasets, ComparisonScope::Temporal);
   ImGui::SetItemTooltip("CenterPoint alone, YOLOX-s + CenterPoint and Möbius temporal fusion on the same recording.");
+  const auto pipeline = PipelineFor(state.model);
+  if (pipeline.camera != CameraDetector::Off && pipeline.fusion == FusionMethod::Standard) {
+    SameLineIfFits("Compare tracking");
+    if (ImGui::Button("Compare tracking")) StartModelComparison(datasets, ComparisonScope::Vision);
+    ImGui::SetItemTooltip("Compare 3D motion, optical flow and FusionSORT cues with the selected camera and LiDAR models.");
+  }
   SameLineIfFits("Compare frustums");
   if (ImGui::Button("Compare frustums")) StartModelComparison(datasets, ComparisonScope::Frustum);
   ImGui::SetItemTooltip("Compare the box and object mask frustums on the selected scene.");

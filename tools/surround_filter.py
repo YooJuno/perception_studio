@@ -62,6 +62,7 @@ class Track:
         self.views = obj["views"]
         self.observation_id = obj.get("observation_id")
         self.appearance = obj.get("appearance")
+        self.visual = obj.get("visual", {})
         self.trail = [obj["xy"].tolist()]
         self.hits = 1
         self.tentative_birth = obj.get("tentative_birth", False)
@@ -157,6 +158,7 @@ class Track:
         self.views = obj["views"]
         self.observation_id = obj.get("observation_id")
         self.appearance = obj.get("appearance")
+        self.visual = obj.get("visual", {})
         self.hits += 1
         self.trail = (self.trail + [k.statePost[:2, 0].tolist()])[-10:]
 
@@ -183,7 +185,7 @@ class Tracker:
         self.next_id = 1
         self.last = None
 
-    def step(self, now, measurements, *, include_covariance=False):
+    def step(self, now, measurements, *, include_covariance=False, association=None):
         if not math.isfinite(now) or (self.last is not None and now <= self.last):
             raise ValueError("Expected increasing camera group times")
         self.last = now
@@ -205,6 +207,8 @@ class Tracker:
                         costs[i, j] += association_cost(t.appearance, obj.get("appearance"))
         if self.pedestrian_tiebreak:
             break_pedestrian_ties(costs, self.live, measurements)
+        if association is not None:
+            association.adjust(costs, self.live, measurements)
         # Match direct detections first. A track-conditioned weak measurement
         # can only update its own still-unmatched track and can never start an ID.
         direct = [j for j, obj in enumerate(measurements) if "update_only" not in obj]

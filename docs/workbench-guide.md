@@ -199,6 +199,16 @@ Scene 상단 모델 이름이나 왼쪽 **Analysis**를 누른다. **Object dete
 
 **Run models during playback**을 켜면 현재 LiDAR 스캔과 그 시각까지 들어온 카메라로 추론한다. 다른 프레임으로 이동하면 그 지점에서 추적을 다시 시작한다. 녹화 전체는 **Analysis → Models → Full recording → Analyze recording**에서 처리한다. **Analysis → Failures**에서 **Saved analysis**로 저장 결과를 확인한다. 평가에서 **Cold runs**를 켜면 센서 모델을 다시 실행한다.
 
+**Analysis → Models → Tracking**은 **Fusion → Standard**에서 선택한다. YOLOX-s·NanoDet과 CenterPoint·TransFusion을 그대로 두고 3D 박스에 ID를 붙이는 기준을 바꾼다.
+
+- **3D motion** — 예측한 위치와 불확실성으로 같은 클래스의 3D 박스를 연결한다.
+- **Optical flow** — 한 카메라의 연속 관측에서 이전 검출 박스 속 특징점을 OpenCV Lucas–Kanade로 추적한다. 앞뒤 추적이 일치하는 점들의 이동량으로 영상의 박스를 옮긴다. 이를 새 박스와 비교해 3D 매칭이 모호한 경우에만 사용한다.
+- **FusionSORT cues** — Optical Flow에 색 히스토그램과 박스의 높이 방향 겹침을 더한다. FusionSORT의 여러 관측 단서에 가중치를 주는 방식을 기존 3D 트래커에 맞췄다. 같은 클래스의 3D 위치 조건을 통과한 후보만 평가한다. [FusionSORT, 2025](https://arxiv.org/abs/2501.00843)
+
+세 모드 모두 현재와 이전 카메라만 사용한다. 같은 채널에서 유효한 영상 단서가 없으면 3D 매칭을 유지한다. **Analysis → Evaluation → Compare tracking**에서 현재 센서 모델로 세 방식을 함께 평가하고, **Analysis → Compare**에서 두 결과를 같은 프레임에 겹쳐 볼 수 있다. 녹화 보고서의 `vision_tracking`에 영상 단서가 반영된 후보 쌍 수를 저장한다.
+
+YOLOX-s + CenterPoint tiny를 공통으로 사용해 30 m 이내의 정답과 비교했다. nuScenes Mini scene-0103의 40프레임에서는 기본·Optical Flow·FusionSORT의 IDF1이 각각 **65.84%·65.84%·65.58%**였고, Argoverse 2 `02678d04`의 앞 60프레임은 세 방식 모두 **73.02%**였다. ID 변경 수는 각 녹화에서 각각 8건과 1건으로 같았다.
+
 **Analysis → Models → Fusion → Möbius temporal**을 선택한 뒤 재생한다. 현재 카메라에서 검출한 보행자와 LiDAR 점을 최근 3개 스캔까지 대조한다. 자차 자세로 좌표계를 맞추고 보행자의 이동량을 보정한다. 현재 점과 과거 두 프레임 이상의 관측이 일치해야 보행자 박스를 추가한다. 최대 이력은 1.15초이며 프레임 간격이 0.65초를 넘으면 누적을 초기화한다. 객체를 선택하면 LiDAR 화면에서 현재 점과 이전 점의 수를 확인할 수 있다.
 
 - **Track + LiDAR** — 이전 추적 위치와 불확실성으로 현재의 낮은 점수 후보를 확인한다. 다른 검출에 이미 연결된 ID를 가로채거나 이 후보만으로 새 ID를 만들 수 없다.

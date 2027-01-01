@@ -22,7 +22,8 @@ import numpy as np
 if __package__:
     from .camera_cuboid_projection import image_box
     from .driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
-    from .driving_models import PIPELINES, PLAYBACK_GPU_MODELS
+    from .driving_models import PIPELINES, PLAYBACK_GPU_MODELS, STANDARD_FUSION
+    from .driving_visual_tracking import VisualAssociation
     from .driving_classes import CLASSES
     from .driving_frustum import supplement as camera_frusta
     from .driving_inference_cache import InferenceCache
@@ -35,7 +36,8 @@ if __package__:
 else:
     from camera_cuboid_projection import image_box
     from driving_acceleration import TensorRTBackend, live_gpu, shared_yolox
-    from driving_models import PIPELINES, PLAYBACK_GPU_MODELS
+    from driving_models import PIPELINES, PLAYBACK_GPU_MODELS, STANDARD_FUSION
+    from driving_visual_tracking import VisualAssociation
     from driving_classes import CLASSES
     from driving_frustum import supplement as camera_frusta
     from driving_inference_cache import InferenceCache
@@ -346,15 +348,18 @@ class CameraInference(NamedTuple):
     mask_ms: float = 0.
 
 
-def infer_camera_inputs(camera, cache, camera_key, detector, masks, image=None):
+def infer_camera_inputs(camera, cache, camera_key, detector, masks, image=None, *, keep_image=False):
     path = camera["image"]
     size = camera["image_size"]
     if masks is None:
         def detect():
+            nonlocal image
+            if keep_image and image is None:
+                image = read_calibrated_camera(camera)
             return detector(camera) if image is None else detector(camera, image=image)
 
         detections, hit = cache.get("camera", path, dict(camera_key, image_size=size), detect)
-        return CameraInference(camera, detections, hit)
+        return CameraInference(camera, detections, hit, image=image if keep_image else None)
 
     mask_ms = 0.
 
@@ -542,17 +547,19 @@ def pedestrian_label_gaps(cameras, pedestrians, objects):
 
 
 class SceneTracker:
-    def __init__(self, first_timestamp, *, pedestrian_tiebreak=False):
+    def __init__(self, first_timestamp, *, pedestrian_tiebreak=False, visual=None):
         self.first_timestamp = first_timestamp
         self.tracker = Tracker(turning=True, pedestrian_tiebreak=pedestrian_tiebreak)
         self.geometry = {}
+        self.visual = visual
 
-    def update(self, frame, boxes, *, appearance=None):
+    def update(self, frame, boxes, *, appearance=None, camera_inputs=()):
         now = (frame["timestamp_ns"] - self.first_timestamp) * 1.e-9
         world_from_lidar = frame["world_from_lidar"]
         lidar_from_world = np.linalg.inv(world_from_lidar)
         ego_from_world = np.linalg.inv(frame["world_from_ego"])
         observations = []
+        visual = self.visual.observations(boxes, camera_inputs) if self.visual else None
         for index, box in enumerate(boxes):
             kind = "person" if box["class_name"] == "pedestrian" else box["class_name"]
             center = world_from_lidar[:3, :3] @ box["center"] + world_from_lidar[:3, 3]
@@ -566,6 +573,8 @@ class SceneTracker:
                 measurement["sigma"] *= 1.6
             if appearance is not None:
                 measurement["appearance"] = appearance[index]
+            if visual is not None:
+                measurement["visual"] = visual[index]
             if kind in ("car", "truck", "bus") and not box.get("frustum"):
                 forward = world_from_lidar[:2, :3] @ rotation_xyzw(box["orientation_xyzw"])[:, 0]
                 length = np.linalg.norm(forward)
@@ -573,7 +582,7 @@ class SceneTracker:
                     measurement["vehicle_axis"] = forward / length
                     measurement["velocity_prior"] = initial_vehicle_velocity(measurement["vehicle_axis"])
             observations.append(measurement)
-        tracks = self.tracker.step(now, observations, include_covariance=True)
+        tracks = self.tracker.step(now, observations, include_covariance=True, association=self.visual)
         alive = {}
         result = []
         for track in tracks:
@@ -645,6 +654,7 @@ def run(args, *, alter_cameras=None):
 def _run(args, alter_cameras, resources):
     live = args.playback_permits is not None
     pipeline = PIPELINES[args.camera_model]
+    visual = VisualAssociation(pipeline.vision, read_calibrated_camera) if pipeline.vision != "motion_3d" else None
     use_pedestrian_masks = args.camera_model == "rfdetr_causal"
     pedestrian_detail = args.camera_model == "detail_mini"
     two_sweeps = pedestrian_detail or args.camera_model == "two_sweep_mini"
@@ -659,8 +669,9 @@ def _run(args, alter_cameras, resources):
         frames = chain((first,), allowed)
         frame_count = args.limit
     else:
-        frames = load_recording(args.recording, args.scene,
-                                causal_cameras=use_pedestrian_masks or pipeline.temporal or args.camera_model in ("temporal_yolox_s", "yolox_s"))
+        causal = (use_pedestrian_masks or pipeline.temporal or visual is not None or
+                  args.camera_model in (*STANDARD_FUSION, "temporal_yolox_s"))
+        frames = load_recording(args.recording, args.scene, causal_cameras=causal)
         if args.limit:
             frames = frames[:args.limit]
         first = frames[0]
@@ -773,7 +784,8 @@ def _run(args, alter_cameras, resources):
     def infer_image(camera, pixels):
         try:
             image = pixels.result() if pixels is not None else None
-            return infer_camera_inputs(camera, cache, camera_key, infer_camera, mask_model, image)
+            return infer_camera_inputs(camera, cache, camera_key, infer_camera, mask_model, image,
+                                       keep_image=visual is not None)
         except CameraImageError as error:
             if not live:
                 raise
@@ -802,7 +814,7 @@ def _run(args, alter_cameras, resources):
         tracker = AdaptiveSceneTracker(camera_key["weights_sha256"], offline=offline,
                                        two_sweeps=two_sweeps, detail=detail, vehicle_appearance=vehicle_appearance)
     else:
-        tracker = SceneTracker(first["timestamp_ns"], pedestrian_tiebreak=use_pedestrian_masks)
+        tracker = SceneTracker(first["timestamp_ns"], pedestrian_tiebreak=use_pedestrian_masks, visual=visual)
     try:
         camera_workers = 1 if gpu else args.camera_workers
         fusion_scan = adaptive or frustum or temporal is not None or sweeps is not None or mask_recovery is not None
@@ -884,7 +896,7 @@ def _run(args, alter_cameras, resources):
                             frame, xyz, fused, boxes, views, linked, read_points)
                         fused += recovered
                         appearance = describe_pedestrian_boxes(fused, detected)
-                    objects = tracker.update(frame, fused, appearance=appearance)
+                    objects = tracker.update(frame, fused, appearance=appearance, camera_inputs=detected)
                     if sweeps is not None:
                         sweeps.observe_tracks(frame, objects)
                     if temporal is not None:
@@ -979,6 +991,7 @@ def _run(args, alter_cameras, resources):
                                                       scan_pairs=pair_sources, pair_cache_hits=pair_hits,
                                                       lidar_cache_hits=lidar_hits, camera_cache_hits=camera_hits,
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
+                                                      vision_tracking=dict(method=pipeline.vision, **vars(visual.stats)) if visual else None,
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
                                                       camera_score=None if adaptive else CAMERA_SCORE,
                                                       causal_pedestrian_sweeps=sweeps is not None, temporal_fusion=temporal is not None,

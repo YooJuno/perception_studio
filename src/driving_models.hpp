@@ -11,16 +11,21 @@ namespace perception {
 enum class DrivingCameraModel { YoloX, NanoDet, LidarOnly, Frustum, MaskFrustum, TransFusion,
                                 AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini, PedestrianSweeps,
                                 PedestrianMasks, MobiusTemporal, NanoTemporal, TransFusionOnly, TransFusionNano,
-                                TransFusionTemporal, TransFusionNanoTemporal };
+                                TransFusionTemporal, TransFusionNanoTemporal,
+                                YoloXFlow, YoloXFusionSort, NanoFlow, NanoFusionSort,
+                                YoloTransFusionFlow, YoloTransFusionFusionSort, NanoTransFusionFlow, NanoTransFusionFusionSort };
 enum class CameraDetector { YoloX, NanoDet, Off };
 enum class LidarDetector { CenterPoint, TransFusion };
 enum class FusionMethod { Standard, Temporal, PedestrianSweeps, PedestrianMasks, Frustum, MaskFrustum,
                           AdaptiveMini, VehicleMini, OfflineMini, TwoSweepMini, DetailMini };
 
+enum class VisionTracking { Motion3D, Flow, FusionSort };
+
 struct DrivingPipeline {
   CameraDetector camera;
   LidarDetector lidar;
   FusionMethod fusion;
+  VisionTracking vision = VisionTracking::Motion3D;
 };
 
 constexpr bool UsesTwoSweeps(DrivingCameraModel model)
@@ -84,6 +89,22 @@ inline constexpr DrivingModelInfo catalog[]{
    "mobius_transfusion", "YOLOX-s + TransFusion · temporal"},
   {M::TransFusionNanoTemporal, {C::NanoDet, L::TransFusion, F::Temporal},
    "mobius_transfusion_nanodet", "NanoDet + TransFusion · temporal"},
+  {M::YoloXFlow, {C::YoloX, L::CenterPoint, F::Standard, VisionTracking::Flow},
+   "yolox_s_flow", "YOLOX-s + CenterPoint · Optical flow"},
+  {M::YoloXFusionSort, {C::YoloX, L::CenterPoint, F::Standard, VisionTracking::FusionSort},
+   "yolox_s_fusion_sort", "YOLOX-s + CenterPoint · FusionSORT cues"},
+  {M::NanoFlow, {C::NanoDet, L::CenterPoint, F::Standard, VisionTracking::Flow},
+   "nanodet_flow", "NanoDet + CenterPoint · Optical flow"},
+  {M::NanoFusionSort, {C::NanoDet, L::CenterPoint, F::Standard, VisionTracking::FusionSort},
+   "nanodet_fusion_sort", "NanoDet + CenterPoint · FusionSORT cues"},
+  {M::YoloTransFusionFlow, {C::YoloX, L::TransFusion, F::Standard, VisionTracking::Flow},
+   "transfusion_yolox_s_flow", "YOLOX-s + TransFusion · Optical flow"},
+  {M::YoloTransFusionFusionSort, {C::YoloX, L::TransFusion, F::Standard, VisionTracking::FusionSort},
+   "transfusion_yolox_s_fusion_sort", "YOLOX-s + TransFusion · FusionSORT cues"},
+  {M::NanoTransFusionFlow, {C::NanoDet, L::TransFusion, F::Standard, VisionTracking::Flow},
+   "transfusion_nanodet_flow", "NanoDet + TransFusion · Optical flow"},
+  {M::NanoTransFusionFusionSort, {C::NanoDet, L::TransFusion, F::Standard, VisionTracking::FusionSort},
+   "transfusion_nanodet_fusion_sort", "NanoDet + TransFusion · FusionSORT cues"},
 };
 }
 
@@ -108,7 +129,8 @@ constexpr std::optional<DrivingCameraModel> ResolvePipeline(DrivingPipeline choi
 {
   for (const auto& info : driving_models::catalog) {
     const auto& candidate = info.pipeline;
-    if (candidate.camera == choice.camera && candidate.lidar == choice.lidar && candidate.fusion == choice.fusion)
+    if (candidate.camera == choice.camera && candidate.lidar == choice.lidar && candidate.fusion == choice.fusion &&
+        candidate.vision == choice.vision)
       return info.model;
   }
   return {};
