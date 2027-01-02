@@ -1,5 +1,6 @@
 """Add prepared recording operations to the pinned Vision Studio worker."""
 
+from collections import OrderedDict
 from contextlib import redirect_stdout, suppress
 from itertools import islice
 import json
@@ -8,6 +9,41 @@ import sys
 
 import cv2
 import numpy as np
+
+if __package__:
+    from .driving_inference_cache import source_revision
+else:
+    from driving_inference_cache import source_revision
+
+
+class SceneDetectionCache:
+    """Reuse rendered 2D detections for recently viewed frames of each model."""
+
+    LIMIT = 24 * 1024 * 1024
+
+    def __init__(self):
+        self.frames = OrderedDict()
+        self.size = 0
+
+    def detect(self, engine, request):
+        path = Path(request["current"]).resolve(strict=True)
+        revision = source_revision(path)
+        key = (*revision, request.get("detector", "yolox_s"), request.get("detector_directory", ""))
+        if key in self.frames:
+            metadata, pixels = self.frames[key]
+            self.frames.move_to_end(key)
+            return {**metadata, "info": {**metadata["info"], "cache_hit": True}}, pixels
+
+        metadata, pixels = scene_camera(engine, {**request, "current": str(path)})
+        if source_revision(path) != revision:
+            raise ValueError(f"The camera image changed during inference: {path.name}")
+        if pixels is not None and len(pixels) <= self.LIMIT:
+            while self.size + len(pixels) > self.LIMIT:
+                _, (_, evicted) = self.frames.popitem(last=False)
+                self.size -= len(evicted)
+            self.frames[key] = metadata, pixels
+            self.size += len(pixels)
+        return metadata, pixels
 
 
 def mapping_input(source, request):
@@ -241,11 +277,17 @@ def main():
     base_engine = studio_worker.Engine
 
     class InputPreviewEngine(base_engine):
+        def __init__(self):
+            super().__init__()
+            self.scene_detections = SceneDetectionCache()
+
         def handle(self, request):
             op = request.get("op")
             if op == "frame" and request.get("view") in {"mapping_rgbd", "mapping_stereo"}:
                 return mapping_input(self.source, request)
             if op == "scene_camera":
+                if request.get("view") == "detection" and request.get("current"):
+                    return self.scene_detections.detect(self, request)
                 return scene_camera(self, request)
             if op == "install_model" and request.get("model") == "rfdetr_boxes":
                 from driving_rfdetr import weights_path

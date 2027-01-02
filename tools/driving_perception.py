@@ -27,6 +27,7 @@ if __package__:
     from .driving_classes import CLASSES
     from .driving_frustum import supplement as camera_frusta
     from .driving_inference_cache import InferenceCache
+    from .driving_lidar_geometry import LidarPedestrianGeometry
     from .fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from .fusion_comparison import records, sensor_path
     from .fusion_moving_surface import firing_offsets
@@ -41,6 +42,7 @@ else:
     from driving_classes import CLASSES
     from driving_frustum import supplement as camera_frusta
     from driving_inference_cache import InferenceCache
+    from driving_lidar_geometry import LidarPedestrianGeometry
     from fusion_association import initial_vehicle_velocity, match_view, proposal_groups
     from fusion_comparison import records, sensor_path
     from fusion_moving_surface import firing_offsets
@@ -761,6 +763,8 @@ def _run(args, alter_cameras, resources):
     lidar_hits = camera_hits = pair_hits = 0
     mask_hits = 0
     mask_inputs = {}
+    lidar_geometry = LidarPedestrianGeometry(LIDAR_SCORE) if not use_cameras else None
+    lidar_geometry_rejections = 0
     road_enabled = live and infer_camera is not None and bool(getattr(args, "road_models", None))
     road_model = None
     road_error = ""
@@ -839,7 +843,10 @@ def _run(args, alter_cameras, resources):
                 # Read a shared scan once, strictly after this frame's playback permit.
                 # Leave offline cache hits and single-consumer frames lazy.
                 scan = xyz = offsets = None
-                if live and (forward is not None or fusion_scan):
+                if lidar_geometry is not None:
+                    scan = read_points(frame, with_intensity=lidar.with_intensity)
+                    xyz = scan[:, :3]
+                elif live and (forward is not None or fusion_scan):
                     scan, offsets = current_scan(frame)
                     xyz = scan[:, :3]
                     xyz.flags.writeable = False
@@ -855,6 +862,8 @@ def _run(args, alter_cameras, resources):
                 sensor_ms = (perf_counter() - started) * 1000.
                 provider = raw["provider"]
                 boxes = decode_boxes(frame, np.asarray(raw["raw"], dtype=float).reshape(-1, 9))
+                rejected = lidar_geometry.rejected(frame, xyz, boxes) if lidar_geometry is not None else set()
+                lidar_geometry_rejections += len(rejected)
                 cameras = [result.camera for result in detected]
                 observations = [result.detections for result in detected]
                 people = [camera_pedestrians(camera, detections)
@@ -875,7 +884,8 @@ def _run(args, alter_cameras, resources):
                                              point_offsets=offsets)
                     alignment = tracker.alignment
                 else:
-                    fused = fuse(boxes, cameras, observations)
+                    accepted = [box for index, box in enumerate(boxes) if index not in rejected] if rejected else boxes
+                    fused = fuse(accepted, cameras, observations)
                     appearance = None
                     if frustum:
                         fused = camera_frusta(xyz, frame["detector_from_lidar"], fused, cameras, observations,
@@ -900,6 +910,13 @@ def _run(args, alter_cameras, resources):
                         fused += recovered
                         appearance = describe_pedestrian_boxes(fused, detected)
                     objects = tracker.update(frame, fused, appearance=appearance, camera_inputs=detected)
+                    if rejected:
+                        # Retire the displayed prediction at a confirmed fixture. Direct measurements
+                        # of another object keep their normal association and confidence.
+                        near = np.asarray([boxes[i]["center"] for i in rejected])
+                        objects = [box for box in objects if not (
+                            box["coasting"] and box["class_name"] == "pedestrian" and
+                            np.any(np.linalg.norm(near - box["center"], axis=1) < .35))]
                     if sweeps is not None:
                         sweeps.observe_tracks(frame, objects)
                     if temporal is not None:
@@ -931,7 +948,8 @@ def _run(args, alter_cameras, resources):
                                   processing_ms=processing_ms, live_inference=live)
                 if not use_cameras and not live:
                     frame_data["lidar_detections"] = [
-                        {key: box[key] for key in ("class_name", "center", "confidence")} for box in boxes]
+                        dict({key: box[key] for key in ("class_name", "center", "confidence")},
+                             geometry_rejected=index in rejected) for index, box in enumerate(boxes)]
                 if live:
                     frame_data["gpu_models"] = sorted(gpu.used) if gpu else []
                     frame_data["gpu_backend"] = gpu.label if gpu and gpu.used else ""
@@ -997,6 +1015,7 @@ def _run(args, alter_cameras, resources):
                                                       scan_pairs=pair_sources, pair_cache_hits=pair_hits,
                                                       lidar_cache_hits=lidar_hits, camera_cache_hits=camera_hits,
                                                       camera_model=args.camera_model, camera_offset_limit_ms=75,
+                                                      lidar_geometry_rejections=lidar_geometry_rejections,
                                                       vision_tracking=dict(method=pipeline.vision, **vars(visual.stats)) if visual else None,
                                                       minimum_lidar_score=LIDAR_SCORE, recovery_lidar_score=minimum,
                                                       camera_score=None if adaptive else CAMERA_SCORE,

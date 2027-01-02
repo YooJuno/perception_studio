@@ -140,7 +140,11 @@ def load_predictions(root, row, index, world_pose, digest, *, include_detections
             if (box["class_name"] not in CLASSES or not np.isfinite(center).all()
                     or type(confidence) not in (int, float) or not 0 <= confidence <= 1):
                 raise ValueError(f"Invalid LiDAR detection: {data}")
-            detections.append(dict(kind=box["class_name"], xy=center.tolist(), confidence=confidence))
+            rejected = box.get("geometry_rejected", False)
+            if type(rejected) is not bool:
+                raise ValueError(f"Invalid LiDAR geometry check: {data}")
+            detections.append(dict(kind=box["class_name"], xy=center.tolist(), confidence=confidence,
+                                   geometry_rejected=rejected))
     return objects, elapsed, detections
 
 
@@ -288,9 +292,9 @@ def center_ap(rows, model, radius):
     return float(np.diff(cumulative, prepend=0.) @ np.maximum.accumulate(precision[::-1])[::-1] / total)
 
 
-def lidar_detection_scores(rows, model, radius):
+def lidar_detection_scores(rows, model, radius, *, categories=CLASSES, verify_geometry=True):
     classes = {}
-    for category in CLASSES:
+    for category in categories:
         selected = []
         matched = missed = extras = 0
         for row in rows:
@@ -298,7 +302,8 @@ def lidar_detection_scores(rows, model, radius):
             targets = [obj for obj in row["gt"]
                        if obj["kind"] == category and np.linalg.norm(obj["xy"] - ego) <= radius]
             boxes = [obj for obj in row["lidar_detections"][model]
-                     if obj["kind"] == category and np.linalg.norm(obj["xy"] - ego) <= radius]
+                     if obj["kind"] == category and np.linalg.norm(obj["xy"] - ego) <= radius
+                     and (not verify_geometry or not obj.get("geometry_rejected"))]
             selected.append(dict(ego=ego, gt=targets, detected=boxes))
             operating = [box for box in boxes if box["confidence"] >= DETECTION_SCORE]
             count = len(match_centers(targets, operating)[2])
@@ -333,10 +338,17 @@ def scores(data):
     compared.update(vision_pairs.values())
     standalone = [model for model in data["models"] if PIPELINES[model].camera == "none"
                   and all(model in row.get("lidar_detections", {}) for row in rows)]
+    checked = [model for model in standalone if any(
+        box.get("geometry_rejected") for row in rows for box in row["lidar_detections"][model])]
     for radius in RANGES_M:
         if standalone:
             data.setdefault("lidar_detection_scores", {})[str(radius)] = {
                 model: lidar_detection_scores(rows, model, radius) for model in standalone}
+        if checked:
+            data.setdefault("lidar_before_geometry", {})[str(radius)] = {
+                model: lidar_detection_scores(rows, model, radius, categories=("pedestrian",),
+                                             verify_geometry=False)["pedestrian"]
+                for model in checked}
         summaries = {}
         objects_by_model = {}
         for model in data["models"]:

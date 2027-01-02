@@ -83,6 +83,8 @@ std::string InputSignature(const DrivingSceneData& scene, DrivingCameraModel mod
   // Detector inference remains reusable when only association or motion changes.
   for (const auto* source : {"driving_perception.py", "driving_models.py", "fusion_association.py", "surround_filter.py"})
     append(ToolsDirectory() / source);
+  if (PipelineFor(model).camera == CameraDetector::Off)
+    append(ToolsDirectory() / "driving_lidar_geometry.py");
   if (PipelineFor(model).vision != VisionTracking::Motion3D) {
     for (const auto* source : {"driving_visual_tracking.py", "surround_relink.py", "camera_confirmation.py"})
       append(ToolsDirectory() / source);

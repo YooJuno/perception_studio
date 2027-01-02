@@ -20,6 +20,7 @@ from tools.driving_frustum import supplement
 from tools.driving_frustum_mask import connected_returns, silhouette
 from tools.driving_fusion_ab import SWEEP_MODELS, compare, frame_matches, overlap_fraction, reference_returns, strata
 from tools.driving_inference_cache import InferenceCache
+from tools.driving_lidar_geometry import LidarPedestrianGeometry
 from tools.driving_models import PIPELINES
 from tools.driving_perception import (CameraImageError, SceneTracker, calibrated_views, camera_pedestrians, decode_boxes,
                                       fuse, infer_camera_inputs, load_recording, pedestrian_label_gaps, permitted_frames,
@@ -33,6 +34,30 @@ def box(center, score=.55):
 
 
 class DrivingPerceptionTests(unittest.TestCase):
+    def test_lidar_geometry_requires_dense_isolated_corners_from_different_scans(self):
+        horizontal, height = np.meshgrid(np.linspace(-.28, .28, 10), np.linspace(-.20, .7, 10))
+        s, z = horizontal.ravel(), height.ravel()
+        face = np.full(len(s), -.28)
+        corner = np.vstack((np.column_stack((face, s, z)), np.column_stack((s, face, z)))) + [10., 0., 0.]
+
+        def scan(check, stamp, lateral, points=corner, *, crowded=False, scene="street"):
+            transform = np.eye(4)
+            transform[1, 3] = lateral
+            target = dict(box([10., -lateral, 0.]), size=[.8, .8, 1.6])
+            boxes = [target]
+            if crowded:
+                boxes.append(dict(target, center=[10.8, -lateral, 0.]))
+            frame = dict(scene=scene, timestamp_ns=stamp, world_from_lidar=transform)
+            return check.rejected(frame, points - transform[:3, 3], boxes)
+
+        check = LidarPedestrianGeometry(.35)
+        self.assertEqual(scan(check, 1, 0.), set())
+        self.assertEqual(scan(check, 100_000_001, 0.), set())
+        self.assertEqual(scan(check, 300_000_001, 2.), {0})
+        self.assertEqual(scan(check, 400_000_001, 2., corner[:3]), set())
+        self.assertEqual(scan(check, 500_000_001, 2., crowded=True), set())
+        self.assertEqual(scan(check, 600_000_001, 2., scene="another street"), set())
+
     def test_lidar_only_recording_does_not_validate_camera_assets(self):
         with TemporaryDirectory() as folder:
             root = Path(folder)
@@ -75,6 +100,10 @@ class DrivingPerceptionTests(unittest.TestCase):
             scored = lidar_detection_scores([row], model, 15)
             self.assertEqual(scored["pedestrian"], dict(center_ap=1., matched=0, missed=1, false_positives=0))
             self.assertEqual(scored["car"], dict(center_ap=None, matched=0, missed=0, false_positives=1))
+            detections[1]["geometry_rejected"] = True
+            self.assertEqual(lidar_detection_scores([row], model, 15)["car"]["false_positives"], 0)
+            self.assertEqual(lidar_detection_scores([row], model, 15, verify_geometry=False)
+                             ["car"]["false_positives"], 1)
 
     def test_independent_sensor_choices_keep_their_detector_and_run_identity(self):
         for lidar, camera, standard, temporal in (

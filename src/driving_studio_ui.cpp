@@ -5206,6 +5206,19 @@ void ComparisonTable(const fs::path& datasets)
         }
         ImGui::EndTable();
       }
+      if (state.comparison.contains("lidar_before_geometry")) {
+        const auto& before = state.comparison.at("lidar_before_geometry").at(range);
+        if (ImGui::TreeNode("Pedestrian geometry check")) {
+          for (const auto& [model, baseline] : before.items()) {
+            const auto& after = detection.at(model).at("pedestrian");
+            ImGui::TextWrapped("%s   Extra %zu to %zu   Missed %zu to %zu",
+                model == "none" ? "CenterPoint" : "TransFusion",
+                baseline.at("false_positives").get<std::size_t>(), after.at("false_positives").get<std::size_t>(),
+                baseline.at("missed").get<std::size_t>(), after.at("missed").get<std::size_t>());
+          }
+          ImGui::TreePop();
+        }
+      }
       ImGui::SeparatorText("Tracked objects");
     }
   }

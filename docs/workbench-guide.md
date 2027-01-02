@@ -138,6 +138,8 @@ Möbius는 `modules/lidar`에 연결된 LiDAR Studio 소스에서 뷰어, 매핑
 
 AV2나 nuScenes에서 **Analysis → Evaluation → Compare LiDAR**를 열면 동일한 녹화의 CenterPoint와 TransFusion LiDAR를 비교한다. 위쪽 표는 추적 전 검출의 클래스별 Center AP와 score 0.35에서의 미검출·오검출 수, 아래 표는 추적 이후의 IDF1과 ID 변경을 표시한다. 15·30·50 m 범위에서 같은 클래스의 수평 중심을 2 m 이내로 매칭한다.
 
+LiDAR 단독 분석은 정지한 구조물의 두 면이 서로 다른 관측 각도에서 같은 위치에 잡히면 해당 보행자 박스를 제외한다. 점이 적거나 주변에 다른 보행자 후보가 있으면 판정을 보류한다. 결과가 바뀐 녹화에서는 **Pedestrian geometry check**에서 적용 전후 미검출과 오검출을 확인한다.
+
 왼쪽 **LiDAR → View → Display**에서 단색, 반사 강도, 높이 또는 카메라 RGB를 고른다. RGB는 같은 프레임의 보정된 카메라 영상을 사용하고, 색이 매칭되지 않은 점은 회색으로 표시한다.
 
 **LiDAR → View → ROI**에서 **Draw box**를 눌러 2D 점군에 영역을 드래그한다. 같은 방법으로 박스를 추가하고 목록에서 편집할 박스를 고른다. **Move in 2D**로 박스를 이동하고 **Box settings**에서 이름, 중심, 크기, 회전, 색과 포함·숨김 방식을 정한다. **Export ROI points**는 해당 프레임의 원본 센서 좌표 XYZI를 PCD와 NPY로 저장하고, JSON에 ROI 이름을 기록한다. 좌표와 점 선택은 시점이나 IMU 레벨링을 바꿔도 유지된다.

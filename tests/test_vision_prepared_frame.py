@@ -7,9 +7,12 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest.mock import patch
 
 import cv2
 import numpy as np
+
+from tools.vision_input_worker import SceneDetectionCache
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -17,6 +20,24 @@ VISION = ROOT / "modules/vision"
 
 
 class VisionPreparedFrameTests(unittest.TestCase):
+    def test_scene_detection_cache_separates_models_and_image_revisions(self):
+        with TemporaryDirectory() as directory:
+            frame = Path(directory) / "frame.png"
+            frame.write_bytes(b"first image")
+            cache = SceneDetectionCache()
+            with patch("tools.vision_input_worker.scene_camera",
+                       return_value=({"info": {"count": 2}}, b"rgba")) as detect:
+                request = {"current": str(frame), "detector": "rfdetr_boxes"}
+                first = cache.detect(None, request)
+                revisit = cache.detect(None, request)
+                self.assertEqual(revisit[1], first[1])
+                self.assertTrue(revisit[0]["info"]["cache_hit"])
+                self.assertEqual(detect.call_count, 1)
+                cache.detect(None, {**request, "detector": "nanodet"})
+                frame.write_bytes(b"replacement camera image")
+                cache.detect(None, request)
+                self.assertEqual(detect.call_count, 3)
+
     def worker_requests(self, requests, root):
         payload = bytearray()
         for request in requests:
