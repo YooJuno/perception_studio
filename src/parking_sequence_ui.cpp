@@ -164,7 +164,7 @@ void MotionCheck(const Json &frames, const Json &stats, int &index, bool &playin
 }
 } // namespace
 
-int SequenceStart(const Json &report)
+void ValidateParkingSequence(const Json &report)
 {
   const auto &frames = report.at("frames");
   const auto recording = report.value("recording", "data3");
@@ -189,7 +189,6 @@ int SequenceStart(const Json &report)
       throw std::runtime_error("Incomplete ParkRecon3D sequence.");
   }
   long long previous = -1;
-  int first = 0, best = 0;
   for (int i = 0; i < int(frames.size()); ++i) {
     const auto &row = frames.at(i);
     const auto stamp = row.at("timestamp_ns").get<long long>();
@@ -233,16 +232,7 @@ int SequenceStart(const Json &report)
             pair.at(1).get<std::size_t>() >= row.at("truth").size())
           throw std::runtime_error("Invalid parking match.");
     }
-    // Open on a useful part of the sequence, keeping the full timeline available.
-    const int matches = int(row.at("marking_pairs").size());
-    const int score = matches * 2 - int(row.at("markings").size()) + int(!row.at("pairs").empty()) +
-                      int(!row.at("wheel").is_null() && !row.at("gyro_z").is_null());
-    if (matches >= 2 && score > best && i + 10 < int(frames.size())) {
-      best = score;
-      first = i;
-    }
   }
-  return first;
 }
 
 void SequenceView(const std::filesystem::path &images, const Json &report, int &index,

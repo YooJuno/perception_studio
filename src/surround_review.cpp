@@ -94,8 +94,8 @@ struct Review {
     } else if (!doc.at("frames").is_array() || doc.at("frames").empty()) {
       throw std::runtime_error("No samples in this review.");
     }
-    const int start = doc.at("type") == "ParkingSequence" ? SequenceStart(doc) :
-                      doc.at("type") == "ReverseTracking" ? ReverseStart(doc) : 0;
+    if (doc.at("type") == "ParkingSequence") ValidateParkingSequence(doc);
+    const int start = doc.at("type") == "ReverseTracking" ? ReverseStart(doc) : 0;
     report = std::move(doc);
     result = file.parent_path();
     error.clear();
