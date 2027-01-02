@@ -1,6 +1,7 @@
 #include "parking_sequence_ui.hpp"
 #include "perception/workspace.hpp"
 #include <algorithm>
+#include <cfloat>
 #include <array>
 #include <cmath>
 #include <imgui.h>
@@ -244,13 +245,16 @@ int SequenceStart(const Json &report)
   return first;
 }
 
-void SequenceView(const std::filesystem::path &images, const Json &report, int &index, PhotoRenderer photo)
+void SequenceView(const std::filesystem::path &images, const Json &report, int &index,
+                  PhotoRenderer photo, bool show_analysis)
 {
-  static bool playing{}, showTruth = true, showGeometry{};
+  static bool playing{}, showTruth{}, showGeometry{};
   static int preferred = 0;
   static const Json *previous = nullptr;
   if (previous != &report) {
     playing = false;
+    preferred = 0;
+    showTruth = showGeometry = false;
     previous = &report;
   }
   static double tick{};
@@ -267,147 +271,133 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
   int selected = preferred;
   if (!stats.contains(models[selected].metric))
     selected = available ? 2 : 1;
-  ImGui::SetNextItemWidth(176);
-  if (ImGui::BeginCombo("##ParkingMethod", models[selected].title)) {
-    for (int i = 0; i < int(std::size(models)); ++i) {
-      if (!stats.contains(models[i].metric))
-        continue;
-      if (ImGui::Selectable(models[i].title, selected == i))
-        selected = preferred = i;
-      ImGui::SetItemTooltip("%s", models[i].help);
-    }
-    ImGui::EndCombo();
-  }
-  const auto &method = models[selected];
-  ImGui::SetItemTooltip("%s", method.help);
-  SameLineIfFits("Show misses");
-  ImGui::Checkbox("Show misses", &showTruth);
-  const bool temporal = method.minimum > 0;
-  const bool causal = selected == 0;
-  const bool local = report.value("recording", "") == "local";
-  const bool vps = selected == 3;
-  const auto &summary = stats.at(method.metric);
-  const auto geometry = summary.find("geometry");
-  const bool hasGeometry = geometry != summary.end();
-  if (hasGeometry) {
-    SameLineIfFits("Slot shape");
-    ImGui::Checkbox("Slot shape", &showGeometry);
-    ImGui::SetItemTooltip("Compare the reference markings in white with the predicted entrance and sides.");
-  }
-  const auto &motion = causal ? summary : stats;
-  const char *detections = method.boxes;
-  const char *pairs = method.pairs;
-  SameLineIfFits("1234/5678 matched");
-  if (summary.at("excluded") == count)
-    ImGui::TextDisabled("No reference labels");
-  else
-    ImGui::Text("%d / %d matched", summary.at("matched").get<int>(), summary.at("labels").get<int>());
-  if (ImGui::TreeNode("Sequence scores")) {
-    auto scores = [](const char *label, const Json &s) {
-      ImGui::TextWrapped("%s   ·   %d matched   ·   %d predictions   ·   %d labeled   ·   %d skipped", label,
-                         s.at("matched").get<int>(), s.at("predictions").get<int>(),
-                         s.at("labels").get<int>(), s.at("excluded").get<int>());
-    };
-    if (available && ImGui::BeginTable("##ParkingComparison", 3, ImGuiTableFlags_RowBg)) {
-      ImGui::TableSetupColumn(report.at("quick").get<bool>() ? "First 120" : "Full recording");
-      ImGui::TableSetupColumn("Precision");
-      ImGui::TableSetupColumn("Recall");
-      ImGui::TableHeadersRow();
-      auto modelRow = [&](const char *label, const Json &metric) {
-        ImGui::TableNextRow();
-        ImGui::TableNextColumn();
-        ImGui::TextUnformatted(label);
-        for (auto name : {"precision", "recall"}) {
-          ImGui::TableNextColumn();
-          if (metric.at(name).is_number())
-            ImGui::Text("%.1f%%", 100 * metric.at(name).get<double>());
-          else
-            ImGui::TextDisabled("n/a");
-        }
-      };
-      for (const auto &model : models)
-        if (stats.contains(model.metric))
-          modelRow(model.title, stats.at(model.metric));
-      ImGui::EndTable();
-    }
-    if (causal && summary.at("excluded") != count)
-      CompareSingle(frames, summary.at("single_frame"), index, playing, showTruth);
-    scores("All", summary);
-    if (local) {
-      const auto &reverse = summary.at("reverse");
-      ImGui::TextWrapped("Reverse   ·   %d frames   ·   %d scored   ·   %d / %d entrances   ·   %d extra",
-                         stats.at("reverse_frames").get<int>(), reverse.at("scored").get<int>(),
-                         reverse.at("matched").get<int>(), reverse.at("labels").get<int>(),
-                         reverse.at("predictions").get<int>() - reverse.at("matched").get<int>());
-      ImGui::SetItemTooltip("Requires reverse gear and four wheel speeds at or below -0.9 km/h.");
-      if (vps) {
-        for (const auto *key : {"all_occupancy", "reverse_occupancy"}) {
-          const auto &occ = summary.at(key);
-          if (occ.at("labeled") != 0)
-            ImGui::TextWrapped("%s   ·   %d labeled matches   ·   %d / %d correct   ·   %d false vacant",
-                               key[0] == 'a' ? "Occupancy" : "Reverse occupancy", occ.at("labeled").get<int>(),
-                               occ.at("correct").get<int>(), occ.at("classified").get<int>(),
-                               occ.at("false_vacant").get<int>());
-        }
-      }
-    }
-    if (!available && summary.at("precision").is_number() && summary.at("recall").is_number())
-      ImGui::Text("Precision %.1f%%   Recall %.1f%%", 100 * summary.at("precision").get<double>(),
-                  100 * summary.at("recall").get<double>());
-    if (summary.contains("after_preview"))
-      scores("After frame 120", summary.at("after_preview"));
-    ImGui::TextWrapped("%d IDs   ·   %d linked   ·   %d reacquired   ·   %d registration resets",
-                       summary.at("tracks").get<int>(), summary.at("linked").get<int>(),
-                       summary.at("recovered").get<int>(), motion.at("resets").get<int>());
-    if (motion.contains("wheel_fallbacks"))
-      ImGui::TextWrapped("Wheel + IMU fallback on %d intervals. Wheel readings assumed in km/h.",
-                         motion.at("wheel_fallbacks").get<int>());
-    if (hasGeometry)
-      ImGui::TextWrapped("Slot shape   ·   %d scored   ·   Direction median %.1f° / p90 %.1f°   ·   Width median %.0f cm   ·   %d wrong side",
-                         geometry->at("matched").get<int>(), geometry->at("direction_median").get<double>(),
-                         geometry->at("direction_p90").get<double>(), 100 * geometry->at("width_median").get<double>(),
-                         geometry->at("wrong_side").get<int>());
-    if (!local)
-      ImGui::TextWrapped("Both entrance points within 0.4 m. Track IDs and occupancy are predictions.");
-    ImGui::TreePop();
-  }
-  if (stats.contains("motion_check"))
-    MotionCheck(frames, stats, index, playing);
-  auto advance = [&](const char *title, const char *key) {
-    if (ImGui::Button(title)) {
-      for (int i = 1; i <= count; ++i) {
-        const int j = (index + i) % count;
-        const auto &row = frames.at(j);
-        bool match = key == nullptr ? !row.at(pairs).empty()
-                                    : std::any_of(row.at(detections).begin(), row.at(detections).end(),
-                                                  [&](const Json &d) { return d.at(key).get<bool>(); });
-        if (match) {
-          index = j;
-          playing = false;
-          break;
-        }
-      }
-    }
-  };
-  if (ImGui::Button(playing ? "Pause" : "Play")) {
-    if (index == count - 1)
-      index = 0;
-    playing = !playing;
-    tick = ImGui::GetTime();
-  }
   if (playing && index + 1 < count && ImGui::GetTime() - tick >= 1.e-9 * (stamp(index + 1) - stamp(index))) {
     ++index;
     tick = ImGui::GetTime();
   }
   if (index == count - 1)
     playing = false;
-  if (local) {
-    auto seek = [&](const char *title, auto accepts) {
-      SameLineIfFits(title);
+  const auto &style = ImGui::GetStyle();
+  const float footer = ImGui::GetFrameHeight() + 2.f * style.WindowPadding.y;
+  const float height = -footer - style.ItemSpacing.y;
+  struct EndChild { ~EndChild() { ImGui::EndChild(); } };
+
+  const auto draw_analysis = [&] {
+    ImGui::SetNextItemWidth(176);
+    if (ImGui::BeginCombo("##ParkingMethod", models[selected].title)) {
+      for (int i = 0; i < int(std::size(models)); ++i) {
+        if (!stats.contains(models[i].metric))
+          continue;
+        if (ImGui::Selectable(models[i].title, selected == i))
+          selected = preferred = i;
+        ImGui::SetItemTooltip("%s", models[i].help);
+      }
+      ImGui::EndCombo();
+    }
+    const auto &method = models[selected];
+    ImGui::SetItemTooltip("%s", method.help);
+    ImGui::Checkbox("Reference errors", &showTruth);
+    const bool temporal = method.minimum > 0;
+    const bool causal = selected == 0;
+    const bool local = report.value("recording", "") == "local";
+    const bool vps = selected == 3;
+    const auto &summary = stats.at(method.metric);
+    const auto geometry = summary.find("geometry");
+    const bool hasGeometry = geometry != summary.end();
+    if (hasGeometry) {
+      SameLineIfFits("Slot shape");
+      ImGui::Checkbox("Slot shape", &showGeometry);
+      ImGui::SetItemTooltip("Compare the reference markings in white with the predicted entrance and sides.");
+    }
+    const auto &motion = causal ? summary : stats;
+    const char *detections = method.boxes;
+    const char *pairs = method.pairs;
+    SameLineIfFits("1234/5678 matched");
+    if (summary.at("excluded") == count)
+      ImGui::TextDisabled("No reference labels");
+    else
+      ImGui::Text("%d / %d matched", summary.at("matched").get<int>(), summary.at("labels").get<int>());
+    if (ImGui::TreeNode("Sequence scores")) {
+      auto scores = [](const char *label, const Json &s) {
+        ImGui::TextWrapped("%s   ·   %d matched   ·   %d predictions   ·   %d labeled   ·   %d skipped", label,
+                           s.at("matched").get<int>(), s.at("predictions").get<int>(),
+                           s.at("labels").get<int>(), s.at("excluded").get<int>());
+      };
+      if (available && ImGui::BeginTable("##ParkingComparison", 3, ImGuiTableFlags_RowBg)) {
+        ImGui::TableSetupColumn(report.at("quick").get<bool>() ? "First 120" : "Full recording",
+                                ImGuiTableColumnFlags_WidthStretch);
+        ImGui::TableSetupColumn("Precision", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableSetupColumn("Recall", ImGuiTableColumnFlags_WidthFixed);
+        ImGui::TableHeadersRow();
+        auto modelRow = [&](const char *label, const Json &metric) {
+          ImGui::TableNextRow();
+          ImGui::TableNextColumn();
+          ImGui::TextUnformatted(label);
+          for (auto name : {"precision", "recall"}) {
+            ImGui::TableNextColumn();
+            if (metric.at(name).is_number())
+              ImGui::Text("%.1f%%", 100 * metric.at(name).get<double>());
+            else
+              ImGui::TextDisabled("n/a");
+          }
+        };
+        for (const auto &model : models)
+          if (stats.contains(model.metric))
+            modelRow(model.title, stats.at(model.metric));
+        ImGui::EndTable();
+      }
+      if (causal && summary.at("excluded") != count)
+        CompareSingle(frames, summary.at("single_frame"), index, playing, showTruth);
+      scores("All", summary);
+      if (local) {
+        const auto &reverse = summary.at("reverse");
+        ImGui::TextWrapped("Reverse   ·   %d frames   ·   %d scored   ·   %d / %d entrances   ·   %d extra",
+                           stats.at("reverse_frames").get<int>(), reverse.at("scored").get<int>(),
+                           reverse.at("matched").get<int>(), reverse.at("labels").get<int>(),
+                           reverse.at("predictions").get<int>() - reverse.at("matched").get<int>());
+        ImGui::SetItemTooltip("Requires reverse gear and four wheel speeds at or below -0.9 km/h.");
+        if (vps) {
+          for (const auto *key : {"all_occupancy", "reverse_occupancy"}) {
+            const auto &occ = summary.at(key);
+            if (occ.at("labeled") != 0)
+              ImGui::TextWrapped("%s   ·   %d labeled matches   ·   %d / %d correct   ·   %d false vacant",
+                                 key[0] == 'a' ? "Occupancy" : "Reverse occupancy", occ.at("labeled").get<int>(),
+                                 occ.at("correct").get<int>(), occ.at("classified").get<int>(),
+                                 occ.at("false_vacant").get<int>());
+          }
+        }
+      }
+      if (!available && summary.at("precision").is_number() && summary.at("recall").is_number())
+        ImGui::Text("Precision %.1f%%   Recall %.1f%%", 100 * summary.at("precision").get<double>(),
+                    100 * summary.at("recall").get<double>());
+      if (summary.contains("after_preview"))
+        scores("After frame 120", summary.at("after_preview"));
+      ImGui::TextWrapped("%d IDs   ·   %d linked   ·   %d reacquired   ·   %d registration resets",
+                         summary.at("tracks").get<int>(), summary.at("linked").get<int>(),
+                         summary.at("recovered").get<int>(), motion.at("resets").get<int>());
+      if (motion.contains("wheel_fallbacks"))
+        ImGui::TextWrapped("Wheel + IMU fallback on %d intervals. Wheel readings assumed in km/h.",
+                           motion.at("wheel_fallbacks").get<int>());
+      if (hasGeometry)
+        ImGui::TextWrapped("Slot shape   ·   %d scored   ·   Direction median %.1f° / p90 %.1f°   ·   Width median %.0f cm   ·   %d wrong side",
+                           geometry->at("matched").get<int>(), geometry->at("direction_median").get<double>(),
+                           geometry->at("direction_p90").get<double>(), 100 * geometry->at("width_median").get<double>(),
+                           geometry->at("wrong_side").get<int>());
+      if (!local)
+        ImGui::TextWrapped("Both entrance points within 0.4 m. Track IDs and occupancy are predictions.");
+      ImGui::TreePop();
+    }
+    if (stats.contains("motion_check"))
+      MotionCheck(frames, stats, index, playing);
+    auto advance = [&](const char *title, const char *key) {
       if (ImGui::Button(title)) {
         for (int i = 1; i <= count; ++i) {
           const int j = (index + i) % count;
-          if (accepts(frames.at(j))) {
+          const auto &row = frames.at(j);
+          bool match = key == nullptr ? !row.at(pairs).empty()
+                                      : std::any_of(row.at(detections).begin(), row.at(detections).end(),
+                                                    [&](const Json &d) { return d.at(key).get<bool>(); });
+          if (match) {
             index = j;
             playing = false;
             break;
@@ -415,180 +405,245 @@ void SequenceView(const std::filesystem::path &images, const Json &report, int &
         }
       }
     };
-    if (stats.at("reverse_frames") != 0)
-      seek("Next reverse", [](const Json &r) { return r.at("reverse").get<bool>(); });
-    if (vps && summary.at("all_occupancy").at("classified") != summary.at("all_occupancy").at("correct"))
-      seek("Occupancy error", [](const Json &r) { return !r.at("occupancy_errors").empty(); });
-  }
-  if (hasGeometry && showGeometry) {
-    SameLineIfFits("Largest angle error");
-    if (ImGui::Button("Largest angle error")) {
-      double worst = -1.;
-      for (int next = 0; next < count; ++next) {
-        const auto &row = frames.at(next);
-        if (!row.contains("geometry") || !row.at("geometry").contains(method.metric)) continue;
-        for (const auto &item : row.at("geometry").at(method.metric)) {
-          const auto angle = item.at("direction_deg").get<double>();
-          if (angle > worst) {
-            worst = angle;
-            index = next;
+    if (local) {
+      auto seek = [&](const char *title, auto accepts) {
+        SameLineIfFits(title);
+        if (ImGui::Button(title)) {
+          for (int i = 1; i <= count; ++i) {
+            const int j = (index + i) % count;
+            if (accepts(frames.at(j))) {
+              index = j;
+              playing = false;
+              break;
+            }
           }
         }
+      };
+      if (stats.at("reverse_frames") != 0)
+        seek("Next reverse", [](const Json &r) { return r.at("reverse").get<bool>(); });
+      if (vps && summary.at("all_occupancy").at("classified") != summary.at("all_occupancy").at("correct"))
+        seek("Occupancy error", [](const Json &r) { return !r.at("occupancy_errors").empty(); });
+    }
+    if (hasGeometry && showGeometry) {
+      SameLineIfFits("Largest angle error");
+      if (ImGui::Button("Largest angle error")) {
+        double worst = -1.;
+        for (int next = 0; next < count; ++next) {
+          const auto &row = frames.at(next);
+          if (!row.contains("geometry") || !row.at("geometry").contains(method.metric)) continue;
+          for (const auto &item : row.at("geometry").at(method.metric)) {
+            const auto angle = item.at("direction_deg").get<double>();
+            if (angle > worst) {
+              worst = angle;
+              index = next;
+            }
+          }
+        }
+        playing = false;
       }
+      ImGui::SetItemTooltip("Go to the largest difference in the direction into a matched slot.");
+    }
+    if (summary.at("matched") != 0) {
+      SameLineIfFits("Next match");
+      advance("Next match", nullptr);
+    }
+    if (temporal && summary.at("tracks") != 0) {
+      SameLineIfFits("Next inferred");
+      advance("Next inferred", "inferred");
+    }
+    if (summary.at("recovered") != 0) {
+      SameLineIfFits("Reacquired ID");
+      advance("Reacquired ID", "recovered");
+    }
+    if (summary.at("flips") != 0) {
+      SameLineIfFits("Occupancy change");
+      advance("Occupancy change", "changed");
+    }
+    const auto &row = frames.at(index);
+    const std::string source = !local ? "ParkRecon3D · " + report.value("recording", "data3") :
+                               report.value("assumed_10hz", false) ? "Local · assumed 10 Hz" : "Local";
+    ImGui::TextDisabled("%s", source.c_str());
+    if (local && row.at("reverse") == true) {
+      SameLineIfFits("Reverse");
+      ImGui::TextUnformatted("Reverse");
+    }
+    SameLineIfFits("Wheel direction unavailable");
+    if (causal && !local) {
+      ImGui::TextDisabled("Nearest sensors");
+      ImGui::SetItemTooltip("Replay shows nearest sensor samples. Tracking only uses samples at or before this frame.");
+      SameLineIfFits("Positive wheels");
+    }
+    const auto &wheel = row.at("wheel");
+    if (wheel.is_null())
+      ImGui::TextDisabled("No wheel sample");
+    else {
+      const auto values = wheel.get<std::array<float, 4>>();
+      auto limits = std::minmax_element(values.begin(), values.end());
+      ImGui::TextUnformatted(*limits.first > 0                           ? "Positive wheels"
+                             : *limits.second < 0                        ? "Negative wheels"
+                             : *limits.first == 0 && *limits.second == 0 ? "Stopped"
+                                                                         : "Mixed wheel speeds");
+      ImGui::SetItemTooltip("Wheel readings   %.2f   %.2f   %.2f   %.2f", values[0], values[1], values[2],
+                            values[3]);
+    }
+    SameLineIfFits("Yaw rate -0.20 rad/s");
+    if (row.at("gyro_z").is_null())
+      ImGui::TextDisabled("No IMU sample");
+    else
+      ImGui::Text("Yaw rate %.2f rad/s", row.at("gyro_z").get<double>());
+    if (row.at(causal ? "causal_reset" : "reset") == true) {
+      SameLineIfFits("Track reset");
+      ImGui::TextDisabled("Track reset");
+    }
+    if (row.value(causal ? "causal_fallback" : "wheel_fallback", false)) {
+      SameLineIfFits("Wheel + IMU");
+      ImGui::TextDisabled("Wheel + IMU");
+      ImGui::SetItemTooltip(
+          "Image alignment was unreliable. Motion uses wheel readings and measured yaw rate.");
+    }
+  };
+
+  if (show_analysis) {
+    const float width = std::clamp(ImGui::GetContentRegionAvail().x * .30f, 215.f, 300.f);
+    {
+      const bool visible = ImGui::BeginChild("##ParkingAnalysis", {width, height}, ImGuiChildFlags_Borders);
+      EndChild child;
+      if (visible) draw_analysis();
+    }
+    ImGui::SameLine();
+  }
+
+  const auto draw_frame = [&] {
+    const auto &method = models[selected];
+    const auto &row = frames.at(index);
+    const auto &matches = row.at(method.pairs);
+    const bool causal = selected == 0;
+    const bool vps = selected == 3;
+    const bool local = report.value("recording", "") == "local";
+    const bool temporal = method.minimum > 0;
+    const Json *shapeErrors = nullptr;
+    if (showGeometry && row.contains("geometry") && row.at("geometry").contains(method.metric))
+      shapeErrors = &row.at("geometry").at(method.metric);
+    if (shapeErrors)
+      ImGui::TextWrapped("White · reference    Teal · match    Red · %sdirection error over 20°",
+                         showTruth ? "missed or " : "");
+    else if (!showTruth)
+      ImGui::TextDisabled("%s", temporal ? "~ · inferred    + · reacquired" : "+ · reacquired");
+    else if (matches.is_null())
+      ImGui::TextDisabled("No reference labels for this frame. Excluded from scores.");
+    else
+      ImGui::TextWrapped("Teal · matched    Amber · extra    %s%s+ · reacquired",
+                         showTruth ? "Red · missed    " : "", temporal ? "~ · inferred    " : "");
+    const auto area = ImGui::GetContentRegionAvail();
+    if (area.x < 20 || area.y < 20)
+      return;
+    photo(images / (std::to_string(stamp(index)) + ".jpg"), 0, area.x, area.y);
+    const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
+    const auto side = b.x - a.x;
+    auto matched = [&](int index, int column) {
+      return std::any_of(matches.begin(), matches.end(),
+                         [&](const Json &pair) { return pair.at(column) == index; });
+    };
+    auto *draw = ImGui::GetWindowDrawList();
+    draw->PushClipRect(a, b, true);
+    if (showTruth && !matches.is_null()) {
+      int j = 0;
+      for (const auto &pair : row.at("truth")) {
+        if (!matched(j, 1)) {
+          const bool lost = causal && HasLabel(row.at("marking_pairs"), j);
+          Entrance(pair, red, a, side, lost ? "Lost" : "");
+        }
+        ++j;
+      }
+    }
+    auto outline = [&](const Json &polygon, ImU32 color) {
+      ImVec2 corners[4];
+      for (int k = 0; k < 4; ++k) {
+        const auto point = polygon.at(k).get<std::array<float,2>>();
+        corners[k] = {a.x + side * point[0] / 600, a.y + side * point[1] / 600};
+      }
+      draw->AddPolyline(corners, 4, color, ImDrawFlags_Closed, 2);
+    };
+    if (shapeErrors)
+      for (const auto &error : *shapeErrors)
+        outline(row.at("truth_polygons").at(error.at("reference").get<std::size_t>()), IM_COL32_WHITE);
+    int i = 0;
+    for (const auto &obj : row.at(method.boxes)) {
+      std::string caption = "#" + std::to_string(obj.at("id").get<int>());
+      if (causal && showTruth) {
+        for (const auto &pair : matches)
+          if (pair.at(0) == i && !HasLabel(row.at("marking_pairs"), pair.at(1).get<int>()))
+            caption += " Gain";
+      }
+      if (obj.value("inferred", false))
+        caption = "~" + caption;
+      if (!obj.at("state").is_null())
+        caption += obj.at("state") == 0 ? " vacant" : " occupied";
+      const bool wrong = showTruth && local && vps && std::any_of(row.at("occupancy_errors").begin(),
+                                                     row.at("occupancy_errors").end(),
+                                                     [&](const Json &id) { return id == i; });
+      bool angleError = false;
+      if (shapeErrors) {
+        const auto match = std::find_if(shapeErrors->begin(), shapeErrors->end(),
+                                        [&](const Json &item) { return item.at("prediction") == i; });
+        if (match != shapeErrors->end()) {
+          const auto angle = match->at("direction_deg").get<double>();
+          angleError = angle > 20.;
+          caption = "#" + std::to_string(obj.at("id").get<int>()) + "  " +
+                    std::to_string(std::lround(angle)) + "°";
+          outline(obj.at("polygon"), angleError ? red : teal);
+        }
+      }
+      if (wrong)
+        caption += " (wrong)";
+      if (obj.at("recovered") == true)
+        caption += " +";
+      Entrance(obj.at("polygon"),
+               wrong || angleError ? red
+               : !showTruth ? teal
+               : matches.is_null() ? IM_COL32_WHITE
+               : matched(i, 0)   ? teal
+                                 : amber,
+               a, side, caption);
+      ++i;
+    }
+    draw->PopClipRect();
+  };
+  {
+    const bool visible = ImGui::BeginChild("##ParkingCanvas", {0.f, height}, ImGuiChildFlags_Borders);
+    EndChild child;
+    if (visible) draw_frame();
+  }
+  {
+    const bool visible = ImGui::BeginChild("##ParkingTransport", {0.f, footer}, ImGuiChildFlags_Borders);
+    EndChild child;
+    if (!visible) return;
+    if (ImGui::Button(playing ? "Pause" : "Play")) {
+      if (index == count - 1) index = 0;
+      playing = !playing;
+      tick = ImGui::GetTime();
+    }
+    ImGui::SameLine();
+    ImGui::BeginDisabled(index == 0);
+    if (ImGui::Button("Prev")) { --index; playing = false; }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    ImGui::BeginDisabled(index == count - 1);
+    if (ImGui::Button("Next")) { ++index; playing = false; }
+    ImGui::EndDisabled();
+    ImGui::SameLine();
+    const auto show_time = ImGui::GetContentRegionAvail().x > 280.f;
+    ImGui::SetNextItemWidth(show_time ? -112.f : -FLT_MIN);
+    int number = index + 1;
+    if (ImGui::SliderInt("##ParkingFrame", &number, 1, count, "Frame %d", ImGuiSliderFlags_AlwaysClamp)) {
+      index = number - 1;
       playing = false;
     }
-    ImGui::SetItemTooltip("Go to the largest difference in the direction into a matched slot.");
-  }
-  if (summary.at("matched") != 0) {
-    SameLineIfFits("Next match");
-    advance("Next match", nullptr);
-  }
-  if (temporal && summary.at("tracks") != 0) {
-    SameLineIfFits("Next inferred");
-    advance("Next inferred", "inferred");
-  }
-  if (summary.at("recovered") != 0) {
-    SameLineIfFits("Reacquired ID");
-    advance("Reacquired ID", "recovered");
-  }
-  if (summary.at("flips") != 0) {
-    SameLineIfFits("Occupancy change");
-    advance("Occupancy change", "changed");
-  }
-  SameLineIfFits("Frame 1234               ");
-  ImGui::SetNextItemWidth(-1);
-  int number = index + 1;
-  if (ImGui::SliderInt("##Playback", &number, 1, count, "Frame %d", ImGuiSliderFlags_AlwaysClamp)) {
-    index = number - 1;
-    playing = false;
-  }
-  const auto &row = frames.at(index);
-  const auto &matches = row.at(pairs);
-  const char *source = !local ? "ParkRecon3D" : report.value("assumed_10hz", false) ? "Local · assumed 10 Hz"
-                                                                                     : "Local";
-  ImGui::Text("%s   ·   %.1f / %.1f s", source, (stamp(index) - stamp(0)) * 1.e-9,
-              (stamp(count - 1) - stamp(0)) * 1.e-9);
-  if (local && row.at("reverse") == true) {
-    SameLineIfFits("Reverse");
-    ImGui::TextUnformatted("Reverse");
-  }
-  SameLineIfFits("Wheel direction unavailable");
-  if (causal && !local) {
-    ImGui::TextDisabled("Nearest sensors");
-    ImGui::SetItemTooltip("Replay shows nearest sensor samples. Tracking only uses samples at or before this frame.");
-    SameLineIfFits("Positive wheels");
-  }
-  const auto &wheel = row.at("wheel");
-  if (wheel.is_null())
-    ImGui::TextDisabled("No wheel sample");
-  else {
-    const auto values = wheel.get<std::array<float, 4>>();
-    auto limits = std::minmax_element(values.begin(), values.end());
-    ImGui::TextUnformatted(*limits.first > 0                           ? "Positive wheels"
-                           : *limits.second < 0                        ? "Negative wheels"
-                           : *limits.first == 0 && *limits.second == 0 ? "Stopped"
-                                                                       : "Mixed wheel speeds");
-    ImGui::SetItemTooltip("Wheel readings   %.2f   %.2f   %.2f   %.2f", values[0], values[1], values[2],
-                          values[3]);
-  }
-  SameLineIfFits("Yaw rate -0.20 rad/s");
-  if (row.at("gyro_z").is_null())
-    ImGui::TextDisabled("No IMU sample");
-  else
-    ImGui::Text("Yaw rate %.2f rad/s", row.at("gyro_z").get<double>());
-  if (row.at(causal ? "causal_reset" : "reset") == true) {
-    SameLineIfFits("Track reset");
-    ImGui::TextDisabled("Track reset");
-  }
-  if (row.value(causal ? "causal_fallback" : "wheel_fallback", false)) {
-    SameLineIfFits("Wheel + IMU");
-    ImGui::TextDisabled("Wheel + IMU");
-    ImGui::SetItemTooltip(
-        "Image alignment was unreliable. Motion uses wheel readings and measured yaw rate.");
-  }
-  const Json *shapeErrors = nullptr;
-  if (hasGeometry && showGeometry && row.contains("geometry") && row.at("geometry").contains(method.metric))
-    shapeErrors = &row.at("geometry").at(method.metric);
-  if (shapeErrors)
-    ImGui::TextWrapped("White · reference    Teal · match    Red · %sdirection error over 20°",
-                       showTruth ? "missed or " : "");
-  else if (matches.is_null())
-    ImGui::TextDisabled("No reference labels for this frame. Excluded from scores.");
-  else
-    ImGui::TextWrapped("Teal · matched    Amber · extra    %s%s+ · reacquired",
-                       showTruth ? "Red · missed    " : "", temporal ? "~ · inferred    " : "");
-  const auto area = ImGui::GetContentRegionAvail();
-  if (area.x < 20 || area.y < 20)
-    return;
-  photo(images / (std::to_string(stamp(index)) + ".jpg"), 0, area.x, area.y);
-  const auto a = ImGui::GetItemRectMin(), b = ImGui::GetItemRectMax();
-  const auto side = b.x - a.x;
-  auto matched = [&](int index, int column) {
-    return std::any_of(matches.begin(), matches.end(),
-                       [&](const Json &pair) { return pair.at(column) == index; });
-  };
-  auto *draw = ImGui::GetWindowDrawList();
-  draw->PushClipRect(a, b, true);
-  if (showTruth && !matches.is_null()) {
-    int j = 0;
-    for (const auto &pair : row.at("truth")) {
-      if (!matched(j, 1)) {
-        const bool lost = causal && HasLabel(row.at("marking_pairs"), j);
-        Entrance(pair, red, a, side, lost ? "Lost" : "");
-      }
-      ++j;
+    if (show_time) {
+      ImGui::SameLine();
+      ImGui::TextDisabled("%.1f / %.1f s", (stamp(index) - stamp(0)) * 1.e-9,
+                          (stamp(count - 1) - stamp(0)) * 1.e-9);
     }
   }
-  auto outline = [&](const Json &polygon, ImU32 color) {
-    ImVec2 corners[4];
-    for (int k = 0; k < 4; ++k) {
-      const auto point = polygon.at(k).get<std::array<float,2>>();
-      corners[k] = {a.x + side * point[0] / 600, a.y + side * point[1] / 600};
-    }
-    draw->AddPolyline(corners, 4, color, ImDrawFlags_Closed, 2);
-  };
-  if (shapeErrors)
-    for (const auto &error : *shapeErrors)
-      outline(row.at("truth_polygons").at(error.at("reference").get<std::size_t>()), IM_COL32_WHITE);
-  int i = 0;
-  for (const auto &obj : row.at(detections)) {
-    std::string caption = "#" + std::to_string(obj.at("id").get<int>());
-    if (causal && showTruth) {
-      for (const auto &pair : matches)
-        if (pair.at(0) == i && !HasLabel(row.at("marking_pairs"), pair.at(1).get<int>()))
-          caption += " Gain";
-    }
-    if (obj.value("inferred", false))
-      caption = "~" + caption;
-    if (!obj.at("state").is_null())
-      caption += obj.at("state") == 0 ? " vacant" : " occupied";
-    const bool wrong = local && vps && std::any_of(row.at("occupancy_errors").begin(),
-                                                   row.at("occupancy_errors").end(),
-                                                   [&](const Json &id) { return id == i; });
-    bool angleError = false;
-    if (shapeErrors) {
-      const auto match = std::find_if(shapeErrors->begin(), shapeErrors->end(),
-                                      [&](const Json &item) { return item.at("prediction") == i; });
-      if (match != shapeErrors->end()) {
-        const auto angle = match->at("direction_deg").get<double>();
-        angleError = angle > 20.;
-        caption = "#" + std::to_string(obj.at("id").get<int>()) + "  " +
-                  std::to_string(std::lround(angle)) + "°";
-        outline(obj.at("polygon"), angleError ? red : teal);
-      }
-    }
-    if (wrong)
-      caption += " (wrong)";
-    if (obj.at("recovered") == true)
-      caption += " +";
-    Entrance(obj.at("polygon"),
-             wrong || angleError ? red
-             : matches.is_null() ? IM_COL32_WHITE
-             : matched(i, 0)   ? teal
-                               : amber,
-             a, side, caption);
-    ++i;
-  }
-  draw->PopClipRect();
 }
 } // namespace perception::surround

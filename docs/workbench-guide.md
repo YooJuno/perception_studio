@@ -598,8 +598,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
 | Parking slots → Camera alignment | Example · four fisheyes 또는 보정된 surround.json 열기 | 주차 탑뷰에서 겹치는 카메라 영상의 대응점과 가로·세로 오프셋 측정 |
-| Parking video | Data 1 또는 Data 3 → First 120 또는 전체 실행 | 지하주차장 영상과 휠·IMU. Past + current, Single frame, Offline, VPS-Net 비교. Next gain·Next loss로 검수 |
-| Parking video → Local recording | Open BEV folder... → 영상 폴더 선택 | 직접 수집한 주차 영상과 센서·정답 동기화, 후진 구획 검출 및 점유 오판 집계 |
+| Datasets → Sources → Parking recordings | Data 1 또는 Data 3 → First 120 또는 전체 실행 → Open in Scene | 지하주차장 영상과 휠·IMU. Scene에서 재생하고 왼쪽 Analysis에서 Past + current, Single frame, Offline, VPS-Net 비교 |
+| Parking recordings → Local recording | Open BEV folder... → 영상 폴더 선택 → Open in Scene | 직접 수집한 주차 영상과 센서·정답 동기화, 후진 구획 검출 및 점유 오판 집계 |
 | Vehicle motion → Reverse tracking | Track 3 drives | 6방향 카메라와 CAN을 동기화해 후진 중 차량·보행자 ID 변경 및 누락 검수 |
 | Vehicle motion → Parking gaps | Compare KF and EKF | 주차장 궤적에서 1초·2초 관측을 가린 뒤 위치 예측 비교 |
 | Vehicle motion → CAN odometry | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
@@ -760,7 +760,7 @@ Ubuntu의 nuScenes Mini 전체 10개 씬에서 실제 카메라 영상 2,424장�
 - [이동 보정](experiments/parking-sequence.json)은 휠 속도(km/h 가정)와 IMU 각속도, 양방향 광류와 RANSAC 사용. 센서는 50 ms 이내 값만 대응. 영상 간격 200 ms 초과 또는 이동 보정 실패 시 추적 초기화. 160–500 ms 간격으로 다시 관측한 ID에 + 표시.
 - Data 3의 첫 120프레임에서 검출 조건 조정. 나머지 구간과 Data 1은 고정 설정으로 검증. Data 3의 참조점 번호 오류 4프레임은 채점 제외. 구획 ID·점유 변화는 진단용. 두 영상 모두 네 휠이 동시에 후진인 프레임은 없음.
 
-**Parking video → Past + current** · 촬영 시점까지의 입력만 쓰는 녹화 평가. 최근 0.65초 안에 3프레임 이상에서 같은 입구를 관측하면 표시. 마지막 관측에서 최대 0.21초까지 보완. 센서는 촬영 시각과 같거나 최대 50 ms 앞선 샘플만 사용. 화면의 Nearest sensors와 Camera vs. vehicle motion은 전후로 가장 가까운 센서를 표시하는 별도 진단.
+**Scene → Analysis → Past + current** · 촬영 시점까지의 입력만 쓰는 녹화 평가. 최근 0.65초 안에 3프레임 이상에서 같은 입구를 관측하면 표시. 마지막 관측에서 최대 0.21초까지 보완. 센서는 촬영 시각과 같거나 최대 50 ms 앞선 샘플만 사용. 화면의 Nearest sensors와 Camera vs. vehicle motion은 전후로 가장 가까운 센서를 표시하는 별도 진단.
 
 | [녹화 전체](experiments/parking-causal.json) | 단일 프레임 정밀도 / 재현율 | Past + current 정밀도 / 재현율 | 추가 대응 | 대응 누락 |
 | --- | ---: | ---: | ---: | ---: |
@@ -769,11 +769,13 @@ Ubuntu의 nuScenes Mini 전체 10개 씬에서 실제 카메라 영상 2,424장�
 
 **Sequence scores → Next gain / Next loss**로 단일 프레임과 대응 여부가 달라진 입구 확인. 같은 프레임의 정답 입구를 기준으로 비교하므로 한 장에서 추가와 누락이 함께 발생할 수 있다. 구획별 고유 개수와 구분. Data 3은 위 표에 첫 120프레임도 포함. 이전 결과는 같은 녹화를 다시 실행하면 새 모드가 표시된다.
 
-**Parking video → Slot shape**에서 입구와 안쪽 경계를 겹쳐 확인한다. 흰색은 주석, 청록색은 검출. **Sequence scores**에는 매칭된 구획의 안쪽 방향과 입구 폭 오차가 표시된다. **Largest angle error**로 선택한 방식에서 방향 차이가 가장 큰 프레임으로 이동. 입구 두 점이 각각 0.4 m 이내로 대응하고, 주석 양쪽 선과 기록된 각도가 일치하는 경우만 계산한다.
+Scene 기본 화면에는 주차면 검출과 ID를 표시한다. 정답 기준으로 추가·누락을 보려면 왼쪽 **Analysis → Reference errors**를 켠다.
+
+**Scene → Analysis → Slot shape**에서 입구와 안쪽 경계를 겹쳐 확인한다. 흰색은 주석, 청록색은 검출. **Sequence scores**에는 매칭된 구획의 안쪽 방향과 입구 폭 오차가 표시된다. **Largest angle error**로 선택한 방식에서 방향 차이가 가장 큰 프레임으로 이동. 입구 두 점이 각각 0.4 m 이내로 대응하고, 주석 양쪽 선과 기록된 각도가 일치하는 경우만 계산한다.
 
 Data 1·3의 3,296프레임에서 네 방식의 형상 비교 16,589건을 원본 라벨로 대조. VPS-Net의 방향 오차 중앙값은 각각 0.81°·1.05°, 입구 폭은 3.7·3.9 cm. 방식별 검출 범위와 채점 건수는 다르다. [방식별 자세·폭 검증](experiments/stradvision-heading-slot-shape.json)
 
-**Parking video → Local recording → Open BEV folder...** · 자차 중심, 전방이 위인 600 × 600 px 합성 영상. 1 m당 약 45.24 px. JPG·PNG 2~3,000장, 파일당 최대 4 MB. 기본값은 파일명 사전순, 10 Hz. 앱에서 **Input format → Copy example row**로 입력 예시 복사.
+**Datasets → Sources → Parking recordings → Local recording → Open BEV folder...** · 자차 중심, 전방이 위인 600 × 600 px 합성 영상. 1 m당 약 45.24 px. JPG·PNG 2~3,000장, 파일당 최대 4 MB. 기본값은 파일명 사전순, 10 Hz. 앱에서 **Input format → Copy example row**로 입력 예시 복사.
 
 ```json
 {"image":"0001.jpg","timestamp_ns":0,"gear":"R","wheel_kmh":[-2,-2,-2,-2],"gyro_z":0.01,"slots":[[50,120,150,120,1]]}
@@ -784,7 +786,7 @@ Data 1·3의 3,296프레임에서 네 방식의 형상 비교 16,589건을 원�
 - **Next reverse**는 기어 R과 네 바퀴 각각 −0.9 km/h 이하를 모두 충족한 프레임으로 이동. **Sequence scores**에서 선택 모델의 후진 입구 채점 건수 확인. **VPS-Net → Occupancy error**로 점유 오판 이동. false vacant는 대응된 입구 중 점유 상태를 빈자리로 분류한 건수. 미검출·미분류와 분리.
 - 실제 Data 1의 50장으로 로컬 폴더 재입력과 채점 확인. 후진·점유 동시 채점은 테스트용 입력으로 검증. 두 조건의 실제 정답이 함께 있는 녹화 성능은 미측정.
 
-**Parking video → Camera vs. vehicle motion** · 휠·IMU를 입력하지 않고 연속 영상의 바닥 특징점을 정합해 종방향 속도와 회전율을 추정. **Largest speed gap**으로 휠 환산 속도와 가장 차이가 큰 프레임 이동. 양쪽 속력 모두 0.25 m/s 이상인 경우만 방향 비교. [두 녹화](experiments/parking-motion.json)에서 전체 3,294구간 중 영상 정합 1,545개, 휠과 비교 가능한 구간 1,398개. 절대 속도 차이 중앙값은 두 녹화 모두 약 0.09 m/s, 95백분위는 Data 1에서 1.63 m/s, Data 3에서 0.45 m/s. 센서 간 차이이며 휠 단위는 km/h로 가정. 이전 보고서는 다시 실행하면 표시.
+**Scene → Analysis → Camera vs. vehicle motion** · 휠·IMU를 입력하지 않고 연속 영상의 바닥 특징점을 정합해 종방향 속도와 회전율을 추정. **Largest speed gap**으로 휠 환산 속도와 가장 차이가 큰 프레임 이동. 양쪽 속력 모두 0.25 m/s 이상인 경우만 방향 비교. [두 녹화](experiments/parking-motion.json)에서 전체 3,294구간 중 영상 정합 1,545개, 휠과 비교 가능한 구간 1,398개. 절대 속도 차이 중앙값은 두 녹화 모두 약 0.09 m/s, 95백분위는 Data 1에서 1.63 m/s, Data 3에서 0.45 m/s. 센서 간 차이이며 휠 단위는 km/h로 가정. 이전 보고서는 다시 실행하면 표시.
 
 **후진 구간 추적** · **Analysis → Tracks & tests → Surround tracking → Vehicle motion → Reverse tracking**. **Six cameras → Track 3 drives**로 시작. 재실행은 **Run again**. [nuScenes trainval 전방 영상·주석](https://huggingface.co/datasets/Xiaodong/Nuscenes-v1.0-trainval-CAM_FRONT) 약 492 MB와 [CAN](https://github.com/nutonomy/nuscenes-devkit/blob/master/python-sdk/nuscenes/can_bus/README.md) 781 MB, YOLOX-s 사용. 이미 받은 CAN과 모델은 재사용.
 

@@ -14,6 +14,8 @@ void VehicleAxes(const std::filesystem::path &home, const std::filesystem::path 
 void ProfileButton(const std::filesystem::path &home, bool busy);
 const std::array<float, 4> &Geometry();
 void VehicleSettings(bool path_only = false);
+bool DrawParkingRecordings(const std::filesystem::path &home);
+void DrawParkingScene(const std::filesystem::path &home, bool show_analysis);
 void DrawTabs(const std::filesystem::path &home, const nlohmann::json &tracking, int &frame, int &camera);
 void Cancel();
 void Release();

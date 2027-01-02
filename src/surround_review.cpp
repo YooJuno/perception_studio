@@ -15,6 +15,7 @@
 #include "parkocc_label_preview_ui.hpp"
 #include "reverse_tracking_ui.hpp"
 #include "fusion_report_job.hpp"
+#include "driving_studio_ui.hpp"
 #include "industrial_image.hpp"
 #include "nuscenes_import_ui.hpp"
 #include "perception/workspace.hpp"
@@ -155,6 +156,7 @@ Review garage3{"parking-sequences", "ParkingSequence"};
 Review garage1{"parking-sequences/data1", "ParkingSequence"};
 Review localParking{"parking-sequences/local", "ParkingSequence"};
 Review *parkingVideo = &garage3;
+Review *parkingScene = nullptr;
 lidar_viewer::FileDialog parkingPicker;
 Review dmpr{"parking-vision", "ParkingVision"};
 Review vps{"parking-vision", "ParkingVision", "vps-runs"};
@@ -939,7 +941,7 @@ void AvmAlignment(const fs::path &home)
                    [&](int index) { requested.reset(); start(sourceFile, index); }, requestedPair, requestedGroundOnly);
 }
 
-void ParkingVideo(const fs::path &home)
+bool ParkingSources(const fs::path &home)
 {
   ImGui::SetNextItemWidth(195);
   auto name = [](Review *option) {
@@ -1020,15 +1022,21 @@ void ParkingVideo(const fs::path &home)
     ImGui::TextWrapped("Choose 2 to 3,000 top-down images, 600 × 600 px at 45.24 px/m. "
                        "Center the vehicle facing up. Files play in filename order at 10 Hz.");
     ImGui::TextWrapped("Optional frames.jsonl supplies timestamps, wheel speeds, IMU, gear and labeled entrances.");
-    return;
+    return false;
   }
   if (sequence.report.is_null()) {
     ImGui::TextWrapped("ParkRecon3D · Track parking entrances from a single frame or a sequence. "
                       "First use downloads %d MB of video and sensor data plus missing VPS-Net files.",
                       firstRecording ? 385 : 480);
-    return;
+    return false;
   }
-  SequenceView((local ? sequence.result : home / sequence.folder) / "images", sequence.report, sequence.index, Photo);
+  const auto &frames = sequence.report.at("frames");
+  const auto elapsed = frames.back().at("timestamp_ns").get<long long>() - frames.front().at("timestamp_ns").get<long long>();
+  ImGui::Text("%zu frames   ·   %.1f s", frames.size(), 1.e-9 * elapsed);
+  if (!ImGui::Button("Open in Scene"))
+    return false;
+  parkingScene = &sequence;
+  return true;
 }
 
 void Trajectories(const Json &sample)
@@ -1311,6 +1319,29 @@ void Poll()
   }
 }
 
+bool DrawParkingRecordings(const fs::path &home)
+{
+  if (home.empty()) {
+    ImGui::TextDisabled("Choose the Möbius data directory.");
+    return false;
+  }
+  try {
+    if (!parkingVideo->error.empty()) ImGui::TextWrapped("%s", parkingVideo->error.c_str());
+    return ParkingSources(home);
+  } catch (const std::exception &problem) {
+    parkingVideo->error = problem.what();
+    return false;
+  }
+}
+
+void DrawParkingScene(const fs::path &home, bool show_analysis)
+{
+  if (!parkingScene || parkingScene->report.is_null()) return;
+  const auto &sequence = *parkingScene;
+  const auto images = (&sequence == &localParking ? sequence.result : home / sequence.folder) / "images";
+  SequenceView(images, sequence.report, parkingScene->index, Photo, show_analysis);
+}
+
 void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camera)
 {
   auto page = [&](const char *label, Review &panel, auto draw) {
@@ -1336,7 +1367,10 @@ void DrawTabs(const fs::path &home, const Json &tracking, int &frame, int &camer
     if (avmMode) AvmAlignment(home);
     else Slots(home);
   });
-  page("Parking video", *parkingVideo, [&] { ParkingVideo(home); });
+  if (ImGui::BeginTabItem("Parking video")) {
+    if (ImGui::Button("Browse parking recordings")) OpenDrivingParkingRecordings();
+    ImGui::EndTabItem();
+  }
   page("Vehicle motion", motion, [&] { Motion(home); });
 }
 
