@@ -100,7 +100,7 @@ std::string FusionReportJob::SurroundProgress() const
   pos = log.rfind("Parking ");
   if (pos == std::string::npos) return {};
   const auto start = pos+8;
-  return log.substr(start,log.find_first_not_of("0123456789/",start)-start);
+  return log.substr(start,log.find_first_of("\r\n",start)-start);
 }
 
 void FusionReportJob::StartParking(const fs::path& home, ParkingSet samples, bool vps)

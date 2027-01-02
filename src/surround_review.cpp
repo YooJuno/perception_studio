@@ -24,6 +24,7 @@
 #include <algorithm>
 #include <array>
 #include <cmath>
+#include <cstdio>
 #include <fstream>
 #include <imgui.h>
 #include <memory>
@@ -34,6 +35,7 @@
 #include <stdexcept>
 #include <string>
 #include <string_view>
+#include <tuple>
 #include <vector>
 
 namespace perception::surround
@@ -100,24 +102,27 @@ struct Review {
     index = start;
   }
 
-  void Latest(const fs::path &home)
+  void Latest(const fs::path &home, bool includeSamples = false)
   {
     if (scanned)
       return;
     scanned = true;
-    std::error_code ec;
-    std::vector<std::pair<fs::file_time_type, fs::path>> reports;
-    auto runs = home / folder / runsFolder;
-    for (const auto &run : fs::directory_iterator(runs, ec)) {
-      const auto file = run.path() / "result/report.json";
-      auto time = fs::last_write_time(file, ec);
-      if (!ec)
-        reports.emplace_back(time, file);
-    }
+    std::vector<std::tuple<bool, fs::file_time_type, fs::path>> reports;
+    const auto collect = [&](const char* directory, bool full) {
+      std::error_code ec;
+      for (const auto &run : fs::directory_iterator(home / folder / directory, ec)) {
+        const auto file = run.path() / "result/report.json";
+        const auto time = fs::last_write_time(file, ec);
+        if (!ec)
+          reports.emplace_back(full, time, file);
+      }
+    };
+    collect(runsFolder, true);
+    if (includeSamples) collect("samples", false);
     std::sort(reports.rbegin(), reports.rend());
-    for (const auto &p : reports) {
+    for (const auto &[full, time, file] : reports) {
       try {
-        Load(p.second);
+        Load(file);
         return;
       } catch (const std::exception &e) {
         error = e.what();
@@ -155,7 +160,6 @@ int nearFieldDirection{};
 Review garage3{"parking-sequences", "ParkingSequence"};
 Review garage1{"parking-sequences/data1", "ParkingSequence"};
 Review localParking{"parking-sequences/local", "ParkingSequence"};
-Review *parkingVideo = &garage3;
 Review *parkingScene = nullptr;
 lidar_viewer::FileDialog parkingPicker;
 Review dmpr{"parking-vision", "ParkingVision"};
@@ -941,42 +945,27 @@ void AvmAlignment(const fs::path &home)
                    [&](int index) { requested.reset(); start(sourceFile, index); }, requestedPair, requestedGroundOnly);
 }
 
-bool ParkingSources(const fs::path &home)
+Review& ParkingDatasetReview(ParkingRecording recording)
 {
-  ImGui::SetNextItemWidth(195);
-  auto name = [](Review *option) {
-    return option == &garage1 ? "Data 1 · 147 s" : option == &garage3 ? "Data 3 · 188 s" : "Local recording";
-  };
-  ImGui::BeginDisabled(parkingPicker.Active());
-  if (ImGui::BeginCombo("##Recording", name(parkingVideo))) {
-    for (auto *option : {&garage1, &garage3, &localParking})
-      if (ImGui::Selectable(name(option), parkingVideo == option))
-        parkingVideo = option;
-    ImGui::EndCombo();
-  }
-  ImGui::EndDisabled();
-  auto &sequence = *parkingVideo;
-  const bool local = parkingVideo == &localParking;
-  const bool firstRecording = parkingVideo == &garage1;
+  return recording == ParkingRecording::Data1 ? garage1 : garage3;
+}
+
+bool LocalParkingImport(const fs::path& home)
+{
+  auto& sequence = localParking;
+  sequence.Latest(home);
   if (auto selected = parkingPicker.Poll()) {
     if (!selected->error.empty())
-      localParking.error = selected->error;
+      sequence.error = selected->error;
     else if (!selected->path.empty())
-      localParking.job.StartParkingClip(home, selected->path);
+      sequence.job.StartParkingClip(home, selected->path);
   }
-  sequence.Latest(home);
-  SameLineIfFits("Run 1,870 frames");
+  if (!sequence.error.empty()) ImGui::TextWrapped("%s", sequence.error.c_str());
   if (sequence.job.Active()) {
-    static std::string progress;
-    static double updated{};
-    if (ImGui::GetTime() >= updated) {
-      progress = sequence.job.SurroundProgress();
-      updated = ImGui::GetTime() + .5;
-    }
-    sequence.Start("", progress.empty() ? (local ? "Reading images..." : "Preparing ParkRecon3D…") : progress.c_str());
-  } else if (local) {
+    sequence.Start("", "Preparing parking recording…");
+  } else {
     ImGui::BeginDisabled(parkingPicker.Active());
-    if (sequence.Start("Open BEV folder...", ""))
+    if (sequence.Start("Open BEV folder…", ""))
       parkingPicker.OpenDirectory(home);
     ImGui::EndDisabled();
     ImGui::SetItemTooltip("600 × 600 JPG or PNG · 45.24 px/m. Downloads VPS-Net on first use.");
@@ -1000,37 +989,14 @@ bool ParkingSources(const fs::path &home)
       ImGui::PopTextWrapPos();
       ImGui::EndPopup();
     }
-  } else {
-    if (sequence.Start(firstRecording ? "Run 1,426 frames" : "Run 1,870 frames", ""))
-      sequence.job.StartParkingSequence(home, false, firstRecording);
-    SameLineIfFits("First 120");
-    if (!sequence.report.is_null() && sequence.report.value("quick", false)) {
-      if (ImGui::Button("Full results")) {
-        sequence.scanned = false;
-        sequence.Latest(home);
-        if (sequence.report.value("quick", false))
-          sequence.error = "Run the full recording first.";
-      }
-    } else if (!sequence.job.Active() && ImGui::Button("First 120")) {
-      sequence.error.clear();
-      sequence.job.StartParkingSequence(home, true, firstRecording);
-    }
   }
-  if (!sequence.report.is_null() && !sequence.report.at("metrics").contains("causal") && !sequence.job.Active())
-    ImGui::TextDisabled("Run again to compare past and current frames.");
-  if (sequence.report.is_null() && local) {
+  if (sequence.report.is_null()) {
     ImGui::TextWrapped("Choose 2 to 3,000 top-down images, 600 × 600 px at 45.24 px/m. "
                        "Center the vehicle facing up. Files play in filename order at 10 Hz.");
     ImGui::TextWrapped("Optional frames.jsonl supplies timestamps, wheel speeds, IMU, gear and labeled entrances.");
     return false;
   }
-  if (sequence.report.is_null()) {
-    ImGui::TextWrapped("ParkRecon3D · Track parking entrances from a single frame or a sequence. "
-                      "First use downloads %d MB of video and sensor data plus missing VPS-Net files.",
-                      firstRecording ? 385 : 480);
-    return false;
-  }
-  const auto &frames = sequence.report.at("frames");
+  const auto& frames = sequence.report.at("frames");
   const auto elapsed = frames.back().at("timestamp_ns").get<long long>() - frames.front().at("timestamp_ns").get<long long>();
   ImGui::Text("%zu frames   ·   %.1f s", frames.size(), 1.e-9 * elapsed);
   if (!ImGui::Button("Open in Scene"))
@@ -1319,19 +1285,98 @@ void Poll()
   }
 }
 
-bool DrawParkingRecordings(const fs::path &home)
+ParkingDatasetStatus InspectParkingDataset(const fs::path& home, ParkingRecording recording)
+{
+  if (home.empty()) return {};
+  auto& sequence = ParkingDatasetReview(recording);
+  sequence.Latest(home, true);
+  ParkingDatasetStatus status;
+  status.preparing = sequence.job.Active();
+  if (sequence.report.is_null()) return status;
+  const auto& frames = sequence.report.at("frames");
+  status.frames = frames.size();
+  status.seconds = 1.e-9 * (frames.back().at("timestamp_ns").get<long long>() -
+                            frames.front().at("timestamp_ns").get<long long>());
+  status.preview = sequence.report.value("quick", false) || status.frames < ParkingInfo(recording).frames;
+  return status;
+}
+
+bool OpenParkingDataset(ParkingRecording recording)
+{
+  auto& sequence = ParkingDatasetReview(recording);
+  if (sequence.report.is_null()) return false;
+  parkingScene = &sequence;
+  return true;
+}
+
+bool DrawParkingDatasetPreparation(const fs::path& home, ParkingRecording recording, bool busy)
+{
+  auto& sequence = ParkingDatasetReview(recording);
+  const auto status = InspectParkingDataset(home, recording);
+  if (!sequence.error.empty()) ImGui::TextWrapped("%s", sequence.error.c_str());
+  if (status.preparing) {
+    const auto progress = sequence.job.SurroundProgress();
+    unsigned long long done{}, total{};
+    const bool downloading = std::sscanf(progress.c_str(), "download %llu/%llu", &done, &total) == 2;
+    const bool processing = !downloading && std::sscanf(progress.c_str(), "%llu/%llu", &done, &total) == 2;
+    const bool counted = (downloading || processing) && total > 0;
+    char label[96] = "Preparing recording…";
+    if (counted && downloading)
+      std::snprintf(label, sizeof(label), "Download · %.0f / %.0f MB", done / 1.e6, total / 1.e6);
+    else if (counted)
+      std::snprintf(label, sizeof(label), "Processing · %llu / %llu frames", done, total);
+    else if (progress == "loading model")
+      std::snprintf(label, sizeof(label), "Loading parking model…");
+    ImGui::ProgressBar(counted ? std::clamp(float(done) / float(total), 0.f, 1.f) : -float(ImGui::GetTime()),
+                       {-1.f, 0.f}, label);
+    if (ImGui::Button("Cancel preparation")) sequence.job.Cancel();
+    return false;
+  }
+
+  if (status.frames) {
+    ImGui::Text("%zu frames ready · %.1f s", status.frames, status.seconds);
+    ImGui::BeginDisabled(busy);
+    const bool open = ImGui::Button("Open in Scene");
+    ImGui::EndDisabled();
+    if (open) return OpenParkingDataset(recording);
+  }
+  if (status.frames && !status.preview) return false;
+
+  ImGui::BeginDisabled(busy || home.empty());
+  const bool quick = !status.frames && ImGui::Button("First 120 frames");
+  if (!status.frames) SameLineIfFits("Full recording");
+  const bool full = ImGui::Button("Full recording");
+  ImGui::EndDisabled();
+  if (quick || full) {
+    sequence.error.clear();
+    try {
+      sequence.job.StartParkingSequence(home, quick, recording == ParkingRecording::Data1);
+    } catch (const std::exception& problem) {
+      sequence.error = problem.what();
+    }
+  }
+  return false;
+}
+
+bool DrawLocalParkingImport(const fs::path& home)
 {
   if (home.empty()) {
     ImGui::TextDisabled("Choose the Möbius data directory.");
     return false;
   }
   try {
-    if (!parkingVideo->error.empty()) ImGui::TextWrapped("%s", parkingVideo->error.c_str());
-    return ParkingSources(home);
-  } catch (const std::exception &problem) {
-    parkingVideo->error = problem.what();
+    return LocalParkingImport(home);
+  } catch (const std::exception& problem) {
+    localParking.error = problem.what();
     return false;
   }
+}
+
+const char* ParkingSceneName()
+{
+  if (parkingScene == &garage1) return "ParkRecon3D · Data 1";
+  if (parkingScene == &garage3) return "ParkRecon3D · Data 3";
+  return "Parking · Local BEV";
 }
 
 void DrawParkingScene(const fs::path &home, bool show_analysis)

@@ -145,8 +145,19 @@ def analyze(home, quick, recording="data3"):
     with TemporaryDirectory(dir=root) as work:
         total, bev, parts, count = RECORDINGS[recording]
         base = f"{recording}/BEV/Data/"
-        prefix, tail = (acquire(root, name, parts, total) for name in parts)
+        download_size = sum(item[2] for item in parts.values())
+        completed = 0
+
+        def download_progress(received):
+            print(f"Parking download {completed + received}/{download_size}", flush=True)
+
+        archives = []
+        for name, item in parts.items():
+            archives.append(acquire(root, name, parts, total, progress=download_progress))
+            completed += item[2]
+        prefix, tail = archives
         # Verified immutable assets are shared. Model extraction uses this run’s private directory.
+        print("Parking loading model", flush=True)
         classify = load_classifier(weights, Path(work), device)
         predict = load_detector(weights, Path(work), device)
         with prefix.open("rb") as fp, ZipFile(TestArchive(fp, tail.read_bytes(), total, bev)) as z:

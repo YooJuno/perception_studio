@@ -60,7 +60,7 @@ namespace perception {
 namespace {
 namespace fs = std::filesystem;
 enum class Tab { Recordings, Scene };
-enum class RecordingTool { Library, Training, Benchmark, Parking };
+enum class RecordingTool { Library, Training, Benchmark, ParkingImport };
 enum class SceneShortcut { PointCloud, Fusion, Mapping, Labels };
 enum class CheckTab { Failures, Labels, Compare, Road };
 enum class DataFilter { All, Reference, Pose };
@@ -852,6 +852,7 @@ void DrawAddRecording(const fs::path& datasets)
       state.picker.OpenDirectory(datasets);
     }
     if (ImGui::MenuItem("Recording or LiDAR folder…")) state.picker.OpenDirectory(datasets);
+    if (ImGui::MenuItem("Parking BEV folder…")) state.recording_tool = RecordingTool::ParkingImport;
     if (ImGui::MenuItem("Labeled LiDAR samples…")) OpenDrivingSamplePicker(datasets);
     ImGui::Separator();
     if (ImGui::MenuItem("Analyze video file…")) {
@@ -1199,6 +1200,17 @@ void DrawDownloads(const fs::path& datasets, bool busy)
   }
 }
 
+void UseParkingScene()
+{
+  state.playing = false;
+  StopLiveInference();
+  state.run_diff.clip.reset();
+  state.parking_scene = true;
+  state.parking_analysis = false;
+  state.sidebar_hidden = false;
+  state.tab = Tab::Scene;
+}
+
 void DrawDatasetPopup(const fs::path& datasets, bool request, bool busy)
 {
   constexpr auto popup = "##DatasetAction";
@@ -1219,6 +1231,26 @@ void DrawDatasetPopup(const fs::path& datasets, bool request, bool busy)
   }
   auto& action = *state.dataset_action;
   const auto& row = action.row;
+  if (row.parking) {
+    const auto& recording = ParkingInfo(*row.parking);
+    ImGui::Text("ParkRecon3D · %s", recording.title);
+    ImGui::TextDisabled("Parking BEV · Wheel speed · IMU");
+    ImGui::Text("%zu frames · ~%.0f s", recording.frames, recording.seconds);
+    ImGui::TextWrapped("Both lengths may download up to %s of recording data, plus model files on first use.",
+                       FormatDataSize(recording.download_bytes).c_str());
+    ImGui::Separator();
+    if (surround::DrawParkingDatasetPreparation(datasets.parent_path(), *row.parking, busy)) {
+      UseParkingScene();
+      ImGui::CloseCurrentPopup();
+      state.dataset_action.reset();
+      return;
+    }
+    if (ImGui::Button("Close")) {
+      ImGui::CloseCurrentPopup();
+      state.dataset_action.reset();
+    }
+    return;
+  }
   ImGui::PushID(row.local ? action.local->scene.c_str() : row.source.c_str());
   DrawDownloadHeading(action, true);
   DrawDatasetPreview(action, datasets);
@@ -1235,7 +1267,10 @@ void DrawDatasetPopup(const fs::path& datasets, bool request, bool busy)
   if (confirm && action.local) {
     const auto& scene = *action.local;
     if (state.base_scene && state.base_scene->recording->manifest == scene.recording->manifest &&
-        state.base_scene->scene == scene.scene) state.tab = Tab::Scene;
+        state.base_scene->scene == scene.scene) {
+      state.parking_scene = false;
+      state.tab = Tab::Scene;
+    }
     else UseScene(scene, datasets);
     for (const auto& job : state.downloads.Items()) {
       if (job.phase == DownloadPhase::Ready && job.manifest == scene.recording->manifest) {
@@ -1259,19 +1294,14 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     const auto tool = state.recording_tool;
     if (ImGui::SmallButton("Back to datasets")) state.recording_tool = RecordingTool::Library;
     ImGui::SameLine();
-    ImGui::TextUnformatted(tool == RecordingTool::Parking ? "Parking recordings" :
+    ImGui::TextUnformatted(tool == RecordingTool::ParkingImport ? "Import parking BEV" :
                           tool == RecordingTool::Training ? "Train LiDAR detector" : "Perception benchmark");
     ImGui::Separator();
     const float scale = ImGui::GetFontSize() / 16.f;
-    if (tool == RecordingTool::Parking) {
-      if (surround::DrawParkingRecordings(datasets.parent_path())) {
-        state.playing = false;
-        StopLiveInference();
-        state.run_diff.clip.reset();
-        state.parking_scene = true;
-        state.parking_analysis = false;
-        state.sidebar_hidden = false;
-        state.tab = Tab::Scene;
+    if (tool == RecordingTool::ParkingImport) {
+      if (surround::DrawLocalParkingImport(datasets.parent_path())) {
+        state.recording_tool = RecordingTool::Library;
+        UseParkingScene();
       }
     } else if (tool == RecordingTool::Training) {
       const auto& sample = state.sensors.Sample();
@@ -1298,7 +1328,9 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
     return;
   }
 
-  const auto& rows = state.catalog.entries;
+  auto& rows = state.catalog.entries;
+  for (auto& row : rows) if (row.parking)
+    row.cached = surround::InspectParkingDataset(datasets.parent_path(), *row.parking).frames > 0;
   std::array<int, 5> counts{};
   for (const auto& row : rows) if (Matches(row)) {
     ++counts[0];
@@ -1414,23 +1446,28 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   ImGui::TableHeadersRow();
   const DrivingDatasetEntry* selected = nullptr;
   const DrivingDatasetEntry* first_download = nullptr;
+  bool parking_options = false;
   bool any = false;
   for (const auto& row : rows) {
     if (!visible(row)) continue;
     any = true;
     const auto* scene = row.local ? &state.catalog.scenes[*row.local] : nullptr;
-    const bool current = scene && state.base_scene && scene->recording->manifest == state.base_scene->recording->manifest &&
+    const bool current = scene && !state.parking_scene && state.base_scene &&
+                         scene->recording->manifest == state.base_scene->recording->manifest &&
                          scene->scene == state.base_scene->scene;
     const bool ready = row.Available() && (!scene || scene->Playable());
+    const auto parking = row.parking ? surround::InspectParkingDataset(datasets.parent_path(), *row.parking)
+                                     : surround::ParkingDatasetStatus{};
     ImGui::PushID(&row);
     ImGui::TableNextRow();
     ImGui::TableNextColumn();
     const auto* transfer = row.local ? nullptr : state.downloads.Find(row.source);
     const bool active_transfer = transfer && transfer->Active();
-    const bool blocked = busy || (scene ? !ready : transferring && row.cached);
+    const bool blocked = busy || (scene ? !ready : !row.parking && transferring && row.cached);
 
-    ImGui::BeginDisabled(blocked && !active_transfer);
-    if (ImGui::Selectable(row.dataset.c_str(), current || active_transfer, ImGuiSelectableFlags_SpanAllColumns)) {
+    ImGui::BeginDisabled(blocked && !active_transfer && !parking.preparing);
+    if (ImGui::Selectable(row.dataset.c_str(), current || active_transfer || parking.preparing,
+                          ImGuiSelectableFlags_SpanAllColumns)) {
       selected = &row;
     }
     if (submit && !blocked && !selected) {
@@ -1447,6 +1484,9 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
         if (scene->ego_poses) ImGui::Text("%zu ego poses", scene->ego_poses);
         for (const auto& [category, frames] : scene->class_frames) ImGui::Text("%s · %zu labeled frames", category.c_str(), frames);
         ImGui::TextWrapped("%s", scene->recording->manifest.u8string().c_str());
+      } else if (row.parking) {
+        ImGui::TextUnformatted("Top-down parking video with wheel speed and IMU");
+        if (parking.preview) ImGui::TextUnformatted("Right-click for the full recording.");
       } else if (row.example) ImGui::TextUnformatted(row.example->sensor);
       ImGui::EndTooltip();
     }
@@ -1458,19 +1498,32 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
       }
       ImGui::EndPopup();
     }
+    if (row.parking && parking.preview && ImGui::BeginPopupContextItem("##ParkingOptions")) {
+      if (ImGui::MenuItem("Recording options…")) {
+        selected = &row;
+        parking_options = true;
+      }
+      ImGui::EndPopup();
+    }
     ImGui::TableNextColumn(); ImGui::TextUnformatted(row.title.c_str());
     ImGui::TableNextColumn();
-    if (row.example) ImGui::Text("%s%s", row.example->sensor, row.imu ? " + IMU" : "");
+    if (row.parking) ImGui::TextUnformatted("BEV + IMU");
+    else if (row.example) ImGui::Text("%s%s", row.example->sensor, row.imu ? " + IMU" : "");
     else ImGui::Text("%s%s", SensorLabel(row.sensors), row.imu ? " + IMU" : "");
     if (wide) {
       ImGui::TableNextColumn();
       if (scene) ImGui::Text("%zu", scene->frames.size());
+      else if (row.parking) ImGui::Text("%zu", parking.frames ? parking.frames : ParkingInfo(*row.parking).frames);
       else if (row.lengths.size() > 1)
         ImGui::Text("%zu–%zu", ExampleFrames(*row.example), ExampleFrames(*row.lengths.back()));
       else if (row.example && ExampleFrames(*row.example)) ImGui::Text("%zu", ExampleFrames(*row.example));
       else ImGui::TextDisabled("—");
       ImGui::TableNextColumn();
       if (scene) DrawRecordingDuration(*scene);
+      else if (row.parking) {
+        if (parking.frames) ImGui::Text("%.1f s", parking.seconds);
+        else ImGui::Text("~%.0f s", ParkingInfo(*row.parking).seconds);
+      }
       else if (row.example && row.example->frame_rate > 0. && ExampleFrames(*row.example) &&
                row.example->kind != lidar_viewer::ExampleKind::Quick) {
         const auto seconds = [](const auto& clip) { return double(ExampleFrames(clip)) / clip.frame_rate; };
@@ -1497,7 +1550,10 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
       ImGui::ProgressBar(DownloadBar(progress), {-1.f, ImGui::GetTextLineHeight()}, label.c_str());
       if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s  %s", progress.stage.c_str(), DatasetProgressText(progress).c_str());
     } else if (transfer) ImGui::TextUnformatted(DownloadStatus(*transfer).c_str());
-    else if (ready) ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s", current ? "In Scene" : "On disk");
+    else if (parking.preparing) ImGui::TextUnformatted("Preparing…");
+    else if (ready) ImGui::TextColored(ImGui::GetStyleColorVec4(ImGuiCol_CheckMark), "%s",
+                                      current ? "In Scene" : parking.preview ? "Preview ready" : "On disk");
+    else if (row.parking) ImGui::TextDisabled("Prepare");
     else ImGui::TextDisabled("%s", scene ? "Missing" : transferring ? "Add to queue" : "Download");
     ImGui::PopID();
   }
@@ -1509,7 +1565,13 @@ void DrawCatalog(const fs::path& datasets, const std::shared_ptr<const PreparedS
   ImGui::EndTable();
   ImGui::PopStyleVar();
   if (!selected) selected = first_download;
-  if (selected && !selected->local && state.downloads.Find(selected->source)) {
+  if (selected && selected->parking && !parking_options && !busy &&
+      !surround::InspectParkingDataset(datasets.parent_path(), *selected->parking).preparing &&
+      surround::OpenParkingDataset(*selected->parking)) {
+    UseParkingScene();
+    return;
+  }
+  if (selected && !selected->parking && !selected->local && state.downloads.Find(selected->source)) {
     state.reveal_download = selected->source;
     show_action = true;
   } else if (selected) {
@@ -5723,7 +5785,8 @@ void OpenDrivingLibrary()
 void OpenDrivingParkingRecordings()
 {
   OpenDrivingLibrary();
-  state.recording_tool = RecordingTool::Parking;
+  ClearDatasetFilters();
+  state.dataset_filter = "ParkRecon3D";
 }
 
 void OpenDrivingLidarTraining()
@@ -5948,7 +6011,7 @@ void DrawDrivingHeader(float right)
   if (state.tab == Tab::Scene && state.parking_scene) {
     ImGui::SameLine();
     ImGui::AlignTextToFramePadding();
-    ImGui::TextDisabled("Parking");
+    ImGui::TextDisabled("%s", surround::ParkingSceneName());
     if (state.scene) {
       ImGui::SameLine();
       if (ImGui::SmallButton("Close##Parking")) state.parking_scene = false;

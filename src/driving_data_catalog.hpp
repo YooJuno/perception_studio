@@ -2,6 +2,7 @@
 
 #include "perception/session.hpp"
 #include "perception/lidar_input.hpp"
+#include "parking_recording.hpp"
 
 #include <memory>
 #include <map>
@@ -50,6 +51,7 @@ struct DrivingDatasetEntry {
   std::vector<const lidar_viewer::ExampleDefinition*> lengths;
   std::uintmax_t download_bytes{};
   bool cached{}, imu{};
+  std::optional<ParkingRecording> parking;
   bool Available() const { return local.has_value() || cached; }
 };
 

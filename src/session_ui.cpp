@@ -971,7 +971,7 @@ void DrawWorkspaceCommands(bool busy, const std::filesystem::path& datasets)
     {CommandGroup::Examples, "Examples", {
       {"Camera examples", "Open stereo, RGB-D and surround camera examples", available,
         OpenDrivingCameraExamples},
-      {"Parking recordings", "Open ParkRecon3D or local BEV recordings in Scene", data_available,
+      {"Parking recordings", "Find ParkRecon3D recordings in Datasets", data_available,
         OpenDrivingParkingRecordings},
       {"KITTI odometry", "Inspect original driving scans and trajectory references", data_available,
         OpenKittiOdometry},

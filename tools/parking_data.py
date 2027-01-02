@@ -61,11 +61,13 @@ ARTIFACTS = {
 }
 
 
-def acquire(root, name, artifacts=ARTIFACTS, total=TOTAL):
+def acquire(root, name, artifacts=ARTIFACTS, total=TOTAL, *, progress=None):
     url, offset, size, digest = artifacts[name]
     target = root / name
     if target.is_file() and target.stat().st_size == size:
         if checksum_file(target) == digest:
+            if progress is not None:
+                progress(size)
             return target
     headers = {"Accept-Encoding": "identity"}
     if offset is not None:
@@ -74,6 +76,9 @@ def acquire(root, name, artifacts=ARTIFACTS, total=TOTAL):
         pending = Path(temp) / name
         checksum = hashlib.sha256()
         print("Downloading", name, flush=True)
+        reported = 0
+        if progress is not None:
+            progress(0)
         with urlopen(
             Request(url, headers=headers), context=tls_context(), timeout=150
         ) as response, pending.open("wb") as out:
@@ -83,13 +88,19 @@ def acquire(root, name, artifacts=ARTIFACTS, total=TOTAL):
             ):
                 raise ValueError("Parking data range unavailable. Retry the original dataset download.")
             while chunk := response.read(1024**2):
-                if out.tell() + len(chunk) > size:
+                received = out.tell() + len(chunk)
+                if received > size:
                     raise ValueError(f"Unexpected length for {name}")
                 checksum.update(chunk)
                 out.write(chunk)
+                if progress is not None and received - reported >= 8 * 1024**2 and received < size:
+                    progress(received)
+                    reported = received
         if pending.stat().st_size != size or checksum.hexdigest() != digest:
             raise ValueError(f"Cannot verify {name}. Check access to the original release and retry.")
         pending.replace(target)
+    if progress is not None:
+        progress(size)
     return target
 
 

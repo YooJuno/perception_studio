@@ -26,7 +26,7 @@ public:
       const auto key = id.get<std::string>();
       saved_.push_back(key);
       for (const auto& row : catalog.entries) {
-        if (row.Available() || row.source.empty()) continue;
+        if (row.Available() || row.source.empty() || row.parking) continue;
         std::size_t length = 0;
         if (row.example) {
           const auto clip = std::find_if(row.lengths.begin(), row.lengths.end(), [&](const auto* item) {

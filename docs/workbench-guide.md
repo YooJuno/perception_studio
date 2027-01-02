@@ -598,8 +598,8 @@ revision="$run/result/track-review/reviews/v1/tracks.json"
 | Road and obstacles | 프레임 선택 → Segment six views | 6개 영상의 도로·보도·교통 참여자 분할, LiDAR 기반 10 cm 격자. 검은 영역은 미관측 |
 | Parking slots | DMPR-PS 또는 VPS-Net 선택 → Slanted 48 / Run all 2,338 | 같은 사진에서 구획 방향과 점유 상태 비교. Next slot error와 Next occupancy error로 오류 검수 |
 | Parking slots → Camera alignment | Example · four fisheyes 또는 보정된 surround.json 열기 | 주차 탑뷰에서 겹치는 카메라 영상의 대응점과 가로·세로 오프셋 측정 |
-| Datasets → Sources → Parking recordings | Data 1 또는 Data 3 → First 120 또는 전체 실행 → Open in Scene | 지하주차장 영상과 휠·IMU. Scene에서 재생하고 왼쪽 Analysis에서 Past + current, Single frame, Offline, VPS-Net 비교 |
-| Parking recordings → Local recording | Open BEV folder... → 영상 폴더 선택 → Open in Scene | 직접 수집한 주차 영상과 센서·정답 동기화, 후진 구획 검출 및 점유 오판 집계 |
+| Datasets → ParkRecon3D | Data 1 또는 Data 3 선택. 처음에는 First 120 frames 또는 Full recording으로 준비 | BEV 영상과 휠·IMU. 준비된 녹화는 클릭하면 Scene에서 재생. 왼쪽 Analysis에서 Past + current, Single frame, Offline, VPS-Net 비교 |
+| Datasets → Import… → Parking BEV folder… | 영상 폴더 선택 → Open in Scene | 직접 수집한 주차 영상과 센서·정답 동기화, 후진 구획 검출 및 점유 오판 집계 |
 | Vehicle motion → Reverse tracking | Track 3 drives | 6방향 카메라와 CAN을 동기화해 후진 중 차량·보행자 ID 변경 및 누락 검수 |
 | Vehicle motion → Parking gaps | Compare KF and EKF | 주차장 궤적에서 1초·2초 관측을 가린 뒤 위치 예측 비교 |
 | Vehicle motion → CAN odometry | Compare CAN models | 실제 조향각과 바퀴 속도로 계산한 자전거·4륜 모델 경로를 기록된 위치와 비교. Vehicle settings에서 차량 치수 변경 후 재실행 |
@@ -775,7 +775,7 @@ Scene 기본 화면에는 주차면 검출과 ID를 표시한다. 정답 기준�
 
 Data 1·3의 3,296프레임에서 네 방식의 형상 비교 16,589건을 원본 라벨로 대조. VPS-Net의 방향 오차 중앙값은 각각 0.81°·1.05°, 입구 폭은 3.7·3.9 cm. 방식별 검출 범위와 채점 건수는 다르다. [방식별 자세·폭 검증](experiments/stradvision-heading-slot-shape.json)
 
-**Datasets → Sources → Parking recordings → Local recording → Open BEV folder...** · 자차 중심, 전방이 위인 600 × 600 px 합성 영상. 1 m당 약 45.24 px. JPG·PNG 2~3,000장, 파일당 최대 4 MB. 기본값은 파일명 사전순, 10 Hz. 앱에서 **Input format → Copy example row**로 입력 예시 복사.
+**Datasets → Import… → Parking BEV folder…** · 자차 중심, 전방이 위인 600 × 600 px 영상. 1 m당 약 45.24 px. JPG·PNG 2~3,000장, 파일당 최대 4 MB. 기본값은 파일명 사전순, 10 Hz. 앱에서 **Input format → Copy example row**로 입력 예시 복사.
 
 ```json
 {"image":"0001.jpg","timestamp_ns":0,"gear":"R","wheel_kmh":[-2,-2,-2,-2],"gyro_z":0.01,"slots":[[50,120,150,120,1]]}

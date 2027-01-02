@@ -396,6 +396,12 @@ void IndexDatasetEntries(DrivingDataCatalog& catalog)
   if (!installed.count("kitti-raw")) add("KITTI Raw", "City drive", SensorGroup::CameraLidar, "kitti");
   if (!installed.count("boreas-objects-v1")) add("Boreas Objects", "Toronto", SensorGroup::CameraLidar, "boreas");
   if (!installed.count("a2d2-preview")) add("Audi A2D2", "Preview", SensorGroup::CameraLidar, "a2d2", 4600000000ULL);
+  for (const auto& item : ParkingRecordings) {
+    auto& row = add("ParkRecon3D", item.title, SensorGroup::CameraOnly, item.id, item.download_bytes);
+    row.keywords = "parking garage AVM BEV wheel speed";
+    row.imu = true;
+    row.parking = item.recording;
+  }
 
   const auto cache = CameraCache();
   for (const auto* file : {"datasets.json", "additional_datasets.json"}) {
